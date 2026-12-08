@@ -67,4 +67,36 @@ public enum AgentStartCopy {
     public static func busy(_ agent: String) -> String {
         String(localized: "mobile.agentChat.start.busy \(agent)", bundle: .module)
     }
+
+    // MARK: The Mac refuses this iPhone's agent chats
+
+    /// The Mac's reason (`data.reason`) when the person removed this iPhone from it (Settings >
+    /// Devices on the Mac): acpmux and the daemon refuse its agent chats until it is paired again.
+    public static let removedReason = "device.revoked"
+    /// The Mac's reasons when its cmux is older than this iPhone's lane to its agents: its agent
+    /// service (`acpmux.outdated`) or its daemon (`daemon.outdated`). They pass once it updates.
+    public static let outdatedReasons: Set<String> = ["acpmux.outdated", "daemon.outdated"]
+
+    /// This iPhone was removed from the Mac: `mac` is its name, nil when the phone knows none.
+    public static func removed(_ mac: String?) -> String {
+        guard let mac, !mac.isEmpty else { return String(localized: "mobile.agentChat.refused.removed", bundle: .module) }
+        return String(localized: "mobile.agentChat.refused.removedFrom \(mac)", bundle: .module)
+    }
+
+    /// The Mac's cmux is older than this iPhone's lane to its agents: `mac` is its name, nil when
+    /// the phone knows none.
+    public static func outdated(_ mac: String?) -> String {
+        guard let mac, !mac.isEmpty else { return String(localized: "mobile.agentChat.refused.outdated", bundle: .module) }
+        return String(localized: "mobile.agentChat.refused.outdatedOn \(mac)", bundle: .module)
+    }
+
+    /// The phone's own sentence for a Mac's refusal of this iPhone's agent chats, read from the
+    /// reply's reason whatever its code says, never the Mac's English; nil for any other reason,
+    /// which the caller says as before.
+    public static func refusal(_ reason: String?, mac: String? = nil) -> String? {
+        guard let reason else { return nil }
+        if reason == removedReason { return removed(mac) }
+        if outdatedReasons.contains(reason) { return outdated(mac) }
+        return nil
+    }
 }

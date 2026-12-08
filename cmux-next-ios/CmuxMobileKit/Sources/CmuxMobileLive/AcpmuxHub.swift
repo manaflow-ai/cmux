@@ -1538,7 +1538,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             let info = try await hub.request("_acpmux/info", .object(["sessionId": .string(sessionID)]))
             return Self.sessionStatus(info, macName: summary.macName, fallbackHarness: summary.agentName)
         } catch let error as AcpmuxConnection.RPCError {
-            throw AgentFeatureUnavailable(error.message)
+            throw AgentFeatureUnavailable(error.shownMessage(mac: summary.macName))
         }
     }
 
@@ -1795,7 +1795,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         do {
             return try await hub.request(method, .object(params))
         } catch let error as AcpmuxConnection.RPCError {
-            throw AgentFeatureUnavailable(error.message)
+            throw AgentFeatureUnavailable(error.shownMessage(mac: summary.macName))
         } catch {
             throw AgentFeatureUnavailable(Self.message(error, macName: summary.macName))
         }
@@ -1810,7 +1810,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             let reply = try await hub.request("_acpmux/harnesses", params)
             return Self.handoffTargets(reply, excluding: summary.harness)
         } catch let error as AcpmuxConnection.RPCError {
-            throw AgentFeatureUnavailable(error.message)
+            throw AgentFeatureUnavailable(error.shownMessage(mac: summary.macName))
         }
     }
 
@@ -1837,7 +1837,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             }
             return draft
         } catch let error as AcpmuxConnection.RPCError {
-            throw AgentFeatureUnavailable(Self.handoffMessage(error))
+            throw AgentFeatureUnavailable(Self.handoffMessage(error, macName: summary.macName))
         }
     }
 
@@ -1854,12 +1854,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         )
     }
 
-    static func handoffMessage(_ error: AcpmuxConnection.RPCError) -> String {
+    static func handoffMessage(_ error: AcpmuxConnection.RPCError, macName: String? = nil) -> String {
         switch error.reason {
         case "source_busy": "Wait for the agent to finish (no turn running, nothing queued or waiting) before continuing elsewhere."
         case "checkpoint_required": "Save a repository checkpoint first."
         case "permission.person_required": "Confirm this on your Mac to continue."
-        default: error.message
+        default: error.shownMessage(mac: macName)
         }
     }
 
@@ -1874,7 +1874,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             ]))
             return AgentHandoffReceipt(targetSessionID: reply["targetSessionId"]?.stringValue ?? "", targetName: draft.target.name)
         } catch let error as AcpmuxConnection.RPCError {
-            throw AgentFeatureUnavailable(Self.handoffMessage(error))
+            throw AgentFeatureUnavailable(Self.handoffMessage(error, macName: summary.macName))
         }
     }
 
@@ -1953,7 +1953,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// given ("Reconnecting to Studio Mac…", ``LinkController/line(_:macName:)``); the lower-case
     /// fragment once showed under a chat's title as "reconnecting to the Mac" (Aziz, 2026-12-05).
     static func message(_ error: any Error, macName: String? = nil) -> String {
-        refusal(error) ?? LinkController.line(error, macName: macName)
+        refusal(error, macName: macName) ?? LinkController.line(error, macName: macName)
     }
 
     /// The same copy inside a sentence of the caller's ("…didn't show here: <reason>. Check…"):
@@ -1963,7 +1963,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     }
 
     /// A refusal's own words (an approval, an RPC's reason or the agent's), or nil for a link failure.
-    private static func refusal(_ error: any Error) -> String? {
+    /// `macName` names the chat's Mac in a refusal of this iPhone's agent chats.
+    private static func refusal(_ error: any Error, macName: String? = nil) -> String? {
         if error is AcpmuxHub.PeerAllowOnceOnly {
             return "From an iPhone you can allow this other machine's request once, or deny it. Choose Allow once."
         }
@@ -1972,6 +1973,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         if let failure = error as? PhoneKeys.Failure { return "Not approved: \(failure.message)" }
         if let error = error as? AcpmuxConnection.RPCError {
+            // The Mac refuses this iPhone's agent chats (removed from it, or its cmux older than
+            // this iPhone's lane): the phone's own sentence, naming the chat's Mac when known.
+            if let refused = AgentStartCopy.refusal(error.reason, mac: macName) { return refused }
             // An agent's own refusal ("model unavailable") says what is wrong in the chat;
             // a dump (a type name, JSON) or an empty message falls through to the type's copy.
             let raw = error.message.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -3536,6 +3536,534 @@
         }
       }
     },
+    "mobile.agentChat.refused.removedFrom %@": {
+      "comment": "Agent chat: why the Mac refused this iPhone's chat or message. The person removed this iPhone from the Mac (Settings > Devices there). %@ is the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تمت إزالة هذا الـ iPhone من %@. أقرِنه مرة أخرى على الـ Mac."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj iPhone je uklonjen sa %@. Ponovo ga uparite na Macu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne iPhone blev fjernet fra %@. Par den igen på Mac'en."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses iPhone wurde von %@ entfernt. Kopple es erneut auf dem Mac."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iPhone was removed from %@. Pair it again on the Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este iPhone se eliminó de %@. Vuelve a enlazarlo en el Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet iPhone a été retiré de %@. Associez-le à nouveau sur le Mac."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo iPhone è stato rimosso da %@. Abbinalo di nuovo sul Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone は %@ から削除されました。Mac でもう一度ペアリングしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone នេះត្រូវបានដកចេញពី %@។ សូមផ្គូផ្គងវាម្តងទៀតនៅលើ Mac។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 iPhone이 %@에서 제거되었습니다. Mac에서 다시 페어링하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne iPhonen ble fjernet fra %@. Par den på nytt på Macen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten iPhone został usunięty z %@. Sparuj go ponownie na Macu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este iPhone foi removido de %@. Emparelhe-o novamente no Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот iPhone был удалён с %@. Снова создайте пару на Mac."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone เครื่องนี้ถูกเอาออกจาก %@ แล้ว จับคู่อีกครั้งบน Mac"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu iPhone, %@ aygıtından kaldırıldı. Mac'te yeniden eşleştirin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей iPhone вилучено з %@. Знову створіть пару на Mac."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone này đã bị xóa khỏi %@. Hãy ghép đôi lại trên máy Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 iPhone 已从 %@ 移除。请在 Mac 上重新配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這部 iPhone 已從 %@ 移除。請在 Mac 上重新配對。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.refused.removed": {
+      "comment": "Agent chat: why the Mac refused this iPhone's chat or message, when the phone knows no name for the Mac. The person removed this iPhone from the Mac (Settings > Devices there).",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تمت إزالة هذا الـ iPhone من الـ Mac. أقرِنه مرة أخرى عليه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj iPhone je uklonjen sa Maca. Ponovo ga uparite na tom Macu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne iPhone blev fjernet fra Mac'en. Par den igen på den Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses iPhone wurde vom Mac entfernt. Kopple es dort erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iPhone was removed from the Mac. Pair it again there."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este iPhone se eliminó del Mac. Vuelve a enlazarlo allí."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet iPhone a été retiré du Mac. Associez-le à nouveau sur ce Mac."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo iPhone è stato rimosso dal Mac. Abbinalo di nuovo su quel Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone は Mac から削除されました。その Mac でもう一度ペアリングしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone នេះត្រូវបានដកចេញពី Mac។ សូមផ្គូផ្គងវាម្តងទៀតនៅលើ Mac នោះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 iPhone이 Mac에서 제거되었습니다. 그 Mac에서 다시 페어링하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne iPhonen ble fjernet fra Macen. Par den på nytt på den Macen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten iPhone został usunięty z Maca. Sparuj go ponownie na tym Macu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este iPhone foi removido do Mac. Emparelhe-o novamente nesse Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот iPhone был удалён с Mac. Снова создайте пару на этом Mac."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone เครื่องนี้ถูกเอาออกจาก Mac แล้ว จับคู่อีกครั้งบน Mac เครื่องนั้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu iPhone, Mac'ten kaldırıldı. O Mac'te yeniden eşleştirin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей iPhone вилучено з Mac. Знову створіть пару на цьому Mac."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone này đã bị xóa khỏi máy Mac. Hãy ghép đôi lại trên máy Mac đó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 iPhone 已从 Mac 移除。请在那台 Mac 上重新配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這部 iPhone 已從 Mac 移除。請在那部 Mac 上重新配對。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.refused.outdatedOn %@": {
+      "comment": "Agent chat: why the Mac refused this iPhone's chat or message. cmux on the Mac is older than the iPhone app's connection to its agents. %@ is the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حدِّث cmux على %@ لاستخدام محادثات الوكلاء من هذا الـ iPhone."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ažurirajte cmux na %@ da biste koristili chatove agenta s ovog iPhonea."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opdater cmux på %@ for at bruge agentchats fra denne iPhone."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktualisiere cmux auf %@, um Agent-Chats auf diesem iPhone zu nutzen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update cmux on %@ to use agent chats from this iPhone."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualiza cmux en %@ para usar los chats de agentes desde este iPhone."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mettez à jour cmux sur %@ pour utiliser les discussions avec les agents depuis cet iPhone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiorna cmux su %@ per usare le chat agente da questo iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone でエージェントチャットを使うには、%@ の cmux をアップデートしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "សូមធ្វើបច្ចុប្បន្នភាព cmux នៅលើ %@ ដើម្បីប្រើការជជែកភ្នាក់ងារពី iPhone នេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 iPhone에서 에이전트 채팅을 사용하려면 %@에서 cmux를 업데이트하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdater cmux på %@ for å bruke agentchatter fra denne iPhonen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaktualizuj cmux na %@, aby korzystać z czatów agenta na tym iPhonie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualize o cmux em %@ para usar os chats do agente neste iPhone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновите cmux на %@, чтобы пользоваться чатами агента на этом iPhone."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อัปเดต cmux บน %@ เพื่อใช้แชทเอเจนต์จาก iPhone เครื่องนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu iPhone'dan ajan sohbetlerini kullanmak için %@ üzerindeki cmux'u güncelleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оновіть cmux на %@, щоб користуватися чатами агента на цьому iPhone."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hãy cập nhật cmux trên %@ để dùng trò chuyện tác tử từ iPhone này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请更新 %@ 上的 cmux，以便在这台 iPhone 上使用代理聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請更新 %@ 上的 cmux，以便在這部 iPhone 上使用代理程式聊天。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.refused.outdated": {
+      "comment": "Agent chat: why the Mac refused this iPhone's chat or message, when the phone knows no name for the Mac. cmux on the Mac is older than the iPhone app's connection to its agents.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حدِّث cmux على الـ Mac لاستخدام محادثات الوكلاء من هذا الـ iPhone."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ažurirajte cmux na Macu da biste koristili chatove agenta s ovog iPhonea."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opdater cmux på Mac'en for at bruge agentchats fra denne iPhone."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktualisiere cmux auf dem Mac, um Agent-Chats auf diesem iPhone zu nutzen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update cmux on the Mac to use agent chats from this iPhone."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualiza cmux en el Mac para usar los chats de agentes desde este iPhone."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mettez à jour cmux sur le Mac pour utiliser les discussions avec les agents depuis cet iPhone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiorna cmux sul Mac per usare le chat agente da questo iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone でエージェントチャットを使うには、Mac の cmux をアップデートしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "សូមធ្វើបច្ចុប្បន្នភាព cmux នៅលើ Mac ដើម្បីប្រើការជជែកភ្នាក់ងារពី iPhone នេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 iPhone에서 에이전트 채팅을 사용하려면 Mac에서 cmux를 업데이트하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdater cmux på Macen for å bruke agentchatter fra denne iPhonen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaktualizuj cmux na Macu, aby korzystać z czatów agenta na tym iPhonie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualize o cmux no Mac para usar os chats do agente neste iPhone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновите cmux на Mac, чтобы пользоваться чатами агента на этом iPhone."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อัปเดต cmux บน Mac เพื่อใช้แชทเอเจนต์จาก iPhone เครื่องนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu iPhone'dan ajan sohbetlerini kullanmak için Mac'teki cmux'u güncelleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оновіть cmux на Mac, щоб користуватися чатами агента на цьому iPhone."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hãy cập nhật cmux trên máy Mac để dùng trò chuyện tác tử từ iPhone này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请更新 Mac 上的 cmux，以便在这台 iPhone 上使用代理聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請更新 Mac 上的 cmux，以便在這部 iPhone 上使用代理程式聊天。"
+          }
+        }
+      }
+    },
     "mobile.agentChat.tool.image": {
       "extractionState": "manual",
       "localizations": {

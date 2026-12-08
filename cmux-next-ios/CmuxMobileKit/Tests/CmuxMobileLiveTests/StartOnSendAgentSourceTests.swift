@@ -311,6 +311,100 @@ import Testing
         #expect(unknown?.message.hasPrefix("The Mac didn't start the chat") == true)
     }
 
+    /// The Mac's refusals of this iPhone's agent chats, read from `data.reason` whatever
+    /// `error_code` says: the person removed the phone from the Mac (`device.revoked`), the Mac's
+    /// agent service is older than its daemon (`acpmux.outdated`), its daemon is older than the
+    /// phone's lane (`daemon.outdated`, the mobile host's `not_trusted`). Each carries the Mac's
+    /// English, which never shows on the phone.
+    static let macRefusals: [(reason: String, code: String, english: String)] = [
+        ("device.revoked", "agent_session.not_trusted", "this phone was removed from this Mac"),
+        ("acpmux.outdated", "agent_session.not_trusted",
+         "this Mac's agent service is from an older cmux and takes this phone's chats once it updates"),
+        ("daemon.outdated", "not_trusted", "this Mac's cmux daemon is older than this phone's lane"),
+    ]
+
+    /// A start the Mac refuses for this iPhone reads in the phone's words: a removed phone says so,
+    /// naming the Mac when the phone knows its name; an older cmux there reads as a Mac to update.
+    @Test func aStartTheMacRefusesForThisIPhoneIsNeverTheMacsEnglish() throws {
+        typealias B = LiveWorkspaceCreationBackend
+        for refusal in Self.macRefusals {
+            let answer = reply(["ok": false, "error_code": refusal.code, "error": refusal.english,
+                                "data": ["reason": refusal.reason]])
+            guard refusal.reason == AgentStartCopy.removedReason else {
+                // The start's own "Update cmux on <Mac> to start this chat" (``AgentStartCopy/update(_:)``).
+                #expect(try B.appTabStartResult(answer, cwd: "/Users/me/app", bound: nil, mac: "MacBook Pro") == .unsupported,
+                        "\(refusal.reason)")
+                continue
+            }
+            let named = #expect(throws: WorkspaceCreationError.self) {
+                try B.appTabStartResult(answer, cwd: "/Users/me/app", bound: nil, mac: "MacBook Pro")
+            }
+            #expect(named?.message == AgentStartCopy.removed("MacBook Pro"))
+            #expect(named?.isForPerson == true)
+            #expect(named?.message.contains(refusal.english) == false)
+            let unnamed = #expect(throws: WorkspaceCreationError.self) {
+                try B.appTabStartResult(answer, cwd: nil, bound: nil)
+            }
+            #expect(unnamed?.message == AgentStartCopy.removed(nil))
+            #expect(unnamed?.message.contains(refusal.english) == false)
+        }
+    }
+
+    /// The same refusals bring the message back to the composer with the chat's one line in the
+    /// phone's words: a removed phone's "Not sent: This iPhone was removed from <Mac>…", an older
+    /// cmux's "Update cmux on <Mac> to start this chat". The message never ran.
+    @Test func aStartTheMacRefusesForThisIPhoneGivesTheMessageBackInThePhonesWords() async throws {
+        for refusal in Self.macRefusals {
+            let answer = reply(["ok": false, "error_code": refusal.code, "error": refusal.english,
+                                "data": ["reason": refusal.reason]])
+            let outcome: Result<AppTabStartResult, any Error>
+            do {
+                outcome = .success(try LiveWorkspaceCreationBackend.appTabStartResult(answer, cwd: "/Users/me/app", bound: nil,
+                                                                                      mac: "MacBook Pro"))
+            } catch {
+                outcome = .failure(error)
+            }
+            let mac = Mac([outcome])
+            let source = source(mac)
+            let (store, task) = store(source)
+            defer { task.cancel() }
+            source.send(prompt("hello", "p1"))
+            try await waitUntil { store.returnedDraft != nil }
+            #expect(store.returnedDraft?.text == "hello", "\(refusal.reason)")
+            #expect(store.turns.isEmpty, "\(refusal.reason): the message never ran")
+            let expected = refusal.reason == AgentStartCopy.removedReason
+                ? AgentStartCopy.failed(AgentStartCopy.removed("MacBook Pro")) : AgentStartCopy.update("MacBook Pro")
+            #expect(store.clientError == expected, "\(refusal.reason)")
+            #expect(store.clientError?.contains(refusal.english) == false, "\(refusal.reason)")
+            #expect(mac.starts == 1)
+        }
+    }
+
+    /// The Mac refuses the phone's Trust Folder because it refuses this iPhone's agent chats
+    /// (acpmux's `device.revoked` once the person removed the phone): the message comes back in the
+    /// phone's words naming the chat's Mac, never the Mac's English, and nothing is trusted.
+    @Test func aTrustAnswerTheMacRefusesForThisIPhoneIsNeverTheMacsEnglish() async throws {
+        for refusal in Self.macRefusals {
+            let mac = Mac([.success(.untrusted(cwd: "/Users/me/app"))])
+            mac.trustRefusal = AcpmuxConnection.RPCError(code: -32003, message: refusal.english, reason: refusal.reason)
+            let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
+                                                hooks: mac.trustingHooks())
+            let (store, task) = store(source)
+            defer { task.cancel() }
+            source.send(prompt("hello", "p1"))
+            try await waitUntil { store.pendingPermission != nil }
+            let ask = try #require(store.pendingPermission?.request)
+            store.respond(to: ask, option: ask.options.first)
+            try await waitUntil { store.returnedDraft != nil }
+            #expect(store.returnedDraft?.text == "hello", "\(refusal.reason)")
+            let said = try #require(AgentStartCopy.refusal(refusal.reason, mac: "MacBook Pro"))
+            #expect(store.clientError == AgentStartCopy.failed(said), "\(refusal.reason)")
+            #expect(store.clientError?.contains(refusal.english) == false, "\(refusal.reason)")
+            #expect(mac.trusted.isEmpty)
+            #expect(mac.starts == 1)
+        }
+    }
+
     @Test func theHomeFolderAsksTheMacsQuestionAndUseHomeStartsWithItConfirmed() async throws {
         let mac = Mac([.success(.homeUnconfirmed(cwd: "/Users/me")), .success(.bound(session: "sess-3"))])
         let source = source(mac)
