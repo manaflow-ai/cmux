@@ -46,7 +46,7 @@ env:
 jobs:
   scanners:
     name: Swift source scanners (advisory)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     # Advisory: a red here shows on its own check but fails no run. Without this a red job failed pr-router.yml's whole
     # run, and land-judge refuses a red run its rollup does not list (rules/ci_required.py), so the scanners blocked a
