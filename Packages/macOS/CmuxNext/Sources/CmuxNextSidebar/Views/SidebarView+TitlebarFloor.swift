@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxNextDesign
+public import CmuxNextDesign
 
 // The sidebar's width slide moves its panel, so its titlebar row's controls (the + and its chooser,
 // the Priority bell, the accessory) travel with the panel's edge. The window's toolbar band (toggle,
