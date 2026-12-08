@@ -2298,7 +2298,8 @@ class WarningTests(Fixture):
 
     def test_a_typical_push_runs_git_a_fixed_number_of_times(self):
         # The cost that grows with a push is git process starts, so count them instead of timing a busy runner:
-        # one diff, one name list and one batched blob read, however many files the push changes.
+        # one diff, one name list, git_batch's two config reads that tell a partial clone from a whole one
+        # (promisor_remote) and one batched blob read, however many files the push changes.
         for n in range(5):
             self.write(f"{KIT}/F{n}.swift", "import Foundation\n" + "func f() { print(1) }\n" * 300)
         self.commit("five files")
@@ -2321,7 +2322,7 @@ class WarningTests(Fixture):
         finally:
             guardrails.subprocess = guardrails.git_batch.subprocess = subprocess
         self.assertEqual(refusals, [])
-        self.assertEqual(len(calls), 3, calls)
+        self.assertEqual(len(calls), 5, calls)
 
 
 
