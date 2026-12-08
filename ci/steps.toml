@@ -745,6 +745,7 @@ inputs = [
   "tests/test_outbound_hosts.py",
   "tests/test_network_allowlist.py",
   "tests/test_egress_gate.py",
+  "tests/allowlist_json.py",
   "tests/test_egress_seeded.py",
   "tests/test_classic_cloud_routes.py",
   "scripts/ci/egress_scan_guards.sh",
