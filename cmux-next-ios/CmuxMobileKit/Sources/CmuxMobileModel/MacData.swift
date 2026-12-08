@@ -162,11 +162,16 @@ public struct MacStatusLine: Equatable, Sendable {
     }
 
     /// `presence` is the offline wording ("Last seen 2h ago") for an offline Mac.
-    public static func make(mac: MacDevice, connection: MacConnection?, live: Bool, presence: String) -> MacStatusLine {
+    /// `refusal`: the Mac's host refused the workspace list on a connected link (``AppStore/workspacesRefusalNow(_:)``),
+    /// said in place of "Online" (the link is up, but nothing is served).
+    public static func make(mac: MacDevice, connection: MacConnection?, live: Bool, presence: String,
+                            refusal: MacWorkspacesRefusal? = nil) -> MacStatusLine {
         guard mac.isOnline else { return MacStatusLine(dot: .offline, text: presence) }
         guard live else { return MacStatusLine(dot: .connected, text: presence) }
         switch connection {
-        case .connected: return MacStatusLine(dot: .connected, text: "Online")
+        case .connected:
+            guard let refusal else { return MacStatusLine(dot: .connected, text: "Online") }
+            return MacStatusLine(dot: refusal == .needsPairing ? .failed : .connecting, text: refusal.onlineLine)
         case .connecting: return MacStatusLine(dot: .connecting, text: "Online · Connecting…")
         case .failed: return MacStatusLine(dot: .failed, text: "Online · Can't connect")
         case nil: return MacStatusLine(dot: .connecting, text: "Online · Not connected")
@@ -176,6 +181,7 @@ public struct MacStatusLine: Equatable, Sendable {
 
 extension AppStore {
     public func macStatusLine(_ mac: MacDevice, presence: String) -> MacStatusLine {
-        MacStatusLine.make(mac: mac, connection: macConnection[mac.id], live: tracksMacData, presence: presence)
+        MacStatusLine.make(mac: mac, connection: macConnection[mac.id], live: tracksMacData, presence: presence,
+                           refusal: workspacesRefusalNow(mac.id))
     }
 }

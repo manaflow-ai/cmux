@@ -178,8 +178,7 @@ fn same_tree(a: &Path, b: &Path) -> bool {
 
 #[cfg(unix)]
 fn pid_alive(pid: i32) -> bool {
-    // SAFETY: kill with signal 0 only asks whether the process exists.
-    pid > 0 && unsafe { libc::kill(pid, 0) } == 0
+    cmux_process::pid::running(pid)
 }
 
 #[cfg(not(unix))]
