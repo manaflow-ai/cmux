@@ -142,6 +142,130 @@ import Testing
         #expect(cache.bytes == 0)
     }
 
+    @Test func theFocusedWorkspaceGetsTheBudgetBeforeKeptText() async throws {
+        // Kept text is charged to the budget in read order too, not ahead of every read.
+        let idle = Self.pane(window: 1, name: "idle", order: 0)
+        let here = Self.pane(window: 2, name: "here", order: 1, focused: true)
+        var activity = [idle.paneId: Self.activity(at: 100), here.paneId: Self.activity(at: 100)]
+        let cache = RemoteTmuxFindWindowTextCache()
+        func makeModel(budget: Int) -> RemoteTmuxFindWindowModel {
+            RemoteTmuxFindWindowModel(
+                environment: .init(
+                    candidates: { [idle, here] },
+                    readText: { candidate, budget in
+                        let line = candidate.id == here.id ? "needle-8" : "idle-txt"
+                        return budget.take(line.utf8.count) ? Self.text(line) : nil
+                    },
+                    jump: { _ in },
+                    paneActivity: { _ in activity },
+                    textCache: cache
+                ),
+                maximumTextBytes: budget,
+                maximumReadsPerHost: 1,
+                cacheableReadDelay: .zero
+            )
+        }
+        let first = makeModel(budget: 100)
+        first.open()
+        try await waitUntil { !first.isReadingHistory }
+        first.close()
+
+        // Only the focused pane changed, and the budget holds one pane's text.
+        activity[here.paneId] = Self.activity(at: 101)
+        let second = makeModel(budget: 10)
+        second.open()
+        second.query = "needle"
+        try await waitUntil { !second.isReadingHistory }
+        #expect(second.results.map(\.candidate.id) == [here.id])
+        second.close()
+    }
+
+    @Test func keptTextThatNoLongerFitsTheBudgetIsReadInstead() async throws {
+        let pane = Self.pane(window: 1, name: "big", order: 0)
+        let activity = [pane.paneId: Self.activity(at: 100)]
+        let cache = RemoteTmuxFindWindowTextCache()
+        var reads = 0
+        func makeModel(budget: Int, line: String) -> RemoteTmuxFindWindowModel {
+            RemoteTmuxFindWindowModel(
+                environment: .init(
+                    candidates: { [pane] },
+                    readText: { _, budget in
+                        reads += 1
+                        return budget.take(line.utf8.count) ? Self.text(line) : nil
+                    },
+                    jump: { _ in },
+                    paneActivity: { _ in activity },
+                    textCache: cache
+                ),
+                maximumTextBytes: budget,
+                cacheableReadDelay: .zero
+            )
+        }
+        let first = makeModel(budget: 100, line: "twenty bytes of text")
+        first.open()
+        try await waitUntil { !first.isReadingHistory }
+        first.close()
+
+        // A read keeps what fits, newest first; the kept text is all or nothing.
+        let second = makeModel(budget: 10, line: "newest")
+        second.open()
+        try await waitUntil { !second.isReadingHistory }
+        #expect(reads == 2)
+        #expect(second.unreadPaneCount == 0)
+        second.close()
+    }
+
+    @Test func textCutShortIsNotKept() async throws {
+        // A read the budget cut short depends on that opening, not on the pane.
+        let pane = Self.pane(window: 1, name: "cut", order: 0)
+        let activity = [pane.paneId: Self.activity(at: 100)]
+        let cache = RemoteTmuxFindWindowTextCache()
+        var reads = 0
+        for opening in 1...2 {
+            let model = RemoteTmuxFindWindowModel(
+                environment: .init(
+                    candidates: { [pane] },
+                    readText: { _, _ in
+                        reads += 1
+                        return RemoteTmuxPaneText(lines: ["newest rows"], paneWidth: 80, isTruncated: true)
+                    },
+                    jump: { _ in },
+                    paneActivity: { _ in activity },
+                    textCache: cache
+                ),
+                cacheableReadDelay: .zero
+            )
+            model.open()
+            try await waitUntil { !model.isReadingHistory }
+            model.close()
+            #expect(reads == opening)
+        }
+    }
+
+    @Test func aPaneReadAgainWithoutKeepingItsTextDropsTheOldText() async throws {
+        let pane = Self.pane(window: 1, name: "busy", order: 0)
+        var activity = [pane.paneId: Self.activity(at: 100)]
+        let cache = RemoteTmuxFindWindowTextCache()
+        for delay: Duration in [.zero, .seconds(3_600)] {
+            let model = RemoteTmuxFindWindowModel(
+                environment: .init(
+                    candidates: { [pane] },
+                    readText: { _, _ in Self.text("text") },
+                    jump: { _ in },
+                    paneActivity: { _ in activity },
+                    textCache: cache
+                ),
+                cacheableReadDelay: delay
+            )
+            model.open()
+            try await waitUntil { !model.isReadingHistory }
+            model.close()
+            // The second read starts too soon to be kept, after the pane printed again.
+            activity[pane.paneId] = Self.activity(at: 101)
+        }
+        #expect(cache.bytes == 0)
+    }
+
     @Test func keptTextStaysUnderItsByteCapAndDropsClosedPanes() {
         let cache = RemoteTmuxFindWindowTextCache(maximumBytes: 10)
         let a = RemoteTmuxFindWindowCandidate.ID(hostKey: "h", paneId: 1)
