@@ -78,6 +78,7 @@ fn link_serving(same_key: bool, linked: bool) -> LinkServing {
     cfg.peers.insert(
         "b".into(),
         crate::config::PeerConfig {
+            paused: false,
             link_host: linked.then(|| "inst_b".to_owned()),
             wireguard: Some(crate::wireguard::StaticPeer {
                 public_key: b64.encode([5; 32]),
