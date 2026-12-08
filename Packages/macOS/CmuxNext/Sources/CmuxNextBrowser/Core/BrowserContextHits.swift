@@ -37,6 +37,14 @@ extension BrowserContextMenuItem {
             50192: "browser.selection.search", // IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB
         ]
 
+        /// Rows the page menu leaves out for every right-click, with no cmux row at their place: Create QR
+        /// Code stays in the palette (`browser.createQRCode`), and the cmux rows after the engine's menu
+        /// hold Tools ▸ Inspect Element (`inspectBrowserElement`).
+        static let leftOut: Set<Int> = [
+            51034, // IDC_CONTENT_CONTEXT_GENERATE_QR_CODE
+            50162, // IDC_CONTENT_CONTEXT_INSPECTELEMENT
+        ]
+
         /// The Chromium rows a cmux row replaces for `target`, by id, with
         /// the replacing action.
         static func replaced(for target: BrowserContextMenuTarget) -> [Int: String] {
@@ -58,15 +66,21 @@ extension BrowserContextMenuItem {
         ChromiumCommand.replaced(for: target)
     }
 
+    /// Pure: the Chromium command ids the page menu leaves out for every right-click (Create QR Code,
+    /// Inspect); no cmux row replaces them.
+    public static var leftOutChromiumRows: Set<Int> { ChromiumCommand.leftOut }
+
     /// Pure: Chromium's top-level `items` without the rows the cmux link,
     /// image and selection rows replace for `target` (a row is dropped only
-    /// when the cmux row that replaces it shows), with no leading, trailing
-    /// or doubled separators. Extension, spelling, Inspect, canvas and every
+    /// when the cmux row that replaces it shows) and without the rows the
+    /// page menu leaves out (``leftOutChromiumRows``), with no leading,
+    /// trailing or doubled separators. Extension, spelling, canvas and every
     /// other row stay.
     public static func withoutHitItems(_ items: [BrowserContextMenuItem], for target: BrowserContextMenuTarget) -> [BrowserContextMenuItem] {
         let dropped = ChromiumCommand.replaced(for: target)
+        let leftOut = ChromiumCommand.leftOut
         var result: [BrowserContextMenuItem] = []
-        for item in items where !(item.kind != .separator && dropped[item.id] != nil) {
+        for item in items where !(item.kind != .separator && (dropped[item.id] != nil || leftOut.contains(item.id))) {
             if item.kind == .separator, result.last.map({ $0.kind == .separator }) ?? true { continue }
             result.append(item)
         }

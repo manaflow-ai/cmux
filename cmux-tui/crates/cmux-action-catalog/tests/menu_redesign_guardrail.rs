@@ -242,6 +242,9 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
         "browser.extensions.menu",
         "browser.extensions.manage",
         "browserTheme",
+        // ⇧⌘C and the palette copy the page's address; the not-ready page has its own Open Locally Instead button.
+        "browser.copyURL",
+        "browser.openLocally",
     ] {
         assert!(!browser.contains(&gone), "browserPage still shows {gone}");
         assert!(find(gone).is_some(), "{gone} deleted from catalog");

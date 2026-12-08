@@ -6,8 +6,9 @@ import Testing
 /// Chrome's page menu for each kind of right-click, as Chromium's
 /// `RenderViewContextMenu::InitMenu` builds it (ids from
 /// `chrome_command_ids.h`), and what cmux keeps of it. Every Chrome row
-/// either stays (Chromium runs it) or is replaced by the cmux row named in
-/// ``BrowserContextMenuItem/replacedChromiumRows(for:)``; none is lost.
+/// either stays (Chromium runs it), is replaced by the cmux row named in
+/// ``BrowserContextMenuItem/replacedChromiumRows(for:)``, or is one of the
+/// rows the page menu leaves out (``BrowserContextMenuItem/leftOutChromiumRows``).
 @Suite struct BrowserContextMenuParityTests {
     nonisolated static func rows(_ ids: [Int]) -> [BrowserContextMenuItem] {
         ids.map { $0 == 0 ? BrowserContextMenuItem(id: 0, title: "", kind: .separator) : BrowserContextMenuItem(id: $0, title: "\($0)") }
@@ -45,16 +46,29 @@ import Testing
         let (name, ids, target) = Self.contexts[index]
         let kept = Set(BrowserContextMenuItem.withoutHitItems(Self.rows(ids), for: target).map(\.id))
         let replaced = BrowserContextMenuItem.replacedChromiumRows(for: target)
+        let leftOut = BrowserContextMenuItem.leftOutChromiumRows
         for id in ids where id != 0 {
-            #expect(kept.contains(id) != (replaced[id] != nil), "\(name): Chrome row \(id) kept \(kept.contains(id)), replaced by \(replaced[id] ?? "nothing")")
+            #expect(kept.contains(id) != (replaced[id] != nil || leftOut.contains(id)),
+                    "\(name): Chrome row \(id) kept \(kept.contains(id)), replaced by \(replaced[id] ?? "nothing"), left out \(leftOut.contains(id))")
         }
+    }
+
+    /// Create QR Code and Inspect leave the page menu for every right-click, and no separator is left
+    /// at the end where Inspect was.
+    @Test func qrCodeAndInspectLeaveThePageMenu() {
+        #expect(BrowserContextMenuItem.leftOutChromiumRows == [51034, 50162])
+        let page = BrowserContextMenuItem.withoutHitItems(
+            Self.rows([33000, 33001, 33002, 0, 35004, 35003, 35011, 51034, 50161, 0, 35002, 50162]), for: BrowserContextMenuTarget(pageURL: Self.link))
+        #expect(page.map(\.id) == [33000, 33001, 33002, 0, 35004, 35003, 35011, 50161, 0, 35002])
+        let whiteSpace = BrowserContextMenuItem.withoutHitItems(Self.rows([50150, 0, 50162]), for: BrowserContextMenuTarget(pageURL: Self.link, selection: "  \n"))
+        #expect(whiteSpace.map(\.id) == [50150])
     }
 
     /// A canvas has Save Image As and Copy Image but no image address: no
     /// cmux row replaces them, so Chromium's stay.
     @Test func canvasKeepsChromiumsImageRows() {
         let kept = BrowserContextMenuItem.withoutHitItems(Self.rows([50120, 50122, 0, 50162]), for: BrowserContextMenuTarget())
-        #expect(kept.map(\.id) == [50120, 50122, 0, 50162])
+        #expect(kept.map(\.id) == [50120, 50122])
     }
 
     /// Copy Link Text stays Chromium's when cmux could not read the text.
