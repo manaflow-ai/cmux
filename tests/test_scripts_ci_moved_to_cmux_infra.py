@@ -48,8 +48,15 @@ class CopyOfCmuxInfra(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.listed = manifest()
-        # The step passes the exact first parent of a PR merge, including a synthetic controller merge.
+        # The routed step passes the base explicitly. The changed-test workflow runs this test directly
+        # and uses the same merge commit's first parent to select changed tests.
         base = os.environ.get("CMUX_CI_COPY_BASE")
+        if not base and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+            merge = subprocess.run(["git", "-C", str(ROOT), "rev-list", "--parents", "-n", "1", "HEAD"],
+                                   capture_output=True, check=True, text=True).stdout.split()
+            if len(merge) != 3:
+                raise RuntimeError("CI copy check needs the pull request merge commit and both parents")
+            base = merge[1]
         cls.changed = git_paths("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--") if base else None
         # The exporter can change which paths the manifest owns. Check its entire copy and pin together.
         if cls.changed and cls.changed & {".github/ci-infra.manifest", ".github/ci-infra.pin"}:
