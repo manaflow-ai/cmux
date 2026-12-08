@@ -46,6 +46,9 @@ pub const HEALTH_EVERY: Duration = Duration::from_secs(15);
 pub const HEALTH_BOUND: Duration = Duration::from_secs(5);
 /// How long opening one owner's pipe may take for a connection before the next owner is tried.
 pub const OPEN_BOUND: Duration = Duration::from_secs(5);
+/// The fallback samples the broker socket at this cadence. Two consecutive dead reads claim it.
+pub const FALLBACK_EVERY: Duration = Duration::from_secs(30);
+const FALLBACK_MISSES: u8 = 2;
 
 /// What this forward knows of one owner (module docs).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -112,14 +115,15 @@ impl Owners {
     /// 643 ms while a healthy second owner answered in 76 ms.
     pub fn order(&self) -> Vec<String> {
         let records = self.lock();
-        let best = records
-            .iter()
-            .filter(|r| r.healthy == Some(true))
-            .filter_map(|r| r.rtt_ms)
-            .min();
+        let best =
+            records.iter().filter(|r| r.healthy == Some(true)).filter_map(|r| r.rtt_ms).min();
         let rank = |r: &OwnerRecord| match r.healthy {
             Some(true) => match (best, r.rtt_ms) {
-                (Some(best), Some(rtt)) if rtt > best.saturating_mul(2).saturating_add(RTT_BAND_MS) => 1,
+                (Some(best), Some(rtt))
+                    if rtt > best.saturating_mul(2).saturating_add(RTT_BAND_MS) =>
+                {
+                    1
+                }
                 _ => 0,
             },
             None => 2,
@@ -243,6 +247,139 @@ pub fn held_socket_path() -> PathBuf {
         .join(".cache")
         .join("lane-gh")
         .join("carrier.sock")
+}
+
+/// The socket the ssh forward normally creates for lane-gh on a lane machine.
+pub fn broker_socket_path() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".cache")
+        .join("lane-gh")
+        .join("broker.sock")
+}
+
+/// Whether the default broker socket has no listener. A missing path counts as dead so the
+/// watcher can recover a forward whose ssh process removed its socket before dying.
+fn socket_dead(socket: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    match std::fs::symlink_metadata(socket) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => false,
+        Ok(metadata) if metadata.file_type().is_socket() => {
+            std::os::unix::net::UnixStream::connect(socket).is_err()
+        }
+        Ok(_) => false,
+    }
+}
+
+#[cfg(feature = "hub-carrier")]
+async fn fallback_owners(
+    hub: &crate::hub::Hub,
+    carrier: &crate::hub_carrier::HubCarrier,
+) -> Vec<String> {
+    if let Some(owners) = hub.config.read().await.lane_gh_carrier.clone() {
+        return owners;
+    }
+    carrier
+        .registered_peers()
+        .into_iter()
+        .filter(|peer| {
+            carrier.peer_services(peer).is_some_and(|services| {
+                services.iter().any(|s| s == crate::hub_carrier::LANE_GH_BROKER_SERVICE)
+            })
+        })
+        .collect()
+}
+
+#[cfg(feature = "hub-carrier")]
+/// Start the carrier fallback watcher for a lane machine that has the lane-gh client directory.
+/// It claims the default broker socket only after two dead reads and yields when ssh recreates it.
+pub fn start_fallback(scope: &cmux_scope::Scope, hub: &std::sync::Arc<crate::hub::Hub>) {
+    let socket = broker_socket_path();
+    let Some(directory) = socket.parent() else { return };
+    if !directory.is_dir() {
+        return;
+    }
+    let hub = std::sync::Arc::clone(hub);
+    scope.spawn_until_cancelled("lane-gh broker socket fallback", async move {
+        let mut misses = 0u8;
+        loop {
+            let Some(carrier) = hub.hub_carrier.get() else {
+                misses = 0;
+                tokio::time::sleep(FALLBACK_EVERY).await;
+                continue;
+            };
+            let owners = fallback_owners(&hub, &carrier).await;
+            if owners.is_empty() || !socket_dead(&socket) {
+                misses = 0;
+                tokio::time::sleep(FALLBACK_EVERY).await;
+                continue;
+            }
+            misses = misses.saturating_add(1);
+            if misses >= FALLBACK_MISSES {
+                match bind(&socket) {
+                    Ok(listener) => {
+                        let records = Arc::new(Owners::new(&owners, Some(records_file(&socket))));
+                        let daemon = crate::config::socket_path();
+                        tracing::info!(
+                            "lane-gh broker fallback: serving {} over the carrier",
+                            socket.display()
+                        );
+                        let _ = serve_fallback(listener, records, daemon, socket.clone()).await;
+                    }
+                    Err(error) => tracing::debug!(
+                        "lane-gh broker fallback did not claim {}: {error:#}",
+                        socket.display()
+                    ),
+                }
+                misses = 0;
+            }
+            tokio::time::sleep(FALLBACK_EVERY).await;
+        }
+    });
+}
+
+fn socket_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).ok().map(|metadata| (metadata.dev(), metadata.ino()))
+}
+
+#[cfg(feature = "hub-carrier")]
+async fn serve_fallback(
+    listener: UnixListener,
+    owners: Arc<Owners>,
+    daemon: PathBuf,
+    socket: PathBuf,
+) -> Result<()> {
+    let identity = socket_identity(&socket);
+    let tasks = cmux_scope::Scope::new("machine broker-forward fallback");
+    {
+        let owners = owners.clone();
+        let daemon = daemon.clone();
+        tasks.spawn_until_cancelled("broker-forward fallback health", async move {
+            loop {
+                check_all(&owners, &daemon).await;
+                tokio::time::sleep(HEALTH_EVERY).await;
+            }
+        });
+    }
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (conn, _) = accepted.context("accept fallback broker socket")?;
+                let owners = owners.clone();
+                let daemon = daemon.clone();
+                tasks.spawn_until_cancelled("broker-forward fallback connection", async move {
+                    let _ = carry_any(conn, &owners, &daemon).await;
+                });
+            }
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                if socket_identity(&socket) != identity {
+                    return Ok(());
+                }
+            }
+        }
+    }
 }
 
 /// Start the daemon-held forward to `owners` at `socket`, once per daemon: a second call (a
