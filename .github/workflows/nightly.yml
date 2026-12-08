@@ -2843,9 +2843,13 @@ jobs:
 
       - &init-cmux-next-notices-submodu
         name: Initialize cmux-next notices submodule
-        if: ${{ ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (github.ref_name == 'nightly-next')) && !env.LEFT_SLOT }}
+        if: ${{ ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (github.ref_name == 'nightly-next' || startsWith(github.ref_name, 'rc/'))) && !env.LEFT_SLOT }}
         shell: bash
-        run: bash scripts/ci/init-submodule.sh ghostty-next
+        run: |
+          if [ "$GITHUB_REF_NAME" != nightly-next ] && ! git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
+            echo "no ghostty-next submodule on $GITHUB_REF_NAME; nothing to initialize"; exit 0
+          fi
+          bash scripts/ci/init-submodule.sh ghostty-next
 
 
       - &put-llvm-lipo-on-path-as-lipo
@@ -3219,9 +3223,16 @@ jobs:
 
       - &legacy-route-shared-5
         name: Initialize cmux-next notices submodule
-        if: github.ref_name == 'nightly-next'
+        # rc/** too: a cmux NEXT RC runs the same license check, and without ghostty-next it fails
+        # "ghostty-next/build.zig.zon: missing" after Apple accepted the build (run 48045073524). A classic
+        # rc/** branch (from main) has no ghostty-next gitlink, so the step skips there.
+        if: github.ref_name == 'nightly-next' || startsWith(github.ref_name, 'rc/')
         shell: bash
-        run: bash scripts/ci/init-submodule.sh ghostty-next
+        run: |
+          if [ "$GITHUB_REF_NAME" != nightly-next ] && ! git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
+            echo "no ghostty-next submodule on $GITHUB_REF_NAME; nothing to initialize"; exit 0
+          fi
+          bash scripts/ci/init-submodule.sh ghostty-next
 
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-2.md
@@ -6624,9 +6635,15 @@ jobs:
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
       - *claim-publication-mac
+      # The adoption holds the R2 publication keys, so a stray-process check comes first, as before every other set
+      # of secrets. Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-refuse-stray-processes-before-secrets.md
+      - name: Refuse stray processes before the source adoption
+        id: adopt-source-fence
+        if: needs.admit-nightly-next-source.result == 'success'
+        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
       - name: Adopt the Nightly build source reservation
         id: adopt-source
-        if: needs.admit-nightly-next-source.result == 'success'
+        if: steps.adopt-source-fence.outcome == 'success'
         env:
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           ADMITTED_ATTEMPT: ${{ needs.admit-nightly-next-source.outputs.attempt }}
