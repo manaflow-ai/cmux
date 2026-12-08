@@ -52,6 +52,21 @@ export function isPhase1CustomRowKey(key: string): key is Phase1CustomRowKey {
   return PHASE1_CUSTOM_ROW_KEYS.has(key);
 }
 
+const customRowSections: Record<string, string> = {};
+for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
+  for (const section of page.sections) {
+    for (const row of section.rows) {
+      if (isPhase1CustomRowKey(row.key)) {
+        customRowSections[row.key] = pageId;
+      }
+    }
+  }
+}
+
+export function phase1CustomRowSection(key: string): string | null {
+  return customRowSections[key] ?? null;
+}
+
 export type Phase1SectionSpec = {
   id: string;
   title: string;
