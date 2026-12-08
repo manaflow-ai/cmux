@@ -29,6 +29,9 @@ pub enum Ask {
 
 use Ask::{Any, Run, Skip};
 
+/// Why a retired arm's row takes any reply.
+const RETIRED: &str = "the arm is retired: dispatch_method answers method not found";
+
 /// One row per method name, in the order the test sends them.
 pub fn table() -> Vec<(&'static str, Ask)> {
     vec![
@@ -345,17 +348,16 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         // `archived: false` brings a log back: an in-memory store has no archive file, so the
         // chat `$S` stays as it is for the rows after this one.
         (method::MUX_COLD_ARCHIVE, Run(json!({"sessionId": "$S", "archived": false}))),
-        // This hub runs no holder loop, so the switch answers `auto.unavailable` (the arm's own
-        // answer); `$S` has no kept changes, so `show` lists none.
-        (method::MUX_AUTO_SESSION_SET, Run(json!({"sessionId": "$S", "auto": false}))),
-        // No holder loop here either: the move answers `auto.unavailable`.
-        (method::MUX_AUTO_SESSION_MOVE, Run(json!({"sessionId": "$S", "to": "cloud"}))),
-        // `$S` has Auto off, so it is local already and nothing is asked of a holder loop.
-        (method::MUX_CHAT_MOVE, Run(json!({"sessionId": "$S", "on": "local"}))),
-        (method::MUX_AUTO_SESSION_LEFTOVER, Run(json!({"sessionId": "$S", "action": "show"}))),
-        (method::MUX_AUTO_SESSION_WAKE, Run(json!({}))),
-        // No holder loop: the chat's own log is its transcript (`projection: null`).
-        (method::MUX_AUTO_SESSION_TRANSCRIPT, Run(json!({"sessionId": "$S"}))),
+        // The Auto session methods are retired: their arm answers method not found.
+        (method::MUX_AUTO_SESSION_SET, Any(json!({"sessionId": "$S", "auto": false}), RETIRED)),
+        (method::MUX_AUTO_SESSION_MOVE, Any(json!({"sessionId": "$S", "to": "cloud"}), RETIRED)),
+        (method::MUX_CHAT_MOVE, Any(json!({"sessionId": "$S", "on": "local"}), RETIRED)),
+        (
+            method::MUX_AUTO_SESSION_LEFTOVER,
+            Any(json!({"sessionId": "$S", "action": "show"}), RETIRED),
+        ),
+        (method::MUX_AUTO_SESSION_WAKE, Any(json!({}), RETIRED)),
+        (method::MUX_AUTO_SESSION_TRANSCRIPT, Any(json!({"sessionId": "$S"}), RETIRED)),
         (method::MUX_SIDE, Run(json!({"sessionId": "$S", "chat": "lso-no-such-chat"}))),
         (
             method::MUX_HARNESS_DISABLE,
@@ -538,7 +540,13 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             method::MUX_CONNECTIONS_KEY_CHECK,
             Run(json!({"provider": "anthropic", "secret": "not-an-anthropic-key"})),
         ),
-        (method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD, Run(json!({"secret": "keychain:lso-token"}))),
+        (
+            method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD,
+            Any(
+                json!({"secret": "keychain:lso-token"}),
+                "the secret store does not run on a Linux test host (connections.secret_unresolved)",
+            ),
+        ),
         (
             method::MUX_CONNECTIONS_REMOVE,
             Any(
