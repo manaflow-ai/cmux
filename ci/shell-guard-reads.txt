@@ -93,11 +93,9 @@ cmux-tui/bindings/zig/build.zig.zon
 cmux-tui/build-support/notices/REVIEW.md
 cmux-tui/build-support/notices/toolchains/toolchain_notices.py
 cmux-tui/build-support/notices/toolchains/toolchains.json
-cmux-tui/crates/acpmux/Cargo.toml
 cmux-tui/crates/acpmux/data/protected-folders.json
 cmux-tui/crates/cmux-launch-preread/Cargo.toml
 cmux-tui/crates/cmux-remote-browser-host/Cargo.lock
-cmux-tui/crates/cmux-tailnet/go-version
 cmux-tui/dist/npm/cmux/LICENSE
 cmux-tui/rust-toolchain.toml
 cmux-tui/scripts/machine-join.ps1
@@ -296,7 +294,6 @@ scripts/ci/swift_typecheck_diagnostics.py
 scripts/ci/swiftpm-binary-module-guard.sh
 scripts/ci/swiftpm-manifest-cache.sh
 scripts/ci/swiftpm_prefetch_binary_artifacts.py
-scripts/ci/tailnet-go.sh
 scripts/ci/tests/ios-sim-ui-build-stale-pcm.test.sh
 scripts/ci/timeout.sh
 scripts/ci/toolchain-archives.sha256
@@ -316,7 +313,6 @@ scripts/ci/zig_package_mirror.py
 scripts/cmux-debug-cli.sh
 scripts/cmux-next/action-signposts-bench.py
 scripts/cmux-next/await-tree-client.sh
-scripts/cmux-next/build-acpmux.sh
 scripts/cmux-next/build-agent-activity-web.sh
 scripts/cmux-next/build-agent-pane-web.sh
 scripts/cmux-next/build-app-ffi.sh
@@ -401,7 +397,6 @@ scripts/cmux-next/repin-app-ffi.sh
 scripts/cmux-next/request-nightly-next.sh
 scripts/cmux-next/request-tree-publish.sh
 scripts/cmux-next/require-app-cmux-tui-tree.sh
-scripts/cmux-next/resolve-acpmux.sh
 scripts/cmux-next/screen-sharing-helper.entitlements
 scripts/cmux-next/side-instance.sh
 scripts/cmux-next/sign-cef.sh
@@ -538,6 +533,7 @@ tests/lib/fake-clock.sh
 tests/nightly_workflow_text.py
 tests/swap-nightly.test.sh
 tests/test_app_bundle_license_compliance.sh
+tests/test_bash_heredoc_pipe_guard.py
 tests/test_check_ghostty_zig_workflows.py
 tests/test_ci_actionlint_download.sh
 tests/test_ci_browser_data_import_guard.sh

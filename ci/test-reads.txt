@@ -482,6 +482,7 @@ ci/run
 ci/shell-guard-reads.txt
 ci/steps.d/**
 ci/steps.d/acpmux-skew-matrix.toml
+ci/steps.d/fast-gate-check-paths.toml
 ci/steps.toml
 ci/test-reads.txt
 cmux-next-ios/AGENTS.md
@@ -1122,6 +1123,7 @@ webviews/scripts/intro-walk.mjs
 webviews/scripts/lint/**
 webviews/scripts/lint/bundle-breakers.json
 webviews/scripts/pages/**
+webviews/scripts/pages/bundle.mjs
 webviews/scripts/pages/gen-design-scale.mjs
 webviews/scripts/pages/gen-feature-tips.mjs
 webviews/scripts/pages/gen-strings.mjs
@@ -1133,6 +1135,7 @@ webviews/src/agent-session/acpmux/Composer.tsx
 webviews/src/agent-session/acpmux/ComposerBox.tsx
 webviews/src/agent-session/acpmux/ComposerPickers.gallery.tsx
 webviews/src/agent-session/acpmux/ComposerQueue.test.tsx
+webviews/src/agent-session/acpmux/ForkPendingLine.tsx
 webviews/src/agent-session/acpmux/Localizable.xcstrings.d/turn.timeline.total.xcstrings
 webviews/src/agent-session/acpmux/ManagedBannerDesigns.gallery.tsx
 webviews/src/agent-session/acpmux/ManagedBannerDesigns.tsx
@@ -1156,7 +1159,10 @@ webviews/src/agent-session/acpmux/managedBanner.css
 webviews/src/agent-session/acpmux/mascots/ChiefMascotFox.png
 webviews/src/agent-session/acpmux/mockFixture.ts
 webviews/src/agent-session/acpmux/native.ts
+webviews/src/agent-session/acpmux/newTabModel.ts
+webviews/src/agent-session/acpmux/newtab/NewTabScreen.tsx
 webviews/src/agent-session/acpmux/newtab/projectListStore.ts
+webviews/src/agent-session/acpmux/newtab/suggestionsAnchor.ts
 webviews/src/agent-session/acpmux/rows/parity/parity.changes.jsonl
 webviews/src/agent-session/acpmux/run-board/runApi.test.ts
 webviews/src/agent-session/acpmux/session-info/commandRules.ts
@@ -1205,6 +1211,7 @@ webviews/test/changelog-notes-check.test.ts
 webviews/test/check-fixed-waits.test.ts
 webviews/test/check-status-outside-dot.test.ts
 webviews/test/fixtures/new-tab-intents.json
+webviews/test/focus-within-reveal.test.ts
 webviews/test/glass-never-opaque.test.ts
 webviews/test/new-tab-field-on-art.test.ts
 webviews/test/new-tab-pick-ignores-started-chats.test.tsx
