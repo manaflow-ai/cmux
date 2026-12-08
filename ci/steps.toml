@@ -462,10 +462,12 @@ inputs = [
   "tests/test_nightly_*",
   "tests/test_cmux_tui_*",
   "tests/test_ci_recovery_runs_after_a_timeout.py",
+  "scripts/ci/nightly_golden.py",
   "scripts/ci/nightly_guard_steps.py",
   "tests/test_nightly_guard_steps.py",
 ]
 run = '''
+python3 tests/test_nightly_golden.py
 python3 tests/test_nightly_guard_steps.py
 python3 scripts/ci/nightly_guard_steps.py
 '''
