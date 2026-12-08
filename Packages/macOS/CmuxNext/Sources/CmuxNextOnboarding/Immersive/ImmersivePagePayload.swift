@@ -101,4 +101,5 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var mobileQRDataURI: String?
     var mobileQRURL: String
     var isSignedInToCmux: Bool
+    var handoffWait: OnboardingHandoffWait?
 }
