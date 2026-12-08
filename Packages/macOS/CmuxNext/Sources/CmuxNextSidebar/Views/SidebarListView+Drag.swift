@@ -575,11 +575,11 @@ extension SidebarListViewComponents {
             let row = layout.rows[i]
             let target = drawnFrame(for: row)
             guard let view = rowViews[row.key] else {
-                // A row the look adds (an empty Pinned that takes the drop) fades in at its slot. A dragged row with no
-                // view gets none: it is hidden under the card until the drop, and the drop's reload draws it where it
-                // lands. (A tall group's rows all stand in the card's gap: each got a view here, at the lift.)
+                // A row the look brings in fades in at its slot, in a parked view (its own, else another row's of its
+                // kind: it is placed, never moved), a spare, or a new one. A dragged row with no view gets none: it is
+                // hidden under the card until the drop, and the drop's reload draws it where it lands.
                 guard target.intersects(realize), !suppressed.contains(row.key) else { continue }
-                let view = dequeue(row.key)
+                let view = dequeue(row.key, rebinding: true)
                 view.targetSize = target.size
                 configure(view, row: row, animated: false)
                 view.layer?.removeAllAnimations()
@@ -587,7 +587,7 @@ extension SidebarListViewComponents {
                     view.frame = target
                     view.alphaValue = 0
                 }
-                addSubview(view, positioned: .above, relativeTo: decorations)
+                if view.superview !== self { addSubview(view, positioned: .above, relativeTo: decorations) } // a parked view is still here
                 rowViews[row.key] = view
                 if !suppressed.contains(row.key) { SidebarDragSpring.fade(view, to: 1) }
                 continue
