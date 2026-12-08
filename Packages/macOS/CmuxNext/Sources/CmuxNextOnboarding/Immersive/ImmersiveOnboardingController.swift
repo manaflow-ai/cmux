@@ -2119,18 +2119,7 @@ public final class ImmersiveOnboardingController {
             return false
         }
 
-        // Cmd+Option+D toggles the Dev bar anytime; Cmd+Shift+D toggles Dev bar outside the Tour
-        // (during Beat 2, Cmd+Shift+D is the real Split Down shortcut!).
-        if mods == [.command, .option], key == "d" {
-            state.showDevBar.toggle()
-            state.sound.play(.interact)
-            return true
-        }
-        if state.stage != .tour, mods == [.command, .shift], key == "d" {
-            state.showDevBar.toggle()
-            state.sound.play(.interact)
-            return true
-        }
+        if state.toggleDevBar(key: key, modifiers: mods) { return true } // debug or dev flag only (`devToolsAllowed`)
 
         // Cmd+R: restart from Splash when Dev bar is open
         if mods == [.command], state.showDevBar, key == "r" {
@@ -2272,18 +2261,14 @@ public final class ImmersiveOnboardingController {
                 }
                 state.advance(respectGate: true)
                 return true
-            case 124:
-                state.advance(respectGate: true)
-                return true
-            case 123:
-                state.goBack()
-                return true
+            case 123, 124:
+                return state.arrowKey(forward: event.keyCode == 124)
             default:
                 break
             }
             if let ch = key {
                 switch ch {
-                case "m":
+                case "m" where !state.pageFieldHasFocus:
                     state.toggleMute()
                     return true
                 case "r" where state.showDevBar:

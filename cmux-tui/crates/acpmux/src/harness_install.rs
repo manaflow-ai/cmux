@@ -208,12 +208,16 @@ fn claude_path() -> Option<PathBuf> {
 }
 
 /// `program` on PATH, else in `~/.local/bin`, where Claude Code's and Antigravity's own
-/// installers put it.
+/// installers put it, else wherever the agent list finds it (`config::which`: the login PATH, Claude
+/// Code's `~/.claude/local`, nvm and fnm Node versions, ...), so Install never redoes an install the
+/// list already shows and an npm under nvm counts.
 fn local_bin_path(program: &str) -> Option<PathBuf> {
-    which_on_path(program).or_else(|| {
-        let local = dirs::home_dir()?.join(".local/bin").join(program);
-        is_executable(&local).then_some(local)
-    })
+    which_on_path(program)
+        .or_else(|| {
+            let local = dirs::home_dir()?.join(".local/bin").join(program);
+            is_executable(&local).then_some(local)
+        })
+        .or_else(|| crate::config::which(program).map(PathBuf::from))
 }
 
 /// `program` where an install just put it: PATH, `~/.local/bin`, npm's global bin, or OpenCode's

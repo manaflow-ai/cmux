@@ -259,7 +259,11 @@ html.cmux-immersive cmux-live-note {
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease-out, box-shadow 200ms ease-out;
 }
 
-.imm-dot-btn:hover .imm-dot {
+.imm-dot-btn:disabled {
+  cursor: default;
+}
+
+.imm-dot-btn:not(:disabled):hover .imm-dot {
   background: rgba(255, 255, 255, 0.56);
 }
 
@@ -519,13 +523,6 @@ html.cmux-immersive cmux-live-note {
   max-width: 720px;
 }
 
-.imm-tour-sub {
-  margin: 4px 0 0;
-  font-size: 13.5px;
-  color: rgba(255, 255, 255, 0.74);
-  max-width: 680px;
-}
-
 /* Apple Liquid Glass optical blur-focus text dissolve for Tour beat transitions */
 .imm-glass-slot {
   display: grid;
@@ -539,10 +536,6 @@ html.cmux-immersive cmux-live-note {
 .imm-glass-in {
   animation: immGlassFocusIn 440ms cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: filter, opacity, transform;
-}
-
-.imm-glass-sub {
-  animation-delay: 55ms;
 }
 
 .imm-glass-out {
@@ -1812,12 +1805,6 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.96);
 }
 
-.imm-yours-sub {
-  margin: 0;
-  font-size: 13.5px;
-  color: rgba(255, 255, 255, 0.52);
-}
-
 .imm-yours-divider {
   height: 1px;
   background: rgba(255, 255, 255, 0.08);
@@ -2343,23 +2330,30 @@ html.cmux-immersive cmux-live-note {
   color: #ffffff;
 }
 
-.imm-finale-sub {
-  margin: 6px 0 0;
-  font-size: 14px;
-  color: rgba(255, 255, 255, 0.62);
+/* The finale's Continue: revealed with the title; the walk ends only on its click (or ↵). */
+.imm-finale-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 22px 0 0;
   opacity: 0;
   transform: translateY(6px);
   filter: blur(5px);
+  pointer-events: none;
   transition:
     opacity 340ms cubic-bezier(0.19, 1, 0.22, 1) 60ms,
     transform 360ms cubic-bezier(0.19, 1, 0.22, 1) 60ms,
-    filter 340ms cubic-bezier(0.19, 1, 0.22, 1) 60ms;
+    filter 340ms cubic-bezier(0.19, 1, 0.22, 1) 60ms,
+    background-color 140ms ease-out,
+    box-shadow 180ms ease-out;
 }
 
-.imm-finale-copy[data-revealed="true"] .imm-finale-sub {
+.imm-finale-copy[data-revealed="true"] .imm-finale-cta {
   opacity: 1;
   transform: translateY(0);
   filter: blur(0px);
+  pointer-events: auto;
 }
 
 .imm-finale-footer {
@@ -2436,7 +2430,7 @@ html.cmux-immersive cmux-live-note {
   .imm-prompt-char,
   .imm-prompt-caret,
   .imm-finale-copy,
-  .imm-finale-sub,
+  .imm-finale-cta,
   .imm-finale-footer,
   .imm-splash-vessel,
   .imm-splash-vessel-inner,

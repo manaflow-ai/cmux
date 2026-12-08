@@ -91,7 +91,13 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
           ? {
               label,
               labels,
-              ariaLabel: action === "signIn" ? strings.format("onboarding.agents.signIn.named", row.name) : undefined,
+              // Each row's button names its agent (Install Claude Code), as Sign In does; Try Again keeps its words.
+              ariaLabel:
+                action === "signIn"
+                  ? strings.format("onboarding.agents.signIn.named", row.name)
+                  : trailing === "install"
+                    ? strings.format("onboarding.agents.install.named", row.name)
+                    : undefined,
               onClick: () => {
                 if (action === "signIn") store.call(OPS.signIn, { id: row.id });
                 else store.call(OPS.install, { id: row.id });

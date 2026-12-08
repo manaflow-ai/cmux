@@ -68,6 +68,7 @@ public final class OnboardingSoundEngine {
         }
     }
 
+    nonisolated static let volume: Float = 0.3 // unmuted mixer level from the first launch: ~9 dB under the old 0.85 (⌘M mutes)
     public private(set) var isMuted = false
     public private(set) var isRunning = false
     /// Invoked on `@MainActor` whenever `isReadyForSplash` changes so Splash can start `t = 0`
@@ -267,7 +268,7 @@ public final class OnboardingSoundEngine {
             engine.connect(reverb, to: engine.mainMixerNode, format: format)
             // Dry intimate tactile bus (keystrokes, terminal return/print, bezel drop, clean swoosh air)
             engine.connect(tactileNode, to: engine.mainMixerNode, format: format)
-            engine.mainMixerNode.outputVolume = muted ? 0 : 0.85
+            engine.mainMixerNode.outputVolume = muted ? 0 : Self.volume
             engine.prepare()
 
             do {
@@ -300,10 +301,8 @@ public final class OnboardingSoundEngine {
                 self.isStarting = false
                 self.isRunning = true
                 self.didFinishAudioBoot = true
-                let vol: Float = self.isMuted ? 0 : 0.85
-                self.audioQueue.async {
-                    box.setVolume(vol)
-                }
+                let vol: Float = self.isMuted ? 0 : Self.volume
+                self.audioQueue.async { box.setVolume(vol) }
                 self.notifySplashReadyIfNeeded()
             }
         }
@@ -343,7 +342,7 @@ public final class OnboardingSoundEngine {
 
             let steps = max(1, Int(round(max(0.05, fadeDuration) * 60)))
             let stepNs = UInt64((max(0.05, fadeDuration) / Double(steps)) * 1_000_000_000)
-            let startVolume: Float = self.isMuted ? 0 : 0.85
+            let startVolume: Float = self.isMuted ? 0 : Self.volume
             let box = self.engineBox
             for i in 1...steps {
                 guard !Task.isCancelled, self.startGeneration == gen else { return }
@@ -364,7 +363,7 @@ public final class OnboardingSoundEngine {
         isMuted = muted
         synth.setAmbientTarget(0)
         notifySplashReadyIfNeeded()
-        let vol: Float = muted ? 0 : 0.85
+        let vol: Float = muted ? 0 : Self.volume
         let box = engineBox
         audioQueue.async {
             box.setVolume(vol)

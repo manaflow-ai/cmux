@@ -26,7 +26,6 @@ function makePayload(overrides: Partial<ImmersivePayload>): ImmersivePayload {
     beat: 1,
     tourCounter: "1 / 4",
     tourTitle: "",
-    tourSubtitle: "",
     tourInteractiveComplete: false,
     tourAutoAdvance: false,
     isCurrentBeatGated: false,
@@ -125,7 +124,8 @@ test("renders MobileQR, PricingWall, and Cloud stages and sends expected actions
   await act(async () => subBtn?.click());
   expect(
     pricing.calls.some(
-      (c) => (c.params as { action?: string; plan?: string })?.action === "openBilling" &&
+      (c) =>
+        (c.params as { action?: string; plan?: string })?.action === "openBilling" &&
         (c.params as { plan?: string })?.plan === "next_plus",
     ),
   ).toBe(true);
