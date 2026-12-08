@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Pin, Plus, Search } from "./icons";
+import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Pin, Plus } from "./icons";
 import { SPACES, type State } from "./model";
 
 /** SF Symbols "sidebar.left", drawn to the capture's 15x12 box. */
@@ -6,7 +6,7 @@ function SidebarGlyph() {
   return (
     <svg
       className="tb-icon"
-      style={{ left: 95, top: 15 }}
+      style={{ left: 95, top: 15, color: "#787c82" }}
       width="15"
       height="12"
       viewBox="0 0 15 12"
@@ -19,9 +19,9 @@ function SidebarGlyph() {
         height="10.6"
         rx="2.6"
         stroke="currentColor"
-        strokeWidth="1.4"
+        strokeWidth="1.2"
       />
-      <path d="M5.5 1v10" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M5.5 1v10" stroke="currentColor" strokeWidth="1.2" />
     </svg>
   );
 }
@@ -36,6 +36,23 @@ function HouseGlyph() {
         strokeWidth="1.2"
         strokeLinejoin="round"
       />
+    </svg>
+  );
+}
+
+/** SF Symbols "magnifyingglass", drawn to the footer capture's 14x13 box. */
+function SearchGlyph({ left }: { left: number }) {
+  return (
+    <svg
+      className="sb-search"
+      style={{ left }}
+      width="14"
+      height="13"
+      viewBox="0 0 14 13"
+      fill="none"
+    >
+      <circle cx="5.7" cy="5.7" r="4.8" stroke="currentColor" strokeWidth="1.35" />
+      <path d="M9.3 9.3 12.6 12.2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
     </svg>
   );
 }
@@ -58,9 +75,9 @@ export function Sidebar({ s, width }: { s: State; width: number }) {
           <span />
         </div>
         <SidebarGlyph />
-        <ArrowLeft className="tb-icon" style={{ left: 126 }} size={18} strokeWidth={1.6} />
-        <ArrowRight className="tb-icon" style={{ left: 158 }} size={18} strokeWidth={1.6} />
-        <Plus className="tb-icon" style={{ left: width - 29 }} size={18} strokeWidth={1.6} />
+        <ArrowLeft className="tb-icon" style={{ left: 126, top: 12 }} size={18} strokeWidth={1.65} />
+        <ArrowRight className="tb-icon dim" style={{ left: 157, top: 12 }} size={18} strokeWidth={1.65} />
+        <Plus className="tb-icon" style={{ left: width - 28.5, top: 12 }} size={18} strokeWidth={1.55} />
       </div>
       <div className="rows">
         <div className="row chief row-in" style={delay()}>
@@ -86,6 +103,9 @@ export function Sidebar({ s, width }: { s: State; width: number }) {
                   {space.rows.map((r) => {
                     if (r.header) {
                       const g = GROUPS[r.id as keyof typeof GROUPS];
+                      const groupRing = space.rows.some(
+                        (row) => !row.header && row.group === r.id && s.workspaces[row.id]?.ring,
+                      );
                       return (
                         <div
                           key={r.id}
@@ -93,7 +113,11 @@ export function Sidebar({ s, width }: { s: State; width: number }) {
                           style={{ background: g.pill, color: g.text, ...delay() }}
                         >
                           <span>{r.header}</span>
-                          <ChevronDown className="group-chev" size={18} strokeWidth={2.2} />
+                          {groupRing ? (
+                            <span className="group-ring-dot" />
+                          ) : (
+                            <ChevronDown className="group-chev" size={18} strokeWidth={2.2} />
+                          )}
                         </div>
                       );
                     }
@@ -129,8 +153,8 @@ export function Sidebar({ s, width }: { s: State; width: number }) {
             style={{ left: 95 + 28 * p, background: space.color }}
           />
         ))}
-        <Plus className="space-plus" size={19} strokeWidth={1.65} />
-        <Search className="sb-search" style={{ left: width - 27 }} size={15} strokeWidth={1.8} />
+        <Plus className="space-plus" size={18} strokeWidth={1.65} />
+        <SearchGlyph left={width - 25} />
       </div>
     </aside>
   );

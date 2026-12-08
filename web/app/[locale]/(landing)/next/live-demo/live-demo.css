@@ -207,8 +207,16 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: linear-gradient(#42464b, #2b2e34);
-  transition: background 200ms ease;
+  background: linear-gradient(#3c4046, #30343a);
+  box-shadow:
+    inset 0 0.6px 0 rgba(255, 255, 255, 0.46),
+    inset 0 -0.6px 0 rgba(255, 255, 255, 0.36);
+  transition:
+    background 200ms ease,
+    box-shadow 200ms ease;
+}
+.cmux-demo .lights.on span {
+  box-shadow: none;
 }
 .cmux-demo .lights.on span:nth-child(1) {
   background: #ff5f57;
@@ -225,7 +233,7 @@
   color: #a3a7ad;
 }
 .cmux-demo .tb-icon.dim {
-  color: #5b5f64;
+  color: #7c8086;
 }
 .cmux-demo .rows {
   padding: 0 7px 0 2px;
@@ -254,12 +262,12 @@
 .cmux-demo .chief-icon {
   position: relative;
   top: 2px;
-  color: #a3a7ad;
+  color: #8a8e94;
 }
 .cmux-demo .chief-label {
-  color: #d4d9df;
+  color: #d6dbe1;
   position: relative;
-  top: 1px;
+  top: 0.5px;
   margin-left: 11px;
 }
 .cmux-demo .group-pill {
@@ -279,6 +287,16 @@
 .cmux-demo .group-chev {
   color: rgba(255, 233, 214, 0.72);
 }
+/* Group header unread roll-up dot (SidebarStyle.statusDotSize 8 pt, StatusDotHue.unread). */
+.cmux-demo .group-ring-dot {
+  width: 8px;
+  height: 8px;
+  margin-right: 5.5px;
+  border-radius: 50%;
+  background: #0a84ff;
+  flex: none;
+  animation: cmd-dot-in 260ms var(--out) both;
+}
 .cmux-demo .group-bar {
   position: absolute;
   left: 2.4px;
@@ -292,7 +310,7 @@
   right: 0;
   top: 1px;
   bottom: 1px;
-  border-radius: 6px;
+  border-radius: 9px;
   background: var(--sel);
   opacity: 0;
   transition: opacity 150ms ease;
@@ -306,33 +324,26 @@
   left: 5.6px;
 }
 .cmux-demo .ws-label {
-  font-weight: 500;
+  font-weight: 450;
   position: relative;
-  top: -1px;
+  top: -0.5px;
   margin-left: 12px;
-  color: #cbd0d5;
+  color: #d3d9de;
 }
+/* Sidebar row unread dot (SidebarStyle.statusDotSize 8 pt, StatusDotHue.unread #0a84ff). */
 .cmux-demo .ring-dot {
   position: absolute;
-  right: 10px;
-  width: 7px;
-  height: 7px;
+  right: 8.5px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: #3b82f6;
-  box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.6);
-  animation:
-    cmd-dot-in 260ms var(--out) both,
-    cmd-pulse 1.4s ease-out 260ms infinite;
+  background: #0a84ff;
+  animation: cmd-dot-in 260ms var(--out) both;
 }
 @keyframes cmd-dot-in {
   from {
     transform: scale(0.4);
     opacity: 0;
-  }
-}
-@keyframes cmd-pulse {
-  to {
-    box-shadow: 0 0 0 7px rgba(59, 130, 246, 0);
   }
 }
 .cmux-demo .sb-footer {
@@ -344,15 +355,17 @@
 }
 .cmux-demo .avatar {
   position: absolute;
-  left: 14px;
-  top: 13px;
-  width: 18px;
-  height: 18px;
+  left: 14.5px;
+  top: 13.5px;
+  width: 16.5px;
+  height: 16.5px;
   border-radius: 50%;
-  background: #c7cdd2;
-  color: #111;
-  font-size: 10px;
+  background: #cfd4d9;
+  color: #0d1116;
+  font-size: 9px;
   font-weight: 700;
+  line-height: 1;
+  padding-top: 0.5px;
   display: grid;
   place-items: center;
 }
@@ -369,14 +382,14 @@
   flex: 0 0 100%;
   min-width: 0;
 }
-/* The strip, measured off the spaces capture: a 24 pt selection chip, 9 pt dots 28 pt apart, "+". */
+/* The strip, measured off the spaces capture: a 24 pt selection chip (rowCornerRadius = 8), 9 pt dots 28 pt apart, "+". */
 .cmux-demo .space-chip {
   position: absolute;
   left: 88px;
   top: 10px;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: 8px;
   background: #1f2228;
   transition: transform 640ms var(--space-spring);
 }
@@ -389,14 +402,14 @@
 }
 .cmux-demo .space-plus {
   position: absolute;
-  left: 146px;
-  top: 12px;
-  color: #606369;
+  left: 147px;
+  top: 13px;
+  color: #8b8f94;
 }
 .cmux-demo .sb-search {
   position: absolute;
   top: 16px;
-  color: #a3a7ad;
+  color: #9b9fa5;
 }
 
 /* ---------- content ---------- */
@@ -436,7 +449,7 @@
 }
 .cmux-demo .col-divider {
   width: 2px;
-  background: #1b1f24;
+  background: #1c2025;
   flex: none;
 }
 .cmux-demo .pane {
@@ -480,7 +493,8 @@
 .cmux-demo .tab.on {
   background: var(--pill);
   box-shadow: 0 0 0 1px #181b21 inset;
-  color: #f0f3f6;
+  color: #f6f9fc;
+  font-weight: 600;
 }
 .cmux-demo .window.glass .tab.on {
   background: rgba(255, 255, 255, 0.07);
@@ -496,12 +510,24 @@
 }
 .cmux-demo .tab-ic {
   flex: none;
-  color: #c9cdd2;
+  color: #b4b8be;
 }
 .cmux-demo .tab-title {
+  position: relative;
+  top: -1.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Tab unread dot (TabTunables.badgeSize 6 pt, StatusDotHue.notification on GitHub Dark). */
+.cmux-demo .tab-unread {
+  margin-left: auto;
+  margin-right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4585f4;
+  flex: none;
 }
 .cmux-demo .tab-fav {
   width: 16px;
@@ -516,10 +542,10 @@
 .cmux-demo .tab-plus {
   width: 32px;
   height: 28px;
-  margin: 2px 0 0 1px;
+  margin: 2px 0 0 1.5px;
   display: grid;
   place-items: center;
-  color: #9a9da3;
+  color: #8b8f95;
   border-radius: 7px;
   flex: none;
 }
@@ -542,11 +568,153 @@
   color: #9da3a8;
   border-radius: 6px;
 }
+
+/* ---------- tab groups ---------- */
+/* feat-cmux-next TabGroupChipCell + TabGroupBandCell + TabStripMetrics:
+   22 px glass chip (6 px horizontal padding, 2 px outer inset, 5 px concentric radius)
+   with specular rim, 30 px tinted member wash (9 px radius), and 2 px group underline
+   from chip pill leading edge to last member trailing edge. */
+.cmux-demo .tabbar.has-groups {
+  gap: 0;
+  padding: 0 4px;
+}
+.cmux-demo .tabbar.has-groups .tab {
+  position: relative;
+  flex: 1 1 0;
+  width: 0;
+  max-width: 198px;
+  height: 30px;
+  margin-top: 1px;
+  border-radius: 9px;
+  padding: 0 10px;
+  gap: 10px;
+  font-size: 14px;
+  letter-spacing: -0.15px;
+  color: #9ba0a6;
+}
+.cmux-demo .tabbar.has-groups .tab-title {
+  position: relative;
+  top: -0.5px;
+}
+.cmux-demo .tabbar.has-groups .tab-ic {
+  position: relative;
+  top: -0.5px;
+}
+.cmux-demo .tabbar.has-groups .tab.on {
+  background: #161a20;
+  box-shadow: none;
+  color: #f1f5fb;
+  font-weight: 550;
+}
+.cmux-demo .tabbar.has-groups .tab.on .tab-ic {
+  color: #a6aab3;
+}
+.cmux-demo .tabbar.has-groups .tab:not(.on) .tab-ic {
+  color: #72767c;
+}
+.cmux-demo .tabbar.has-groups .tab.sep::after {
+  content: "";
+  position: absolute;
+  right: 1px;
+  top: 7px;
+  width: 1px;
+  height: 17px;
+  background: rgba(255, 255, 255, 0.2);
+  pointer-events: none;
+}
+.cmux-demo .tab-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  margin-top: 1px;
+  flex: var(--tg-count, 1) 1 auto;
+  min-width: 0;
+}
+.cmux-demo .tab-group.collapsed {
+  flex: none;
+}
+.cmux-demo .tab-group-chip {
+  position: relative;
+  flex: none;
+  height: 22px;
+  margin: 0 2px;
+  padding: 0 6.5px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--tg-fill);
+  color: var(--tg-ink);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  box-shadow:
+    inset 0 1px 0 var(--tg-rim-top),
+    inset 0 -1px 0 var(--tg-rim-bot),
+    inset 1px 0 0 rgba(255, 255, 255, 0.16),
+    inset -1px 0 0 rgba(255, 255, 255, 0.16);
+}
+.cmux-demo[data-ui="inter"] .tab-group-chip {
+  padding: 0 6px;
+  letter-spacing: 0.25px;
+}
+.cmux-demo .tab-group-name {
+  white-space: nowrap;
+}
+.cmux-demo .tab-group-count {
+  opacity: 0.7;
+}
+.cmux-demo .tab-group-members {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+  background: var(--tg-wash);
+}
+.cmux-demo .tab-group-members .tab {
+  margin-top: 0;
+}
+.cmux-demo .tab-group-line {
+  position: absolute;
+  left: 2px;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--tg-line);
+  z-index: 2;
+  pointer-events: none;
+}
+.cmux-demo .tabbar.has-groups .tab-plus {
+  margin: 1px 0 0 5px;
+}
+.cmux-demo .tabbar.has-groups .tab-actions {
+  padding-right: 8px;
+}
 .cmux-demo .surface {
   position: relative;
   flex: 1;
   min-height: 0;
   animation: cmd-surface-in 220ms ease-out both;
+}
+/* Pane attention ring (PaneOverlayView: 2 pt stroke, Palette.accentFill #e6edf3 at
+   AttentionHighlightLook.subtle steady 0.75, Glow.ring opacity 0.35 radius 3 pt). */
+.cmux-demo .pane-ring {
+  position: absolute;
+  top: 1px;
+  left: -1px;
+  right: 0;
+  bottom: 4px;
+  border: 2px solid rgba(230, 237, 243, 0.77);
+  box-shadow:
+    0 0 6px rgba(230, 237, 243, 0.2),
+    inset 0 0 5px rgba(230, 237, 243, 0.18);
+  clip-path: inset(-8px -8px 0 -8px);
+  pointer-events: none;
+  z-index: 2;
 }
 .cmux-demo .chat-frame {
   position: absolute;
@@ -1165,8 +1333,14 @@
 }
 
 /* Inter stand-in (not a Mac): tracking measured against the SF Pro captures. */
+.cmux-demo[data-ui="inter"] {
+  --ui: "Inter Variable", system-ui, sans-serif;
+}
 .cmux-demo[data-ui="inter"] .ws-label {
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
+}
+.cmux-demo[data-ui="inter"] .tab-title {
+  letter-spacing: 0.04em;
 }
 
 /* ---------- list sidebar (New Tab capture) ---------- */
