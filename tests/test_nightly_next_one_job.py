@@ -304,8 +304,13 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(warm_index, first)
         self.assertIs(steps[warm_index].get("continue-on-error"), True)
         self.assertIn("permission-contents: read", blobs[warm_index])
+        # The build source reservation's adoption (adopt-source, #77113) holds the R2 keys before the warm fetch token,
+        # so before any build step runs: nothing the build started can be running yet, like the warm fetch above.
+        adopt = [i for i, step in enumerate(steps) if step.get("id") == "adopt-source"]
+        self.assertEqual(len(adopt), 1)
+        self.assertLess(adopt[0], warm_index)
         publication = [i for i, b in enumerate(blobs)
-                       if self.PUBLICATION_SECRET.search(b) and i != warm_index]
+                       if self.PUBLICATION_SECRET.search(b) and i not in (warm_index, adopt[0])]
         self.assertTrue(signing and publication)
         self.assertLess(first, min(signing), "the first check precedes the first signing secret")
         self.assertEqual(min(publication), second + 1, "the second check sits right before the publication secrets")
