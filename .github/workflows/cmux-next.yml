@@ -3613,8 +3613,7 @@ jobs:
           overwrite: true
 
   # Why: note-373
-  # Why: 2026-11-29-swift-test-fleet.md
-  # Why: 2026-12-06-pr-swift-suites.md
+  # Why: 2026-11-29-swift-test-fleet.md, 2026-12-06-pr-swift-suites.md
   swift-test-fleet:
     needs: [path_route, push-head-preflight, web-bundles]
     if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (github.event_name != 'pull_request' && (vars.CI_CMUX_NEXT_SWIFT_TEST_STEP || '0') != '0' || github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.draft != true && github.event.pull_request.head.repo.full_name == github.repository && needs.path_route.outputs.swift_priority_filter != '' && (vars.CI_PR_SWIFT_SUITES || '1') != '0' && !(github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && needs.path_route.outputs.generated_host != 'swift-test' }}
