@@ -246,8 +246,15 @@ await requireBrowserLane("new-chat-composer.test.ts", async () => {
     expect(chat.labels[0]).toBe("Folder");
     expect(chat.labels).toHaveLength(2);
     expect(newTab.labels).toEqual(chat.labels);
-    expect(chat.heights).toEqual(newTab.heights);
-    expect(chat.fonts).toEqual(newTab.fonts);
+    // Each surface's chips are one size and one type. The New Tab composer is one card with its own
+    // chip spec since #57406 (0380bce741c, newtab/screen.css: 26 px chips, --uc-chip-h, 12.5 px text);
+    // the chat's strip keeps --acpmux-location-height (22 px at density 1, #41207).
+    expect(new Set(chat.heights).size).toBe(1);
+    expect(new Set(newTab.heights).size).toBe(1);
+    expect(chat.heights[0]).toBe(22);
+    expect(newTab.heights[0]).toBe(26);
+    expect(new Set(chat.fonts).size).toBe(1);
+    expect(new Set(newTab.fonts).size).toBe(1);
     expect(chat.filled).toBe(false);
     expect(newTab.filled).toBe(false);
     // Both heads stand a few px over their card, the same gap (Leo 2026-10-29: "project and
