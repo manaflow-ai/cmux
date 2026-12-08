@@ -157,6 +157,7 @@ on:
       - scripts/cmux-next/check-settings-exports.sh
       - .github/actions/setup-cmux-tui-rust/**
       - .github/actions/runner-cargo-home/**
+      - scripts/ci/source-cache-cargo.sh
       - cmux-tui/**
       # Why: note-490
       - CLI/**
@@ -569,6 +570,7 @@ on:
       - scripts/cmux-next/check-settings-exports.sh
       - .github/actions/setup-cmux-tui-rust/**
       - .github/actions/runner-cargo-home/**
+      - scripts/ci/source-cache-cargo.sh
       - cmux-tui/**
       # Why: note-496
       - CLI/**
