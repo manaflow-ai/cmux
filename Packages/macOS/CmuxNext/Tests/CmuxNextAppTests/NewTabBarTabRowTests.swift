@@ -37,6 +37,31 @@ import Testing
         #expect(view.tabRowToolsWidth ?? 0 > 0, "a chat's header tools left the tab row")
     }
 
+    /// https://github.com/manaflow-ai/cmux/issues/73119: the omnibar stood a strip's height below the tabs. The bar sits
+    /// at the page view's top edge (right under the pane's tab strip), full width, at the row's height now; the page
+    /// starts right under it, with no band between. A smaller row (Compact) moves the page up at the next layout.
+    @Test func theBarSitsAtTheTopAndThePageRightUnderIt() throws {
+        let view = try Self.page(newTab: true)
+        view.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+        var rowHeight: CGFloat = 40
+        let bar = NSView()
+        view.topBar.set(bar) { rowHeight }
+        view.layoutSubtreeIfNeeded()
+        func check(_ height: CGFloat, _ label: String) {
+            let top = view.isFlipped ? bar.frame.minY : view.bounds.maxY - bar.frame.maxY
+            #expect(top == 0 && bar.frame.minX == 0 && bar.frame.width == view.bounds.width, "\(label): the bar left the top edge: \(bar.frame)")
+            #expect(bar.frame.height == height, "\(label): the bar is \(bar.frame.height) pt, not the row's \(height)")
+            let page = view.topBar.contentFrame(in: view.bounds)
+            let gap = view.isFlipped ? page.minY - bar.frame.maxY : bar.frame.minY - page.maxY
+            #expect(gap == 0 && page.height == view.bounds.height - height, "\(label): a band between the bar and the page: \(page)")
+        }
+        check(40, "Default")
+        rowHeight = 34
+        view.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+        check(34, "Compact")
+    }
+
     /// Cmd-L on a New Tab page focuses the omnibar row's field over it, as on a browser tab (the review of this change:
     /// the page's own field took it, the one the React omnibar had caught).
     @Test func focusLocationGoesToTheBarsField() throws {
