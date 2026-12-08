@@ -631,16 +631,18 @@ class ReadFailureTest(unittest.TestCase):
                         "Authorization": "Bearer secret"}, io.BytesIO(b"secret response body"))
                     stdout, stderr = io.StringIO(), io.StringIO()
                     with mock.patch.dict(os.environ, {"REPO": "manaflow-ai/cmux", "PR": "7", "SHA": HEAD,
-                                                      "GH_TOKEN": "secret"}), \
+                                                      "GH_TOKEN": "secret", "GATE_READ_BUDGET_S": "0"}), \
                             mock.patch.object(module, target, side_effect=error), \
                             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                        # proof_record's gate exits UNREAD so its job fails red (#62363); ui_proof_verdict's exits 0 (status posts).
+                        # An unread proof is unknown (scripts/ci/gate_read.py): pending, never a pass, never a red.
+                        # proof_record's gate exits UNREAD (its caller posts the pending); ui_proof_verdict's 0.
                         want = proof_record.UNREAD if module is proof_record else 0
                         self.assertEqual(module.main(argv), want)
-                    self.assertTrue(stdout.getvalue().startswith("error\t"))
+                    self.assertTrue(stdout.getvalue().startswith("pending\tunknown: "))
                     self.assertIn(f"HTTPError {code}", stdout.getvalue())
-                    self.assertIn("see job log", stdout.getvalue())
-                    details = json.loads(stderr.getvalue())
+                    self.assertIn("re-run this job", stdout.getvalue())
+                    self.assertIn("::warning title=", stderr.getvalue())
+                    details = json.loads(stderr.getvalue().splitlines()[0])
                     self.assertEqual(details["status"], code)
                     self.assertEqual(details["endpoint"], "/repos/manaflow-ai/cmux/issues/7/comments")
                     self.assertEqual(details["request_id"], "ABCD:1234")
