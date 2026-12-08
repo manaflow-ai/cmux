@@ -29,7 +29,7 @@ import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import { writePersistedDraft } from "../composerDraft";
 import { Composer, type ComposerHandle, type ComposerRelay, type ComposerWake } from "../Composer";
 import type { BrowseRequest } from "../browseProject";
-import { restoreComposerDraft } from "../composerRestore";
+import { restoreComposerDraft, restoreComposerPrompts } from "../composerRestore";
 import { openPicker } from "../pickerOpeners";
 import { startRefusalRoute } from "../startRefusal";
 import { paneKnowsNewChat } from "../locationRow";
@@ -967,7 +967,8 @@ export function drawPaneComposer({
               is what it needs (Settings > Cloud) and Dismiss. */}
             <Notice id="cloud-v2-turn-refused" tier="error" when={cloudV2TurnNotice}>
               <output className="acpmux-switch-notice acpmux-folder-choice" data-cloud-v2-refusal="">
-                <span role="alert">{cloudV2TurnNotice?.message}</span>{" "}
+                {/* A plan limit says what was hit in its own words (CloudLimitActions), never the server's sentence. */}
+                {!cloudV2TurnNotice?.limit && <span role="alert">{cloudV2TurnNotice?.message}</span>}{" "}
                 {cloudV2TurnNotice?.setUp && (
                   <a className="acpmux-folder-choice-button" data-action="set-up-cloud" href={settingsLink("cloud")}>
                     {t("cloudSetup.title")}
@@ -985,14 +986,10 @@ export function drawPaneComposer({
                     {t("cloudIncluded.review")}
                   </Button>
                 )}{" "}
-                {/* A plan limit: the share used, then Upgrade, Buy credits, the data-tier switch, own login (the
-                  start card's own row), with its Not now as the dismiss. */}
+                {/* A plan limit: one line here, and its dialog with the ways to pay past it (Upgrade, Buy usage
+                  credits). */}
                 {cloudV2TurnNotice?.limit ? (
-                  <CloudLimitActions
-                    limit={cloudV2TurnNotice.limit}
-                    runHereLabel=""
-                    onDismiss={dismissCloudV2TurnNotice}
-                  />
+                  <CloudLimitActions limit={cloudV2TurnNotice.limit} onDismiss={dismissCloudV2TurnNotice} />
                 ) : (
                   <Button
                     bare
@@ -1698,6 +1695,39 @@ export function drawPaneComposer({
                 : await removeQueued(promptId);
               if (removed) restoreComposerDraft(composerHandle, heldBack, text, attachments);
               return removed;
+            }}
+            onQueuePullAll={async (items) => {
+              const pullSession = snapshot.sessionId;
+              const outcomes = await Promise.all(
+                items.map(async ({ id, text, attachments }) => {
+                  const own = trustHeld.get(id);
+                  if (own) {
+                    trustHeld.remove(id);
+                    return { removed: true as const, text: own.text, attachments: own.attachments };
+                  }
+                  if (startingSends.owns(id)) {
+                    const row = startingSends.rows.find((each) => each.id === id);
+                    return startingSends.remove(id)
+                      ? {
+                          removed: true as const,
+                          text: row?.text ?? text,
+                          attachments: row?.attachments ?? attachments,
+                        }
+                      : { removed: false as const };
+                  }
+                  try {
+                    const removed = await removeQueued(id);
+                    return removed ? { removed: true as const, text, attachments } : { removed: false as const };
+                  } catch {
+                    return { removed: false as const };
+                  }
+                }),
+              );
+              const pulled = outcomes.filter((outcome) => outcome.removed);
+              if (pulled.length > 0 && sessionIdRef.current === pullSession) {
+                restoreComposerPrompts(composerHandle, heldBack, pulled);
+              }
+              return outcomes.map((outcome) => outcome.removed);
             }}
             onQueueChange={(promptId, edit) => {
               // An edit adding `@computer-use` while Computer Use is not ready is refused like a send: the

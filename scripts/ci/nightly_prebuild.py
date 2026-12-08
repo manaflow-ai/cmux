@@ -24,6 +24,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -45,6 +46,9 @@ START_WAIT_SECONDS = 90
 # PATCH (root fix: the same): the longest a started prebuild may take before nightly-next-one compiles itself. The
 # compile alone is 560 s plus the tui bundle 284 s.
 RUN_WAIT_SECONDS = 25 * 60
+# The shared downloader gives mandatory artifacts much longer retries. This optional transfer normally takes seconds
+# (see download-run-artifact.py) and must leave time for the signer to compile if it stalls.
+DOWNLOAD_WAIT_SECONDS = 120
 POLL_SECONDS = 15
 
 
@@ -135,6 +139,20 @@ def emit(name: str, value: str) -> None:
     print(f"{name}={value}")
 
 
+def stage_archive(run_id: str, workdir: Path, timeout: float) -> None:
+    import nightly_release_product_reuse as reuse
+
+    workdir.mkdir(parents=True, exist_ok=True)
+    # Own the downloader's temporary files too so a killed downloader cannot leave a partial archive on the signer.
+    with tempfile.TemporaryDirectory(dir=workdir.resolve()) as download:
+        subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
+             "--name", artifact_name(run_id), "--out", download],
+            check=True, timeout=timeout, env={**os.environ, "TMPDIR": download},
+        )
+        reuse.unpack(Path(download) / "cmux-prebuilt-app.tar.gz", STAGING)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nightly_prebuild.py")
     parser.add_argument("command", choices=("gate", "pack", "take", "install"))
@@ -164,17 +182,19 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
     shutil.rmtree(STAGING, ignore_errors=True)  # a cancelled run's leftover would make install's rename fail
+    deadline = time.monotonic() + RUN_WAIT_SECONDS
     verdict, why = take_wait(api_fetch, repo, run_id)
     if verdict == "ready":
-        download = Path(args.workdir)
-        done = subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")), "--name", artifact_name(run_id), "--out", str(download)]
-        )
+        timeout = min(DOWNLOAD_WAIT_SECONDS, deadline - time.monotonic())
         try:
-            if done.returncode != 0:
-                raise reuse.reuse.Miss(f"downloading the archive exited {done.returncode}")
-            reuse.unpack(download / "cmux-prebuilt-app.tar.gz", STAGING)
-        except reuse.reuse.Miss as miss:
+            if timeout <= 0:
+                raise reuse.reuse.Miss("the handoff wait ended before downloading the archive")
+            stage_archive(run_id, Path(args.workdir), timeout)
+        except subprocess.TimeoutExpired:
+            verdict, why = "compile", f"downloading the archive timed out after {timeout:.0f}s"
+        except subprocess.CalledProcessError as error:
+            verdict, why = "compile", f"downloading the archive exited {error.returncode}"
+        except (OSError, reuse.reuse.Miss) as miss:
             verdict, why = "compile", str(miss)
     if verdict == "ready":
         print("::notice title=nightly prebuild::using the app compiled while the previous run signed")
