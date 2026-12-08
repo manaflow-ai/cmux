@@ -289,23 +289,5 @@ extension BrowserHibernation {
         cache?.trace(key, prewarm ? "prewarmed (thaw)" : "thawed")
     }
 
-    func candidate(_ key: String, entry: BrowserEntry, hiddenFor: Double, now: ContinuousClock.Instant) -> HibernationPlanner.Candidate {
-        let tab = entry.tab
-        let capturing = (tab as? any PageInfoProviding).map { !$0.pageInfoInUse.union($0.pageInfoActivity.inUse).isEmpty } ?? false
-        var candidate = HibernationPlanner.Candidate(
-            key: key, hiddenFor: hiddenFor, host: tab.state.url?.host(), isPinned: isPinned(key),
-            hasDevTools: (tab as? any BrowserDevToolsHosting)?.devTools.isOpen ?? false, isCapturing: capturing,
-            // A page whose renderer ended shows the crash notice until the person reloads it: a
-            // discard would drop the notice and its restore would load the page by itself.
-            canRestore: tab.state.processExit == nil && ((tab as? any BrowserHibernationSource)?.supportsHibernation ?? false),
-            showsFormSubmission: (tab as? any BrowserHibernationSource)?.showsFormSubmission ?? false, agentOpened: cache?.agentMarks.opened.contains(key) ?? false
-        )
-        candidate.recentFocusCount = recentFocusCount(key, now: now)
-        candidate.memoryBytes = memoryBytes[key]
-        candidate.isDownloading = isDownloading(key)
-        candidate.hasAgentLease = leased.contains(key)
-        candidate.allowsNotifications = (tab as? any BrowserHibernationSource)?.allowsNotifications ?? false
-        return candidate
-    }
 
 }
