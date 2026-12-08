@@ -3065,7 +3065,7 @@ const HandIcon = () => (
     <path d="M10.9 7.4a.9.9 0 0 1 1.8 0v1.9a4.6 4.6 0 0 1-4.6 4.6h-.3a4 4 0 0 1-3-1.4L3.3 10.8a.9.9 0 0 1 1.3-1.2l.9.9" />
   </Icon>
 );
-/** The generic Full access chip (GENERIC_FULL_ACCESS_CHIP_KEY): an open padlock, as the T3 Code reference draws it. */
+/** The generic Full access chip (GENERIC_FULL_ACCESS_CHIP_KEY): a padlock, as the t3-code reference draws it. */
 const LockIcon = () => (
   <Icon modeIcon="lock">
     <rect x="3.5" y="7" width="9" height="6.5" rx="1.4" />

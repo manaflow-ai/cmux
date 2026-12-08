@@ -237,7 +237,7 @@ export type ModelMenuSearchField = "always" | "typed" | "long";
 export const MODEL_MENU_ACCOUNT_ROW_KEY = "agentPane.display.modelMenu.accountRow";
 /// Settings > Agent Chat > Generic Full Access Chip (ComposerPickers.tsx AccessMenu): off by default, the
 /// access chip names the agent's own full-access mode (Claude Code's Bypass permissions, with a shield);
-/// on, it says Full access with a lock, as the T3 Code reference's composer does (customize-app-profiles,
+/// on, it says Full access with a lock, as the t3-code reference's composer does (customize-app-profiles,
 /// the t3-code profile). A look turns it on. Not in ChatDisplay.
 export const GENERIC_FULL_ACCESS_CHIP_KEY = "agentPane.display.genericFullAccessChip";
 /// Viewer picks the page makes and the host keeps (`pane.setDisplay`): owning modules read them with
