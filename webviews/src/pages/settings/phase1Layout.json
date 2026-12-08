@@ -469,11 +469,6 @@
               "key": "appearance.fontSmoothing",
               "title": "Text smoothing",
               "summary": "Adjust macOS font antialiasing weight across dark and light surfaces."
-            },
-            {
-              "key": "appearance.borders",
-              "title": "Borders",
-              "summary": "Control whether cards, panes and chrome draw subtle hairline borders."
             }
           ]
         },
@@ -881,6 +876,11 @@
               "key": "layout.dockColumnEdge",
               "title": "Docked column side",
               "summary": "Choose which edge pinned columns dock to."
+            },
+            {
+              "key": "appearance.borders",
+              "title": "Borders",
+              "summary": "Control whether cards, panes and chrome draw subtle hairline borders."
             }
           ]
         },
@@ -1594,19 +1594,7 @@
       "cut": []
     },
     "cloud": {
-      "sections": [
-        {
-          "id": "cloud-workspaces",
-          "title": "Cloud Workspaces",
-          "rows": [
-            {
-              "key": "cloud.useMyGitHubLogin",
-              "title": "Proxy GitHub login from this Mac",
-              "summary": "Proxy each Cloud chat's repo via this Mac's gh login; your token stays local."
-            }
-          ]
-        }
-      ],
+      "sections": [],
       "cut": []
     },
     "models": {
