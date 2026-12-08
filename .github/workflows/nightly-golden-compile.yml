@@ -91,6 +91,34 @@ jobs:
           sha="$(git rev-parse HEAD)"
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
           bash scripts/ci/nightly-golden-compile.sh "$RUNNER_TEMP/golden-compile.log"
+      # The verdict's second writer (Leo, 2026-12-08: "why do we have a single point of failure and no other
+      # fallback/backups"). The promote reads only the nightly-golden/compile status, and until now only the verdict
+      # job wrote it, on one runner label. On 2026-12-08 b1db0e50c's compile passed at 03:32Z, the verdict waited
+      # 31 min for a cmux-need-secret-nightly runner (03:32-04:03Z), and every tick in between refused it with "no
+      # golden Release compile of it yet". This job's own token writes the green status the moment the compile
+      # passes; the verdict still writes it again, moves refs/golden/compile and alerts. Failures stay the verdict's
+      # (it tells a compiler error from an inconclusive machine failure).
+      - name: Record the green golden status from the compile job (the verdict's second writer)
+        if: steps.compile.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          COMPILED_SHA: ${{ steps.compile.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ ! "$COMPILED_SHA" =~ ^[0-9a-f]{40}$ || "$COMPILED_SHA" != "$BUILD_SHA" ]]; then
+            echo "::warning title=golden status not written early::compiled $COMPILED_SHA is not the requested $BUILD_SHA; the verdict job decides"
+            exit 0
+          fi
+          for wait in 0 10 30; do
+            sleep "$wait"
+            if gh api "repos/$GITHUB_REPOSITORY/statuses/$BUILD_SHA" -f state=success -f context=nightly-golden/compile \
+                -f description="compiled in Release on the nightly's Xcode" -f target_url="$RUN_URL" >/dev/null; then
+              echo "nightly-golden/compile=success on $BUILD_SHA (written by the compile job; the verdict job writes it again)"
+              exit 0
+            fi
+          done
+          echo "::warning title=golden status not written early::the compile job could not write nightly-golden/compile; the verdict job still writes it"
       - name: Collect the first compiler diagnostic
         id: diagnostic
         if: failure() && !cancelled() && steps.compile.outcome == 'failure'
