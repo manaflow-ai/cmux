@@ -47,7 +47,7 @@ OVERFLOW_SWITCH = re.compile(
     # fallback off container/lane-host runners without Docker.
     # A gate job's fleet fallback may be the gate label on attempt 1 and Namespace on a re-run (owned_linux_spill.rung):
     # Leo, 2026-12-08, "I think it's fine to go to blacksmith or namespace at the least".
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?|nscloud-ubuntu-24\.04-amd64-8x32)'|"
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?)'|"
     r"github\.run_attempt\s*==\s*1\s*&&\s*'cmux-need-gate'\s*\|\|\s*'nscloud-ubuntu-[\w.-]+'|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
     r"\s*}}\s*(?:\s#.*)?$")
