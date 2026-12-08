@@ -72,8 +72,17 @@ fi
 echo "apt-ensure: installing ${missing[*]}"
 export DEBIAN_FRONTEND=noninteractive
 # 9>&-: a service a package starts must not inherit the lock and hold it after this script ends.
-${as_root[@]+"${as_root[@]}"} apt-get update 9>&- || echo "apt-ensure: apt-get update failed; trying the install with the current lists" >&2
-${as_root[@]+"${as_root[@]}"} apt-get install -y "${missing[@]}" 9>&-
+# Through apt-retry.sh beside this file: every apt-get call bounded, a stalled or unreachable mirror swapped for the
+# next one, a mirror mid-sync retried. Unbounded, a stalled mirror held "Install Linux build dependencies" past its
+# 5-minute limit (cmux#77041, #77030 twice, 2026-12-08). A copy of this script with no apt-retry.sh beside it (a
+# workflow's kept copy in RUNNER_TEMP) runs apt-get as before, under a deadline.
+retry="$(dirname "${BASH_SOURCE[0]}")/apt-retry.sh"
+if [ -f "$retry" ]; then
+  bash "$retry" -y "${missing[@]}" 9>&-
+else
+  ${as_root[@]+"${as_root[@]}"} timeout -k 10 120 apt-get update 9>&- || echo "apt-ensure: apt-get update failed; trying the install with the current lists" >&2
+  ${as_root[@]+"${as_root[@]}"} timeout -k 10 600 apt-get install -y "${missing[@]}" 9>&-
+fi
 
 still=()
 while IFS= read -r package; do still+=("$package"); done < <(missing_packages "${missing[@]}")

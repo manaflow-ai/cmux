@@ -90,8 +90,7 @@ jobs:
           submodules: false
       - name: Install the musl toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools clang pkg-config
+          bash scripts/ci/apt-retry.sh -y musl-tools clang pkg-config
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Give this runner instance its own CARGO_HOME

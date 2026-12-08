@@ -718,8 +718,7 @@ jobs:
 
       - name: Install LLVM 19 and the cctools build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-19 lld-19 llvm-19 llvm-19-dev cmake ninja-build libblocksruntime-dev
+          bash scripts/ci/apt-retry.sh -y clang-19 lld-19 llvm-19 llvm-19-dev cmake ninja-build libblocksruntime-dev
 
       - name: Init ghostty submodule
         run: git submodule update --init --depth 1 ghostty-next

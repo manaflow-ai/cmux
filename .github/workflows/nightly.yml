@@ -2672,7 +2672,7 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then echo "clang libclang-dev pkg-config: already installed"; else sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config; fi
+          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then echo "clang libclang-dev pkg-config: already installed"; else bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config; fi
       - name: Init the ghostty-next submodule (libghostty-vt for cmux-tui-core)
         run: bash scripts/ci/init-submodule.sh ghostty-next
       - name: Install zig
@@ -8431,6 +8431,8 @@ jobs:
           sparse: |
             scripts
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
           keep-git: true
       - name: Checkout the scripts and the media action at the build commit
         if: steps.mirror-1.outputs.served != 'true'
@@ -8441,6 +8443,8 @@ jobs:
           sparse-checkout: |
             scripts
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
       - *wait-through-github-api-rate-l
 
       - *download-artifact-step
