@@ -11,7 +11,7 @@ import { installDom } from "../settings/testDom";
 import { createStrings } from "../shared/i18n";
 import { ACCOUNT_ACTIONS } from "../shared/signIn/accountSignIn";
 import { READINESS, type ReadinessFixture } from "../shared/signIn/galleryFixtures";
-import { agentsState, withReadiness } from "./fixtures";
+import { agentsState, withReadiness, type AgentsFixture } from "./fixtures";
 import table from "./generated/strings.json";
 import { MockOnboardingProvider } from "./mockProvider";
 import { OnboardingPage } from "./Onboarding";
@@ -23,8 +23,8 @@ afterAll(() => restore());
 
 const strings = createStrings(table, ["en"]);
 
-const stateFor = (readiness?: ReadinessFixture): OnboardingState =>
-  readiness ? withReadiness(agentsState("mixed"), READINESS[readiness]) : agentsState("mixed");
+const stateFor = (readiness?: ReadinessFixture, agents: AgentsFixture = "mixed"): OnboardingState =>
+  readiness ? withReadiness(agentsState(agents), READINESS[readiness]) : agentsState(agents);
 
 function render(readiness?: ReadinessFixture): string {
   const store = new OnboardingStore(null, stateFor(readiness));
@@ -39,8 +39,12 @@ const row = (html: string, agent: string) => {
 };
 
 /** The page on the mock host, its sign-in recorded. */
-async function mount(readiness: ReadinessFixture, setup?: (mock: MockOnboardingProvider) => void) {
-  const mock = new MockOnboardingProvider("agents", stateFor(readiness));
+async function mount(
+  readiness: ReadinessFixture,
+  setup?: (mock: MockOnboardingProvider) => void,
+  agents: AgentsFixture = "mixed",
+) {
+  const mock = new MockOnboardingProvider("agents", stateFor(readiness, agents));
   const runs: { op: string; params: unknown }[] = [];
   const call = mock.call.bind(mock);
   mock.call = async <R,>(op: string, params: unknown): Promise<R> => {
@@ -94,8 +98,7 @@ test("installed is the agents list's: a listed agent the daemon calls not instal
   expect(row(html, "codex")).toContain('data-ready-action="signIn"');
   expect(html).not.toContain('data-ready-action="install"');
   // An agent the list does not have (its row offers Install) keeps Install.
-  const missing = withReadiness(agentsState("install"), READINESS.fresh);
-  const store = new OnboardingStore(null, missing);
+  const store = new OnboardingStore(null, stateFor("fresh", "install"));
   const page = renderToStaticMarkup(<OnboardingPage store={store} strings={strings} />);
   expect(row(page, "codex")).toContain('data-ready-action="install"');
 });
@@ -157,7 +160,8 @@ test("a refused sign-in says why and offers Try Again, which starts again", asyn
 });
 
 test("Install runs the agents' install op", async () => {
-  const page = await mount("fresh");
+  // Codex not in the agents list (its row offers Install): the only case Install shows.
+  const page = await mount("fresh", undefined, "install");
   await page.click("codex");
   expect(page.runs.some((run) => run.op === OPS.install && (run.params as { id: string }).id === "codex")).toBe(true);
   page.unmount();
