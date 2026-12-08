@@ -50,7 +50,15 @@ impl LiveAges {
     ) -> BTreeSet<String> {
         let mut due = BTreeSet::new();
         for name in names {
-            let Some(at) = self.started.get_mut(name) else { continue };
+            let Some(at) = self.started.get_mut(name) else {
+                // A failing harness this daemon never probed (its "default"-only list came from
+                // disk) is due at once, then on the failed clock.
+                if failed.contains(name) {
+                    self.started.insert(name.to_owned(), now);
+                    due.insert(name.to_owned());
+                }
+                continue;
+            };
             let max_age = if failed.contains(name) { FAILED_MAX_AGE } else { LIVE_MAX_AGE };
             if now.saturating_duration_since(*at) >= max_age {
                 *at = now;

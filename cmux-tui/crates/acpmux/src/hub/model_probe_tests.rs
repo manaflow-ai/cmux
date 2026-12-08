@@ -1098,6 +1098,40 @@ async fn a_failed_probe_is_due_again_after_minutes() {
     assert!(hub.stale_acp_probes(soon).await.is_empty(), "one probe per claim");
 }
 
+/// A healthy harness whose kept list names no model (empty, or only "default", as agy answered
+/// before its sign-in reached it) is probed again like a failed probe: due after minutes, and at
+/// once when this daemon never probed it (the list came from disk). A real list keeps its clock.
+#[tokio::test]
+async fn a_list_of_only_default_is_probed_again_like_a_failure() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+        "codex": {"argv": ["codex-acp"]},
+    }));
+    let stamp = hub.model_lists.stamp();
+    hub.model_lists.put_acp("antigravity", vec![("default".into(), "Default".into())], stamp);
+    hub.model_lists.put_acp("opencode", vec![], stamp);
+    hub.model_lists.put_acp("codex", vec![("gpt-5.5".into(), "GPT-5.5".into())], stamp);
+    assert!(hub.lists_no_models("antigravity"));
+    assert!(hub.lists_no_models("opencode"));
+    assert!(!hub.lists_no_models("codex"));
+    let t0 = std::time::Instant::now();
+    hub.acp_ages.lock().unwrap().started("antigravity", t0);
+    hub.acp_ages.lock().unwrap().started("codex", t0);
+    // opencode was never probed by this daemon: due at once.
+    assert_eq!(
+        hub.stale_acp_probes(t0).await,
+        std::collections::BTreeSet::from(["opencode".to_owned()])
+    );
+    let soon = t0 + super::super::live_ages::FAILED_MAX_AGE;
+    assert_eq!(
+        hub.stale_acp_probes(soon).await,
+        std::collections::BTreeSet::from(["antigravity".to_owned(), "opencode".to_owned()]),
+        "a list naming no model is due on the failed clock; a real list waits its full age"
+    );
+    assert!(hub.stale_acp_probes(soon).await.is_empty(), "one probe per claim");
+}
+
 /// A probe refused for a sign-in shows the harness signed out in the health rows when its own check
 /// could not tell (agy: auth unknown), so the picker offers Log In instead of a bare "Unavailable".
 #[tokio::test]

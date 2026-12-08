@@ -639,14 +639,18 @@ impl Hub {
                 .map(|(name, _)| name.clone())
                 .collect()
         };
-        let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        let failed: std::collections::BTreeSet<String> = self
+        let names: Vec<&str> =
+            names.iter().filter(|name| self.probes(name)).map(String::as_str).collect();
+        let mut failed: std::collections::BTreeSet<String> = self
             .probe_errors
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .keys()
             .cloned()
             .collect();
+        failed.extend(
+            names.iter().filter(|name| self.lists_no_models(name)).map(|n| (*n).to_owned()),
+        );
         self.acp_ages
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -773,7 +777,7 @@ impl Hub {
         self: &Arc<Self>,
         rows: &[crate::harness_health::HarnessHealth],
     ) {
-        let failed: std::collections::BTreeSet<String> = {
+        let mut failed: std::collections::BTreeSet<String> = {
             let errors = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner);
             rows.iter()
                 .filter(|row| {
@@ -783,6 +787,27 @@ impl Hub {
                 .map(|row| row.id.clone())
                 .collect()
         };
+        // A healthy harness whose list names no model ("No models yet") is asked again too, at
+        // most once per failed-probe age, since health is read on every picker open.
+        let empty: std::collections::BTreeSet<String> = rows
+            .iter()
+            .filter(|row| {
+                row.auth == crate::harness_health::Auth::SignedIn
+                    && !failed.contains(&row.id)
+                    && self.probes(&row.id)
+                    && self.lists_no_models(&row.id)
+            })
+            .map(|row| row.id.clone())
+            .collect();
+        if !empty.is_empty() {
+            let due =
+                self.acp_ages.lock().unwrap_or_else(PoisonError::into_inner).claim_due_failing(
+                    empty.iter().map(String::as_str),
+                    &empty,
+                    std::time::Instant::now(),
+                );
+            failed.extend(due);
+        }
         if failed.is_empty() {
             return;
         }
@@ -792,6 +817,16 @@ impl Hub {
         self.scope.spawn_named("acp-model-reprobe-signed-in", async move {
             hub.probe_models_with(true, false, Some(failed)).await;
         });
+    }
+
+    /// Whether the kept ACP list of `name` names no real model: empty, or only the agent's
+    /// "default" stand-in (agy's answer before its sign-in reached it), which the picker shows as
+    /// "No models yet". Such a list is probed again on the failed-probe triggers.
+    pub(super) fn lists_no_models(&self, name: &str) -> bool {
+        self.model_lists.acp(name).is_some_and(|list| {
+            list.iter()
+                .all(|(id, _)| id.trim().is_empty() || id.trim().eq_ignore_ascii_case("default"))
+        })
     }
 
     /// The binary the last probe of `name` ran (`probed_binaries`).
