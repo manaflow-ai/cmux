@@ -25,6 +25,10 @@ struct ChiefRetryMessage {
             case .file:
                 guard let info = attachment.file else { return nil }
                 files.append(ConversationPendingFile(data: data, info: info))
+            case .video:
+                // Again as a video, with its poster and length (the store sends documents and videos in order).
+                guard let info = attachment.file, let video = attachment.video else { return nil }
+                files.append(ConversationPendingFile(data: data, info: info, video: video))
             case .audio:
                 // The conversation API sends an audio recording as its own message.
                 guard message.attachments.count == 1, message.text.isEmpty,

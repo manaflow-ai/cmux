@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "0d023ddf4caf4a39fbaad30016bcc58381caf49f48a98b5814e6cd4186b58bf2",
-      "size": 89583
+      "sha256": "4356029c71b53617c41f4760593e90e6758d8fb1b4e26ba9f18bbeb99705a565",
+      "size": 89660
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -2087,8 +2087,8 @@
     },
     {
       "path": "MoveTabToSplitRequest.java",
-      "sha256": "1016a6594865a105e6b4d37d2c8eb2aedd54ccee780273a39cc69fcfeea4eb6b",
-      "size": 6741
+      "sha256": "f9bc1837520769b3526cd3a5868eb77789fa47d11db665b00780ab55f569609d",
+      "size": 7377
     },
     {
       "path": "MoveTabToWorkspaceRequest.java",
@@ -2392,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "e5d0f1e1f767d2b199aeb417775afdc79df3dc609596585ad373d11bcc435911",
+      "sha256": "079c7e46e693134364921f1c2f44463346a4ef4df97aa49f9ef0a44a4b8d2ac8",
       "size": 8753
     },
     {
@@ -4002,7 +4002,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "7f6d9b6c0fae8f9423af1937831da6cf74843f587194c4165f9645e980746e77",
+  "ir_sha256": "275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

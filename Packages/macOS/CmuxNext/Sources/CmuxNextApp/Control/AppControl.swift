@@ -115,7 +115,6 @@ final class AppControl {
         service.router.register(PermissionsControl.methods(services: services))
         service.router.register(ControlMethod.notifications(services: services))
         service.router.register(SessionTransferControl.methods(services: services))
-        service.router.register([CloudMachineStreamControl.method { [weak services] machine in try? await (await MainActor.run { services?.machines.session(machine)?.daemon.remoteEndpoint })?().socketPath }, CloudPlaceControl.method { [weak services] in services?.cloud.place.moveView(of: $0) }])
         // The error journal (`cmux errors`): app log, page consoles, acpmux, Chief, crash reports.
         let errors = ErrorJournalService.make(environment: services.environment)
         errorJournal = errors
@@ -246,7 +245,7 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugHome.delivery(services: services))
             },
-            // Room, workspace and terminal theme scopes.
+            // Room, workspace and terminal theme scopes (a terminal's follows its workspace).
             .mainActor("debug.themes") { [weak services] _ in
                 guard let services else { return .value(.null) }
                 return .value(DebugThemes.report(services: services))
@@ -518,7 +517,7 @@ final class AppControl {
             // Instant new tab: spares, opening times, the field (new-tab.md 2.3); new terminal stages (cx-6so.58).
             .async("debug.new_tab") { [weak services] call in
                 await DebugNewTab.handle(call.params, services)
-            }.withDeadline(.fixed(.seconds(15))), DebugNewTerminalTrace.method(services),
+            }.withDeadline(.fixed(.seconds(15))), DebugNewTerminalTrace.method(services), DebugNewTab.stagesMethod(services),
             // Agent chat open: stages and the pane's surface per frame (Leo 2026-10-22, the black gap).
             DebugChatOpenTrace.method(services),
             // R131: hover card retarget timing across the focused strip's tabs.
