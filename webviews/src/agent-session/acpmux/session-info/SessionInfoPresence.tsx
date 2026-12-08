@@ -75,11 +75,14 @@ const columnSliding = (shell: HTMLElement) => {
 };
 
 /// AppKit's top in page CSS pixels, below the same header or shared tab row as the web panel.
-function nativeTop(shell: HTMLElement | null | undefined, tabRowHeight: number): number {
+function nativeTop(shell: HTMLElement | null | undefined, tabRowHeight: number, nativeRowTools = false): number {
   const shellTop = Math.max(0, shell?.getBoundingClientRect().top ?? 0);
   if (tabRowHeight > 0) return shellTop + tabRowHeight;
-  const header = shell ? Number.parseFloat(getComputedStyle(shell).getPropertyValue("--acpmux-header-height")) : NaN;
-  return shellTop + (Number.isFinite(header) ? header : 28);
+  if (shell) {
+    const header = Number.parseFloat(getComputedStyle(shell).getPropertyValue("--acpmux-header-height"));
+    if (Number.isFinite(header)) return shellTop + header;
+  }
+  return shellTop + (nativeRowTools ? 0 : 28);
 }
 
 /// Composer stack height (`.acpmux-dock` in `shell`) while `on`: from its highest child's top to the
@@ -360,8 +363,15 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   // (one ResizeObserver on the dock, disconnected otherwise). Its foot animates to it (sessionInfo.css).
   const stopsAboveComposer = overChat && !popover;
   const dockHeight = useDockHeight(shell, drawn && stopsAboveComposer);
-  const tabRowHeight = useTabRow().height;
+  const tabRow = useTabRow();
+  const tabRowHeight = tabRow.height;
   const sessionInfoTop = sessionInfoTopOffset(tabRowHeight);
+  const [measuredNativeTop, setMeasuredNativeTop] = useState(() =>
+    nativeTop(shell, tabRowHeight, tabRow.nativeRowTools === true),
+  );
+  useLayoutEffect(() => {
+    setMeasuredNativeTop(nativeTop(shell, tabRowHeight, tabRow.nativeRowTools === true));
+  }, [shell, tabRowHeight, tabRow.nativeRowTools, drawn]);
   // The column slides only as the panel enters or leaves (sessionInfo.css data-session-info-sliding);
   // resizes or width-driven stage changes move it at once, in the new-size frame
   // (agent-pane-running-layout.test.ts).
@@ -643,7 +653,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
           key={scope ? `${snapshot.sessionId}:subagent:${scope.agent.id}` : snapshot.sessionId}
           shown={drawn && !gallery}
           width={panelWidth}
-          top={nativeTop(shell, tabRowHeight)}
+          top={measuredNativeTop}
           side={side}
           foot={stopsAboveComposer ? dockHeight : undefined}
           overChat={overChat}

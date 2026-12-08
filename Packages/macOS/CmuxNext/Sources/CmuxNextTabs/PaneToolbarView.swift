@@ -77,6 +77,7 @@ public final class PaneToolbarView: NSView {
 
     /// The pane is zoomed: ``zoomButton`` shows in the trailing slot.
     public private(set) var zoomed = false
+    public var isPaneFocused = true { didSet { if isPaneFocused != oldValue { applyTint() } } } // toggled native tools light only in focused pane
     public private(set) var items: [PaneToolbarItem] = []
     /// Buttons' room the bar keeps even while fewer show (``show(_:zoomed:reserving:nativeItems:)``).
     public private(set) var reservedCount = 0
@@ -596,14 +597,11 @@ public final class PaneToolbarView: NSView {
         applyTint()
     }
 
-    /// Lit: the lit glyph (the accent, never fainter than at rest); else the chrome's secondary text.
-    /// Runs again on a theme change.
+    /// Lit: the lit glyph (the accent, never fainter than at rest) and selection plate in the focused pane; else secondary text.
     private func applyTint() {
         zoomButton.contentTintColor = performWithTheme { Palette.litGlyph }
         for (button, item) in zip(buttons, items) { button.contentTintColor = performWithTheme { item.lit ? Palette.litGlyph : Palette.textSecondary } }
-        for (button, item) in zip(nativeButtons, nativeItems) {
-            button.contentTintColor = performWithTheme { item.toggled ? Palette.litGlyph : Palette.textSecondary }
-        }
+        for (button, item) in zip(nativeButtons, nativeItems) { let lit = item.toggled && isPaneFocused; button.hover.state.selected = lit; button.hover.refresh(animated: false); button.contentTintColor = performWithTheme { lit ? Palette.litGlyph : Palette.textSecondary } }
     }
 
     // MARK: The tab bar
