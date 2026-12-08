@@ -98,7 +98,7 @@ class SameKeyNeighbour(unittest.TestCase):
             ["bash", "-c", script], cwd=self.repo, capture_output=True, text=True,
             env={**os.environ, "PATH": f"{self.dir / 'bin'}:{os.environ['PATH']}", "REPOSITORY": "o/r",
                  "COMMIT": self.commits[index], "TIP": self.commits[-1], "key": KEY_A, "RUNS": str(self.runs),
-                 "GH_CALLS": str(self.calls), **env})
+                 "GH_CALLS": str(self.calls), **env}, stdin=subprocess.DEVNULL)
 
     def looked_up(self) -> list[int]:
         return [self.commits.index(sha) for sha in self.calls.read_text(encoding="utf-8").split()]
@@ -154,7 +154,7 @@ class NewestSameKey(SameKeyNeighbour):
             ["bash", "-c", script], cwd=self.repo, capture_output=True, text=True,
             env={**os.environ, "PATH": f"{self.dir / 'bin'}:{os.environ['PATH']}", "REPOSITORY": "o/r",
                  "COMMIT": self.commits[index], "TIP": self.commits[-1], "key": KEY_A, "RUNS": str(self.runs),
-                 "GH_CALLS": str(self.calls), **env})
+                 "GH_CALLS": str(self.calls), **env}, stdin=subprocess.DEVNULL)
 
     def test_the_newest_same_key_commit_with_a_run_serves_the_request(self) -> None:
         self.history("baaaab")
