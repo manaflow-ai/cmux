@@ -137,9 +137,9 @@ fn snapshot_value(
     }))
 }
 
-type Row = (String, String, String, i64, String, i64);
+pub(super) type Row = (String, String, String, i64, String, i64);
 
-fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
+pub(super) fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
 }
 
@@ -159,7 +159,8 @@ fn stored(row: Row) -> anyhow::Result<StoredRecord> {
     })
 }
 
-const COLUMNS: &str = "install_id, window_id, owner, revision, record_json, updated_at_ms";
+pub(super) const COLUMNS: &str =
+    "install_id, window_id, owner, revision, record_json, updated_at_ms";
 
 /// One record, if stored.
 pub(crate) fn record(
@@ -180,25 +181,21 @@ pub(crate) fn record(
         .transpose()
 }
 
-/// Every record of every install, ordered by install then window. A record
-/// in parts is read as a reader of a whole record expects it
+/// Every record of every install (`window_record_list.rs`).
+pub(crate) use super::window_record_list::record_snapshots;
+
+/// One stored row as the list of every record answers it: a record in parts
+/// is read as a reader of a whole record expects it
 /// ([`readable_record`](super::window_record_parts::readable_record)).
-pub(crate) fn record_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
+pub(super) fn listed(connection: &Connection, row: Row) -> anyhow::Result<Value> {
     use super::window_record_parts as parts;
-    let mut statement = connection
-        .prepare(&format!("SELECT {COLUMNS} FROM window_records ORDER BY install_id, window_id"))?;
-    let rows = statement.query_map([], row)?.collect::<Result<Vec<_>, _>>()?;
-    rows.into_iter()
-        .map(|row| {
-            let (install_id, window_id) = (row.0.clone(), row.1.clone());
-            let mut snapshot = stored(row)?.snapshot;
-            if let Some(head) = snapshot.get("record").filter(|record| parts::in_parts(record)) {
-                let record = parts::readable_record(connection, &install_id, &window_id, head)?;
-                set_field(&mut snapshot, "record", record)?;
-            }
-            Ok(snapshot)
-        })
-        .collect()
+    let (install_id, window_id) = (row.0.clone(), row.1.clone());
+    let mut snapshot = stored(row)?.snapshot;
+    if let Some(head) = snapshot.get("record").filter(|record| parts::in_parts(record)) {
+        let record = parts::readable_record(connection, &install_id, &window_id, head)?;
+        set_field(&mut snapshot, "record", record)?;
+    }
+    Ok(snapshot)
 }
 
 /// Set `field` of `value`: a snapshot or a change, which the daemon builds
