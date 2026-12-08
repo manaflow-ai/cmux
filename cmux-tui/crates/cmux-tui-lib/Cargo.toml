@@ -196,7 +196,6 @@ acpmux-build-id = { path = "../acpmux-build-id" }
 # `cmux acp attach` (the app's chat-in-a-terminal-tab, `acp.rs` `chat_tab_command`) and the
 # bundle's `acpmux` symlink open it (acpmux `src/tui_entry.rs`).
 acpmux-tui = { path = "../acpmux-tui" }
-cmux-autocloud = { path = "../cmux-autocloud" }
 # A device row's kind and glyph (`devices/model.rs`).
 cmux-device-kind = { path = "../cmux-device-kind" }
 
@@ -229,8 +228,6 @@ cmux-browser-host = { path = "../cmux-browser-host" }
 # tree, their own tests); only the cmux-next bundle links them.
 cmux-agent-screen-detection = { path = "../../bindings/examples/rust-agent-screen-detection" }
 cmux-cloud = { path = "../../../first-party-apps/cloud/server" }
-# The phone_chat link service (src/link/phone_chat.rs): the same adapter hostd serves.
-cmux-cloud-phone-acp.workspace = true
 # The app's acpmux is this binary (bin/acpmux aliases bin/cmux), so it carries acpmux's shipping
 # hub carrier here (scripts/ci/acpmux-build-features.sh); cmux-remote is below already.
 acpmux = { path = "../acpmux", default-features = false, features = ["hub-carrier"] }
