@@ -1765,6 +1765,11 @@
           "title": "Shortcuts and Layout",
           "rows": [
             {
+              "key": "keyboard.shortcuts",
+              "title": "Keyboard shortcuts",
+              "summary": "View and customize shortcuts for every cmux command."
+            },
+            {
               "key": "app.keyStyle",
               "title": "Navigation key style",
               "summary": "Use standard, Vim (j/k), or Emacs (⌃N/⌃P) bindings in lists."
