@@ -891,9 +891,8 @@ def every_merges(value: str | None) -> int:
 
 # Land, then batch (cmuxterm-hq RFD 0217 part 7, RFD 0200 tier 3): a pull request lands on its fast, selected tier,
 # and the landed tip runs the batch table at most LAND_BATCH_MERGES landings or LAND_BATCH_MINUTES after the newest
-# batch run STARTED, not after it finished: batch runs overlap, up to LAND_BATCH_INFLIGHT at once, so a 2 h batch no
-# longer sets the cadence (on 12-08 the two newest batch runs started 4 h apart and took 2.2 and 2.5 h). A red is then
-# bisected over at most 8 commits, three probes. vars.NEXT_POST_MERGE_LAND_BATCH: "shadow" (the default) prints what
+# batch run STARTED, not after it finished: batch runs overlap, up to LAND_BATCH_INFLIGHT at once, so a batch's own
+# length no longer sets the cadence. A red is then bisected over at most 8 commits, three probes. vars.NEXT_POST_MERGE_LAND_BATCH: "shadow" (the default) prints what
 # this rule would do beside the 100-merge/240-min rule that still decides, as a `land-batch` notice
 # (land_batch_row) the measurement reads back; "on" lets it decide; "off" prints nothing.
 LAND_BATCH_ENV = "NEXT_POST_MERGE_LAND_BATCH"
@@ -2659,9 +2658,9 @@ def quote_failing_check(repo: str, origin: str, job: str, api=None, log_of=None)
     return [f"The failing check, `{job}` on the batch run:\n\n{fence}\n{excerpt}\n{fence}"]
 
 
-# RFD 0281 (cmuxterm-hq) "Land, then batch": a confirmed culprit is reverted within minutes, with no person. Of the 19
-# batch reverts opened 11-20..12-08 one merged (after 823 min): ready-to-land was stripped from idle reverts, a
-# teammate's hold never ended, and nobody told the culprit's lane. vars.POST_MERGE_REVERT_LAND: "shadow" (the default)
+# RFD 0281 (cmuxterm-hq) "Land, then batch": a confirmed culprit is reverted within minutes, with no person. Batch
+# reverts sat open for days: ready-to-land was stripped from idle reverts, a teammate's hold never ended, and nobody
+# told the culprit's lane (the audit is in the RFD). vars.POST_MERGE_REVERT_LAND: "shadow" (the default)
 # has each tick print, per open batch revert, what the revert path would do (revert_followups) as a `revert-land`
 # notice the precision measurement reads back; "on" does it (labels); "off" prints nothing. A teammate's hold ends at
 # RFD 0013's 30-minute bound (decided: the base-red watch reverts by itself after 30 minutes).
