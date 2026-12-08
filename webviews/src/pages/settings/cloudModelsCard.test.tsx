@@ -55,14 +55,15 @@ const storeChange = (rendered: Rendered, done: () => boolean) =>
     });
   });
 
-test("Cloud models sits alongside Cloud Workspaces; Cloud environments moved to Projects & Setup", async () => {
+test("Cloud models sits alongside GitHub auth controls; Cloud environments moved to Projects & Setup", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
   expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
   expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).toBeNull();
-  expect(rendered.container.textContent).toContain("Cloud Workspaces");
+  expect(rendered.container.querySelector('[data-card="github-connection"]')?.textContent).toContain("GitHub");
+  expect(rendered.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]')).toHaveLength(1);
   expect(ops(rendered.provider, "cmux.settings.models.state")).toHaveLength(1);
 });
 
@@ -761,7 +762,6 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
     "claude",
     "copilot",
     "deepseek",
-    "gemini",
     "google",
     "grok",
     "kimi-code",
@@ -772,6 +772,8 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
   ]) {
     expect(all).toContain(id);
   }
+  // Antigravity covers the Google models: no Gemini plan here either (listedInConnectPicker).
+  expect(all).not.toContain("gemini");
   expect(document.querySelector('[data-models-choice="endpoint"]')).not.toBeNull();
   const search = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
   for (const [query, expected] of [

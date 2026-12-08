@@ -123,8 +123,9 @@ enum BrowserToolbarHandlers {
         return services.registry.makeBrowserProfileMenu(tabKey: key, current: current, profiles: ordered.map { ($0.id, $0.name) }, profileActions: !incognito, header: header, workspace: incognito ? nil : workspace, style: style ?? .card, images: images, profileSwitchAction: incognito ? "browserProfile.newWindow" : profileSwitchAction, usageScores: scores)
     }
 
-    /// The More menu (cx-6qwm, `ActionRegistry.makeBrowserMoreMenu`) on glass, as ChatGPT Atlas's: the hidden toolbar
-    /// buttons (and Extensions while none is pinned) and Show in Toolbar (cx-d0d.81) in Tools; no Design Mode row.
+    /// The More menu (cx-6qwm, `ActionRegistry.makeBrowserMoreMenu`) on glass, matching Helium's 5-section layout:
+    /// creation, browser data, Zoom, page actions & More Tools (including hidden toolbar buttons and Show in Toolbar),
+    /// and app/settings rows.
     static func overflowMenu(for entry: BrowserEntry, registry: ActionRegistry, settings: SettingsController?) -> NSMenu {
         var entries: [ContextMenuEntry] = []
         let buttons = entry.chrome?.toolbarButtons

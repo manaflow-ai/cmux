@@ -22,6 +22,10 @@ public final class ImmersiveOnboardingController {
     private weak var host: (any ImmersiveOnboardingHost)?
     private(set) weak var featuredAppWindow: NSWindow?
     private var savedAppWindowFrame: NSRect?
+    /// The window had the person's own frame before the walk (an existing setup, or the walk opened again):
+    /// exit puts that frame back, finished or not. Only a new person's first window opens at the walk's
+    /// full or centered size. (Leo, 2026-12-07: the onboarding had overwritten his window sizing.)
+    public var keepsAppWindowFrame = false
     private var savedDesktopVisibleFrame: NSRect?
     private(set) var savedAppWindowLevel: NSWindow.Level?
     private var savedAppWindowMovable: Bool?
@@ -1710,9 +1714,16 @@ public final class ImmersiveOnboardingController {
             visible = savedVisible
         }
 
-        if completed {
-            // Open full across the visible desktop on laptop/standard displays, or cleanly centered
-            // at generous full-workspace proportions on ultrawide/5K displays.
+        return Self.restoredAppFrame(saved: savedAppWindowFrame, visible: visible, completed: completed,
+                                     keepsSaved: keepsAppWindowFrame)
+    }
+
+    /// The app window's frame when the walk ends. A finished walk opens a new person's window full across the
+    /// visible desktop (laptop and standard displays) or centered at generous proportions (ultrawide, 5K);
+    /// with `keepsSaved` (the person had their own window) and every exit cut short, it is the frame from
+    /// before the walk, kept on the visible desktop.
+    nonisolated static func restoredAppFrame(saved: NSRect?, visible: NSRect, completed: Bool, keepsSaved: Bool) -> NSRect {
+        if completed, !keepsSaved || saved == nil {
             if visible.width <= 1920 {
                 return NSRect(
                     x: round(visible.minX),
@@ -1731,11 +1742,11 @@ public final class ImmersiveOnboardingController {
             )
         }
 
-        if let savedFrame = savedAppWindowFrame {
-            let width = min(savedFrame.width, visible.width)
-            let height = min(savedFrame.height, visible.height)
-            let x = max(visible.minX, min(visible.maxX - width, savedFrame.minX))
-            let y = max(visible.minY, min(visible.maxY - height, savedFrame.minY))
+        if let saved {
+            let width = min(saved.width, visible.width)
+            let height = min(saved.height, visible.height)
+            let x = max(visible.minX, min(visible.maxX - width, saved.minX))
+            let y = max(visible.minY, min(visible.maxY - height, saved.minY))
             return NSRect(x: round(x), y: round(y), width: round(width), height: round(height))
         }
         return visible

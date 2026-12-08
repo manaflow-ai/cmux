@@ -15,6 +15,12 @@
 //!   does (the machine's export, merged into the clean checkout: its commits as
 //!   a fast-forward, its staged and working changes).
 //!
+//! A folder whose copy on the machine is partial (RFD 0206: its source went away mid-copy) comes
+//! back with what landed and a [`PARTIAL_FILE`] at its top naming why, so it never reads as whole
+//! (option 3: a promoted folder's Bring Back). The file stays on this Mac: no push sends it
+//! (`sync_cli::names::local_only`) and git leaves it out (`.git/info/exclude`). The line says
+//! `"partial":REASON`.
+//!
 //! Secrets never come back (`cmux link access`'s secret names, untracked
 //! `.env*`), nor ignored files. `--adopt` (the chat moves here) keeps the
 //! sync records on both sides, so the move's last pull and a later Bring Back
@@ -42,7 +48,8 @@ use serde_json::{Value, json};
 
 use super::super::access_cli;
 use super::super::sync_cli::{self, Back, SeedBase, SeedPulled, fetch::Shape};
-use super::pull::keep;
+use super::pull::{keep, partial_reason};
+use cmux_cloud_start_core::moves::promote::PARTIAL_FILE;
 
 /// The CLI's fetch (module docs): its line and exit code.
 pub(super) fn run(
@@ -69,6 +76,9 @@ pub(super) fn run(
     };
     match back {
         Back::Done(mut summary) => {
+            if let Some(reason) = mark_partial(socket, local, remote) {
+                cmux_json::JsonSet::set(&mut summary, "partial", json!(reason));
+            }
             cmux_json::JsonSet::set(&mut summary, "folder", json!(local.display().to_string()));
             cmux_json::JsonSet::set(&mut summary, "remote_root", json!(remote));
             (summary, 0)
@@ -172,4 +182,23 @@ fn partial(socket: &Path, local: &Path, remote: &str, url: Option<String>, adopt
         let _ = std::fs::remove_dir_all(local);
     }
     answer
+}
+
+/// Marks `local` partial when the machine's copy of `remote` is (module docs): its reason, or
+/// none when the copy is whole or its note cannot be read (the fetch already landed; a note it
+/// cannot read is no reason to undo it).
+fn mark_partial(socket: &Path, local: &Path, remote: &str) -> Option<String> {
+    let reason = partial_reason(socket, remote).ok().flatten()?;
+    let _ = std::fs::write(local.join(PARTIAL_FILE), format!("{reason}\n"));
+    let info = local.join(".git").join("info");
+    if info.is_dir() {
+        let exclude = info.join("exclude");
+        let line = format!("/{PARTIAL_FILE}");
+        let had = std::fs::read_to_string(&exclude).unwrap_or_default();
+        if !had.lines().any(|kept| kept == line) {
+            let sep = if had.is_empty() || had.ends_with('\n') { "" } else { "\n" };
+            let _ = std::fs::write(&exclude, format!("{had}{sep}{line}\n"));
+        }
+    }
+    Some(reason)
 }
