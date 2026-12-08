@@ -3,7 +3,10 @@
 #
 #   large-session-run-here.sh BASE HEAD [--runs N] [--arms small,large] [--lanes LIST] [--only-lanes LIST]
 #                             [--harness REF] [--who NAME] [--wait] [--detach] [--allow-small-host] [--build-only]
+#                             [--loaded-ok] [--tag TAG] [--fixture 1500,15000] [--head-app APP] [--base-app APP]
+#                             [--base-from RUN[:SIDE]]
 #                             [-- BENCH ARGUMENTS...]
+#   large-session-run-here.sh --verify PR [--target METRIC] [--who NAME] [--runs N] [--arms A,B] [--head-app APP] ...
 #   large-session-run-here.sh --status | --attach | --stop
 #
 # BASE and HEAD are commits or branches of manaflow-ai/cmux (the same one twice: that commit alone, N times, for a
@@ -28,6 +31,20 @@
 # used last are kept), so another task on the Mac that needs the bench app of the same commit takes it from there
 # instead of building it; --build-only builds (or finds) the two commits' apps, prints the paths and measures nothing.
 #
+# --verify PR is the merge check of one pull request: feat-cmux-next against GitHub's merge of the pull request into it
+# (refs/pull/PR/merge), small and large arm, one run, every lane, and a verdict page first in summary.html: launched and
+# stayed up, state correct, no agent died, stalls over 100 ms, churn, conformance diffs, the row the author names
+# (--target METRIC, a name from summary.json `metrics`) before and after, and every metric worse than base among those
+# a noise measurement found stable (~/large-session/stable-metrics.json, a three-run summary.json; without it only
+# counts are judged). A pull request that changes cmux-tui or acpmux needs its app built by hand and --head-app.
+#
+# --head-app and --base-app take a built `cmux DEV <tag>.app` for that side instead of building it (a commit this Mac
+# cannot build, such as a side branch with no published cmux-tui); HEAD or BASE still names the commit in the report.
+#
+# --fixture SIZES builds (or finds) the saved-session fixtures of those sizes for HEAD's app and launches the app on
+# each (scripts/perf-bench/session_fixture.py launch): build time, size, launch and memory, no suite. The suite's huge
+# arm (--arms small,large,huge) then installs the cached fixture. Both need the same --tag: a fixture is its tag's.
+#
 # One run at a time on one Mac: the job's label is the lock, and ~/large-session/lock says who holds it. A second
 # call prints the holder and exits 75 (--wait: waits for it instead).
 #
@@ -35,7 +52,8 @@
 # folder made with mkdir, an `owner` file inside with the task and the start time; it waits while another task holds
 # it and removes only its own), it does not start a build while another task is timing, and it does not start timing
 # while a compiler or build of anybody's is running (it waits, at most LARGE_SESSION_QUIET_WAIT seconds, then exits
-# 75). Each report.json gets `run_here`: the side and commit, `uptime` before and after, and the builds seen on the
+# 75; it never holds the lock while it waits for a build). --loaded-ok times anyway: for a check of counts or of the
+# harness itself, never for a time anybody will compare. Each report.json gets `run_here`: the side and commit, `uptime` before and after, and the builds seen on the
 # Mac before, during and after the run.
 #
 # It refuses a Mac whose console user is not this account (the app would get no window), and the 1,500-workspace arm
@@ -55,6 +73,10 @@ LABEL="ai.manaflow.large-session.run"
 # and this runner's both used `split-spring` on mini-cmux15, 2026-12-07). The DerivedData of a build is removed once
 # its app is in the cache (LARGE_SESSION_KEEP_DERIVED=1 keeps it), so a commit costs its app and nothing else.
 TAG_WHO="run"
+# --tag TAG: one fixed tag instead. A saved-session fixture belongs to the tag of the app it was built with (the daemon
+# refuses another tag's session, and the fixture's cache key holds the tag), so the apps that share the 1,500 and
+# 15,000 fixtures must share a tag. Safe here: this runner builds one app at a time and removes the build's DerivedData.
+FIXED_TAG="${LARGE_SESSION_TAG:-}"
 UID_NOW="$(id -u)"
 DOMAIN="gui/$UID_NOW"
 SUITE="scripts/cmux-next/large-session-bench.py"
@@ -66,7 +88,7 @@ QUIET_WAIT="${LARGE_SESSION_QUIET_WAIT:-3600}"
 LOCK_WAIT="${LARGE_SESSION_LOCK_WAIT:-21600}"
 
 say() { printf 'large-session-run: %s\n' "$*"; }
-die() { printf 'large-session-run: %s\n' "$*" >&2; exit "${2:-1}"; }
+die() { printf 'large-session-run: %s\n' "$1" >&2; exit "${2:-1}"; }
 
 # A job launchd holds whose process is alive. One whose process is gone (it was killed before it could clean up) is
 # no run: its label is taken away before the next start.
@@ -237,7 +259,7 @@ link_build() {
 }
 
 # build_tag SHA: the tag a build of the commit by this task gets.
-build_tag() { printf 'ls-%s-%s\n' "$TAG_WHO" "${1:0:8}"; }
+build_tag() { if [[ -n "${FIXED_TAG:-}" ]]; then printf '%s\n' "$FIXED_TAG"; else printf 'ls-%s-%s\n' "$TAG_WHO" "${1:0:8}"; fi; }
 
 # cached_app KEY: the app kept under the key, whatever tag its builder gave it ("" when none).
 cached_app() {
@@ -287,6 +309,11 @@ build() {
   rm -rf "${ROOT:?}/cache/apps/$key.tmp" "${ROOT:?}/cache/apps/$key"
   mkdir -p "$ROOT/cache/apps/$key.tmp"
   ditto "$built" "$ROOT/cache/apps/$key.tmp/$(basename "$built")"
+  # The build's symbols, beside the app: the bench build's binaries carry no names (a stall's frame reads
+  # `CmuxNextApp +0x1a557dc`), and the DerivedData that holds the dSYMs is removed below.
+  mkdir -p "$ROOT/cache/apps/$key.tmp/symbols"
+  find "$(dirname "$built")" -maxdepth 2 -name '*.dSYM' -type d -exec cp -R {} "$ROOT/cache/apps/$key.tmp/symbols/" \; 2>/dev/null || true
+  say "build ${sha:0:12}: kept $(find "$ROOT/cache/apps/$key.tmp/symbols" -maxdepth 1 -name '*.dSYM' | wc -l | tr -d ' ') dSYMs of $(dirname "$built")" >&2
   mv "$ROOT/cache/apps/$key.tmp" "$ROOT/cache/apps/$key"
   touch "$ROOT/cache/apps/$key/ok"
   app="$(cached_app "$key")"
@@ -307,13 +334,21 @@ job() {
   shift
   local base_ref="$1" head_ref="$2"
   shift 2
-  local runs=1 harness_ref="" bench_args=() code=0 build_only=0
+  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0 fixture_sizes="" given_head_app="" given_base_app="" verify_pr="" verify_target="" base_from=""
   while (( $# )); do
     case "$1" in
       --runs) runs="$2"; shift 2 ;;
       --harness) harness_ref="$2"; shift 2 ;;
       --build-only) build_only=1; shift ;;
+      --loaded-ok) loaded_ok=1; shift ;;
       --tag-who) TAG_WHO="$2"; shift 2 ;;
+      --tag) FIXED_TAG="$2"; shift 2 ;;
+      --fixture) fixture_sizes="$2"; shift 2 ;;
+      --head-app) given_head_app="$2"; shift 2 ;;
+      --verify-pr) verify_pr="$2"; shift 2 ;;
+      --base-from) base_from="$2"; shift 2 ;;
+      --target) verify_target="$2"; shift 2 ;;
+      --base-app) given_base_app="$2"; shift 2 ;;
       --arms|--lanes|--only-lanes) bench_args+=("$1" "$2"); shift 2 ;;
       --) shift; bench_args+=("$@"); break ;;
       *) bench_args+=("$1"); shift ;;
@@ -340,6 +375,7 @@ job() {
   trap finish EXIT
   trap 'say "stopped by a signal"; exit 143' TERM INT HUP
 
+  touch "$RUN/started"  # crash reports newer than this are this run's
   say "run $(basename "$RUN") on $(hostname -s) (macOS $(sw_vers -productVersion), $(sysctl -n hw.ncpu) cores, $(( $(sysctl -n hw.memsize) / 1073741824 )) GiB), session $(launchctl managername)"
   [[ "$(launchctl managername)" == Aqua ]] || die "this job is not in the console session ($(launchctl managername)): is $(id -un) logged in on this Mac's screen?" 69
   mkdir -p "$ROOT/wt" "$ROOT/cache"
@@ -358,18 +394,32 @@ job() {
   [[ -n "$harness_sha" ]] || die "no harness: none of ${harness_ref:-$HARNESS_REFS} holds $SUITE"
   harness="$(worktree "$harness_sha")"
   say "base ${base:0:12}  head ${head:0:12}  harness ${harness_sha:0:12}  runs $runs  bench arguments: ${bench_args[*]-}"
-  # The installed copy follows the harness's own.
-  if ! cmp -s "$harness/scripts/cmux-next/large-session-run-here.sh" "$ROOT/run-here.sh" 2>/dev/null; then
+  # The installed copy follows the default harness's own; a run on another harness (a task's branch, --harness)
+  # leaves it alone (such a run put its older runner over the installed one, mini-cmux15 2026-12-07).
+  if [[ -z "$harness_ref" ]] && ! cmp -s "$harness/scripts/cmux-next/large-session-run-here.sh" "$ROOT/run-here.sh" 2>/dev/null; then
     cp "$harness/scripts/cmux-next/large-session-run-here.sh" "$ROOT/run-here.sh.new" && chmod +x "$ROOT/run-here.sh.new" \
       && mv "$ROOT/run-here.sh.new" "$ROOT/run-here.sh" && say "installed this harness's runner as $ROOT/run-here.sh"
   fi
 
   wait_lock_free
-  local base_app head_app sides=(head)
-  head_app="$(build "$head" | tail -n 1)" || exit 70
+  local base_app head_app sides=(head) given
+  for given in "$given_head_app" "$given_base_app"; do
+    [[ -z "$given" || -d "$given/Contents/MacOS" ]] || die "no app bundle at $given" 66
+  done
+  if [[ -n "$given_head_app" ]]; then
+    head_app="$given_head_app"
+    say "head ${head:0:12}: the app given, $head_app (not built here; the commit is taken on the caller's word)"
+  else
+    head_app="$(build "$head" | tail -n 1)" || exit 70
+  fi
   base_app="$head_app"
-  if [[ "$base" != "$head" ]]; then
-    base_app="$(build "$base" | tail -n 1)" || exit 70
+  if [[ "$base" != "$head" || -n "$given_base_app" ]]; then
+    if [[ -n "$given_base_app" ]]; then
+      base_app="$given_base_app"
+      say "base ${base:0:12}: the app given, $base_app (not built here)"
+    else
+      base_app="$(build "$base" | tail -n 1)" || exit 70
+    fi
     sides=(base head)
   fi
 
@@ -377,6 +427,52 @@ job() {
     say "built: $head_app$([[ "$base" != "$head" ]] && printf ' and %s' "$base_app")"
     exit 0
   fi
+  if [[ -n "$fixture_sizes" ]]; then
+    # The saved-session fixtures (scripts/perf-bench/session_fixture.py): built once into the cache (thousands of
+    # shells through a headless daemon), then the app launched on each, its memory and launch time read, and quit.
+    (( loaded_ok )) || wait_quiet
+    take_measure_lock
+    local size
+    for size in ${fixture_sizes//,/ }; do
+      out="$RUN/fixture-$size"
+      mkdir -p "$out"
+      say "fixture $size with $(basename "$head_app") (log $out/fixture.log); uptime:$(uptime)"
+      app_running="$head_app"
+      ( cd "$harness" && CI_SHARED_CACHE_DIR="$ROOT/cache" exec python3 scripts/perf-bench/session_fixture.py launch \
+          --app "$head_app" --workspaces "$size" --out "$out" ) > "$out/fixture.log" 2>&1 &
+      bench_pid=$!
+      wait "$bench_pid" || code=$?
+      bench_pid=""
+      python3 "$harness/scripts/cmux-next/tag_teardown.py" "$head_app" >/dev/null 2>&1 || true
+      app_running=""
+      say "fixture $size: exit $code; $(grep -E '^SESSION-FIXTURE ' "$out/fixture.log" | tail -n 1 | cut -c1-1500 || true)"
+      (( code == 0 )) || { tail -n 25 "$out/fixture.log" | cut -c1-400; break; }
+    done
+    release_measure_lock
+    say "fixture tag: $(basename "$head_app" .app | sed 's/^cmux DEV //') (a fixture is its tag's: the suite's huge arm must run an app of this tag; --tag NAME pins it across commits)"
+    say "fixture reports: $(hostname -s):$RUN/fixture-<size>/ ; cache: $ROOT/cache/session-fixtures ($(du -sh "$ROOT/cache/session-fixtures" 2>/dev/null | cut -f1))"
+    exit "$code"
+  fi
+  # --base-from RUN[:SIDE]: the base side is not measured again; its reports are an earlier run's (SIDE `head` or `base`
+  # of ~/large-session/runs/RUN, default head: a run of the tip alone). One measurement of a tip serves every pull
+  # request verified against that tip; the page names the run they came from. Same app key or it is refused.
+  if [[ -n "$base_from" ]]; then
+    local from_run="${base_from%%:*}" from_side="head" n=0 d
+    [[ "$base_from" == *:* ]] && from_side="${base_from##*:}"
+    for d in "$ROOT/runs/$from_run/$from_side"-*; do
+      [[ -f "$d/report.json" ]] || continue
+      n=$((n + 1))
+      mkdir -p "$RUN/base-$n"
+      cp "$d/report.json" "$RUN/base-$n/report.json"
+    done
+    (( n > 0 )) || die "--base-from $base_from: no report under $ROOT/runs/$from_run/$from_side-*" 66
+    grep -q "\"commit\": \"$base\"" "$RUN/base-1/report.json" || die "--base-from $base_from: those reports are not of the base commit ${base:0:12}" 66
+    say "base ${base:0:12}: $n report(s) taken from run $from_run ($from_side), not measured again"
+    echo "$from_run:$from_side" > "$RUN/base-from"
+    sides=(head)
+  fi
+  # Quiet first, then the lock: a run that waits for somebody's build must not hold the lock while it waits.
+  (( loaded_ok )) || wait_quiet
   take_measure_lock
   local i side app sha out order
   for (( i = 1; i <= runs; i++ )); do
@@ -387,7 +483,14 @@ job() {
       if [[ "$side" == base ]]; then app="$base_app" sha="$base"; else app="$head_app" sha="$head"; fi
       out="$RUN/$side-$i"
       mkdir -p "$out"
-      wait_quiet
+      if (( loaded_ok )); then
+        say "--loaded-ok: timing beside whatever builds run on this Mac; counts hold, times do not"
+      elif [[ -n "$(heavy_builds)" ]]; then
+        # A build started under the lock: the lock goes back while this run waits for it.
+        release_measure_lock
+        wait_quiet
+        take_measure_lock
+      fi
       uptime > "$out/uptime-before.txt"
       heavy_builds > "$out/builds-before.txt"
       say "measuring $side ${sha:0:12}, run $i of $runs (log $out/bench.log); uptime:$(cat "$out/uptime-before.txt")"
@@ -398,6 +501,7 @@ job() {
       app_running="$app"
       ( cd "$harness" && CI_SHARED_CACHE_DIR="$ROOT/cache" exec python3 scripts/cmux-next/split-spring-terminal.py \
           --tag "$(basename "$app" .app | sed 's/^cmux DEV //')" --app "$app" --out "$out" --json "$out/report.json" --suite=large-session \
+          --symbols "$(dirname "$app")/symbols" \
           ${bench_args[@]+"${bench_args[@]}"} ) > "$out/bench.log" 2>&1 &
       bench_pid=$!
       # The suite's own lines, as they come, in the run's log.
@@ -420,8 +524,17 @@ job() {
     done
   done
   release_measure_lock
+  # The crash reports macOS wrote for a cmux process since this run started: a Release build that dies at launch (a
+  # trap no Debug test hits) shows here within the run, not in a person's NIGHTLY.
+  find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name 'cmux*.ips' -newer "$RUN/started" 2>/dev/null | sort > "$RUN/crash-reports.txt" || true
+  mkdir -p "$RUN/crash-reports"
+  while read -r ips; do [[ -n "$ips" ]] && cp "$ips" "$RUN/crash-reports/" 2>/dev/null || true; done < "$RUN/crash-reports.txt"
+  local verify_args=()
+  [[ -n "$verify_pr" ]] && verify_args+=(--verify "$verify_pr")
+  [[ -n "$verify_target" ]] && verify_args+=(--target "$verify_target")
+  if (( ${#verify_args[@]} )); then verify_args+=(--stable "$ROOT/stable-metrics.json"); fi
   python3 "$harness/scripts/cmux-next/large_session_summary.py" --run "$RUN" --base "$base" --head "$head" \
-    --harness "$harness_sha" --host "$(hostname -s)" || code=$?
+    --harness "$harness_sha" --host "$(hostname -s)" ${verify_args[@]+"${verify_args[@]}"} || code=$?
   say "reports: $(hostname -s):$RUN (summary.html, summary.json, <side>-<n>/report.json)"
   printf 'LARGE-SESSION-RUN {"host": "%s", "run": "%s", "summary": "%s/summary.json", "html": "%s/summary.html", "base": "%s", "head": "%s", "harness": "%s", "exit": %d}\n' \
     "$(hostname -s)" "$RUN" "$RUN" "$RUN" "$base" "$head" "$harness_sha" "$code"
@@ -435,7 +548,7 @@ if [[ "${1:-}" == "--job" ]]; then
   job "$@"
 fi
 case "${1:-}" in
-  ""|-h|--help) sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|-h|--help) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   --status) status; exit $? ;;
   --attach)
     job_running || die "nothing is running here" 1
@@ -446,6 +559,14 @@ case "${1:-}" in
     launchctl bootout "$DOMAIN/$LABEL" || true  # SIGTERM to the job: its trap ends the bench and the tagged app
     exit 0 ;;
 esac
+# --verify PR: one pull request against the tip it would merge into. BASE is feat-cmux-next, HEAD is GitHub's merge of the
+# pull request into it (refs/pull/PR/merge), both arms, one run, every lane; the summary gets the verdict page.
+if [[ "${1:-}" == "--verify" ]]; then
+  [[ "${2:-}" =~ ^[0-9]+$ ]] || die "usage: $(basename "$0") --verify PR [--target METRIC] [--who NAME] [--runs N] [--arms A,B] [--head-app APP] [...]" 2
+  pr="$2"
+  shift 2
+  set -- feat-cmux-next "refs/pull/$pr/merge" --verify-pr "$pr" "$@"
+fi
 (( $# >= 2 )) || die "usage: $(basename "$0") BASE HEAD [--runs N] [--arms A,B] [--lanes L] [--only-lanes L] [--harness REF] [--who NAME] [--wait] [--detach] [-- BENCH ARGUMENTS]" 2
 
 tag_who="" who="${SSH_CLIENT:-local}" wait_for_lock=0 detach=0 small_host_ok=0 passed=() arms="small,large" large_size=1500

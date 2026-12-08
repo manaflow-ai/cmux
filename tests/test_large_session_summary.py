@@ -20,7 +20,8 @@ def report(rows_made=1501.0, stalled=740.0, call=200.0, verdict="fail", reproduc
     if error:
         load["error"] = error
     return {"verdict": verdict, "reasons": ["new_chat_tab: rows_made 1501 per action in the large session"], "seconds": 1200,
-            "count_rows": [{"ok": False}, {"ok": True}], "perfect": [{"name": "no agent died", "pass": True, "detail": "0"}],
+            "count_rows": [{"ok": False}, {"ok": True}], "perfect": [{"name": "no agent died", "pass": True, "detail": "0"},
+                        {"name": "state correct after bursts", "pass": True, "detail": "4 bursts checked"}],
             "repro": {"reproduced": None if error else reproduced, "large": {"stalled_ms_per_tab": load["stalled_ms_per_tab"], "owners": load["owners"]}},
             "arms": {"large": {"actions": {"new_chat_tab": {"counts": {"rows_made": rows_made}, "main_task_runs": 1600.0, "call_ms_p95": call},
                                            "split": {"error": "refused", "counts": {"rows_made": 9}}},
@@ -68,6 +69,63 @@ class Compare(unittest.TestCase):
         self.assertFalse(summary.compare(summary.spread([700, 740, 900]), summary.spread([690, 720, 880]))["changed"])  # overlap
         self.assertFalse(summary.compare(summary.spread([100, 100, 100]), summary.spread([104, 104, 104]))["changed"])  # 4%
         self.assertIsNone(summary.compare(summary.spread([]), head)["changed"])
+
+
+class Launch(unittest.TestCase):
+    def arm(self, **more):
+        return dict({"launch_ready_s": 1.3, "churn": {"turns": {"turns": 9}}, "relaunch": {"ready_s": 1.2}}, **more)
+
+    def test_every_arm_up_and_no_crash_report_is_ok(self):
+        runs = [{"side": "head", "n": 1, "report": {"arms": {"small": self.arm(), "huge": {"not_run": "no fixture"}}}}]
+        out = summary.launch_check(runs, [])
+        self.assertEqual((out["launch_ok"], out["arms"], out["launched"], out["alive_at_end"]), (True, 1, 1, 1))
+
+    def test_a_crash_report_or_an_arm_that_died_is_not_ok(self):
+        runs = [{"side": "head", "n": 1, "report": {"arms": {"small": self.arm()}}}]
+        self.assertFalse(summary.launch_check(runs, ["cmux-2026-12-07-150200.ips"])["launch_ok"])
+        died = [{"side": "head", "n": 1, "report": {"arms": {"small": {"launch_ready_s": 1.3, "error": "ConnectionRefusedError"}}}}]
+        out = summary.launch_check(died, [])
+        self.assertFalse(out["launch_ok"])
+        self.assertIn("ConnectionRefusedError", out["problems"][0])
+        self.assertFalse(summary.launch_check([{"side": "head", "n": 1, "report": {"crashed": "small: app did not launch: crashed"}}], [])["launch_ok"])
+        self.assertFalse(summary.launch_check([], [])["launch_ok"])  # nothing launched is not a pass
+
+
+class Verify(unittest.TestCase):
+    def pair(self, head_rows=3.0, head_call=200.0, head_stalled=20.0):
+        runs = [{"side": "base", "n": 1, "report": report()},
+                {"side": "head", "n": 1, "report": report(rows_made=head_rows, call=head_call, stalled=head_stalled, verdict="pass", reproduced=False)}]
+        out = summary.summarize(runs)
+        out["launch"] = {"launch_ok": True, "crash_reports": []}
+        return out
+
+    def test_a_fix_passes_when_its_target_moved_and_nothing_is_worse(self):
+        check = summary.verify(self.pair(), None, "large.new_chat_tab.counts.rows_made", "76339")
+        self.assertEqual((check["verdict"], check["target"]["moved_as_claimed"], check["worse_total"]), ("pass", True, 0))
+
+    def test_a_target_that_did_not_move_fails(self):
+        check = summary.verify(self.pair(head_rows=1501.0), None, "large.new_chat_tab.counts.rows_made", "1")
+        self.assertEqual(check["verdict"], "fail")
+        self.assertIn("did not move", " ".join(check["reasons"]))
+
+    def test_a_worse_stable_metric_fails_and_an_unlisted_one_is_not_judged(self):
+        slower = self.pair(head_call=400.0)
+        self.assertEqual(summary.verify(slower, None, None, "1")["verdict"], "pass")  # counts only: a time is not judged
+        check = summary.verify(slower, ["large.new_chat_tab.call_ms_p95"], None, "1")
+        self.assertEqual((check["verdict"], check["worse"][0]["metric"]), ("fail", "large.new_chat_tab.call_ms_p95"))
+
+    def test_an_unmeasured_line_never_passes(self):
+        out = self.pair()
+        for run in out["runs"]:
+            run["perfect"] = [p for p in run["perfect"] if p["name"] != "state correct after bursts"]
+        check = summary.verify(out, None, "large.new_chat_tab.counts.rows_made", "1")
+        self.assertEqual(check["verdict"], "fail")
+        self.assertIn("not measured", " ".join(check["reasons"]))
+
+    def test_a_crash_report_fails_whatever_the_numbers(self):
+        out = self.pair()
+        out["launch"] = {"launch_ok": False, "crash_reports": ["cmux-2026-12-07-150200.ips"]}
+        self.assertEqual(summary.verify(out, None, "large.new_chat_tab.counts.rows_made", "1")["verdict"], "fail")
 
 
 class Summarize(unittest.TestCase):
