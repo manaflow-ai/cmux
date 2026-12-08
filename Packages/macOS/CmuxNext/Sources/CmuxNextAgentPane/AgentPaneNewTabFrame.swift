@@ -39,6 +39,12 @@ public final class AgentPaneNewTabFrame {
         return frames.last { $0.generation == generation && $0.appearance == appearance && size == $0.size }?.image
     }
 
+    /// ``image(size:appearance:)`` with where it draws in a content area of `size` (``AgentPagePicture``): the whole
+    /// area, as every frame kept today.
+    public func picture(size: CGSize, appearance: NSAppearance.Name?) -> AgentPagePicture? {
+        image(size: size, appearance: appearance).map(AgentPagePicture.init(filling:))
+    }
+
     /// Keeps `image` as the frame at `size` and `appearance`, the newest one.
     func store(_ image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64) {
         frames.removeAll { $0.size == size && $0.appearance == appearance }

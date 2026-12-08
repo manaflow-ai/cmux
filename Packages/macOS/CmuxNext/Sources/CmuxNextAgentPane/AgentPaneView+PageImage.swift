@@ -86,4 +86,10 @@ extension AgentPaneLaunchImages {
     public func takeCovering(_ key: String, newTab: Bool, size: NSSize, appearance: NSAppearance.Name?, in scope: NSView) -> NSImage? {
         take(key, size: size, appearance: appearance).flatMap { AgentPaneView.savedPictureCovers($0, newTab: newTab, in: scope) ? $0 : nil }
     }
+
+    /// ``takeCovering(_:newTab:size:appearance:in:)`` with where the picture draws in a content area of `size`
+    /// (``AgentPagePicture``): the whole area, as every picture kept today.
+    public func takeCoveringPicture(_ key: String, newTab: Bool, size: NSSize, appearance: NSAppearance.Name?, in scope: NSView) -> AgentPagePicture? {
+        takeCovering(key, newTab: newTab, size: size, appearance: appearance, in: scope).map(AgentPagePicture.init(filling:))
+    }
 }

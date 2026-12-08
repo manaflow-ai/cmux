@@ -6,8 +6,15 @@ public protocol AgentPaneMoveCoverHost: NSView {
     var launchImageView: NSView? { get }
     var launchImageInvokesResizeCallback: Bool { get set }
     var onLaunchImageCleared: (() -> Void)? { get set }
-    func showLaunchImage(_ image: NSImage, limit: Duration)
+    /// Draws `image` under the content until the live page paints. `place` is where its pixels go in the content
+    /// area (``AgentPagePicture/page``: points, origin top-left, y down); nil draws it top-left over the whole area.
+    func showLaunchImage(_ image: NSImage, at place: CGRect?, limit: Duration)
     func clearLaunchImage(ifShowing image: NSView)
+}
+
+extension AgentPaneMoveCoverHost {
+    /// A picture of the whole content area.
+    public func showLaunchImage(_ image: NSImage, limit: Duration) { showLaunchImage(image, at: nil, limit: limit) }
 }
 
 extension AgentPaneView {
