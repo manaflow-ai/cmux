@@ -121,8 +121,6 @@ struct TerminalCommitMotionFrameTests {
         var waited = 0
         /// The main-thread time of each frame tick from the change to the one that showed it (its step and layout, ms).
         var tickMs: [Double] = []
-        /// The passes in which the presenter kept a drawn frame of the size for the program's redraw.
-        var programHolds = 0
     }
 
     /// The last line of `session`'s viewport that has text.
@@ -163,7 +161,6 @@ struct TerminalCommitMotionFrameTests {
         defer { (presenter.presentingHook, presenter.presentedHook) = (nil, nil) }
 
         let sentBefore = owner.reports.withLock { $0.count }
-        let holdsBefore = presenter.stats.programHolds
         rig.model.apply(screens: screens)
         rig.root.syncWithModel()
         motion.tickMs.append(await Frames.stepFrame(rig).ms)
@@ -188,7 +185,6 @@ struct TerminalCommitMotionFrameTests {
         }
         try #require(!Self.moves(screen), "SETUP: the motion ran \(frames) frames and did not end")
         motion.gridsSent = owner.reports.withLock { $0.count } - sentBefore
-        motion.programHolds = presenter.stats.programHolds - holdsBefore
         let shown = await Frames.commits(rig, seconds: 2) { _ in terminal.bounds.size != before && Frames.showsItsOwnFrame(session) }
         try #require(shown, "the terminal kept its size before the change, \(Frames.text(terminal.bounds.size)), after the motion ended")
         return motion
@@ -311,7 +307,6 @@ struct TerminalCommitMotionFrameTests {
         let blank = motion.ink.enumerated().filter { $0.element < inkBefore * 0.25 }
         #expect(blank.isEmpty, "the \(act) showed its terminal empty in \(blank.count) of \(motion.ink.count) frames")
         #expect(motion.waited <= TerminalHostView.commitReportTicks, "the \(act) waited \(motion.waited) frame ticks for its terminal")
-        #expect(motion.programHolds == 0, "the presenter kept the terminal's frame for a program \(motion.programHolds) times")
         #expect(motion.gridsSent == 1, "the \(act) sent its terminal's PTY \(motion.gridsSent) grids, not one")
         let owner = try #require(session.io as? AnnouncingTerminalIO)
         #expect(owner.reports.withLock { $0.last?.grid } == session.surfaceView.fittedGrid, "the PTY's last grid is not the grid the terminal rests at")
@@ -339,7 +334,7 @@ struct TerminalCommitMotionFrameTests {
                       FullScreen(act: .close), FullScreen(act: .split)])
     func aFullScreenProgramsTerminalIsNeverHeldForItsProgram(_ fullScreen: FullScreen) async throws {
         let (act, redraw) = (fullScreen.act, fullScreen.redraw)
-        let ring: Program.Output = { TerminalResizeProgramHoldTests.ring(cols: $0, rows: $1) }
+        let ring: Program.Output = { TerminalResizeFullScreenProgramTests.ring(cols: $0, rows: $1) }
         let program = switch redraw {
         case .atOnce: Program(now: ring)
         case .late: Program(later: (delay: 200, output: ring))
@@ -352,7 +347,7 @@ struct TerminalCommitMotionFrameTests {
         try await Self.setUp(act, on: rig)
         for (io, session) in zip(rig.ios, rig.sessions) {
             let grid = try #require(session.surfaceView.fittedGrid, "SETUP: a terminal fits no grid")
-            io.send(.output(TerminalResizeProgramHoldTests.ring(cols: grid.columns, rows: grid.rows)))
+            io.send(.output(TerminalResizeFullScreenProgramTests.ring(cols: grid.columns, rows: grid.rows)))
         }
         let screenShown = await Frames.commits(rig, seconds: 2) { _ in terminal.lane?.showsAlternateScreen == true }
         try #require(screenShown, "SETUP: the program is not on the alternate screen")
@@ -365,7 +360,6 @@ struct TerminalCommitMotionFrameTests {
         try #require(after != before, "SETUP: the terminal's grid stayed \(Frames.text(before)) through the \(act)")
         #expect(motion.notAtItsSize.isEmpty,
                 "the \(act) showed the program's terminal at another size than its pane's in \(motion.notAtItsSize.count) of \(motion.steps) frames (step: bounds, wanted): \(motion.notAtItsSize.prefix(6))")
-        #expect(motion.programHolds == 0, "the presenter kept the terminal's frame for its program \(motion.programHolds) times")
         #expect(motion.waited <= TerminalHostView.commitReportTicks, "the \(act) waited \(motion.waited) frame ticks for its terminal")
         let sent = try #require(motion.gridAtFirstPresent, "SETUP: no frame of the terminal's new size presented")
         #expect(sent == after, "the first frame of the new size presented while the PTY had \(Frames.text(sent)), not the new grid \(Frames.text(after))")
@@ -415,7 +409,6 @@ struct TerminalCommitMotionFrameTests {
         try #require(motion.ink.count >= 4, "SETUP: the \(act) had only \(motion.ink.count) judged steps")
         #expect(motion.notAtItsSize.isEmpty,
                 "the \(act) showed its terminal at another size than its pane's in \(motion.notAtItsSize.count) of \(motion.steps) frames: \(motion.notAtItsSize.prefix(6))")
-        #expect(motion.programHolds == 0, "the presenter kept the terminal's frame for its program \(motion.programHolds) times")
         if repaintsAfter != 40 {
             // Its repaint is 200 ms or more after its erase: the erased screen shows in between, while the pane moves.
             #expect(motion.ink.contains { $0 < inkBefore * 0.25 },
@@ -483,6 +476,5 @@ struct TerminalCommitMotionFrameTests {
         let motion = try await Self.run(rig, to: Self.zoomed("p2"))
         #expect(motion.notAtItsSize.isEmpty,
                 "a zoom after a motion that never ended showed its terminal at another size than its pane's in \(motion.notAtItsSize.count) of \(motion.steps) frames: \(motion.notAtItsSize.prefix(6))")
-        #expect(motion.programHolds == 0, "the presenter kept the terminal's frame for a program \(motion.programHolds) times")
     }
 }
