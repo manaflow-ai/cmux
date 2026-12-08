@@ -1,10 +1,10 @@
 // The Files page's buttons (#75699) through the page and its mock host: a folder row's New File and New
 // Folder; Files Home's Browse Files, New File and recent files; an image's zoom pill; a binary file's Open
-// in Tab; the notice's Dismiss. They are ui/Button, and a folder row's names ui/Tooltip. The tests named
-// "Files buttons..." hold what each did when #75699 drew them as raw buttons with title attributes (they
-// pass on that version too); the last two hold the tooltips that replace the titles and their layer.
-// The sidebar header (Refresh, New File, New Folder, the root's folder menu) and Home's Open Folder are
-// #76369's own raw buttons, not converted here; the first test holds the header's behavior all the same.
+// in Tab; the notice's Dismiss; #76369's sidebar header (Refresh, New File, New Folder, the root's folder
+// switcher with its recent folders and Choose Folder…) and Home's Open Folder. They are ui/Button, and
+// their names ui/Tooltip. The tests named "Files buttons..." hold what each did as a raw button with a
+// title attribute (they pass on that version too); the others hold the tooltips that replace the titles
+// and their layer.
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { act } from "react";
