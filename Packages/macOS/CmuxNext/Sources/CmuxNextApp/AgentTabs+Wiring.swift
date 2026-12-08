@@ -75,7 +75,7 @@ extension AgentTabStore {
         // then made a plain chat: it becomes the page now, unless it already has a session.
         if let view = views[scoped], let page = newTabPages[scoped]?.page {
             view.becomeNewTab(page)
-            if view.model.newTab == nil { newTabPages[scoped] = nil }
+            if view.model.newTab == nil { newTabPages[scoped] = nil; newTabOmnibars.release(scoped) }
         }
         track(key, in: daemon.store, machine: daemon.machineID)
         return response.surface
