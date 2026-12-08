@@ -487,6 +487,17 @@ fn a_restart_goes_back_to_its_phase() {
     assert_eq!(restart_phase(true), "created");
 }
 
+#[test]
+fn a_machine_create_sends_create_directly_and_an_environment_boots() {
+    // cmux-platform#3568 retired cloud.machine.place: one op, no place-then-fallback round trip.
+    let plain = create_params(&CreateInput::default());
+    assert_eq!(plain.op, CREATE_OP);
+    assert_eq!(plain.op, "cloud.machine.create");
+    let booted =
+        create_params(&CreateInput { environment: Some("env_1".into()), ..CreateInput::default() });
+    assert_eq!(booted.op, BOOT_OP);
+}
+
 /// Every size's exact shape (cmux-platform Sizes.ts MACHINE_SIZES; `lgx` too, which a resize reaches and an exact
 /// create may name) goes to the platform as it was asked, with its name when one was given, never the default
 /// machine's shape in its place. Only a 2 vCPU / 4 GiB ask with a disk of at most 20 GiB may be handed a warm spare

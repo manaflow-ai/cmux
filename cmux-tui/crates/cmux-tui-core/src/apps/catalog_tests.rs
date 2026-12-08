@@ -155,7 +155,7 @@ fn contributed_keybindings_list_in_keybindings_json_form() {
     );
 }
 
-/// The ops the Cloud start sends (cmux-cloud-start-core `create_flow`: PLACE_OP, CREATE_OP, BOOT_OP),
+/// The ops the Cloud start sends (cmux-cloud-start-core `create_flow`: CREATE_OP, BOOT_OP),
 /// through the real supervisor admission: the SOURCE manifest and the copy the app bundles must list
 /// each in `serves.ops`, and the packed backend catalog must hold its policy, or the supervisor refuses
 /// it as "cmux/cloud has no op …" before anything reaches the server (the cloud.machine.place break,
