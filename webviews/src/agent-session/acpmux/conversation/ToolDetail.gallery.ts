@@ -61,7 +61,10 @@ const restyled =
   };
 
 /// The same call while it runs: no output yet.
-const running = (call: ReturnType<typeof tool>) => ({ ...call, tool: { ...call.tool!, status: "in_progress", output: undefined } });
+const running = (call: ReturnType<typeof tool>) => ({
+  ...call,
+  tool: { ...call.tool!, status: "in_progress", output: undefined },
+});
 
 const generic = chat([
   user("Look into the hydration warning in a separate session", 3),
@@ -99,12 +102,15 @@ export default agentPaneEntry({
         user("File an issue, read the plan, then delete the old ticket", 3),
         activity([running(createIssue())], 2),
         activity([createIssue()], 2),
-        activity([
-          tool("mcp__linear__delete_issue", "other", "failed", {
-            inputSummary: JSON.stringify({ title: "Old hydration ticket" }),
-            output: "Error: issue not found",
-          }),
-        ], 1),
+        activity(
+          [
+            tool("mcp__linear__delete_issue", "other", "failed", {
+              inputSummary: JSON.stringify({ title: "Old hydration ticket" }),
+              output: "Error: issue not found",
+            }),
+          ],
+          1,
+        ),
       ]),
     },
     generic: {

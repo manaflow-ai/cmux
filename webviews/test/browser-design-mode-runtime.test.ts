@@ -369,8 +369,8 @@ test("↑ outlines the parent and ↓ comes back; a click then picks the walked-
 });
 
 test("the dock: V, R, D and E pick the mode, its buttons too, it counts the chat's picks, and Done leaves", () => {
-  // The handle, the four modes, Send and its caret, Done.
-  expect(dock().querySelectorAll("button").length).toBe(8);
+  // The handle, the four modes, Measure, Send and its caret, Done.
+  expect(dock().querySelectorAll("button").length).toBe(9);
   expect(pressedMode()).toBe(0);
   pageKey("r");
   expect(pressedMode()).toBe(1);
@@ -424,6 +424,7 @@ test("right click opens react-grab's menu for the element; Comment opens its bub
   expect(Array.from(menu().querySelectorAll("button")).map((button) => button.firstChild!.textContent)).toEqual([
     "Comment",
     "Copy",
+    "Copy Picture",
     "Copy HTML",
     "Copy Selector",
     "Select Parent",
