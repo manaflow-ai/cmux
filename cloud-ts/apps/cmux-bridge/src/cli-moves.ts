@@ -1,5 +1,5 @@
 import { CloudClient } from "@cloud-ts/client";
-import { AcpmuxSocket, socketPath } from "./acpmux.ts";
+import { AcpmuxSocket, socketFor, socketPath } from "./acpmux.ts";
 import { accountAuth } from "./auth.ts";
 import { optionsFromEnv } from "./config.ts";
 import { localAgents } from "./extras.ts";
@@ -44,7 +44,7 @@ function deps(f: Flags, env: Env): MoveDeps & { store: SessionStore } {
     client,
     registry: new MoveRegistry(movePaths(o.statePath).registry),
     store: new SessionStore(o.statePath),
-    local: new AcpmuxSocket(typeof f.socket === "string" ? f.socket : socketPath(env), localAgents(env)),
+    local: new AcpmuxSocket(typeof f.socket === "string" ? socketFor(f.socket) : socketPath(env), localAgents(env)),
     hostId: hostIdOf(env),
     home: (typeof f.home === "string" ? f.home : env.CMUX_CLOUD_V2_HARNESS_HOME) || undefined,
     size: o.size,

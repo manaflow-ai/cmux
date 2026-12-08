@@ -51,7 +51,7 @@ class FakeCodexImport:
 
 class CloudChatProofTests(unittest.TestCase):
     def run_proof(self, *, backend_name="staging", backend=None, environment=None, wrong_bundle=False,
-                  signed_in=True, reply="CLOUD_BROWSER_PROOF_OK title=Example Domain h1=Example Domain", cleanup_exit=0, app_exits=True,
+                  signed_in=True, reply="CLOUD_BROWSER_PROOF_OK title=Example Domain", cleanup_exit=0, app_exits=True,
                   from_folder=False, folder_reply=True, cut_off_chat=False, grant=False, login="", agent="claude",
                   cache=False, secret_exit=0, shipped=False, codex_import=None):
         calls = []
@@ -151,6 +151,9 @@ class CloudChatProofTests(unittest.TestCase):
                         {"seq": 2, "t": "tool", "id": "browser-1", "status": "completed", "title": "Bash",
                          "input": {"command": f"agent-browser open {browser_url}"},
                          "content": [{"text": "Example Domain"}]}]}
+                elif words[1:] == ["doctor", "--json"]:
+                    # Cloud v2's own sign-in read (no token in its answer): what a shipped build names its user by.
+                    value = {"signed_in": signed_in, "user_id": "stack-user-1", "team_id": "team-1"}
                 elif words[1] == "chats":
                     self.assertEqual(words[2:], ["--json"])
                     value = {"chats": chats + [{"thread_id": "t-other", "machine_id": "machine-other", "title": "another-run"}]}
@@ -367,7 +370,7 @@ class CloudChatProofTests(unittest.TestCase):
                 # run rounds it to 0 ms, so the proof asserts that it was recorded, never that it is
                 # above a threshold.
                 self.assertIsInstance(steps["selected backend active and signed in"]["elapsed_ms"], int)
-                self.assertEqual(steps["cloud start-chat"]["reply"], "CLOUD_BROWSER_PROOF_OK title=Example Domain h1=Example Domain")
+                self.assertEqual(steps["cloud start-chat"]["reply"], "CLOUD_BROWSER_PROOF_OK title=Example Domain")
                 self.assertEqual(steps["cloud start-chat"]["thread_id"], "thread-proof")
                 self.assertEqual(steps["cloud start-chat"]["machine_id"], "machine-proof")
                 self.assertEqual(steps["cloud machines delete"]["exit"], 0)
@@ -377,9 +380,9 @@ class CloudChatProofTests(unittest.TestCase):
                 chat_index = next(index for index, words in enumerate(calls)
                                   if words[:2] == ["bridge", "start-chat"])
                 self.assertLess(max(index for index, words in enumerate(calls) if words == auth), chat_index)
-                self.assertEqual(steps["revoke VM token"]["exit"], 0)
-                self.assertLess(calls.index(["vm", "token", "revoke", "--json"]),
-                                calls.index(["app", "quit", "--json"]))
+                # Cloud v2 makes no VM agent key (#75040), so there is none to create or revoke.
+                self.assertNotIn("revoke VM token", steps)
+                self.assertFalse(any(words[:2] == ["vm", "token"] for words in calls))
                 self.assertEqual(calls[-1], ["app", "quit", "--json"])
                 self.assertEqual(steps["app exited"]["exit"], 0)
                 self.assertFalse(any(words[:2] == ["cloud", "env"] for words in calls))
@@ -533,7 +536,7 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertTrue(evidence["from_folder"])
         chat = next(step for step in evidence["steps"] if step["step"] == "cloud start-chat")
         self.assertTrue(chat["folder_proof"]["word_in_reply"])
-        self.assertTrue(chat["reply"].startswith("CLOUD_BROWSER_PROOF_OK title=Example Domain h1=Example Domain folder=folder"))
+        self.assertTrue(chat["reply"].startswith("CLOUD_BROWSER_PROOF_OK title=Example Domain folder=folder"))
 
     def test_from_folder_fails_when_the_reply_lacks_the_folder_word(self):
         code, evidence, calls = self.run_proof(from_folder=True, folder_reply=False)
@@ -576,9 +579,9 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertEqual(evidence["result"], "fail: selected backend active and signed in")
         self.assert_no_cloud_work(calls)
         step = {step["step"]: step for step in evidence["steps"]}["selected backend active and signed in"]
-        self.assertIs(step["loaded"], False)
-        self.assertEqual(step["account"], {"signed_in": False, "team": True})
-        self.assertIn('"loaded": false', step["stderr"])
+        # Cloud v2's `cloud doctor` answers signed_in at its top level (no account block, no `loaded`).
+        self.assertIs(step["signed_in"], False)
+        self.assertIn('"signed_in": false', step["stderr"])
         self.assertNotIn("stack-user-1", json.dumps(evidence), "The step never names the account's user")
 
     def test_missing_reply_fails_but_still_deletes_created_machine(self):
