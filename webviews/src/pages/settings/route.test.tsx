@@ -25,8 +25,11 @@ test("a route the host opens moves the section list's mark with the page", async
   await run(() => page!.history.push("/settings/appearance"));
   expect(page.container.querySelector("[data-section]")?.getAttribute("data-section")).toBe("appearance");
   expect(current(page)).toEqual(["appearance"]);
-  await run(() => page!.history.push("/settings/appearance?focus=appearance.borders"));
+  await run(() => page!.history.push("/settings/appearance?focus=appearance.fontSmoothing"));
   expect(current(page)).toEqual(["appearance"]);
+  // A link to Borders opens Tabs, which now draws Borders in Panes and Splits.
+  await run(() => page!.history.push("/settings/appearance?focus=appearance.borders"));
+  expect(current(page)).toEqual(["tabs"]);
   // A link to Density stays on Appearance, which draws the density card.
   await run(() => page!.history.push("/settings/appearance?focus=appearance.density"));
   expect(current(page)).toEqual(["appearance"]);

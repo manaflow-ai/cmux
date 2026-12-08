@@ -37,13 +37,21 @@ final class AgentPaneNewTabToolbarPresenter {
 
     private static let browserOnlyMoreActions: Set<ActionID> = [
         "find",
+        "findNext",
+        "browser.findPrevious",
         "browserPrint",
         "browserDevice",
         "browserScreenshotSection",
         "browserScreenshotPage",
+        "browser.copyURL",
+        "palette.browserOpenDefault",
+        "toggleBrowserDeveloperTools",
+        "showBrowserJavaScriptConsole",
+        "inspectBrowserElement",
         "toggleBrowserFocusMode",
         "browser.openInWebKit",
         "browser.openInChromium",
+        "bookmark.addPage",
     ]
 
     func dismiss() {
@@ -95,6 +103,7 @@ final class AgentPaneNewTabToolbarPresenter {
     private func showGlass(_ menu: NSMenu, for button: AgentPaneNewTabToolbarButton, anchor: NSView) -> Bool {
         guard let window = anchor.window else { return false }
         let glass = GlassMenu(menu: menu)
+        if button == .more { glass.chromeStyle = .browserMore }
         let isNativeControl = anchor is any GlassMenuAnchorControl
         weak var focused = window.firstResponder
         glass.onClose = { [weak self, weak window, weak glass, weak anchor] in
@@ -145,6 +154,10 @@ final class AgentPaneNewTabToolbarPresenter {
     private static func pruneBrowserOnlyItems(in menu: NSMenu, target: ActionTargetRef, registry: ActionRegistry) {
         for index in stride(from: menu.items.count - 1, through: 0, by: -1) {
             let item = menu.items[index]
+            if item.identifier?.rawValue == "cmux.browser.more.findAndEdit" {
+                menu.removeItem(at: index)
+                continue
+            }
             if let submenu = item.submenu {
                 pruneBrowserOnlyItems(in: submenu, target: target, registry: registry)
                 if submenu.items.isEmpty { menu.removeItem(at: index) }
@@ -158,7 +171,7 @@ final class AgentPaneNewTabToolbarPresenter {
                     target: target,
                     title: item.title
                 ) {
-                    folder.image = nil
+                    folder.image = item.image
                     menu.removeItem(at: index)
                     menu.insertItem(folder, at: index)
                 } else {
