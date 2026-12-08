@@ -610,11 +610,6 @@ def test_every_pull_request_head_runs_the_check_over_every_workflow() -> None:
     assert route.index("check_reusable_workflow_permissions.py --workflows-dir") < route.index("pr_router.py route")
 
 
-if __name__ == "__main__":
-    for name, value in sorted(globals().items()):
-        if name.startswith("test_") and callable(value):
-            value()
-    print("PASS: reusable workflow permission guard")
 
 
 GATE = ROOT / "scripts" / "cmux-next" / "prepush-gate.py"
@@ -685,3 +680,17 @@ def test_prepush_gate_refuses_a_push_that_adds_a_startup_failure() -> None:
     subprocess.run([*env_git, "add", "-A"], check=True)
     subprocess.run([*env_git, "commit", "-qm", "readme"], check=True)
     assert gate.reusable_perms_drift(repo, again, "HEAD") == []
+
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

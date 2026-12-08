@@ -26,6 +26,7 @@ import bench_relaunch_reconnect as relaunch
 import idle_cost_load as load
 
 PAINT = re.compile(r"chat-open painted ms=(\d+).*\bseen=true\b")
+FORCED_REVEAL = "agent pane page did not report its first paint in sight; showing it"
 HISTORY_LIMIT = 400
 ROWS_PER_TURN = 300
 STREAM_CHUNKS_PER_SECOND = 30
@@ -122,11 +123,18 @@ def wait_for_paint(events, session, begin, deadline):
         except Empty:
             break
         message = packet["eventMessage"]
-        if session_field not in message.split():
+        forced_reveal = FORCED_REVEAL in message
+        if not forced_reveal and session_field not in message.split():
             continue
         when = datetime.fromisoformat(packet["timestamp"]).timestamp()
         if when < begin:
+            if not forced_reveal and PAINT.search(message):
+                last_mark = "session painted before selection"
             continue
+        if forced_reveal:
+            # Older builds emit a paint receipt when the native fallback uncovers the pane.
+            # Its warning has no session ID, so conservatively reject the current selection.
+            return {"status": "paint_forced_reveal", "mark": FORCED_REVEAL}
         last_mark = message.replace(session, "<fixture>")
         if receipt := PAINT.search(message):
             return {"status": "painted", "paint_epoch": when, "pane_ms": int(receipt[1]), "mark": last_mark}
@@ -158,7 +166,7 @@ def cpu_delta(before, after, started):
             "cpu_window_ms": round((time.monotonic() - started) * 1000, 3)}
 
 
-def select_workspace(app, events, session, workspace, timeout, app_process=None):
+def select_workspace(app, events, session, workspace, timeout, app_process=None, *, route_begin=None):
     before_cpu = cpu_sample(*app_process) if app_process else None
     started = time.monotonic()
     begin = time.time()
@@ -170,6 +178,8 @@ def select_workspace(app, events, session, workspace, timeout, app_process=None)
             sample.update(cpu_delta(before_cpu, cpu_sample(*app_process), started))
             sample["paint_to_cpu_sample_ms"] = round((time.time() - painted) * 1000, 2)
         sample["selection_ms"] = round((painted - begin) * 1000, 2)
+        if route_begin is not None:
+            sample["connect_to_paint_ms"] = round((painted - route_begin) * 1000, 2)
     return sample
 
 
@@ -214,6 +224,44 @@ def open_chat_workspace(app, session, name):
     return workspace
 
 
+def connect_peer(socket, entry):
+    started = time.monotonic()
+    reply = load.rpc(socket, "_acpmux/peer_add", entry, timeout=90)
+    elapsed = round((time.monotonic() - started) * 1000, 2)
+    wait = reply.get("wait", {})
+    if wait.get("settled") is not True or (wait.get("peer") or {}).get("connected") is not True:
+        raise RuntimeError("loopback peer did not acknowledge a connected link")
+    return {"connect_rpc_ms": elapsed, "daemon_wait_ms": wait["waitedMs"]}
+
+
+def discover_peer_sessions(socket, sessions, peer_name):
+    started = time.monotonic()
+    mirrors = {origin: mirror for mirror, origin in
+               load.remote_rows(socket, sessions, seconds=30, peer_name=peer_name)}
+    elapsed = round((time.monotonic() - started) * 1000, 2)
+    if mirrors.keys() != sessions:
+        raise RuntimeError(f"the daemon listed {len(mirrors)} of {len(sessions)} peer fixtures")
+    return mirrors, elapsed
+
+
+def cold_peer_sample(app, events, socket, entry, session, name, timeout, app_process):
+    # Give each sample a new peer name so a previous connection or mirror cannot satisfy this one.
+    entry = dict(entry, name=f"{entry['name']}-{uuid.uuid4().hex[:8]}")
+    began = time.time()
+    try:
+        timings = connect_peer(socket, entry)
+        mirrors, timings["list_all_ms"] = discover_peer_sessions(socket, {session}, entry["name"])
+        session = mirrors[session]
+        started = time.monotonic()
+        workspace = open_chat_workspace(app, session, name)
+        timings["workspace_create_ms"] = round((time.monotonic() - started) * 1000, 2)
+        sample = select_workspace(app, events, session, workspace, timeout, app_process=app_process, route_begin=began)
+        # Read history only after selecting this fixture, while its peer remains connected.
+        return {**sample, **timings, **history_probe(socket, session)}
+    finally:
+        load.rpc(socket, "_acpmux/peer_remove", {"name": entry["name"]}, timeout=5)
+
+
 def stream_latest(socket, sessions):
     latest = []
     for session in sessions:
@@ -232,7 +280,7 @@ def send_streams(command, env, source, sessions, seconds):
 
 
 def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming=0, *,
-            expected_source=None, artifact_digest=None, relaunch_app=None):
+            expected_source=None, artifact_digest=None, relaunch_app=None, cold_peer=False):
     bundle, socket, pid, info = running_side_copy(side, expected_source)
     app = bm.App(str(bundle), str(socket))
     fixture = str(NEXT_SCRIPTS / "chat_open_agent.py")
@@ -242,7 +290,7 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
     report = {"build": info["CFBundleVersion"], "commit": source_commit(info["CMUXCommit"]),
               "bundle_commit": info["CMUXCommit"], "pairs": pairs,
               "history_rows": rows, "history_limit": HISTORY_LIMIT, "timeout_s": timeout, "samples": [],
-              "remote_route": "loopback_ws_warm", "render_breakdown": None,
+              "remote_route": "loopback_ws_cold" if cold_peer else "loopback_ws_warm", "render_breakdown": None,
               "target_fixture": {"chat_panes": 1, "seeded_history_rows": rows}}
     if artifact_digest:
         report.update(commit=expected_source, artifact_sha256=artifact_digest)
@@ -268,13 +316,9 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                 remote_session = json.loads(made)["sessionId"]
                 seed_history(peer_command, peer.env, source, remote_session, rows)
                 sessions.append((local_session, remote_session))
-            start = time.monotonic()
-            attempted_connect = True
-            connect = load.rpc(local_socket, "_acpmux/peer_add", peer.entry, timeout=90)
-            connect_ms = round((time.monotonic() - start) * 1000, 2)
-            wait = connect.get("wait", {})
-            if wait.get("settled") is not True or (wait.get("peer") or {}).get("connected") is not True:
-                raise RuntimeError("loopback peer did not acknowledge a connected link")
+            if not cold_peer:
+                attempted_connect = True
+                report["peer_setup"] = connect_peer(local_socket, peer.entry)
             # Use the selected daemon for the rest of the run. A second socket could not own this peer link.
             background = []
             for index in range(pairs + 1, pairs + workspace_fill + 1):
@@ -283,32 +327,34 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                 background.append(session)
             background_workspaces = [open_chat_workspace(app, session, f"Background benchmark chat {index}")
                                      for index, session in enumerate(background, 1)]
-            begin_list = time.monotonic()
-            mirrors = {origin: mirror for mirror, origin in
-                       load.remote_rows(local_socket, {remote for _, remote in sessions}, seconds=30)}
-            if len(mirrors) != pairs:
-                raise RuntimeError(f"the daemon listed {len(mirrors)} of {pairs} peer fixtures")
-            report["peer_setup"] = {"connect_rpc_ms": connect_ms, "daemon_wait_ms": wait["waitedMs"],
-                                    "list_all_ms": round((time.monotonic() - begin_list) * 1000, 2)}
+            if not cold_peer:
+                mirrors, list_ms = discover_peer_sessions(local_socket, {remote for _, remote in sessions},
+                                                          peer.entry["name"])
+                report["peer_setup"]["list_all_ms"] = list_ms
             samples = []
             for index, (local_id, remote_id) in enumerate(sessions, 1):
-                routes = [("local", local_id), ("peer", mirrors[remote_id])]
-                # Relaunch into the final local target. Its open event is emitted once per pane.
+                routes = [("local", local_id), ("peer", remote_id if cold_peer else mirrors[remote_id])]
+                # End on a measured local selection when relaunch will reuse the active workspace.
                 if index % 2 == 0 or (relaunch_app and index == pairs):
                     routes.reverse()
                 for route, session in routes:
                     name = f"Workspace open benchmark {index} {route}"
-                    workspace = open_chat_workspace(app, session, name) if workspace_fill else None
+                    # A cold sample opens its target just before selection on both routes.
+                    precreate = workspace_fill and not cold_peer
+                    workspace = open_chat_workspace(app, session, name) if precreate else None
                     samples.append((index, route, session, name, workspace))
 
             topology = app.call("snapshot.get")
             shown = len(((topology.get("topology") or topology).get("workspaces")) or [])
-            if workspace_fill and shown < workspace_fill + 2 * pairs:
+            target_workspaces = 0 if cold_peer else 2 * pairs
+            if workspace_fill and shown < workspace_fill + target_workspaces:
                 raise RuntimeError(f"only {shown} workspaces appear in the app's topology")
             report["load"] = {"extra_workspaces": workspace_fill, "workspaces_seen": shown,
                               "streaming_chats": streaming, "chunks_per_second_per_chat": STREAM_CHUNKS_PER_SECOND}
             executable = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
-            predicate = ('subsystem == "com.cmuxterm.app.next" AND category == "chat-open" AND '
+            predicate = ('subsystem == "com.cmuxterm.app.next" AND '
+                         '(category == "chat-open" OR (category == "agent-pane.webview" AND '
+                         f'eventMessage CONTAINS {json.dumps(FORCED_REVEAL)})) AND '
                          f"processImagePath == {json.dumps(str(executable))}")
             log = ["/usr/bin/log", "stream", "--style", "ndjson", "--predicate", predicate]
             with subprocess.Popen(log, stdout=subprocess.PIPE, text=True) as process:
@@ -346,8 +392,12 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                             time.sleep(0.25)
 
                     for index, route, session, name, workspace in samples:
-                        workspace = workspace or open_chat_workspace(app, session, name)
-                        sample = select_workspace(app, events, session, workspace, timeout, app_process=(pid, bundle))
+                        if cold_peer and route == "peer":
+                            sample = cold_peer_sample(app, events, local_socket, peer.entry, session, name,
+                                                      timeout, (pid, bundle))
+                        else:
+                            workspace = workspace or open_chat_workspace(app, session, name)
+                            sample = select_workspace(app, events, session, workspace, timeout, app_process=(pid, bundle))
                         if live_sessions and sample["status"] == "painted":
                             sample["streaming_only_cpu"] = streaming_control(pid, bundle, sample["cpu_window_ms"])
                         report["samples"].append({"pair": index, "route": route, **sample})
@@ -375,6 +425,8 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                     process.terminate()
             # Probe the same histories only after all selections, so direct requests cannot warm the open samples.
             for sample in report["samples"]:
+                if cold_peer and sample["route"] == "peer":
+                    continue  # cold peer history was read before closing its connection
                 local_id, remote_id = sessions[sample["pair"] - 1]
                 session = local_id if sample["route"] == "local" else mirrors[remote_id]
                 sample.update(history_probe(local_socket, session))
@@ -522,7 +574,7 @@ def measure_copy(args):
             subprocess.run([side, "agents-ready", name, "--timeout", "120"], env=env, check=True)
             measure(Path(env["CMUX_SIDE_ROOT"]) / name, args.report, args.pairs, args.rows, args.timeout,
                     args.workspace_fill, args.streaming, expected_source=args.source, artifact_digest=args.sha256,
-                    relaunch_app=launch if args.relaunch else None)
+                    relaunch_app=launch if args.relaunch else None, cold_peer=args.cold_peer)
         finally:
             command = [side, "remove", name]
             # A shutdown helper can leave a final client.log while remove clears the copy's state.
@@ -540,6 +592,7 @@ if __name__ == "__main__":
     parser.add_argument("--sha256", help="expected SHA-256 of --app-zip")
     parser.add_argument("--source", help="exact source commit expected in --app-zip")
     parser.add_argument("--relaunch", action="store_true", help="also measure relaunch into the same live daemon")
+    parser.add_argument("--cold-peer", action="store_true", help="connect a fresh loopback peer link for every selection")
     parser.add_argument("--pairs", type=int, default=20)
     parser.add_argument("--rows", type=int, default=0, help="fixture size; 0 uses one answered turn with tool calls")
     parser.add_argument("--timeout", type=int, default=45, help="seconds allowed for paint per selection")
@@ -569,6 +622,7 @@ if __name__ == "__main__":
         parser.error("--sha256 and --source apply to a managed build")
     args.report.parent.mkdir(parents=True, exist_ok=True)
     if args.side:
-        measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming)
+        measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming,
+                cold_peer=args.cold_peer)
     else:
         measure_copy(args)

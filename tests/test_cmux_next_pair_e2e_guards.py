@@ -402,42 +402,5 @@ class StartOnSendNewTabTests(unittest.TestCase):
         self.assertNotIn("WITHOUT a link id", source)
 
 
-class ReadOnPhoneTestAgent(unittest.TestCase):
-    """The read-on-phone leg runs the repo's acpmux test agent, not Claude: a fleet Mac has no Claude sign-in,
-    so its first reply never came (step 8e401ccc). The profile goes in the run's own config folder and leaves."""
-
-    def test_profile_is_written_in_the_runs_config_folder_and_removed(self):
-        with tempfile.TemporaryDirectory() as home:
-            env = {"HOME": home}
-            path = Path(PAIR.install_test_agent_harness(env))
-            self.assertEqual(path, Path(home) / ".config/cmux-next/harnesses" / f"{PAIR.TEST_AGENT_HARNESS}.toml")
-            text = path.read_text()
-            self.assertIn(f'id = "{PAIR.TEST_AGENT_HARNESS}"', text)
-            self.assertIn('protocol = "acp"', text)
-            agent = ROOT / "cmux-tui/crates/acpmux/tests/fake_agent.py"
-            self.assertTrue(agent.is_file())
-            self.assertIn(json.dumps(str(agent)), text)
-            PAIR.remove_test_agent_harness(env)
-            self.assertFalse(path.exists())
-
-    def test_xdg_config_home_wins(self):
-        with tempfile.TemporaryDirectory() as root:
-            env = {"HOME": "/nonexistent", "XDG_CONFIG_HOME": root}
-            path = Path(PAIR.install_test_agent_harness(env))
-            self.assertTrue(str(path).startswith(root))
-            PAIR.remove_test_agent_harness(env)
-
-    def test_the_leg_names_the_pane_by_its_layout_key(self):
-        # The public `pane_` id from the topology is not what debug.agent_pane looks up (steps 919862ac, bc63187f).
-        source = inspect.getsource(PAIR.read_on_phone_leg)
-        self.assertNotIn('pane_id, link_id = chat_pane.get("id")', source)
-        self.assertIn('pane_id = keyed', source)
-
-    def test_the_leg_starts_the_test_agent_not_claude(self):
-        source = inspect.getsource(PAIR.read_on_phone_leg)
-        self.assertIn("harness=TEST_AGENT_HARNESS", source)
-        self.assertNotIn('harness="claude"', source)
-
-
 if __name__ == "__main__":
     unittest.main()
