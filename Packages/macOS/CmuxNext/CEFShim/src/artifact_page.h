@@ -211,14 +211,22 @@ inline char kArtifactDocument[] = R"HTML(<!doctype html>
     }, true);
   }
   function size() {
+    var docEl = document.documentElement;
     var body = document.body;
-    var height = document.documentElement.scrollHeight;
+    var height = docEl.scrollHeight;
     if (body) {
       var cs = getComputedStyle(body);
-      var mt = parseFloat(cs.marginTop) || 0;
       var mb = parseFloat(cs.marginBottom) || 0;
-      var bh = Math.max(body.offsetHeight, body.scrollHeight) + mt + mb;
-      if (bh > 0) height = body.scrollHeight > document.documentElement.clientHeight ? Math.max(height, bh) : bh;
+      var pb = parseFloat(cs.paddingBottom) || 0;
+      var sy = window.scrollY || 0;
+      var bottom = 0;
+      for (var i = 0; i < body.children.length; i++) {
+        var r = body.children[i].getBoundingClientRect();
+        if (r.height > 0 && r.bottom + sy > bottom) bottom = r.bottom + sy;
+      }
+      if (bottom > 0) {
+        height = Math.max(bottom + pb + mb, body.scrollHeight > docEl.clientHeight ? Math.max(docEl.scrollHeight, body.scrollHeight) : 0);
+      }
     }
     post({type:"cmux-render-size",height:Math.ceil(height)},"*");
   }
