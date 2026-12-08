@@ -299,7 +299,25 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.mark = GEMINI_TAB;
     }
   }
-  return geminiUnderCodex([...tabs.values()]);
+  return cmuxUnderAgents(geminiUnderCodex([...tabs.values()]));
+}
+
+/// cmux's own models (the plan's included ones, on this Mac the "cmux models" endpoint): their tab's key is the
+/// cmux mark's brand.
+const CMUX_TAB = "cmux";
+const OPENCODE_TAB = "opencode";
+const CLAUDE_TAB = "claude";
+
+/// The cmux tab sits directly under OpenCode in the default rail (Austin 2026-12-07: "move the cmux thing under
+/// the opencode please"), else under Gemini, Codex, or Claude; with none of them, where the rail put it. A
+/// person's own drag order (modelPickerOrder.ts) still wins over this.
+function cmuxUnderAgents(tabs: QuickTab[]): QuickTab[] {
+  const cmux = tabs.findIndex((tab) => tab.key === CMUX_TAB);
+  const above = [OPENCODE_TAB, GEMINI_TAB, CODEX_TAB, CLAUDE_TAB].find((key) => tabs.some((tab) => tab.key === key));
+  if (cmux < 0 || !above) return tabs;
+  const [tab] = tabs.splice(cmux, 1);
+  tabs.splice(tabs.findIndex((other) => other.key === above) + 1, 0, tab!);
+  return tabs;
 }
 
 const GEMINI_TAB = "gemini";
@@ -407,13 +425,17 @@ export type QuickFamilies = {
   stars?: { has(model: QuickModel): boolean; toggle(model: QuickModel): void };
 };
 
-/// Every model name the models column can show (each tab's models and its Legacy ones), a tag ("New")
-/// with its name, once each and sorted: the menu's default width fits the widest. Sorted, so a star on
-/// or off (a name in or out of Starred, the rail's first tab) never measures the menu again (Lucas
-/// 2026-11-28: an unstar changed the menu's size).
+/// Every model name the models column can show (each tab's models and its Legacy ones), a short tag
+/// ("New") with its name, once each and sorted: the menu's default width fits the widest. Longer row
+/// notes (the Cloud plan's "Included · Non-ZDR (1.5x)", which carry `tagTitle` or run longer than a
+/// short badge) never widen the menu: they take the room left in the row and end in an ellipsis
+/// (`quickModelColumns.css`). Sorted, so a star on or off (a name in or out of Starred, the rail's
+/// first tab) never measures the menu again (Lucas 2026-11-28: an unstar changed the menu's size).
 export function menuSizeNames(list: readonly QuickFamily[]): string[] {
   const names = list.flatMap((family) =>
-    [...family.models, ...family.more].map((model) => (model.tag ? `${model.name}  ${model.tag}` : model.name)),
+    [...family.models, ...family.more].map((model) =>
+      model.tag && !model.tagTitle && model.tag.length <= 8 ? `${model.name}  ${model.tag}` : model.name,
+    ),
   );
   return [...new Set(names)].sort();
 }

@@ -96,9 +96,10 @@ public final class BrowserToolbarButtonsView: NSStackView {
     private var pageURL: URL?
     /// The last facts rendered: zoom and Downloads show only on some.
     private var facts = BrowserToolbarFacts(engine: .webkit, hostsDevTools: false)
-    /// The More menu while it is open on cmux's glass (``presentGlass(_:from:)``): its zoom row
-    /// reads the page's zoom again when the page reports a new one.
+    /// The glass menu open under a toolbar button (``presentGlass(_:from:)``), e.g. More or Profile.
     var openGlassMenu: GlassMenu?
+    /// Which toolbar button opened ``openGlassMenu`` (a second press toggles it closed; another button switches).
+    var openGlassButton: BrowserToolbarButton?
     /// Shows a glass menu under its anchor, trailing edges lined up; false when it cannot show.
     /// Tests replace it: a real one needs a window on a screen.
     var showGlassMenu: (GlassMenu, NSView) -> Bool = { menu, anchor in menu.show(from: anchor, trailing: true) }
@@ -119,8 +120,8 @@ public final class BrowserToolbarButtonsView: NSStackView {
         view.setAccessibilityIdentifier(button.identifier)
         view.rightClickPresses = button.opensMenu
         view.opensOnPress = button.followsPress
-        // One ⋮ in the pane: uses the 45%-ink toolbar icon table when active, else the tab bar's glyph size.
-        if button == .overflow { view.iconSide = { OmnibarStyle.moreIconSize ?? OverflowButton.paneGlyphSize } }
+        // One ⋮ in the pane: More draws the tab bar's glyph at Chrome's 20 pt box / 12 pt ink size (Lawrence msg 19627).
+        if button == .overflow { view.iconSide = { OverflowButton.paneGlyphSize } }
         let order = BrowserToolbarButton.allCases
         view.tag = order.firstIndex(of: button) ?? 0
         buttons[button] = view
