@@ -216,7 +216,11 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         let elapsedMs = Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
         await OnboardingClock.pause(milliseconds: Self.leaveBoundMs - elapsedMs, reason: "handoff-bound")
         guard !Task.isCancelled else { return }
-        apply(state.nothingTookOver(appActive: NSApp.isActive, stageKey: controller.overlayWindow?.isKeyWindow == true))
+        // Nothing took over: cmux is still active and no panel or window of the hand-off has key (no key window, a
+        // stage window, or the cmux window when the hand-off did not bring it forward).
+        let key = NSApp.keyWindow
+        let stageKey = key == nil || key is ImmersiveStageWindow || (key === controller.featuredAppWindow && !reason.showsAppWindow)
+        apply(state.nothingTookOver(appActive: NSApp.isActive, stageKey: stageKey))
     }
 
     /// The hand-off's window is on another display and cmux cannot move it (macOS placed it: a TCC alert,
