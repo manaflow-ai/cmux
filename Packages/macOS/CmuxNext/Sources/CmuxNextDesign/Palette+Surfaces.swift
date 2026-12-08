@@ -83,4 +83,16 @@ extension Palette {
         return ThemeRGB(red: channel(opaque.red, target.red), green: channel(opaque.green, target.green),
                         blue: channel(opaque.blue, target.blue), alpha: alpha).nsColor
     }
+    /// Active tab pill fill in Shell: translucent theme ink on dark themes (shared 1:1 with the browser omnibar
+    /// pill so tabs and omnibar have the same color and transparency) and lifted card surface on light themes.
+    public static func shellActiveTabFill(highlighted: Bool = true) -> NSColor {
+        let tokens = ThemeContext.active ?? ThemeScope.app.tokens
+        let frosted = !WindowBackdrop.current(tokens, reduceTransparency: ReduceTransparency.shared.isEnabled).panesPaintBackground
+            && !ReduceTransparency.shared.isEnabled
+        if tokens.isDark {
+            let alpha: CGFloat = highlighted ? (frosted ? 0.11 : 0.085) : (frosted ? 0.065 : 0.05)
+            return tokens.textPrimary.withAlpha(1).nsColor.withAlphaComponent(alpha).onByteAlpha
+        }
+        return tokens.surfaceBackground.withAlpha(highlighted ? 0.94 : 0.72).nsColor
+    }
 }

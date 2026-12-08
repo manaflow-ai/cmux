@@ -75,7 +75,14 @@ extension AgentPaneModel {
     /// terminal made in the key's frame gets it too. Nil for agent-home (``folderForOtherTabs(_:)``).
     public var terminalFolder: String? {
         let session = sessionId.flatMap(transport.sessions.folder(of:))
-        return folderForOtherTabs(session ?? pickedFolder ?? chosenFolder ?? startFolders.current(of: self) ?? handshakeCwd)
+        let pageFolder = tabsNewTabFolder.flatMap { isHomeOrAbove($0) ? nil : $0 }
+        return folderForOtherTabs(session ?? pickedFolder ?? chosenFolder ?? startFolders.current(of: self) ?? handshakeCwd ?? pageFolder)
+    }
+
+    /// Whether the user explicitly picked an agent-home folder on this pane: stops window-level
+    /// folder inheritance from substituting another workspace's folder.
+    public var pickedAgentHome: Bool {
+        pickedFolder.map(isAgentHome) == true
     }
 
     /// Starts a `workspace.useFolder` pick or a folder choice: picks still in flight no longer count.
@@ -99,9 +106,6 @@ extension AgentPaneModel {
         // An agent-home pick replaces an earlier project: it gives no terminal folder (``folderForOtherTabs(_:)``).
         let usable = isAgentHome(cwd) || allowed.contains(cwd) || canonical.map(allowed.contains) == true
         pickedFolder = usable ? cwd : nil
-        if usable, !isAgentHome(cwd), hasActiveCloudReservation {
-            onCloudFolderChanged?(cwd)
-        }
         return reply
     }
 
@@ -115,9 +119,6 @@ extension AgentPaneModel {
             chosenFolder = folder
             pickedFolder = nil
             _ = beginPick()
-            if hasActiveCloudReservation {
-                onCloudFolderChanged?(folder)
-            }
             let homeFolder = transport.homeFolder
             let (picked, home) = await Task.detached(priority: .userInitiated) {
                 (AcpmuxPathPolicy.canonical(folder), homeFolder.flatMap(AcpmuxPathPolicy.canonical))

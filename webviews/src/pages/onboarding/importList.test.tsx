@@ -37,11 +37,6 @@ async function mount(fixture: ImportFixture = "ready") {
   const root = document.createElement("div");
   document.body.append(root);
   await act(async () => createRoot(root).render(<OnboardingPage store={store} strings={strings} />));
-  // Express shows the summary first; the rows live behind Choose Browsers and Data….
-  const choose = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => button.textContent?.trim() === createStrings(table, ["en"]).t("onboarding.import.express.choose"),
-  );
-  if (choose) await act(async () => choose.click());
   calls.length = 0;
   return { calls, root, state };
 }
@@ -51,7 +46,7 @@ test("a click anywhere on a Full Disk Access row opens System Settings", async (
   const blocked = state.importer!.rows.find((row) => row.kind === "profile" && row.needsFullDiskAccess);
   expect(blocked).toBeDefined();
   const row = root.querySelector<HTMLElement>(`[data-row="${blocked!.kind === "profile" ? blocked!.id : ""}"]`)!;
-  await act(async () => row.querySelector<HTMLElement>(".onb-import-name")!.click());
+  await act(async () => row.querySelector<HTMLElement>(".bi-row-title")!.click());
   expect(calls.map((call) => call.op)).toEqual([OPS.openFullDiskAccess]);
 });
 

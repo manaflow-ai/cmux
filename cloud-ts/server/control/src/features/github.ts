@@ -224,6 +224,11 @@ function cleanProxyMode(x: unknown): GithubProxyMode | undefined {
   return { proxy: true, user, host: "github.com" };
 }
 
+export function isTransparentEgress(env: Record<string, string | undefined> | undefined): boolean {
+  const v = env?.[GITHUB_ENV.transparentEgress]?.trim().toLowerCase();
+  return v === "1" || v === "true" || v === "on";
+}
+
 function canFallbackToPersonalLogin(app: { code: GithubErrorCode; detail?: GithubAccessDetail }): boolean {
   if (app.code === "not_configured" || app.code === "not_connected") return true;
   if (app.code === "no_access" && (app.detail === "owner_not_installed" || app.detail === "repo_not_granted")) return true;
@@ -728,7 +733,12 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       if (a.req && a.sessionId && machineId) await carry(a.sessionId, machineId, a.req, thread?.id ?? null, repo);
       // App FIRST: try App / tokenSource before Mac proxy or personal login.
       const app = await tryApp({ teamId: a.teamId, repo, sessionId: a.sessionId, machineId });
-      if ("token" in app) return { token: app.token, username: GITHUB_TOKEN_USER };
+      if ("token" in app) {
+        // Under transparent network-boundary egress, git clone flows straight through the TLS
+        // boundary with zero raw GitHub tokens sent into the VM's repo.ensure RPC.
+        if (isTransparentEgress(ctx.env)) return null;
+        return { token: app.token, username: GITHUB_TOKEN_USER };
+      }
       if (!canFallbackToPersonalLogin(app)) return null;
       // Mac reverse proxy mode: enable the machine's loopback proxy before `git clone` and return no static token!
       if (a.sessionId && machineId && proxySessions.has(a.sessionId)) {
@@ -1151,10 +1161,11 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       if (ctx?.env.CLOUD_TS_GITHUB_EDGE_URL) env[GITHUB_ENV.edgeUrl] = ctx.env.CLOUD_TS_GITHUB_EDGE_URL;
       if (ctx?.env.CLOUD_TS_GITHUB_GIT_EDGE_URL) env.CLOUD_TS_GITHUB_GIT_EDGE_URL = ctx.env.CLOUD_TS_GITHUB_GIT_EDGE_URL;
       if (ctx?.env.CLOUD_TS_GITHUB_API_EDGE_URL) env.CLOUD_TS_GITHUB_API_EDGE_URL = ctx.env.CLOUD_TS_GITHUB_API_EDGE_URL;
+      if (ctx?.env[GITHUB_ENV.transparentEgress]) env[GITHUB_ENV.transparentEgress] = ctx.env[GITHUB_ENV.transparentEgress]!;
       return env;
     },
 
-    async beforeSessionStart({ thread, machine, req }) {
+    async beforeSessionStart({ thread, machine, req }): Promise<{ env?: Record<string, string> } | void> {
       const repo = repoOf(thread);
       await carry(thread.sessionId, machine.id, req, thread.id, repo);
       pushIdentity(thread.sessionId, machine.id);
