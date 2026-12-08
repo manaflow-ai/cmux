@@ -6602,7 +6602,7 @@ jobs:
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/resolve-leave-build-slot.sh"
       - &one-paths
-        name: Point the signing steps at the build products
+        name: Point the signing steps at the build products for ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
         if: ${{ !env.LEFT_SLOT }}
         env:
           VARIANTS: ${{ needs.decide.outputs.variants }}

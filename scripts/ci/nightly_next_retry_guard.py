@@ -11,6 +11,7 @@ import subprocess
 import urllib.parse
 
 
+ADMITTED_PREFIX = "Point the signing steps at the build products for "
 NOTARY = "Notarize app ticket through final DMG"
 APPCAST = "Upload nightly-next appcasts to R2"
 PUBLISH_PHASE_MAX_AGE = dt.timedelta(minutes=20)
@@ -18,25 +19,35 @@ MAX_PUSHES = 2
 API_TIMEOUT_SECONDS = 5
 
 
-def publishing(job, now):
+def publishing(job, now, sha):
     if job.get("name") != "nightly-next-one" or job.get("status") != "in_progress":
         return False
     steps = job.get("steps") or []
     names = [step.get("name") for step in steps]
     if NOTARY not in names or APPCAST not in names:
         return False
-    phase = steps[names.index(NOTARY):names.index(APPCAST) + 1]
-    if not phase or not any(step.get("status") == "in_progress" for step in phase):
+    admitted = f"{ADMITTED_PREFIX}{sha}"
+    notary_index = names.index(NOTARY)
+    notary = steps[notary_index]
+    if notary.get("status") == "in_progress" or notary.get("conclusion") == "success":
+        start_index = notary_index
+    elif notary.get("status") in {"queued", "pending"} and admitted in names:
+        start_index = names.index(admitted)
+        # The leave-slot step is earlier. This step only succeeds on a job
+        # that kept its slot and has started processing this source.
+        if start_index >= notary_index or steps[start_index].get("conclusion") != "success":
+            return False
+    else:
         return False
-    notary = phase[0]
-    if not (notary.get("status") == "in_progress" or notary.get("conclusion") == "success"):
+    phase = steps[start_index:names.index(APPCAST) + 1]
+    if not phase or not any(step.get("status") == "in_progress" for step in phase):
         return False
     if phase[-1].get("status") == "completed" or any(
         step.get("conclusion") in {"failure", "timed_out", "cancelled"} for step in phase
     ):
         return False
     try:
-        started = dt.datetime.fromisoformat(notary["started_at"].replace("Z", "+00:00"))
+        started = dt.datetime.fromisoformat(phase[0]["started_at"].replace("Z", "+00:00"))
         return dt.timedelta(0) <= now - started < PUBLISH_PHASE_MAX_AGE
     except (AttributeError, KeyError, TypeError, ValueError):
         return False
@@ -67,7 +78,7 @@ def active_push(repo, sha, own_run, now):
                 or run.get("event") != "push" or run.get("status") != "in_progress"):
             continue
         jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")["jobs"]
-        if any(publishing(job, now) for job in jobs):
+        if any(publishing(job, now, sha) for job in jobs):
             return run_id
     return None
 
@@ -89,7 +100,7 @@ def main():
         return 1
     if run_id is None:
         return 1
-    print(f"Nightly push {run_id} is still publishing {args.sha}. Leaving publication to that push.")
+    print(f"Nightly push {run_id} is already processing {args.sha}. Leaving publication to that push.")
     return 0
 
 

@@ -65,11 +65,44 @@ class NightlyNextRetryGuardTest(unittest.TestCase):
                 self.assertIsNone(guard.active_push("owner/repo", SHA, "100", NOW))
                 api.assert_called_once()
 
-    def test_failed_hung_pre_notary_or_post_feed_job_does_not_cover_retry(self):
+    def test_push_progressing_after_signer_admission_covers_retry(self):
+        job = signing_job()
+        job["steps"] = [
+            {
+                "name": f"Point the signing steps at the build products for {SHA}",
+                "status": "completed", "conclusion": "success",
+                "started_at": "2026-01-01T00:00:00Z",
+            },
+            {"name": "Build nightly app (Release)", "status": "in_progress"},
+            {"name": guard.NOTARY, "status": "queued"},
+            {"name": guard.APPCAST, "status": "queued"},
+        ]
+        def covers_retry(now=NOW):
+            with patch.object(guard, "api", side_effect=[
+                {"workflow_runs": [PUSH]}, {"jobs": [job]},
+            ]):
+                return guard.active_push("owner/repo", SHA, "100", now) == 91
+
+        self.assertTrue(covers_retry())
+        self.assertFalse(covers_retry(NOW + dt.timedelta(minutes=14)))
+
+        wrong_source = "b" * 40
+        admitted_name = job["steps"][0]["name"]
+        job["steps"][0]["name"] = f"Point the signing steps at the build products for {wrong_source}"
+        self.assertFalse(covers_retry())
+        job["steps"][0]["name"] = admitted_name
+
+        job["steps"][1].update(status="completed", conclusion="failure")
+        self.assertFalse(covers_retry())
+        job["steps"][1].update(status="in_progress", conclusion=None)
+        job["steps"][0].update(status="completed", conclusion="skipped")
+        self.assertFalse(covers_retry())
+
+    def test_failed_hung_unadmitted_or_post_feed_job_does_not_cover_retry(self):
         original = signing_job()
-        self.assertFalse(guard.publishing(original, NOW + dt.timedelta(minutes=14)))
-        self.assertFalse(guard.publishing({**original, "status": "completed"}, NOW))
-        self.assertFalse(guard.publishing({**original, "status": "queued"}, NOW))
+        self.assertFalse(guard.publishing(original, NOW + dt.timedelta(minutes=14), SHA))
+        self.assertFalse(guard.publishing({**original, "status": "completed"}, NOW, SHA))
+        self.assertFalse(guard.publishing({**original, "status": "queued"}, NOW, SHA))
         for index, status, conclusion in [
             (0, "pending", None),
             (1, "completed", "failure"),
@@ -78,7 +111,7 @@ class NightlyNextRetryGuardTest(unittest.TestCase):
             with self.subTest(step=index, status=status, conclusion=conclusion):
                 job = signing_job()
                 job["steps"][index].update(status=status, conclusion=conclusion)
-                self.assertFalse(guard.publishing(job, NOW))
+                self.assertFalse(guard.publishing(job, NOW, SHA))
 
     def test_notary_and_appcast_writes_are_inside_publish_phase(self):
         for index in (0, 2):
@@ -86,7 +119,7 @@ class NightlyNextRetryGuardTest(unittest.TestCase):
                 job = signing_job()
                 job["steps"][1]["status"] = "completed"
                 job["steps"][index].update(status="in_progress", conclusion=None)
-                self.assertTrue(guard.publishing(job, NOW))
+                self.assertTrue(guard.publishing(job, NOW, SHA))
 
     def test_api_timeout_allows_retry(self):
         with patch("sys.argv", [str(GUARD), "owner/repo", SHA, "100"]), patch.object(
