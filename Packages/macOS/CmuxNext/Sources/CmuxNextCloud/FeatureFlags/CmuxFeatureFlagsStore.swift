@@ -194,6 +194,7 @@ public final class CmuxFeatureFlagsStore {
             ]
         )
         let transport = self.transport
+        // task-owner: one exposure report, fire and forget; it ends when the transport's bounded send ends.
         Task.detached(priority: .utility) {
             await CmuxFeatureFlagsWire.sendExposure(base: base, batch: batch, transport: transport)
         }

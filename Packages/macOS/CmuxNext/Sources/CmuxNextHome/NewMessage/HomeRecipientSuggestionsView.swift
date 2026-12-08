@@ -217,6 +217,8 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
         case .inviteToTeam(let address, let team):
             let title = HomeConversationStrings.inviteAddressToTeam(address.description, team: team)
             return entryCell(name: title, detail: nil, symbol: "person.2.badge.plus", avatar: nil, label: title)
+        // bridge-ok: `lines` holds every recipient row's look and line, computed once per `show(rows:)`
+        // (`lines(for:look:)`); the fallback reads the rules only for a row that was never shown.
         case .recipient(let item):
             let line = lines[row] ?? (look(item), Self.detail(item))
             return entryCell(name: item.label, detail: line.detail, symbol: nil, avatar: line.look.avatar,

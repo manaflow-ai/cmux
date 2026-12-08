@@ -3,7 +3,7 @@ import Foundation
 
 /// A Send to a terminal or Chief as text (the viewers' send dock and the browser's annotate dock): each
 /// field on one line with no control characters, and a terminal's whole text as one line.
-public enum PaneSendText {
+public nonisolated enum PaneSendText {
     /// The longest line a terminal gets.
     public static let maximumTerminalLine = 16 * 1024
 
@@ -41,6 +41,11 @@ public enum PaneSendText {
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// `body` as JSON text with sorted keys (a Send's target list for the page), nil when it is not JSON.
+    public static func sortedJSON(_ body: [String: Any]) -> String? {
+        (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) }
     }
 
     private static func noControls(_ text: String) -> String {

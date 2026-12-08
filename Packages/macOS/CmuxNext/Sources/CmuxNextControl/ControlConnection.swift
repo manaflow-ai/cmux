@@ -227,6 +227,7 @@ final class ControlConnection: @unchecked Sendable {
         outbox.removeAll(keepingCapacity: outbox.count <= 64 * 1024)
         outboxOffset = 0
         if isWriteArmed {
+            // bridge-ok: DispatchSourceWrite.suspend(), not the app's `suspend`; the call graph matches by name.
             writeSource?.suspend()
             isWriteArmed = false
         }
