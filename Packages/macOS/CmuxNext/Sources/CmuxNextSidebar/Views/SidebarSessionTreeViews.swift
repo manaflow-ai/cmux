@@ -57,7 +57,7 @@ final class SidebarPullRequestBadgeView: NSView {
     func tint() {
         guard let badge else { return }
         let color = Self.color(badge.status)
-        glyph.contentTintColor = color
+        glyph.setTint(color)
         count.setColor(color)
     }
 

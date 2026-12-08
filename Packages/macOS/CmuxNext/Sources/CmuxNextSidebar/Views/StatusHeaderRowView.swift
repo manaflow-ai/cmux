@@ -67,7 +67,7 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
             layer?.borderWidth = isKeyboardFocused ? Metrics.dividerThickness * 1.5 : 0
             name.setColor(Palette.textSecondary)
             count.setColor(Palette.textTertiary)
-            chevron.contentTintColor = Palette.textTertiary
+            chevron.setTint(Palette.textTertiary)
         }
     }
 }
