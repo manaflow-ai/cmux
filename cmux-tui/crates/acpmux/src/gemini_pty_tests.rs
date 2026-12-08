@@ -36,8 +36,8 @@ fn other_agents_are_left_alone() {
 
 #[test]
 fn every_gemini_profile_shape_is_family_gemini() {
-    // The spawn decides by `derive_family`: the bundled harness and a discovered binary land on `gemini`,
-    // so each gets the variable.
+    // The spawn decides by `derive_family`: the bundled harness and a discovered binary land on
+    // `gemini`, so each gets the variable.
     use crate::config::{HarnessKind, HarnessProfile, derive_family};
     for argv in [
         vec!["gemini", "--experimental-acp"],
