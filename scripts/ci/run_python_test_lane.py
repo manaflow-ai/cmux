@@ -90,7 +90,7 @@ def bounded_run(path: str, env: dict[str, str], log_path: Path, timeout: float, 
         if left <= 0:
             return None
         timeout = min(timeout, left + BUDGET_GRACE_SECONDS)
-    return run_one(path, env, log_path, timeout, extra_args)
+    return run_one(path, env, log_path, timeout, extra_args) if extra_args else run_one(path, env, log_path, timeout)
 
 
 def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float,
