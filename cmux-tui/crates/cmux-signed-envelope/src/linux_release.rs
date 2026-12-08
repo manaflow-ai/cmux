@@ -15,6 +15,7 @@
 //! A per-commit file is reached only by its commit, so it has no expiry to enforce.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use base64::Engine as _;
 use serde::Deserialize;
@@ -100,10 +101,20 @@ fn lower_hex(text: &str, len: usize) -> bool {
 /// The release in `body`, read from `place`, when a `keys` signature covers it and it is a
 /// Linux release file of that place; else why not.
 pub fn verify(body: &[u8], keys: &[Key], place: Place<'_>) -> Result<Release, String> {
+    verify_at(body, keys, place, None)
+}
+
+/// [`verify`] using an isolated persistent post-quantum ratchet at `ratchet_path` when provided.
+pub fn verify_at(
+    body: &[u8],
+    keys: &[Key],
+    place: Place<'_>,
+    ratchet_path: Option<&Path>,
+) -> Result<Release, String> {
     if body.len() > MAX_RELEASE_BYTES {
         return Err(format!("the release file is {} bytes, over the limit", body.len()));
     }
-    let payload = crate::open(body, keys)?;
+    let payload = crate::open_with_partners_and_ratchet(body, keys, &[], ratchet_path)?;
     let payload: Payload = serde_json::from_slice(&payload)
         .map_err(|e| format!("the release payload does not parse: {e}"))?;
     if payload.schema != PAYLOAD_SCHEMA {
