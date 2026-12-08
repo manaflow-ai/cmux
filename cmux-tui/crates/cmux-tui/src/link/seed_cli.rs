@@ -90,6 +90,7 @@ mod fetch;
 mod held;
 mod hop;
 mod link_speed;
+mod promote;
 mod pull;
 mod record;
 mod route;
@@ -97,6 +98,7 @@ mod route;
 pub(super) use hop::{
     abandon as hop_abandon, hop_bulk, hop_frozen, land, many_stashes, started as hop_started,
 };
+pub(super) use promote::refusal as promote_refusal;
 pub(super) use pull::bring_back;
 
 use std::path::{Path, PathBuf};
@@ -118,7 +120,8 @@ const USAGE: &str = "usage: cmux link seed push --socket PATH LOCAL_FOLDER REMOT
        cmux link seed pull --socket PATH LOCAL_FOLDER REMOTE_FOLDER \
 [--or-copy | --base-head SHA --base-index SHA --base-work SHA]
        cmux link seed fetch --socket PATH NEW_LOCAL_FOLDER REMOTE_FOLDER [--adopt] [--find-root]
-       cmux link seed move --from-socket PATH --socket PATH [LOCAL_FOLDER] FROM_FOLDER TO_FOLDER";
+       cmux link seed move --from-socket PATH --socket PATH [LOCAL_FOLDER] FROM_FOLDER TO_FOLDER
+       cmux link seed promote (--socket PATH | --undo) LOCAL_FOLDER REMOTE_FOLDER";
 
 /// Longest time between two `git.seed.status` requests (the first waits are shorter:
 /// [`super::spans::PollWait`]).
@@ -344,6 +347,11 @@ pub(super) fn run(args: &[String]) -> i32 {
             println!("{line}");
             return code;
         }
+        Command::Promote { socket, local, remote, undo } => {
+            let (line, code) = promote::run(socket.as_deref(), &local, &remote, undo);
+            println!("{line}");
+            return code;
+        }
         Command::Fetch { socket, local, remote, adopt, find_root } => {
             let (line, code) = fetch::run(&socket, &local, &remote, adopt, find_root);
             println!("{line}");
@@ -419,6 +427,14 @@ enum Command {
         git_ref: Option<String>,
         remote: String,
     },
+    /// Keep the Cloud copy as the source, or `undo` that (`promote.rs`). `socket` is needed
+    /// to promote, not to undo.
+    Promote {
+        socket: Option<PathBuf>,
+        local: PathBuf,
+        remote: String,
+        undo: bool,
+    },
     /// Transfer to This Mac of a folder this Mac never had (`fetch.rs`).
     Fetch {
         socket: PathBuf,
@@ -433,7 +449,7 @@ fn parse(args: &[String]) -> Option<Command> {
     let (action, rest) = args.split_first()?;
     let (mut socket, mut repo, mut git_ref, mut since_last) = (None, None, None, false);
     let (mut or_copy, mut seed_only, mut head_first, mut store) = (false, false, None, None);
-    let (mut adopt, mut find_root) = (false, false);
+    let (mut adopt, mut find_root, mut undo) = (false, false, false);
     let (mut head, mut index, mut work) = (None, None, None);
     let mut positional = Vec::new();
     let mut rest = rest.iter();
@@ -447,6 +463,7 @@ fn parse(args: &[String]) -> Option<Command> {
             "--seed-only" => seed_only = true,
             "--adopt" => adopt = true,
             "--find-root" => find_root = true,
+            "--undo" => undo = true,
             "--head-first" => head_first = Some(rest.next()?.clone()),
             "--store" => store = Some(rest.next()?.clone()),
             "--base-head" => head = Some(rest.next()?.clone()),
@@ -476,6 +493,9 @@ fn parse(args: &[String]) -> Option<Command> {
     if store.is_some() && action != "push" {
         return None;
     }
+    if undo && action != "promote" {
+        return None;
+    }
     match (action.as_str(), positional.as_slice()) {
         ("pull", [local, remote]) if plain && !since_last && !adopt && !find_root => {
             Some(Command::Pull {
@@ -491,6 +511,19 @@ fn parse(args: &[String]) -> Option<Command> {
             })
         }
         _ if base.is_some() || or_copy => None,
+        ("promote", [local, remote])
+            if plain && !since_last && !seed_only && !adopt && !find_root =>
+        {
+            if !undo && socket.is_none() {
+                return None;
+            }
+            Some(Command::Promote {
+                socket,
+                local: PathBuf::from(local),
+                remote: absolute(remote)?,
+                undo,
+            })
+        }
         ("fetch", [local, remote]) if plain && !since_last && !seed_only => Some(Command::Fetch {
             socket: socket?,
             local: PathBuf::from(local),
@@ -779,6 +812,11 @@ fn project_again(socket: &Path, local: &Path, remote: &str, key: &str) -> anyhow
 /// --sync seed` too. Its errors' codes are [`failure_code`]'s. A folder the last push projected
 /// is projected again ([`project_again`]).
 pub(super) fn push_since_last(socket: &Path, local: &Path, remote: &str) -> anyhow::Result<Pushed> {
+    // A promoted folder (RFD 0206 option 3) is the Cloud copy's now: refused before the
+    // deleted-source answer below, and before anything dials.
+    if let Some(refused) = promote::refusal(local, remote) {
+        return Err(refused);
+    }
     // A deleted source says so, as `cmux link sync push` does, and leaves the Cloud copy as it
     // is (RFD 0206): never a bare "cannot open".
     let canonical = std::fs::canonicalize(local).map_err(|error| {
@@ -1025,6 +1063,7 @@ fn copied(
         filling: filling.map(str::to_owned),
         hop: None,
         snapshot: snapshot_base(local, remote),
+        promoted: None,
     };
     // A record that could not be kept only makes the next --since-last
     // answer seed.no_previous; the copy itself is done.
@@ -1090,6 +1129,7 @@ fn seed_record(machine: Option<String>, planned: &Planned, filling: Option<&str>
         filling: filling.map(str::to_owned),
         hop: None,
         snapshot: None,
+        promoted: None,
     }
 }
 
