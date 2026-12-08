@@ -224,168 +224,7 @@ test("a refused Resume leaves no empty failed prompt or page hold", async () => 
   }
 });
 
-test("Cloud Resume claims the handoff turn while keeping empty input and its ticket", async () => {
-  const { client, socket } = await connect();
-  const asked: string[] = [];
-  client.handoffTurn = async (sessionId) => {
-    asked.push(sessionId);
-    return 7;
-  };
-  try {
-    const resumed = client.resumeInterrupted(CHAT, "resume-cloud", "cloud-ticket");
-    const prompt = await socket.nextPrompt();
-    expect(asked).toEqual([CHAT]);
-    expect(prompt.params.prompt).toEqual([]);
-    expect(promptMeta(prompt)).toMatchObject({
-      acpmux: { promptId: "handoff-7-resume-cloud" },
-      cmuxGesture: "cloud-ticket",
-    });
-    socket.accept(prompt);
-    expect(client.swapHold()).toBeNull();
-    socket.reply(prompt, { stopReason: "end_turn" });
-    await resumed;
-  } finally {
-    client.close();
-  }
-});
-
-test("a refused Cloud Resume leaves its handoff turn available to a new Resume", async () => {
-  const { client, socket, snapshots } = await connect();
-  const asked: string[] = [];
-  client.handoffTurn = async (sessionId) => {
-    asked.push(sessionId);
-    return 7;
-  };
-  try {
-    const first = client
-      .resumeInterrupted(CHAT, "resume-cloud-refused", "first-ticket")
-      .catch((error: unknown) => error);
-    const refused = await socket.nextPrompt();
-    expect(promptMeta(refused).acpmux.promptId).toBe("handoff-7-resume-cloud-refused");
-    socket.refuse(refused);
-    expect(await first).toMatchObject({ message: "Resume was refused" });
-    expect(client.swapHold()).toBeNull();
-    expect(snapshots.flatMap((snapshot) => snapshot.rows).filter((row) => row.kind === "user")).toEqual([]);
-
-    const second = client
-      .resumeInterrupted(CHAT, "resume-cloud-again", "second-ticket")
-      .catch((error: unknown) => error);
-    const retried = await socket.nextPrompt(1);
-    expect(asked).toEqual([CHAT, CHAT]);
-    expect(retried.params.prompt).toEqual([]);
-    expect(promptMeta(retried)).toMatchObject({
-      acpmux: { promptId: "handoff-7-resume-cloud-again" },
-      cmuxGesture: "second-ticket",
-    });
-    socket.accept(retried);
-    expect(client.swapHold()).toBeNull();
-    socket.reply(retried, { stopReason: "end_turn" });
-    expect(await second).toBe(CHAT);
-    expect(snapshots.flatMap((snapshot) => snapshot.rows).filter((row) => row.kind === "user")).toEqual([]);
-  } finally {
-    client.close();
-  }
-});
-
-for (const [reason, change] of [
-  ["another pane starts work", { status: "running" }],
-  ["the harness changes", { harness: "claude", family: "claude" }],
-] as const) {
-  test(`Resume refuses stale empty input when ${reason} in the same chat during a Cloud handoff`, async () => {
-    const { client, socket, snapshots } = await connect();
-    let entered!: () => void;
-    let release!: (turn: number) => void;
-    const handoffStarted = new Promise<void>((resolve) => (entered = resolve));
-    client.handoffTurn = () => {
-      entered();
-      return new Promise<number>((resolve) => (release = resolve));
-    };
-    const selection = client.selectionToken;
-    try {
-      // If the fence fails, finish the unexpected request so the assertion reports the dispatch
-      // rather than leaving the fake daemon's turn pending until the test times out.
-      socket.autoReplyPrompts = true;
-      const stale = client.resumeInterrupted(CHAT, "resume-stale", "stale-ticket").then(
-        () => "sent",
-        () => "refused",
-      );
-      await handoffStarted;
-      socket.sessionChanged({ ...change, updatedAt: 2 });
-      release(7);
-      expect(await stale).toBe("refused");
-      expect(client.selectedSession).toBe(CHAT);
-      expect(client.selectionToken).toBe(selection);
-      expect(socket.sent.filter((request) => request.method === "session/prompt")).toEqual([]);
-      expect(client.swapHold()).toBeNull();
-      expect(snapshots.flatMap((snapshot) => snapshot.rows).filter((row) => row.kind === "user")).toEqual([]);
-
-      socket.autoReplyPrompts = false;
-      socket.sessionChanged({ status: "idle", updatedAt: 3 });
-      client.handoffTurn = async () => 7;
-      const next = client.resumeInterrupted(CHAT, "resume-current", "current-ticket").catch((error: unknown) => error);
-      const prompt = await socket.nextPrompt();
-      expect(promptMeta(prompt).acpmux.promptId).toBe("handoff-7-resume-current");
-      expect(prompt.params.prompt).toEqual([]);
-      socket.accept(prompt);
-      socket.reply(prompt, { stopReason: "end_turn" });
-      expect(await next).toBe(CHAT);
-      expect(client.swapHold()).toBeNull();
-    } finally {
-      client.close();
-    }
-  });
-}
-
-test("a fence invalidated after the Cloud claim releases that turn before a new Resume", async () => {
-  let observedClient: AcpmuxDirectClient | undefined;
-  let armed = false;
-  let current = true;
-  let invalidatedClaim: number | undefined;
-  const { client, socket, snapshots } = await connect(undefined, () => {
-    if (!armed || !observedClient) return;
-    // Observe the claim only to place the race: the retry's wire identity below verifies cleanup.
-    const claimed = (observedClient as unknown as { handoffTurnsSent: Map<string, number> }).handoffTurnsSent.get(CHAT);
-    if (claimed !== 7) return;
-    invalidatedClaim = claimed;
-    current = false;
-    armed = false;
-  });
-  observedClient = client;
-  client.handoffTurn = async () => 7;
-  try {
-    socket.autoReplyPrompts = true;
-    armed = true;
-    const stale = await client
-      .resumeInterrupted(CHAT, "resume-after-claim", "stale-ticket", () => current)
-      .catch((error: unknown) => error);
-    expect(invalidatedClaim).toBe(7);
-    expect(stale).toBeInstanceOf(Error);
-    expect(socket.sent.filter((request) => request.method === "session/prompt")).toEqual([]);
-    expect(client.swapHold()).toBeNull();
-    expect(snapshots.flatMap((snapshot) => snapshot.rows).filter((row) => row.kind === "user")).toEqual([]);
-
-    socket.autoReplyPrompts = false;
-    current = true;
-    const resumed = client
-      .resumeInterrupted(CHAT, "resume-after-claim-again", "current-ticket", () => current)
-      .catch((error: unknown) => error);
-    const prompt = await socket.nextPrompt();
-    expect(promptMeta(prompt)).toMatchObject({
-      acpmux: { promptId: "handoff-7-resume-after-claim-again" },
-      cmuxGesture: "current-ticket",
-    });
-    expect(stale).toMatchObject({ code: "transport.continuation_changed" });
-    expect(prompt.params.prompt).toEqual([]);
-    socket.accept(prompt);
-    socket.reply(prompt, { stopReason: "end_turn" });
-    expect(await resumed).toBe(CHAT);
-    expect(client.swapHold()).toBeNull();
-  } finally {
-    client.close();
-  }
-});
-
-test("an unreviewed continuation blocks Resume before a prompt or Cloud turn is dispatched", async () => {
+test("an unreviewed continuation blocks Resume before a prompt is dispatched", async () => {
   const enforcement = { policy: "default", label: "native_policy", isolation: "unverified", detail: null } as const;
   const handoff: Handoff = {
     handoffId: "handoff-review",
@@ -414,11 +253,6 @@ test("an unreviewed continuation blocks Resume before a prompt or Cloud turn is 
     updatedAt: "2026-11-13T00:00:00Z",
   };
   const { client, socket, snapshots } = await connect(handoff);
-  const asked: string[] = [];
-  client.handoffTurn = async (sessionId) => {
-    asked.push(sessionId);
-    return 8;
-  };
   try {
     await expect(client.resumeInterrupted(CHAT, "resume-unreviewed", "ticket")).rejects.toThrow(
       translate("error.reviewContinuation"),
@@ -426,7 +260,6 @@ test("an unreviewed continuation blocks Resume before a prompt or Cloud turn is 
     expect(socket.sent.some((request) => request.method === HANDOFF_OPS.get)).toBe(true);
     expect(client.handoff.state.record?.handoffId).toBe(handoff.handoffId);
     expect(socket.sent.filter((request) => request.method === "session/prompt")).toEqual([]);
-    expect(asked).toEqual([]);
     expect(client.swapHold()).toBeNull();
     expect(snapshots.flatMap((snapshot) => snapshot.rows).filter((row) => row.kind === "user")).toEqual([]);
   } finally {

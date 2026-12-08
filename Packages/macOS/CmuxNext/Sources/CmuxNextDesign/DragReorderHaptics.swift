@@ -56,8 +56,10 @@ public struct DragReorderHaptics<Slot: Hashable> {
 
 /// The one place cmux plays a drag-reorder tap, so native lists and the webview bridge share it.
 extension NSHapticFeedbackManager.FeedbackPattern {
-    /// Plays this tap now, through the system performer (which honours the trackpad setting).
+    /// Plays this tap now, through the system performer (which honours the trackpad setting),
+    /// when `ui.haptics.dragReorder` (`DesignSettings.shared.dragReorderHaptics`) is on.
     public func playForDragReorder() {
+        guard DesignSettings.shared.dragReorderHaptics else { return }
         // `.now` so the tap lands with the frame that shows the rows moving.
         NSHapticFeedbackManager.defaultPerformer.perform(self, performanceTime: .now)
     }

@@ -8,7 +8,7 @@ public import AppKit
 public nonisolated enum BrowserProfileMenuStyle: String, CaseIterable, Sendable {
     /// Helium's and Chrome's: a card with the profile's large avatar and name; the other profiles; New Browser Profile,
     /// New Incognito Window and Manage Browser Profiles together; the profile's own actions folded into Customize
-    /// Profile; Import from Browser and the Web Store last.
+    /// Profile.
     case card
     /// The card, then every row flat, Manage Browser Profiles last (cmux#51248's order under the card).
     case cardFlat
@@ -123,11 +123,16 @@ extension ActionRegistry {
                 parts.append(own.itemsRemoved())
             }
         }
+        // In `card` style the profile popover stays compact (no redundant Import from Browser / Web Store footer).
         // Without the profile's rows (an incognito tab) the tab's extensions stay, as a page row: it touches no
         // profile's data.
-        let page: [ContextMenuEntry] = [.action("importFromBrowser")]
-            + (profileActions ? [] : [.action("browser.extensions.manage")]) + [.action("browser.extensions.webStore")]
-        parts.append(makeContextMenu(for: .browserPage, target: target, entries: page).itemsRemoved())
+        if style != .card {
+            let page: [ContextMenuEntry] = [.action("importFromBrowser")]
+                + (profileActions ? [] : [.action("browser.extensions.manage")]) + [.action("browser.extensions.webStore")]
+            parts.append(makeContextMenu(for: .browserPage, target: target, entries: page).itemsRemoved())
+        } else if !profileActions {
+            parts.append(makeContextMenu(for: .browserPage, target: target, entries: [.action("browser.extensions.manage")]).itemsRemoved())
+        }
         for part in parts where !part.isEmpty {
             if let last = menu.items.last, !last.isSeparatorItem { menu.addItem(.separator()) }
             part.forEach(menu.addItem)

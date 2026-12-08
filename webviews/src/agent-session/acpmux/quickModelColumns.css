@@ -241,6 +241,8 @@ button.acpmux-cols-profile:hover,
 }
 .acpmux-cols-lists > .acpmux-cols-list:not(.acpmux-cols-rail) {
   grid-area: 2 / 2;
+  /* Rows' offsetTop is their place in the list's scroll (ModelRowWindow measures where they start). */
+  position: relative;
 }
 .acpmux-cols-list {
   min-width: 0;

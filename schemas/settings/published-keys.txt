@@ -1029,6 +1029,7 @@ ui.animations.sidebar
 ui.animations.tabs
 ui.animations.web
 ui.calm
+ui.haptics.dragReorder
 ui.paneAnimations
 ui.reducedBackgrounds
 updates.automatic

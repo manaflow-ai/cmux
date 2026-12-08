@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
 import type {
   FolderProjection,
@@ -180,7 +180,7 @@ const LAYERS_MAX = 10_000;
 const CLIMB = 4;
 /** Stats of one directory's entries in flight at once, and directories listed side by side in one answer. */
 const STAT_PARALLEL = 256;
-const DIR_PARALLEL = 16;
+const DIR_PARALLEL = 48;
 /** Directories remembered as sent; past this the memory starts over (a later answer may then carry one twice). */
 const SENT_MAX = 400_000;
 /** This many questions for such directories within this long: the machine is walking everything. */
@@ -191,7 +191,12 @@ const TRACKED_DIRS = 8000;
 const TRACKED_MS = 2000;
 /** How long an answer is filled past the asked directory before it goes as it is. */
 const PROJECTION_FILL_MS = 1200;
-type Filled = { dirs: Record<string, ProjectedEntry[]>; next?: string };
+/** Initial listing cap for a non-git parent folder (e.g. a directory holding dozens of worktrees): fast startup without stalling 1.2 s. */
+const PROJECTION_ROOT_FILL_MS = 300;
+/** Short TTL for shared common `.git` layer directory listings across many linked worktrees pointing to the same repo. */
+const GIT_COMMON_CACHE_MS = 5000;
+const GIT_COMMON_CACHE_MAX = 25_000;
+type Filled = { dirs: Record<string, ProjectedEntry[]>; next?: string; nextEntries?: ProjectedEntry[] };
 /** Changed directories remembered between two questions at most; past it the next answer says `all`. */
 const CHANGED_MAX = 50_000;
 const inHeavy = (rel: string) => rel.split("/").some((p) => HEAVY.has(p));
@@ -254,8 +259,8 @@ export class ProjectionSource {
   }
 
   /** One directory's entries by its path from the folder. */
-  private async listAt(rel: string): Promise<ProjectedEntry[]> {
-    const entries = await this.listAtRaw(rel);
+  private async listAt(rel: string, fresh = false): Promise<ProjectedEntry[]> {
+    const entries = await this.listAtRaw(rel, fresh);
     if (gitSplit(rel)?.inner.length !== 0) return entries;
     // A repository's own directory: its `config` has the size it is served with.
     return entries.map((e) => {
@@ -263,6 +268,36 @@ export class ProjectionSource {
       const shown = this.shownConfig(`${rel}/config`);
       return shown ? { ...e, s: shown.length } : e;
     });
+  }
+
+  /**
+   * Short-lived cache for shared common `.git` layer directories (`layers[1]`): a parent folder with dozens of linked
+   * worktrees exposes the exact same common `.git` directory inside every worktree, so a walk (`find`) would otherwise
+   * re-stat tens of thousands of identical `.git` entries once per worktree. Bypassed on `listOnly`.
+   */
+  private readonly gitCommonCache = new Map<string, { at: number; entries: ProjectedEntry[] }>();
+  private readonly gitCommonPending = new Map<string, Promise<ProjectedEntry[]>>();
+
+  private listGitCommon(dir: string, fresh: boolean): Promise<ProjectedEntry[]> {
+    const now = performance.now();
+    if (!fresh) {
+      const hit = this.gitCommonCache.get(dir);
+      if (hit && now - hit.at < GIT_COMMON_CACHE_MS) return Promise.resolve(hit.entries);
+      const pending = this.gitCommonPending.get(dir);
+      if (pending) return pending;
+    } else {
+      this.gitCommonCache.delete(dir);
+    }
+    const p = this.listOne(dir, true).then((entries) => {
+      if (this.gitCommonCache.size >= GIT_COMMON_CACHE_MAX) this.gitCommonCache.clear();
+      this.gitCommonCache.set(dir, { at: performance.now(), entries });
+      return entries;
+    });
+    this.gitCommonPending.set(dir, p);
+    p.finally(() => {
+      if (this.gitCommonPending.get(dir) === p) this.gitCommonPending.delete(dir);
+    }).catch(() => {});
+    return p;
   }
 
   /** The bytes of a repository's `config` as the machine is shown them; null when that is the file as it is. */
@@ -284,7 +319,7 @@ export class ProjectionSource {
   /** The last `config` looked at: git reads one repository's again and again. */
   private configs: { key: string; bytes: Buffer | null } = { key: "", bytes: null };
 
-  private async listAtRaw(rel: string): Promise<ProjectedEntry[]> {
+  private async listAtRaw(rel: string, fresh = false): Promise<ProjectedEntry[]> {
     const layers = this.gitDirs(rel);
     if (!layers) {
       const entries = await this.listOne(rel ? join(this.root, ...rel.split("/")) : this.root);
@@ -307,7 +342,8 @@ export class ProjectionSource {
     const out: ProjectedEntry[] = [];
     for (const d of layers) {
       const hidden = !top ? null : d === own ? GIT_OWN_HIDDEN : GIT_COMMON_HIDDEN;
-      for (const e of await this.listOne(d, true)) {
+      const listed = d === own ? await this.listOne(d, true) : await this.listGitCommon(d, fresh);
+      for (const e of listed) {
         if (seen.has(e.n) || hidden?.has(e.n)) continue;
         seen.add(e.n);
         out.push(e);
@@ -383,10 +419,66 @@ export class ProjectionSource {
     return { dir, name, full };
   }
 
-  /** Whether git tracks `name` in `dir` (asked only for the few names that look like credentials). */
-  private tracked(dir: string, name: string): Promise<boolean> {
-    if (name.toLowerCase() === ".ds_store") return Promise.resolve(false);
-    return new Promise((done) => execFile("git", ["-C", dir, "ls-files", "--error-unmatch", "--", name], { timeout: 3000 }, (err) => done(!err)));
+  /** Cached check for whether `dir` sits inside a git repository, avoiding `git` spawns in non-git folders. */
+  private readonly gitRepoCache = new Map<string, boolean>();
+  private inGitRepo(dir: string): boolean {
+    const visited: string[] = [];
+    let cur = dir;
+    let found = false;
+    for (;;) {
+      const cached = this.gitRepoCache.get(cur);
+      if (cached !== undefined) {
+        found = cached;
+        break;
+      }
+      visited.push(cur);
+      if (lstatSync(join(cur, ".git"), { throwIfNoEntry: false })) {
+        found = true;
+        break;
+      }
+      const parent = dirname(cur);
+      if (parent === cur) {
+        found = false;
+        break;
+      }
+      cur = parent;
+    }
+    if (this.gitRepoCache.size > LAYERS_MAX) this.gitRepoCache.clear();
+    for (const d of visited) this.gitRepoCache.set(d, found);
+    return found;
+  }
+
+  /** Which of `names` in `dir` git tracks (files or directories holding tracked files), checked in one batched `git` call. */
+  private trackedBatch(dir: string, names: string[]): Promise<Set<string>> {
+    const check = names.filter((n) => n.toLowerCase() !== ".ds_store");
+    if (!check.length || !this.inGitRepo(dir)) return Promise.resolve(new Set());
+    const runChunk = (chunk: string[]) =>
+      new Promise<string[]>((done) =>
+        execFile("git", ["--literal-pathspecs", "-C", dir, "ls-files", "-z", "--", ...chunk], { timeout: 3000, maxBuffer: 16 * 1024 * 1024 }, (err, out) => {
+          if (err || typeof out !== "string" || !out) return done([]);
+          done(out.split("\0").filter(Boolean));
+        }),
+      );
+    if (check.length <= 128) {
+      return runChunk(check).then((paths) => {
+        const hit = new Set<string>();
+        for (const p of paths) {
+          const slash = p.indexOf("/");
+          hit.add(slash >= 0 ? p.slice(0, slash) : p);
+        }
+        return hit;
+      });
+    }
+    return (async () => {
+      const hit = new Set<string>();
+      for (let i = 0; i < check.length; i += 128) {
+        for (const p of await runChunk(check.slice(i, i + 128))) {
+          const slash = p.indexOf("/");
+          hit.add(slash >= 0 ? p.slice(0, slash) : p);
+        }
+      }
+      return hit;
+    })();
   }
 
   /**
@@ -401,23 +493,41 @@ export class ProjectionSource {
       const code = (e as NodeJS.ErrnoException).code;
       throw new ProjectionError(code === "ENOENT" ? "ENOENT" : code === "ENOTDIR" ? "ENOTDIR" : code === "EACCES" || code === "EPERM" ? "EACCES" : "EIO");
     }
-    const one = async (n: string): Promise<ProjectedEntry | null> => {
-      if (n.includes("\0")) return null;
+    const visible: string[] = [];
+    const hidden: string[] = [];
+    for (const n of names) {
+      if (n.includes("\0")) continue;
+      if (projectionHides(n)) {
+        if (!inGit && n.toLowerCase() !== ".ds_store") hidden.push(n);
+      } else visible.push(n);
+    }
+    // Check credential-named candidates in one batched `git ls-files` call in parallel with statting normal entries.
+    const trackedPromise = hidden.length ? this.trackedBatch(full, hidden) : null;
+    const statOne = async (n: string): Promise<ProjectedEntry | null> => {
       try {
         const st = await lstat(join(full, n));
-        if (projectionHides(n)) {
-          // A directory too, when git tracks files in it (`Sources/Credentials/`): left out, `git status` on the machine called them deleted.
-          if (inGit || !(await this.tracked(full, n))) return null;
-          this.shown.add(join(full, n));
-        }
         return entryOf(n, st, full);
       } catch {
         return null;
       }
     };
     const out: ProjectedEntry[] = [];
-    for (let i = 0; i < names.length; i += STAT_PARALLEL) {
-      for (const e of await Promise.all(names.slice(i, i + STAT_PARALLEL).map(one))) if (e) out.push(e);
+    for (let i = 0; i < visible.length; i += STAT_PARALLEL) {
+      for (const e of await Promise.all(visible.slice(i, i + STAT_PARALLEL).map(statOne))) if (e) out.push(e);
+    }
+    if (trackedPromise) {
+      const kept = await trackedPromise;
+      if (kept.size) {
+        const toStat: string[] = [];
+        for (const n of hidden) {
+          if (!kept.has(n)) continue;
+          this.shown.add(join(full, n));
+          toStat.push(n);
+        }
+        for (let i = 0; i < toStat.length; i += STAT_PARALLEL) {
+          for (const e of await Promise.all(toStat.slice(i, i + STAT_PARALLEL).map(statOne))) if (e) out.push(e);
+        }
+      }
     }
     return out;
   }
@@ -429,6 +539,7 @@ export class ProjectionSource {
    * 14 s, in a checkout of 4,000 files). None when this is not a checkout, or git does not say in time.
    */
   private trackedDirs(): Promise<string[]> {
+    if (!this.inGitRepo(this.root)) return Promise.resolve([]);
     return new Promise((done) =>
       execFile("git", ["-C", this.root, "ls-files", "-z"], { timeout: TRACKED_MS, maxBuffer: 64 * 1024 * 1024 }, (err, out) => {
         if (err || typeof out !== "string") return done([]);
@@ -459,7 +570,7 @@ export class ProjectionSource {
   private readonly heavyAsks: number[] = [];
 
   /** The answer to the question a walk asks next, being put together before it is asked. */
-  private ready: { path: string; budget: number; walk: ProjectionWalk | undefined; ctl: { stop: boolean }; result: Promise<Filled> } | null = null;
+  private ready: { path: string; budget: number; walk: ProjectionWalk | undefined; scan: boolean; ctl: { stop: boolean }; result: Promise<Filled> } | null = null;
 
   /**
    * `path`'s entries, then as many more directories as `budget` entries allow: what the machine
@@ -475,9 +586,12 @@ export class ProjectionSource {
    */
   async list(path: string, budget = PROJECTION_LIST_ENTRIES, forgot: string[] = [], walk?: ProjectionWalk, fillMs = PROJECTION_FILL_MS): Promise<ProjectionListing> {
     // What the machine dropped unopened is not "sent" any more: it comes again with what is near it.
+    let forgotAll = false;
     for (const f of forgot.slice(0, PROJECTION_FORGOT_PATHS)) {
-      if (f === "") this.forgetSent();
-      else if (typeof f === "string") this.sent.delete(f);
+      if (f === "") {
+        forgotAll = true;
+        this.forgetSent();
+      } else if (typeof f === "string") this.sent.delete(f);
     }
     const at = this.locate(path);
     const st = lstatSync(at.full, { throwIfNoEntry: false });
@@ -487,18 +601,26 @@ export class ProjectionSource {
     // A walk that goes into such directories one after another is a walk of everything (`find`, `du`,
     // a count of files): for as long as it lasts they come along unasked too. A search that skips
     // them (`rg`, `git status`) never asks for one, and is not sent them.
+    // A deep walk that steps directly into a build/dependency dir (`dist`, `node_modules`, ...) is already
+    // a full-tree walk: turn `scan` on immediately instead of throwing away `ready` and rescanning siblings 3 times.
     const now = Date.now();
     while (this.heavyAsks.length && now - this.heavyAsks[0]! > SCAN_MS) this.heavyAsks.shift();
+    if (walk === "deep" && HEAVY.has(at.name) && at.name !== ".git") {
+      while (this.heavyAsks.length < SCAN_ASKS) this.heavyAsks.push(now);
+    }
     // Once it is such a walk, any question from inside one of them says it still is (the directories themselves come unasked now).
     if (HEAVY.has(at.name) || (this.heavyAsks.length >= SCAN_ASKS && inHeavy(path))) this.heavyAsks.push(now);
     if (this.heavyAsks.length > SCAN_ASKS * 2) this.heavyAsks.splice(0, this.heavyAsks.length - SCAN_ASKS * 2);
     const scan = this.heavyAsks.length >= SCAN_ASKS;
+    const inOrder = walk !== undefined || scan;
 
     const t0 = performance.now();
     const r = this.ready;
     this.ready = null;
     let out: Filled | undefined;
-    if (r && r.path === path && r.budget === budget && r.walk === walk && !forgot.length) {
+    // In `inOrder` walks `fill()` does not skip based on `this.sent`, so non-empty `forgot` (from `nodeCap` eviction)
+    // does NOT invalidate a matching precomputed `this.ready` answer unless the machine forgot everything (`""`).
+    if (r && r.path === path && r.budget === budget && r.walk === walk && r.scan === scan && (inOrder ? !forgotAll : !forgot.length)) {
       // The walk asked what it was expected to: the answer is here, or on its way.
       const timer = setTimeout(() => (r.ctl.stop = true), fillMs);
       try {
@@ -520,12 +642,13 @@ export class ProjectionSource {
     }
     if (out.next !== undefined) {
       const ctl = { stop: false };
-      const result = this.fill(out.next, budget, walk, scan, ctl);
+      const seed = out.nextEntries ? new Map([[out.next, out.nextEntries]]) : undefined;
+      const result = this.fill(out.next, budget, walk, scan, ctl, undefined, seed);
       result.catch(() => {});
-      this.ready = { path: out.next, budget, walk, ctl, result };
+      this.ready = { path: out.next, budget, walk, scan, ctl, result };
     }
     this.trace?.(`list ${path || "."} walk=${walk ?? "-"} scan=${scan} forgot=${forgot.length} ${r && r.path === path ? "ready" : r ? `expected ${r.path}` : "cold"} -> ${Object.keys(out.dirs).length} dirs, ${Object.values(out.dirs).reduce((n, e) => n + e.length, 0)} entries, ${Math.round(performance.now() - t0)} ms, next ${out.next ?? "-"}`);
-    return { dirs: out.dirs };
+    return out.next !== undefined ? { dirs: out.dirs, next: out.next } : { dirs: out.dirs };
   }
 
   /** `path`'s entries as they are now, and nothing else (`only`): a directory the machine holds, read again. */
@@ -534,9 +657,10 @@ export class ProjectionSource {
     const st = lstatSync(at.full, { throwIfNoEntry: false });
     if (!st) throw new ProjectionError("ENOENT");
     if (!st.isDirectory()) throw new ProjectionError("ENOTDIR");
+    this.gitRepoCache.clear();
     this.stats.lists++;
     this.stats.dirs++;
-    const entries = await this.listAt(path);
+    const entries = await this.listAt(path, true);
     this.sent.set(path, entries.filter((e) => e.t === "d").map((e) => e.n));
     return { dirs: { [path]: entries } };
   }
@@ -573,6 +697,8 @@ export class ProjectionSource {
    * had just been sent, one question each, before git's first answer. Without the watch it cannot be said.
    */
   private startOver() {
+    this.gitRepoCache.clear();
+    this.gitCommonCache.clear();
     if (!this.watcher || this.blind) return this.forgetSent();
     this.sent.clear();
     this.changed.clear();
@@ -639,11 +765,12 @@ export class ProjectionSource {
   }
 
   /** One answer's directories; `next`: the directory a walk in order asks for after them. */
-  private async fill(path: string, budget: number, walk: ProjectionWalk | undefined, scan: boolean, ctl: { stop: boolean }, fillMs?: number): Promise<Filled> {
+  private async fill(path: string, budget: number, walk: ProjectionWalk | undefined, scan: boolean, ctl: { stop: boolean }, fillMs?: number, seed?: Map<string, ProjectedEntry[]>): Promise<Filled> {
     const dirs: Record<string, ProjectedEntry[]> = {};
     let count = 0;
-    const started = performance.now();
-    const over = () => count > 0 && (ctl.stop || (fillMs !== undefined && performance.now() - started > fillMs));
+    let started = performance.now();
+    let maxFillMs = fillMs;
+    const over = () => count > 0 && (ctl.stop || (maxFillMs !== undefined && performance.now() - started > maxFillMs));
     const full = (rel: string) => (rel ? join(this.root, ...rel.split("/")) : this.root);
     const into = (rel: string) => scan || inHeavy(rel);
     const under = path === "" ? () => true : (rel: string) => rel === path || rel.startsWith(`${path}/`);
@@ -659,13 +786,19 @@ export class ProjectionSource {
     const inOrder = walk !== undefined || scan;
     /** Once what git tracks is in the answer: those are passed through, not read a second time. */
     let seeded = false;
-    const read = (rel: string): Promise<ProjectedEntry[] | null | undefined> =>
-      (seeded && rel in dirs) || (!inOrder && !under(rel) && this.sent.has(rel))
+    const read = (rel: string): Promise<ProjectedEntry[] | null | undefined> => {
+      const pre = seed?.get(rel);
+      if (pre) {
+        seed!.delete(rel);
+        return Promise.resolve(pre);
+      }
+      return (seeded && rel in dirs) || (!inOrder && !under(rel) && this.sent.has(rel))
         ? Promise.resolve(null)
         : this.listAt(rel).catch((e) => {
             if (rel === path) throw e;
             return undefined;
           });
+    };
     /** Put `rel` in the answer; its directories to look into, or false when it does not fit. */
     const put = (rel: string, entries: ProjectedEntry[] | null | undefined): string[] | false => {
       let kids = entries === null ? this.sent.get(rel) : undefined;
@@ -717,8 +850,9 @@ export class ProjectionSource {
           const top = stack[stack.length - 1]!;
           if (over()) return { dirs, next: top };
           for (let i = stack.length - 1; i >= Math.max(0, stack.length - DIR_PARALLEL); i--) get(stack[i]!);
-          const kids = put(top, await get(top));
-          if (kids === false) return { dirs, next: top };
+          const entries = await get(top);
+          const kids = put(top, entries);
+          if (kids === false) return { dirs, next: top, ...(entries ? { nextEntries: entries } : {}) };
           stack.pop();
           early.delete(top);
           if (depth(top) < limit) for (let j = kids.length - 1; j >= 0; j--) stack.push(kids[j]!);
@@ -753,6 +887,8 @@ export class ProjectionSource {
     if (path === "") {
       // The folder itself is asked for once, first: with it comes every directory git tracks something in.
       const tracked = await this.trackedDirs();
+      // Reset the fill clock after `trackedDirs()` so spawning `git` does not starve the root listing of fill time.
+      started = performance.now();
       if (tracked.length) {
         put(path, await read(path));
         for (let i = 0; i < tracked.length && count < budget && !over(); i += DIR_PARALLEL) {
@@ -762,6 +898,9 @@ export class ProjectionSource {
         }
         this.stats.tracked += Object.keys(dirs).length - 1;
         seeded = true;
+      } else if (fillMs === PROJECTION_FILL_MS) {
+        // Non-git parent folder (e.g. a directory holding dozens of worktrees): cap initial fill so startup stays snappy.
+        maxFillMs = PROJECTION_ROOT_FILL_MS;
       }
     }
     if (!(await sweep([path]))) return { dirs };
@@ -850,12 +989,48 @@ export class ProjectionSource {
     return { files };
   }
 
+  /** Non-blocking version of `bulk` used by `answer()` so large eager batches yield to incoming `list`/`changes` RPCs. */
+  async bulkAsync(paths: string[]): Promise<ProjectionBulk> {
+    const files: Record<string, string> = {};
+    let total = 0;
+    let read = 0;
+    let sinceYield = 0;
+    const list = paths.slice(0, PROJECTION_BULK_FILES);
+    for (const path of list) {
+      if (typeof path !== "string" || !path) continue;
+      if (++sinceYield >= 32) {
+        sinceYield = 0;
+        await new Promise<void>((r) => setImmediate(r));
+      }
+      const before = { reads: this.stats.reads, bytes: this.stats.bytes };
+      const trace = this.trace;
+      this.trace = undefined;
+      try {
+        const bytes = this.read(path, 0, PROJECTION_BULK_FILE_BYTES);
+        if (total + bytes.length > PROJECTION_READ_BYTES) {
+          Object.assign(this.stats, before);
+          break;
+        }
+        total += bytes.length;
+        read++;
+        files[path] = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+      } catch {
+        // Gone, hidden, or not a file: the machine asks for it by itself if something reads it.
+      } finally {
+        this.trace = trace;
+      }
+    }
+    this.stats.bulks++;
+    this.trace?.(`bulk ${paths.length} asked -> ${read} files, ${total} bytes (first ${paths[0] ?? "-"})`);
+    return { files };
+  }
+
   async answer(ask: ProjectionFetch): Promise<{ json: ProjectionListing | ProjectionBulk | ProjectionChanges } | { bytes: Uint8Array }> {
     if (ask.op === "changes") return { json: this.changes(typeof ask.since === "string" ? ask.since : "") };
     if (ask.op === "list" && ask.only === true) return { json: await this.listOnly(ask.path) };
     if (ask.op === "list") return { json: await this.list(ask.path, undefined, Array.isArray(ask.forgot) ? ask.forgot : [], ask.walk) };
     if (ask.op === "read") return { bytes: this.read(ask.path, ask.off, ask.len) };
-    if (ask.op === "bulk" && Array.isArray(ask.paths)) return { json: this.bulk(ask.paths) };
+    if (ask.op === "bulk" && Array.isArray(ask.paths)) return { json: await this.bulkAsync(ask.paths) };
     throw new ProjectionError("EIO");
   }
 }
