@@ -1,6 +1,6 @@
 /// How Cmd-1…9 and Cmd-Ctrl-[ / ] walk the sidebar (SIDEBAR-NUMBERING-AND-
-/// STEPPING): `sidebar.numbering`, `sidebar.cmd9`, `sidebar.stepping`,
-/// `sidebar.steppingWraps` in cmux.json.
+/// STEPPING): `sidebar.numbering`, `sidebar.cmd9`, `sidebar.steppingWraps`
+/// in cmux.json.
 public nonisolated struct SidebarNavigationSettings: Hashable, Sendable {
     /// Which items a walk counts.
     public enum Scope: String, Hashable, Sendable, CaseIterable {
@@ -20,6 +20,9 @@ public nonisolated struct SidebarNavigationSettings: Hashable, Sendable {
 
     public var numbering: Scope
     public var cmd9: NinthKey
+    /// What a step walks: every item for Cmd-Ctrl-[ / ] (no setting since the retired
+    /// `sidebar.stepping`); the workspaces-as-tabs walk narrows it to the rows
+    /// (`SidebarNavigation.stepping(_:scope:)`).
     public var stepping: Scope
     public var steppingWraps: Bool
 

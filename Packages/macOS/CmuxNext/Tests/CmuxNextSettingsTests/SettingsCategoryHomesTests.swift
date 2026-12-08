@@ -19,7 +19,7 @@ struct SettingsCategoryHomesTests {
         // The sidebar's keys stay in Keyboard; Show All Chats on New Tab is a New Tab row. Archived
         // workspaces left the sidebar for a Sidebar card (cmux#51734).
         let elsewhere: Set = [
-            "sidebar.numbering", "sidebar.cmd9", "sidebar.stepping", "sidebar.steppingWraps", "sidebar.showChats",
+            "sidebar.numbering", "sidebar.cmd9", "sidebar.steppingWraps", "sidebar.showChats",
         ]
         let misplaced = Self.categories.flatMap { category in
             category.groups.flatMap(\.rows)

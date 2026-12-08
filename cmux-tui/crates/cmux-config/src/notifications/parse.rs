@@ -73,6 +73,24 @@ impl<'a> Reader<'a> {
         Some(number.clamp(lo, hi))
     }
 
+    /// `dismissal`: Settings offers focus, keystroke and never; an old value reads as its
+    /// replacement without a diagnostic (`aliases` on the rows of
+    /// schemas/settings/source/notifications.json: click -> keystroke, explicit and timeout -> focus).
+    fn dismissal(&mut self, key: &str) -> Option<Dismissal> {
+        let value = self.members.get(key)?;
+        let choice = value
+            .as_str()
+            .map(Dismissal::reads_as)
+            .filter(|text| Dismissal::OFFERED.contains(text))
+            .and_then(Dismissal::from_name);
+        if choice.is_none() {
+            let names: Vec<String> =
+                Dismissal::OFFERED.iter().map(|c| format!("\"{c}\"")).collect();
+            self.fail(key, format!("expected one of {}", names.join(", ")));
+        }
+        choice
+    }
+
     fn choice<T: Choice>(&mut self, key: &str) -> Option<T> {
         let value = self.members.get(key)?;
         let choice = value.as_str().and_then(T::from_name);
@@ -143,7 +161,7 @@ pub fn parse(root: &Value) -> (Preferences, Vec<Diagnostic>) {
     let Some(mut reader) = Reader::at(root, &["notifications"], &mut out) else {
         return (prefs, out);
     };
-    if let Some(value) = reader.choice::<Dismissal>("dismissal") {
+    if let Some(value) = reader.dismissal("dismissal") {
         prefs.dismissal = value;
     }
     if let Some(value) = reader.number("timeoutSeconds", defaults::TIMEOUT_RANGE) {
@@ -184,7 +202,7 @@ pub fn parse(root: &Value) -> (Preferences, Vec<Diagnostic>) {
             continue;
         };
         let overrides = SourceOverrides {
-            dismissal: entry.choice::<Dismissal>("dismissal"),
+            dismissal: entry.dismissal("dismissal"),
             color: entry.color("color").flatten(),
             sound: entry.string("sound"),
             desktop: entry.bool("desktop"),

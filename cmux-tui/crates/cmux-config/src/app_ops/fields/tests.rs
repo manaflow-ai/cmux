@@ -66,10 +66,11 @@ fn attention_rounds_counts_and_orders_choices() {
     let out = run(
         "fields.attention",
         json!({"root": {"notifications": {"attention": {
-        "blinkCount": 2.5, "style": "nope", "mark": "glow", "duration": 100, "color": null}}}}),
+        "blinkCount": 2.5, "style": "nope", "terminals": "ring", "mark": "glow", "duration": 100, "color": null}}}}),
     );
     assert_eq!(out["values"]["blinkCount"], 3);
-    assert_eq!(out["values"]["mark"], "glow");
+    assert_eq!(out["values"]["terminals"], "ring");
+    assert!(out["values"].get("mark").is_none(), "notifications.attention.mark is retired");
     assert!(out["values"]["color"].is_null());
     assert_eq!(
         diag_paths(&out),
@@ -267,7 +268,8 @@ fn sections(root: Value) -> Value {
 fn sidebar_sections_defaults_and_bad_values() {
     let out = sections(json!({}));
     assert_eq!(out["diagnostics"], json!([]));
-    assert_eq!(out["values"]["sidebar.stepping"], super::reader::default_of("sidebar.stepping"));
+    assert_eq!(out["values"]["sidebar.cmd9"], super::reader::default_of("sidebar.cmd9"));
+    assert!(out["values"].get("sidebar.stepping").is_none(), "sidebar.stepping is retired");
     assert!(out["values"]["sidebar.showAgentSessions"].is_boolean());
     let out = sections(json!({"sidebar": {
         "sectionLook": "nope", "topBandMaxShare": 5, "steppingWraps": "yes", "density": 3}}));

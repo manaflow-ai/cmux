@@ -330,39 +330,6 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
-        id: "notifications.dismissal.click",
-        group: GROUP,
-        title: t("ActionCatalog", "action.notifications.dismissal.click", "Clear Notifications on Click"),
-        keywords: &["dismiss", "clear", "click", "notifications"],
-        category: "notifications",
-        symbol: "cursorarrow.click",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
-        cli_name: "notification clear-on-click",
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "notifications.dismissal.explicit",
-        group: GROUP,
-        title: t("ActionCatalog", "action.notifications.dismissal.explicit", "Clear Notifications Only When Opened"),
-        keywords: &["dismiss", "clear", "open", "explicit", "notifications"],
-        category: "notifications",
-        symbol: "envelope.open",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
-        cli_name: "notification clear-when-opened",
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "notifications.dismissal.timeout",
-        group: GROUP,
-        title: t("ActionCatalog", "action.notifications.dismissal.timeout", "Clear Notifications After a Timeout"),
-        keywords: &["dismiss", "clear", "timeout", "timer", "notifications"],
-        category: "notifications",
-        symbol: "timer",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
-        cli_name: "notification clear-after-timeout",
-        ..Action::DEFAULT
-    },
-    Action {
         id: "notifications.dismissal.never",
         group: GROUP,
         title: t("ActionCatalog", "action.notifications.dismissal.never", "Never Clear Notifications Automatically"),

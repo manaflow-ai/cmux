@@ -142,7 +142,6 @@ pub(super) fn sidebar_sections(root: &Value) -> (Value, Vec<Value>) {
     cx.flag("sidebar.cards.tips");
     cx.choice("sidebar.numbering");
     cx.choice("sidebar.cmd9");
-    cx.choice("sidebar.stepping");
     cx.flag("sidebar.steppingWraps");
     let row_at = cx.diags.len();
     for key in FLAGS_AFTER_NAV {

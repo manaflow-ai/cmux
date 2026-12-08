@@ -198,7 +198,8 @@ fn every_top_level_setting_parses_and_a_bad_one_is_named() {
         },
         "feed": {"agentPermissionPrompts": true, "mirrorNotifications": {"agents": false, "terminal": "full"}},
     }));
-    assert_eq!(prefs.dismissal, Dismissal::Timeout);
+    // An old value reads as its replacement: timeout -> focus, click -> keystroke.
+    assert_eq!(prefs.dismissal, Dismissal::Focus);
     assert_eq!(prefs.timeout_seconds, 1.0);
     assert_eq!(prefs.desktop, DesktopMode::Always);
     assert_eq!(prefs.sound, "Pop");
@@ -210,7 +211,7 @@ fn every_top_level_setting_parses_and_a_bad_one_is_named() {
     assert_eq!(prefs.quiet_hours, Some(QuietHours { start: 22 * 60, end: 7 * 60 + 30 }));
     assert_eq!(prefs.muted_workspaces, BTreeSet::from(["ws_1".into(), "ws_2".into()]));
     let terminal = &prefs.sources[&Source::Terminal];
-    assert_eq!(terminal.dismissal, Some(Dismissal::Click));
+    assert_eq!(terminal.dismissal, Some(Dismissal::Keystroke));
     assert_eq!(terminal.color.as_deref(), Some("#00FF88"));
     assert_eq!(terminal.sound.as_deref(), Some("Tink"));
     assert_eq!(terminal.desktop, Some(false));
@@ -220,8 +221,8 @@ fn every_top_level_setting_parses_and_a_bad_one_is_named() {
         "an empty entry still overrides"
     );
     assert_eq!(prefs.sources[&Source::Agent].color, None);
-    assert_eq!(prefs.dismissal_for(Source::Terminal), Dismissal::Click);
-    assert_eq!(prefs.dismissal_for(Source::Agent), Dismissal::Timeout);
+    assert_eq!(prefs.dismissal_for(Source::Terminal), Dismissal::Keystroke);
+    assert_eq!(prefs.dismissal_for(Source::Agent), Dismissal::Focus);
     assert_eq!(prefs.sound_for(Source::Terminal), "Tink");
     assert!(!prefs.posts_desktop(Source::Terminal));
     assert!(prefs.posts_desktop(Source::Cli));
@@ -267,10 +268,7 @@ fn bad_top_level_values_keep_their_defaults() {
         got,
         [
             ("feed.mirrorNotifications", "expected an object"),
-            (
-                "notifications.dismissal",
-                "expected one of \"focus\", \"keystroke\", \"click\", \"explicit\", \"timeout\", \"never\""
-            ),
+            ("notifications.dismissal", "expected one of \"focus\", \"keystroke\", \"never\""),
             ("notifications.sound", "expected a string"),
             ("notifications.dockBadge", "expected true or false"),
             ("notifications.dockBounce", "expected one of \"off\", \"once\", \"untilActive\""),
@@ -776,4 +774,29 @@ fn defaults_and_ranges_match_the_schema_source() {
         // The schema lists what the settings UI offers; the parse accepts every Swift case.
         assert!(schema.is_subset(&names), "{key} choices: {schema:?} not all in {names:?}");
     }
+}
+
+/// Leo approved the Keyboard and Notifications settings proposal (2026-12-08): "Go".
+/// `notifications.dismissal` offers three values; a stored old one reads as its replacement
+/// with no diagnostic, here and in each source's override.
+#[test]
+fn old_dismissal_values_read_as_the_three_settings_offers() {
+    for (stored, reads) in [
+        ("focus", Dismissal::Focus),
+        ("keystroke", Dismissal::Keystroke),
+        ("never", Dismissal::Never),
+        ("click", Dismissal::Keystroke),
+        ("explicit", Dismissal::Focus),
+        ("timeout", Dismissal::Focus),
+    ] {
+        let (prefs, diagnostics) = parse(&json!({"notifications": {
+            "dismissal": stored, "sources": {"agent": {"dismissal": stored}}}}));
+        assert!(diagnostics.is_empty(), "{stored}: {diagnostics:?}");
+        assert_eq!(prefs.dismissal, reads, "{stored}");
+        assert_eq!(prefs.dismissal_for(Source::Agent), reads, "{stored}");
+    }
+    let (prefs, diagnostics) = parse(&json!({"notifications": {"dismissal": "sometimes"}}));
+    assert_eq!(prefs.dismissal, Dismissal::Focus);
+    assert_eq!(diagnostics.len(), 1);
+    assert!(diagnostics[0].message.contains("\"focus\", \"keystroke\", \"never\""));
 }

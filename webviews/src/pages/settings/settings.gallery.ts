@@ -1261,12 +1261,6 @@ Object.assign(variants, {
     options: { values: { "updates.installWhenIdle": true, "updates.installWhenIdleMinutes": 15 } },
     note: "Settings > Updates with Update When Idle on: a downloaded update installs after 15 idle minutes.",
   }),
-  // What's New needs-you-glow (#46884): Needs You Look set to Glow instead of the default Badge.
-  "needs-you-glow": variant("notifications", {
-    focus: "notifications.attention.mark",
-    options: { values: { "notifications.attention.mark": "glow" } },
-    note: "Settings > Notifications with Needs You Look set to Glow: a waiting tab or sidebar row glows in place of its badge.",
-  }),
   // What's New custom-notification-sound (https://github.com/manaflow-ai/cmux/issues/55219): a sound
   // of the person's own picked with Custom Sound… (the menu's last item) and a Sound Duration.
   "custom-notification-sound": variant("notifications", {

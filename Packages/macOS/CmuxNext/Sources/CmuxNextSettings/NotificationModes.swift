@@ -14,6 +14,11 @@ public nonisolated enum NotificationDismissal: String, Hashable, Sendable, CaseI
     case timeout
     /// Only a dismiss verb (Mark Read, Mark All Read, CLI clear).
     case never
+
+    /// The values Settings and the palette offer (Leo approved the Keyboard and Notifications
+    /// settings proposal, 2026-12-08: "Go"). A stored `click` reads as `keystroke`, `explicit` and
+    /// `timeout` as `focus` (the Rust parser, `notifications.dismissal` aliases).
+    public static let offered: [NotificationDismissal] = [.focus, .keystroke, .never]
 }
 
 /// When a macOS notification banner is posted (`notifications.desktop`).
