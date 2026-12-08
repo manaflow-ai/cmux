@@ -80,15 +80,18 @@ export function LiveDemo({ label }: { label: string }) {
 
   useEffect(() => {
     let alive = true;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
     const wait = (ms: number) =>
       new Promise<void>((res, rej) => {
         if (!alive) return rej(new Stop());
-        setTimeout(() => {
+        const timer = setTimeout(() => {
+          timers.delete(timer);
           if (!alive) return rej(new Stop());
           const v = visible.current;
           if (v.on) return res();
           v.resume = () => (alive ? res() : rej(new Stop()));
         }, ms);
+        timers.add(timer);
       });
     const set = (fn: (d: State) => void) =>
       setS((prev) => {
@@ -358,6 +361,9 @@ export function LiveDemo({ label }: { label: string }) {
     });
     return () => {
       alive = false;
+      visible.current.resume = null;
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
     };
   }, []);
 
