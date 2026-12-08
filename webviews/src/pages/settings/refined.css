@@ -129,7 +129,6 @@
 
 :root[data-settings-look="refined"] .settings .full-window-back:active {
   background: var(--polish-pressed);
-  color: var(--polish-ink);
 }
 
 :root[data-settings-look="refined"] .settings .full-window-close {
@@ -167,7 +166,6 @@
 
 :root[data-settings-look="refined"] .settings .full-window-close:active {
   background: var(--polish-pressed);
-  color: var(--polish-ink);
 }
 
 /* The categories' scroll area (ui/ScrollArea, SettingsApp) takes the room under the search field and

@@ -118,6 +118,7 @@ export function installKeyboard(root: HTMLElement, actions: KeyboardActions): ()
     if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && !event.shiftKey && actions.close) {
       if (onSearch) return;
       if (isTextField(target)) {
+        // focus-route: person pressed Escape to leave the text field before a second Escape closes Full Window Settings
         (target as HTMLElement).blur();
         event.preventDefault();
         return;
