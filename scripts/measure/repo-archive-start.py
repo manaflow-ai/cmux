@@ -70,7 +70,7 @@ def sample_clone(source: Path, branch: str, destination: Path) -> dict:
     }
 
 
-def sample_archive(binary: Path, store: Path, url: str, branch: str, destination: Path) -> dict:
+def sample_archive(binary: Path, store: str, url: str, branch: str, destination: Path) -> dict:
     started = time.monotonic()
     result = run([str(binary), "repo-archive-fetch", "--store", str(store), "--url", url,
                   "--branch", branch, "--at", str(destination)])
@@ -95,7 +95,7 @@ def sample_archive(binary: Path, store: Path, url: str, branch: str, destination
     }
 
 
-def publish(binary: Path, source: Path, store: Path, url: str, branch: str) -> dict:
+def publish(binary: Path, source: Path, store: str, url: str, branch: str) -> dict:
     result = run([str(binary), "repo-archive-publish", "--store", str(store), "--source", str(source),
                   "--url", url, "--branch", branch, "--default", branch])
     if result.returncode:
@@ -110,7 +110,7 @@ def main() -> int:
     parser.add_argument("--url", default="https://github.com/manaflow-ai/cmux.git")
     parser.add_argument("--branch", default=None)
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--store", type=Path, default=None)
+    parser.add_argument("--store", default=None, help="local folder or S3-compatible store URL")
     parser.add_argument("--out", type=Path, default=None, help="JSONL output path")
     options = parser.parse_args()
     if options.runs < 1:
@@ -123,8 +123,9 @@ def main() -> int:
     output: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="repo-archive-start-") as temporary:
         root = Path(temporary)
-        store = options.store.resolve() if options.store else root / "store"
-        store.mkdir(parents=True, exist_ok=True)
+        store = options.store or str(root / "store")
+        if options.store is None:
+            Path(store).mkdir(parents=True, exist_ok=True)
         published = publish(binary, source, store, options.url, branch)
         output.append({"kind": "publish", "branch": branch, **published})
         for run_number in range(1, options.runs + 1):
