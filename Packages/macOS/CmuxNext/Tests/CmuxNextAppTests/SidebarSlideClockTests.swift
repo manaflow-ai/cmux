@@ -81,18 +81,22 @@ struct SidebarSlideClockTests {
         _ = NSApplication.shared
         let design = DesignSettings.shared
         let saved = (design.animationsEnabled, design.disabledAnimationCategories, design.animationSpeed, design.calmMode,
-                     Motion.reduceMotionOverride)
+                     Motion.reduceMotionOverride, design.chromeStyle, ChromeTunables.mainPaneGutter.override)
         design.animationsEnabled = true
         design.disabledAnimationCategories = []
         design.animationSpeed = .normal
         design.calmMode = .off
         Motion.reduceMotionOverride = false
+        design.chromeStyle = .shell
+        ChromeTunables.mainPaneGutter.override = 6
         defer {
             design.animationsEnabled = saved.0
             design.disabledAnimationCategories = saved.1
             design.animationSpeed = saved.2
             design.calmMode = saved.3
             Motion.reduceMotionOverride = saved.4
+            design.chromeStyle = saved.5
+            ChromeTunables.mainPaneGutter.override = saved.6
         }
 
         let sidebar = SidebarContainerView(model: SidebarModel())

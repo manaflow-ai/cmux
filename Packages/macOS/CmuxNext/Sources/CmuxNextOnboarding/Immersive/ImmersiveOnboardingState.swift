@@ -10,7 +10,7 @@ import ServiceManagement
 /// Host seam that lets `CmuxNextOnboarding` orchestrate the REAL cmux app window
 /// without introducing a circular dependency from `CmuxNextOnboarding` to `CmuxNextApp`.
 @MainActor
-public protocol ImmersiveOnboardingHost: AnyObject {
+public protocol ImmersiveOnboardingHost: AnyObject, ImmersiveClassicImportCapable {
     /// Returns the real cmux `NSWindow` to feature on center stage.
     func realAppWindow() -> NSWindow?
     /// Current width in points of the real cmux sidebar so the spotlight mask aligns 1:1 with the divider.
@@ -172,12 +172,29 @@ public enum TourBeat: Int, CaseIterable, Sendable, Identifiable {
     }
 }
 
+/// Server-backed feature flags exposed to the immersive onboarding UI (`cmux.onboarding.state`).
+public nonisolated struct OnboardingFeatureFlags: Equatable, Sendable, Encodable {
+    /// Shows the Pricing Wall after Make cmux yours.
+    public var pricingWall: Bool
+    /// Shows the iOS QR screen (TestFlight) after Computer Use.
+    public var mobileQR: Bool
+    /// Shows the cmux Cloud onboarding flow.
+    public var cloud: Bool
+
+    public init(pricingWall: Bool = false, mobileQR: Bool = false, cloud: Bool = false) {
+        self.pricingWall = pricingWall
+        self.mobileQR = mobileQR
+        self.cloud = cloud
+    }
+}
+
 /// Observable state machine driving all 6 stages, real models, gated interactive steps, audio cues,
 /// and the quick-iteration Dev HUD.
 @MainActor
 @Observable
 public final class ImmersiveOnboardingState {
     public var stage: ImmersiveStage = .splash
+    public var featureFlags = OnboardingFeatureFlags()
     public var tourBeat: TourBeat = .chat
     public var isExpandingFromSplash = false
     /// Flips true only once the REAL 3-pane `webapp` showcase window has laid out and painted
@@ -205,6 +222,7 @@ public final class ImmersiveOnboardingState {
     /// Incremented whenever the Splash Bezel Bounce animation should replay from frame 0.
     public var splashReplayNonce: Int = 0
     public var tourStatusHint: String?
+    public var classicImport: ImmersiveClassicImportState { get { classicImportRunner.state } set { classicImportRunner.state = newValue } }
 
     /// Sequential shortcuts completed during Beat 2 (`splitRight`, `splitDown`, `openBrowser`).
     public var completedShortcuts: Set<String> = []
@@ -255,6 +273,7 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored private var nudgeClearTask: Task<Void, Never>?
     @ObservationIgnored private var permissionWatchTask: Task<Void, Never>?
     @ObservationIgnored private var deferredWarmTask: Task<Void, Never>?
+    @ObservationIgnored private let classicImportRunner = ImmersiveClassicImportRunner()
     @ObservationIgnored private var didStartDeferredModels = false
     @ObservationIgnored private var splashPreviewStartedForCurrentLaunch = false
     @ObservationIgnored private var lastKnownAccessibility = false
@@ -272,7 +291,7 @@ public final class ImmersiveOnboardingState {
         self.model = model
         self.host = host
         self.showDevBar = showDevBar
-        self.appIcon = NSApp.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
+        self.appIcon = NSApp?.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
         self.computerUseIcon = ComputerUseAppIcon.tile
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         self.isSplashAudioReady = sound.isReadyForSplash
@@ -423,9 +442,8 @@ public final class ImmersiveOnboardingState {
         model.agents.start()
         model.makeItYours.start()
         model.computerUse.start()
-        if model.importer.phase == .idle {
-            model.importer.detect()
-        }
+        if model.importer.phase == .idle { model.importer.detect() }
+        probeClassicImportIfNeeded()
         lastKnownAccessibility = model.computerUse.permissions.accessibility
         lastKnownScreenRecording = model.computerUse.permissions.screenRecording
         startPermissionWatcher()
@@ -435,18 +453,13 @@ public final class ImmersiveOnboardingState {
     }
 
     public func stop(preserveAudioRingOut: Bool = false) {
-        tourTask?.cancel()
-        tourTask = nil
-        splashPreviewTask?.cancel()
-        splashPreviewTask = nil
-        deferredWarmTask?.cancel()
-        deferredWarmTask = nil
-        expansionTask?.cancel()
-        expansionTask = nil
-        nudgeClearTask?.cancel()
-        nudgeClearTask = nil
-        permissionWatchTask?.cancel()
-        permissionWatchTask = nil
+        tourTask?.cancel(); tourTask = nil
+        splashPreviewTask?.cancel(); splashPreviewTask = nil
+        deferredWarmTask?.cancel(); deferredWarmTask = nil
+        expansionTask?.cancel(); expansionTask = nil
+        nudgeClearTask?.cancel(); nudgeClearTask = nil
+        permissionWatchTask?.cancel(); permissionWatchTask = nil
+        classicImportRunner.cancel()
         didStartDeferredModels = false
         splashPreviewStartedForCurrentLaunch = false
         model.agents.stop()
@@ -630,15 +643,12 @@ public final class ImmersiveOnboardingState {
     }
 
     public func goTo(stage target: ImmersiveStage, beat: TourBeat? = nil, playSound: Bool = true) {
-        if target != .splash {
-            ensureDeferredModelsStarted()
-        }
+        guard classicImport.phase != .importing else { return }
+        if target != .splash { ensureDeferredModelsStarted() }
         let movingForward = target.rawValue >= stage.rawValue
         let wasTour = (stage == .tour)
-        expansionTask?.cancel()
-        expansionTask = nil
-        tourTask?.cancel()
-        tourTask = nil
+        expansionTask?.cancel(); expansionTask = nil
+        tourTask?.cancel(); tourTask = nil
         isExpandingFromSplash = false
         tourStatusHint = nil
         nudgeMessage = nil
@@ -673,9 +683,8 @@ public final class ImmersiveOnboardingState {
             refreshClaudeCLISignIn()
         } else if target == .importData {
             host?.setPersonalizeBackgroundComposerHidden(false)
-            if model.importer.phase == .idle {
-                model.importer.detect()
-            }
+            if model.importer.phase == .idle { model.importer.detect() }
+            probeClassicImportIfNeeded()
         } else if target == .personalize {
             host?.previewWorkStyle(model.makeItYours.choices.workStyle)
             host?.setPersonalizeBackgroundComposerHidden(true)
@@ -717,6 +726,7 @@ public final class ImmersiveOnboardingState {
             return
         }
         if stage == .importData {
+            if classicImport.phase == .importing { return }
             let importer = model.importer
             if importer.justStarted || importer.phase == .detecting {
                 return
@@ -788,6 +798,7 @@ public final class ImmersiveOnboardingState {
 
     public func goBack() {
         if stage == .importData {
+            if classicImport.phase == .importing { return }
             let importer = model.importer
             if importer.explainingAccess != nil {
                 if !importer.requestingAccess {
@@ -924,15 +935,11 @@ public final class ImmersiveOnboardingState {
     }
 
     public func finish(completed: Bool) {
-        splashPreviewTask?.cancel()
-        splashPreviewTask = nil
-        expansionTask?.cancel()
-        expansionTask = nil
-        tourTask?.cancel()
-        tourTask = nil
-        if completed {
-            sound.play(.finale)
-        }
+        guard classicImport.phase != .importing else { return }
+        splashPreviewTask?.cancel(); splashPreviewTask = nil
+        expansionTask?.cancel(); expansionTask = nil
+        tourTask?.cancel(); tourTask = nil
+        if completed { sound.play(.finale) }
         onRequestClose?(completed)
     }
 
@@ -1037,6 +1044,9 @@ public final class ImmersiveOnboardingState {
             }
         }
     }
+
+    public func probeClassicImportIfNeeded() { classicImportRunner.probeIfNeeded(host: host) }
+    public func startClassicImport() { classicImportRunner.start(host: host, sound: sound) }
 
     public func refreshClaudeCLISignIn() {
         Task { [weak self] in
