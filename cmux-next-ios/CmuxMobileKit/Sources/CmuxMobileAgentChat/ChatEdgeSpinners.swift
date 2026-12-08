@@ -32,7 +32,7 @@ final class ChatEdgeSpinners {
     /// The least free space, in points, a spinner is drawn in.
     static let space: CGFloat = 20
 
-    private final class State {
+    @MainActor private final class State {
         // placeholder-ok: turns that are not on this phone have nothing cached to stand in for them
         let view = CmuxSpinnerView(side: ChatEdgeSpinners.side, role: .inline)
         var since: CFTimeInterval?
