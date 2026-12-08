@@ -98,23 +98,7 @@ struct NewTabSuccession {
     /// Whether its stand-in still waits for the daemon's tab. Such an open keeps its tab's slot past its deadline, and its limit
     /// counts from the swap (`found`): a create answered later than the limit (the daemon's p95 on a busy Mac is over
     /// `answerLimit`) sent its stand-in to the pane's end, and `NewTabSlot.place` moved its tab back: one cell across the strip twice.
-    private var createIsUnderway: Bool {
-        guard let pane, let claimed, ProvisionalTab.isProvisional(claimed.rawValue) else { return false }
-        return services?.daemon(for: pane).store.creations.isUnderway(standIn: claimed.rawValue) ?? false
-    }
-
-    /// The stand-ins of `left` (each leaves the strip in this apply) with the arrived tab that takes its cell: the tab the store
-    /// says it became, for every pair of the apply. Two New Tab keys answered in one apply, or one answered beside the next key's
-    /// stand-in, paired none (the rule was one stand-in for one tab): each stand-in closed beside its own tab opening, tabs over
-    /// each other and an icon alone crossing the strip (2026-12-07). A lone pair the store has not named yet hands over as before.
-    private static func handOvers(of left: Set<StripTabID>, to arrived: [StripTabID], in pane: PaneController) -> [(standIn: StripTabID, tab: StripTabID)] {
-        let creations = pane.daemon.store.creations
-        let named = left.compactMap { standIn in arrived.first { creations.became(standIn: standIn.rawValue, tab: $0.rawValue, in: pane.pane) }.map { (standIn: standIn, tab: $0) } }
-        if !named.isEmpty { return named }
-        let tabs = arrived.filter { !ProvisionalTab.isProvisional($0.rawValue) } // a new key's stand-in is nobody's tab
-        guard left.count == 1, tabs.count == 1, let standIn = left.first, creations.handsOver(standIn: standIn.rawValue, to: tabs[0].rawValue, in: pane.pane) else { return [] }
-        return [(standIn: standIn, tab: tabs[0])]
-    }
+    private var createIsUnderway: Bool { pane.flatMap { pane in claimed.flatMap { services?.daemon(for: pane).store.creations.awaitsItsTab(standIn: $0.rawValue) } } ?? false }
 
     private func expire(after limit: Duration) {
         guard let pane else { return }
@@ -130,23 +114,22 @@ struct NewTabSuccession {
     /// `snapshot` as `pane`'s strip shows it while a new tab of it is made. A tab the store made for a provisional one (Cmd-T's
     /// New Tab page shows before the store has its tab) takes the provisional tab's cell: the store swaps them in one step, so
     /// one provisional tab leaving as one tab arrives is that pair when that tab is the stand-in's (F1 on #38085). It was a shrink beside a grow on every Cmd-T.
-    /// `now`: the time its deadlines are read at (tests pass a later one instead of waiting).
-    static func order(_ snapshot: PaneController.Snapshot, in pane: PaneController, at now: ContinuousClock.Instant = .now) -> PaneController.Snapshot {
+    static func order(_ snapshot: PaneController.Snapshot, in pane: PaneController) -> PaneController.Snapshot {
         let shown = Set(pane.stripModel.tabs.map(\.id)), listed = Set(snapshot.items.map(\.id))
         let left = shown.filter { ProvisionalTab.isProvisional($0.rawValue) && !listed.contains($0) }
         // A tab an open replaces is listed with no cell once its cell went to that open's stand-in (an agent chat's): it arrives nowhere.
         let replaced = Set((active[ObjectIdentifier(pane.pane)] ?? []).compactMap(\.page))
         let arrived = snapshot.items.filter { !shown.contains($0.id) && !replaced.contains($0.id) }, swapped = arrived.filter { pane.daemon.store.creations.tookAStandInsPlace(tab: $0.id.rawValue, in: pane.pane) }
-        var handed: SurfaceID?
-        for (provisional, tab) in handOvers(of: left, to: arrived.map(\.id), in: pane) {
-            pane.stripModel.successors[tab] = provisional
-            let surface = pane.pane.tabs.first { $0.id == tab.rawValue }?.surface
-            if left.count == 1, arrived.count == 1 { handed = surface }
+        // Every stand-in that leaves with the tab it became, 2:2 and beside a new stand-in too (`DaemonCreations.handOvers`).
+        let pairs = pane.daemon.store.creations.handOvers(of: left.map(\.rawValue), to: arrived.map(\.id.rawValue), in: pane.pane)
+        let handed = left.count == 1 && arrived.count == 1 ? pairs.first?.surface : nil
+        for pair in pairs {
+            pane.stripModel.successors[StripTabID(pair.tab)] = StripTabID(pair.standIn)
             // The selection goes with the cell, in the same apply: a selected stand-in never
             // hands the pane to a neighbor for the frames until its creator hears the reply.
-            if pane.stripModel.selectedID == provisional, let surface { pane.pendingSelect.surface = surface }
+            if pane.stripModel.selectedID?.rawValue == pair.standIn, let surface = pair.surface { pane.pendingSelect.surface = surface }
         }
-        let key = ObjectIdentifier(pane.pane), own = pane.stripModel.selectedID.flatMap { pane.daemon.store.creations.fate(ofStandIn: $0.rawValue, in: pane.pane).tab } // the tab the selected stand-in became: the store names its creation, so it is no other open's tab
+        let key = ObjectIdentifier(pane.pane), now = ContinuousClock.now, own = pane.stripModel.selectedID.flatMap { pane.daemon.store.creations.fate(ofStandIn: $0.rawValue, in: pane.pane).tab } // the tab the selected stand-in became: the store names its creation, so it is no other open's tab
         let opens = (active[key] ?? []).filter { now < $0.deadline || $0.createIsUnderway }.map { $0.resolving(pane.pane) }.filter { (open: NewTabSuccession) -> Bool in open.claimed.map { id in pane.pane.tabs.contains { $0.id == id.rawValue } || left.contains(id) || pane.daemon.store.creations.isUnderway(standIn: id.rawValue) } ?? true } // stand-ins the store replaced: the daemon's tabs. An open whose tab left the pane ended (2026-11-16: the tab closed, or its creation failed); a stand-in under way, or one that leaves in this apply (its tab can arrive in it), keeps its open
         var snapshot = snapshot, items = snapshot.items, kept: [NewTabSuccession] = [], claimed = Set(opens.compactMap(\.claimed))
         // Stand-ins swapped in one snapshot (no answer named them yet), in order, with as many tabs the daemon named as a creation's (never one moved in, a script's or a closed stand-in's: F3 on #37799); each stand-in's tab in this pass, for an open placed after it.
@@ -172,14 +155,7 @@ struct NewTabSuccession {
             var others = items.filter { $0.id != item.id && $0.id != open.page }
             let after = open.before.flatMap { before in others.contains { $0.id == before } ? before : pane.stripModel.anchor(replacing: before, newTab: left.union([item.id]), staying: Set(others.map(\.id)), opened: open.known.map { StripTabID($0) }) } // re-anchored when it closed
             if let before = open.before?.rawValue, !pane.daemon.store.creations.isUnderway(standIn: before), !pane.pane.tabs.contains(where: { $0.id == before }) { open.before = after } // a stand-in under way, or a tab hidden until answered, stays the anchor for the move (`a b 2 1 c`)
-            // `NewTabSlot`'s slot: the page's, else right after the anchor's group (a duplicate: in it; re-anchored above when it closed), never among the pinned tabs.
-            var slot = others.prefix { $0.isPinned }.count, placed = item
-            if let before = after, var index = others.firstIndex(where: { $0.id == before }) {
-                if open.joins, let group = others[index].groupID { placed.groupID = group }
-                while open.page == nil, !open.joins, let group = others[index].groupID, index + 1 < others.count, others[index + 1].groupID == group { index += 1 }
-                slot = open.page == nil ? max(index + 1, slot) : index + 1
-            }
-            others.insert(placed, at: slot)
+            others = others.placing(item, after: after, inPagesSlot: open.page != nil, joining: open.joins) // `NewTabSlot`'s slot (re-anchored above when its anchor closed)
             if let page = open.page, listed.contains(page), shown.contains(page) { pane.stripModel.successors[item.id] = page } // a page with no cell hands none over (its stand-in's does, above)
             if items == others { open.expiry.cancel() } else { kept.append(open) } // done once the daemon's order agrees (the page closed, the move landed)
             items = others
