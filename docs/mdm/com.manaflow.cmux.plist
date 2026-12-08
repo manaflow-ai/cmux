@@ -4918,7 +4918,6 @@
 			<key>pfm_range_list</key>
 			<array>
 				<string>flat</string>
-				<string>flat-no-border</string>
 				<string>shell</string>
 				<string>connected-tab-sheet</string>
 			</array>
