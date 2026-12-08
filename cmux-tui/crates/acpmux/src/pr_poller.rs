@@ -60,12 +60,6 @@ pub const MAX_WAIT: Duration = Duration::from_secs(3600);
 pub const MAX_ENTRIES: usize = 256;
 /// The longest a [`Poller::get`] caller may let its kept answer be; more is held to this.
 pub const READ_MAX_FRESH: Duration = Duration::from_secs(3600);
-/// How long a read with no ETag to send is shared between callers, whatever interval they ask.
-const UNCONDITIONAL_FLOOR: Duration = Duration::from_secs(15);
-/// How long a finished run (`actions/runs/N`, `status: completed`) or a job list whose jobs all
-/// finished is kept: nothing there changes again short of a re-run, so a waiter that comes back
-/// sees the kept answer instead of spending a read on it.
-const FINAL_FRESH: Duration = Duration::from_secs(600);
 /// Whether `body`, the answer for `path`, is a finished run or the finished jobs of one.
 fn is_final(path: &str, body: &Value) -> bool {
     let done = |v: &Value| v.get("status").and_then(Value::as_str) == Some("completed");
@@ -455,12 +449,13 @@ impl<F: Fetch> Poller<F> {
         let fresh = fresh.min(READ_MAX_FRESH);
         let entry = slot_in(&self.reads, &path);
         let mut e = entry.lock().await;
-        // A read that cannot be conditional (no ETag kept: the lane broker's answers carry none,
-        // and each costs a `lane-gh` process and a full GitHub call) is shared for a floor, and a
-        // run or job list that is finished is kept for [`FINAL_FRESH`] whatever the caller asks.
+        // A finished run or job list never changes: it is kept as long as the entry lives (the
+        // slot goes when no waiter holds it). A read that cannot be conditional (no ETag kept: the
+        // lane broker's answers carry none, and each costs a `lane-gh` process and a full GitHub
+        // call) is shared for the poller's own interval, which already follows the budget.
         let fresh = match (&e.pr, e.pages.contains_key(&path)) {
-            (Some(body), _) if is_final(&path, body) => fresh.max(FINAL_FRESH),
-            (Some(_), false) => fresh.max(UNCONDITIONAL_FLOOR),
+            (Some(body), _) if is_final(&path, body) => Duration::MAX,
+            (Some(_), false) => fresh.max(self.interval()),
             _ => fresh,
         };
         if let (Some(body), Some(at)) = (&e.pr, e.at)
