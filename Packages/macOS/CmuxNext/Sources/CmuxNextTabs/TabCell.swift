@@ -91,7 +91,7 @@ final class TabCell {
     /// The selected tab runs into the card (``cornerFoot``); a lifted (dragged) tab is a pill again.
     var runsIntoCard: Bool { cornerFoot > 0 && isSelected && !isLifted }
     /// The share of the selected fill's alpha a background window's active tab keeps.
-    static let backgroundWindowSelectionShare: CGFloat = 0.55
+    static let backgroundWindowSelectionShare = PaneTabRowFieldRow.backgroundWindowFillShare
     /// Hover may start the title marquee (off while a drag or rename runs).
     var allowsMarquee = true { didSet { if !allowsMarquee { titleFade.stopMarquee(animated: false) } } }
     /// A closing tab keeps the content it showed when the close began
@@ -161,6 +161,8 @@ final class TabCell {
     let iconLayer = CALayer()
     let titleLayer = ChromeTextLayer()
     let separatorLayer = TabCell.makeSeparatorLayer()
+    /// A colored tab's glass tint (`TabCell+Glass`): made on first need, removed when the tab has no color.
+    var glassLayer: CAGradientLayer?
     /// Fades the clipped title and runs its hover marquee (one mask layer,
     /// present only while the title is clipped).
     private(set) lazy var titleFade = TitleFade(textLayer: titleLayer, gate: Motion.tabs)
@@ -168,7 +170,7 @@ final class TabCell {
     // five layers each (architecture.md 3): spinner while busy, badge while
     // unread or showing status, close button on the selected/hovered tab.
     var spinnerLayer: StatusIndicatorLayer?
-    var isSpinnerExiting = false
+    var isSpinnerExiting = false; var spinnerFadeGeneration = 0
     /// The unread dot about to take the leaving spinner's place fades in with its exit (`TabBusyUnreadMark`).
     var dotFadesIn = false
     /// The leaving spinner fades out in the status slot it held, under the dot taking its place, never in the
@@ -177,7 +179,9 @@ final class TabCell {
     var badgeLayer: CALayer?
     var statusGlyphLayer: StatusIndicatorLayer? // a status icon set's badge mark (TabCell+StatusBadge)
     var closeBackgroundLayer: CALayer?
-    var closeGlyphLayer: CAShapeLayer?
+    var closeGlyphLayer: CALayer?
+    /// Last tint applied to `closeGlyphLayer` (rest: `Palette.textSecondary`, hovered/pressed: `Palette.textPrimary`).
+    var closeGlyphTint: NSColor?
     /// The machine badge, created while the item names a remote machine.
     var machineLayer: ChromeTextLayer?
     /// The machine badge as a glyph (`TabItem.machineBadgeIcon`), in place of `machineLayer`.
@@ -356,17 +360,17 @@ final class TabCell {
         let token = animated ? ChromeHover.fade(showing: showing ?? (isLifted || fillsSelection || isMultiSelected || isHovered)) : nil
         // An instant change also ends a fill still easing in.
         if (token.map(Motion.tabs.duration) ?? 0) == 0 {
-            for layer in [backgroundLayer, closeBackgroundLayer, audioBackgroundLayer].compactMap({ $0 }) { layer.removeAnimation(forKey: "backgroundColor") }
+            for layer in [backgroundLayer, audioBackgroundLayer].compactMap({ $0 }) { layer.removeAnimation(forKey: "backgroundColor") }
         }
-        Motion.tabs.transaction(token) { applyColors() }
+        Motion.tabs.transaction(token) { applyColors(animated: animated) }
     }
 
-    private func applyColors() {
+    private func applyColors(animated: Bool) {
         themeScope.perform {
             backgroundLayer.shadowColor = Palette.shadow.cgColor
             let multi = isMultiSelected && !isSelected
-            let selection = isWindowMain || isLifted ? Palette.selectionFill
-                : Palette.selectionFill.withAlphaComponent(Palette.selectionFill.alphaComponent * Self.backgroundWindowSelectionShare)
+            let selection = (isWindowMain || isLifted ? Palette.selectionFill
+                : Palette.selectionFill.withAlphaComponent(Palette.selectionFill.alphaComponent * Self.backgroundWindowSelectionShare)).onByteAlpha
             // On Subtle Tone's ink frame every state is one theme step over the frame (`Metrics.frameStateFills`,
             // `FrameTone`), the same ink and the same transparency as the frame, the goo and the folder.
             let onFrame = Metrics.frameStateFills(themeScope.tokens)
@@ -407,10 +411,14 @@ final class TabCell {
             }
             spinnerLayer?.colors = spinnerColors
             statusGlyphLayer?.colors = indicatorColors
-            iconLayer.contents = iconImage(tint: item.tint?.markColor ?? AgentIdentityTone.rgb(item.agentTone, tokens: themeScope.tokens)?.nsColor ?? text)
+            // A colored tab says its color with its glass tint, so its icon keeps the tab's own ink: the person's color
+            // wins over an agent's identity hue (#34670), which would otherwise draw a second color on the glass.
+            let tone = item.tint == nil ? AgentIdentityTone.rgb(item.agentTone, tokens: themeScope.tokens)?.nsColor : nil
+            iconLayer.contents = iconImage(tint: tone ?? text)
+            applyGlass()
             applySeparatorColor()
         }
-        applyCloseColors()
+        applyCloseColors(animated: animated)
         applyBadgeColor()
     }
 
@@ -466,6 +474,7 @@ final class TabCell {
             layoutParts(slotWidth: bounds.width, onPath: false)
             if wasOnPath { updateMarquee() }
         }
+        Motion.tabs.settleTitleRoll(titleLayer) // one title: a rename's outgoing copy stays only where the title still is
     }
 
     /// The icon's leading x in a pill `pillWidth` wide for `form`: the content inset beside a title,
@@ -555,6 +564,8 @@ final class TabCell {
         iconLayer.bounds = CGRect(origin: .zero, size: iconFrame.size)
         iconLayer.position = CGPoint(x: iconFrame.midX, y: iconFrame.midY)
         layoutHibernationRing(iconFrame: iconFrame, visible: showsIconArt)
+        // `bounds` is the pill before a folder tab's foot: the tint stays on the tab, never down in the card.
+        layoutGlass(pill: bounds)
         // A hover that gives an untitled tab's slot to the x fades the icon and its marks with the x (and back).
         let fadesStatus = animatesCloseChange && !onPath && m.hoverCloseSwap != .instant
         setStatusMark(iconLayer, shown: showsIconArt, was: iconLayer.opacity, animated: fadesStatus, landsShown: true)
@@ -586,22 +597,18 @@ final class TabCell {
         if let closeRect {
             let appearing = !hasCloseLayers
             let (closeBackgroundLayer, closeGlyphLayer) = makeCloseLayers()
-            // Helium's plate, centered on the x's square (tab_close_button.cc's highlight around its contents or its
-            // whole button): 14 pt on a tab under 32 pt, 24 pt from 32 pt, with its 4 pt corner. It stays inside the
-            // pill and a point clear of a favicon shown before it, so a narrow tab shrinks it, centered still.
+            // Match the sidebar workspace row's close button (`SidebarIconButton.rowClose`): a `closePlateSide` square
+            // with its continuous proportional corner, centered on `closeRect`, kept inside the pill and clear of the icon.
             var plateSide = min(m.closePlateSide, bounds.height, 2 * (bounds.width - closeRect.midX))
             if visibility.showsIcon, iconFrame.maxX <= closeRect.minX { plateSide = min(plateSide, 2 * (closeRect.midX - iconFrame.maxX - 1)) }
             plateSide = max(closeRect.width, plateSide)
             let plate = CGRect(x: pixel(closeRect.midX - plateSide / 2), y: pixel(midY - plateSide / 2), width: plateSide, height: plateSide)
             closeBackgroundLayer.frame = plate
             closeBackgroundLayer.cornerRadius = min(m.closeCornerRadius, plateSide / 2)
-            closeGlyphLayer.lineWidth = m.closeGlyphLineWidth
-            let ink = m.closeGlyphInk, inset = m.closeGlyphPathInset
-            let glyph = CGRect(x: pixel(plate.midX - ink / 2), y: pixel(plate.midY - ink / 2), width: ink, height: ink)
-                .insetBy(dx: inset, dy: inset)
-            // The glyph's layer is its own rect, so a strip move animates where it is, not its path.
+            let glyphSide = min(m.closeGlyphSize, plateSide)
+            let glyph = CGRect(x: pixel(plate.midX - glyphSide / 2), y: pixel(plate.midY - glyphSide / 2), width: glyphSide, height: glyphSide)
             closeGlyphLayer.frame = glyph
-            closeGlyphLayer.path = Self.closeGlyphPath(in: CGRect(origin: .zero, size: glyph.size))
+            if let mask = closeGlyphLayer.mask { mask.frame = CGRect(origin: .zero, size: glyph.size) }
             if onPath {
                 closeBackgroundLayer.opacity = 1
                 closeGlyphLayer.opacity = 1
@@ -675,7 +682,7 @@ final class TabCell {
             } else {
                 titleFade.apply(geometry, frame: frame, animated: animatesCloseChange)
             }
-            // Leo 2026-11-23: "what the hell? you guys still didnt merge stuff for fixing this..." (a 1-2 px sliver of a
+            // Leo 2026-11-23: "what? you guys still didnt merge stuff for fixing this..." (a 1-2 px sliver of a
             // clipped title beside the icon). Marks that leave the title less than ~3 characters hide it: the icon
             // alone, never a sliver. A title shorter than that (an "A") still shows.
             //

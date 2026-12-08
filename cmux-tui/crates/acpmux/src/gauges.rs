@@ -414,7 +414,7 @@ pub const LATENCY_RING: usize = 1024;
 /// a sample is one `fetch_add` and one store (no lock, no allocation) and `daemon status` reads
 /// it while samples land. A read racing a store may see that one slot's old or new value.
 ///
-/// Leo, 2026-11-19: "a couple thousand f***ing sessions across VMs talking to [the hub machine]": these
+/// Leo, 2026-11-19: "a couple thousand sessions across VMs talking to [the hub machine]": these
 /// rings say whether opening a chat and fanning a chat's change out stay flat as sessions and
 /// connections grow (`gauges.attach`, `gauges.fanout`).
 pub struct Latencies {
@@ -674,7 +674,7 @@ impl FanoutClock {
 pub const CANARY_PERIOD: Duration = Duration::from_millis(10);
 
 /// The longest the canary sleeps while the runtime is quiet: an idle daemon pays 0.25 wakes a
-/// second for it, not the 100 a fixed 10 ms period cost (ask-66b237e9ad, "brilliant fucking idle
+/// second for it, not the 100 a fixed 10 ms period cost (ask-66b237e9ad, "brilliant idle
 /// resource usage"). A block that starts while it sleeps this long still shows: the wake comes
 /// late by the block's length, and the next one is back at [`CANARY_PERIOD`].
 pub const CANARY_IDLE_PERIOD: Duration = Duration::from_secs(4);

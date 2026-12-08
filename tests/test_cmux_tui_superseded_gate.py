@@ -57,7 +57,7 @@ NAMES = re.compile(r"\b(?:github|vars|needs)\.[\w.-]+")
 
 
 def evaluate(condition: str, values: dict) -> bool:
-    """Evaluate a job's `if:` (==, !=, &&, ||, !, parentheses, startsWith, contains, cancelled) over VALUES.
+    """Evaluate a job's `if:` (==, !=, &&, ||, !, parentheses, startsWith, contains, format, cancelled) over VALUES.
 
     A vars or needs name VALUES does not hold reads as '' (an unset repository variable, a skipped job's output)."""
     body = condition.strip()
@@ -74,6 +74,7 @@ def evaluate(condition: str, values: dict) -> bool:
     py = NAMES.sub(lambda m: f"_val[{m.group(0)!r}]", py)
     py = re.sub(r"\bstartsWith\(", "_starts(", py)
     py = re.sub(r"\bcontains\(", "_contains(", py)
+    py = re.sub(r"\bformat\(", "_format(", py)
     py = py.replace("cancelled()", "False").replace("&&", " and ").replace("||", " or ")
     py = re.sub(r"!(?!=)", " not ", py)
     scope = {
@@ -81,6 +82,10 @@ def evaluate(condition: str, values: dict) -> bool:
         "_val": {n: values.get(n, "") for n in NAMES.findall(body)},
         "_starts": lambda a, b: str(a).lower().startswith(str(b).lower()),
         "_contains": lambda a, b: str(b).lower() in str(a).lower(),
+        # format('{0}', vars.NAME) is how a switch reads unset as unset: a bare vars.NAME == '0' is true when NAME is
+        # unset on GitHub (null coerces to 0), which this evaluator's '' does not show (test_ci_ios_fast_verdict.py
+        # test_no_new_switch_reads_unset_as_zero refuses the bare form).
+        "_format": lambda fmt, *args: re.sub(r"\{(\d+)\}", lambda m: str(args[int(m.group(1))]), fmt),
     }
     # GitHub compares a number with a string as numbers: github.run_attempt != 1.
     py = re.sub(r"(_val\['github\.run_attempt'\]) (==|!=) (\d+)", r"int(\1) \2 \3", py)
@@ -105,16 +110,16 @@ class SupersededGateTest(unittest.TestCase):
         # The one Linux label (scripts/ci/one_linux_label.py), never GitHub-hosted for an own-branch push (its
         # queue waited hours on 2026-11-18).
         self.assertEqual(gate["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && "
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                          "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
-                         "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == "
+                         "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl' || github.event_name == "
                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-                         "'ubuntu-24.04' || 'cmux-linux' }}")
+                         "'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
         self.assertNotIn("environment", gate, "the gate must hold no secret")
         self.assertEqual(gate.get("continue-on-error"), "true", "a failed gate must not fail the run")
         mine, theirs = step(gate, "stale"), step(preflight, "stale")
         self.assertIn(SCRIPT, mine["run"])
-        # tree-preflight's step adds the coalescing-window arguments (#51879); the gate asks the same question.
+        # tree-preflight asks the gate's question (run to completion dropped its coalescing-window arguments).
         self.assertTrue(theirs["run"].startswith(mine["run"]), (mine["run"], theirs["run"]))
         # Same inputs, but tree-preflight's REST reads go out on a CI pool token first (the gate holds no secret).
         token_keys = {"GH_TOKEN", "GH_TOKEN_SPARES"}
@@ -179,13 +184,11 @@ class SupersededGateTest(unittest.TestCase):
 
     def test_no_other_job_starts_before_preflight(self) -> None:
         for name, job in jobs().items():
-            # supersede-feat-runs is a gate of the same kind for feat-cmux-next pushes: it runs beside the
-            # preflight on the one-minute control pool and only cancels older never-started runs
-            # (tests/test_cmux_tui_feat_latest_wins.py). coalesce (base-coalesce.yml) is the other upfront gate.
+            # coalesce (base-coalesce.yml) is the other upfront gate.
             # keep-feat-channel (#62425) is independent of coalesce on purpose: it advances the feat-cmux-next channel to
             # an earlier run's tested tree while this window's publisher still builds; its concurrency group keeps
             # one job running and one pending.
-            if name in ("push-gate", "coalesce", "tree-preflight", "reject-untrusted-pin-ref", "supersede-feat-runs",
+            if name in ("push-gate", "coalesce", "tree-preflight", "reject-untrusted-pin-ref",
                         "keep-feat-channel"):
                 continue
             with self.subTest(job=name):

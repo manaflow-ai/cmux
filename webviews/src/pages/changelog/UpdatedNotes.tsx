@@ -5,7 +5,7 @@
 //
 // Lawrence 2026-11-07, on the list that grew up out of the bottom card over the sidebar's rows: "i
 // dont like how it expands upwards, also it looks very bad". A calm header (what the app updated
-// to, the full version, What's New), a hairline, then each change: its title whole, on as many
+// to, the build number, What's New), a hairline, then each change: its title whole, on as many
 // lines as it needs, and a quiet detail under it (titles alone in the `beside-titles` look).
 //
 // Leo 2026-11-08: "the sections should be more obvious what's what ... distinguishing which row does
@@ -16,10 +16,10 @@
 // are, and a click opens What's New at that change.
 //
 // Leo 2026-11-14, on the popover's blobby cloud, its icon-less Other and rows like "Redesign Cloud
-// connection gates with human targets": "theese are kinda crappy looking icons and stuff", then, with
+// connection gates with human targets": "theese are kinda poor looking icons and stuff", then, with
 // Claude Code's What's New sheet: "here's how claude code does some of their what's new for example".
 // The `release` look ships: the changes under New, Improved and Fixed labels in small capitals, one
-// plain sentence per bullet (readableChange.ts plainChange), the version a quiet mono chip, and what
+// plain sentence per bullet (readableChange.ts plainChange), the build number a quiet copy action, and what
 // no person sees folded into one "Maintenance and fixes" line. The area looks draw each area's symbol
 // from the app's own set (SheetPage.tsx AREA_SYMBOLS) on one grid column with its name and count.
 //
@@ -58,7 +58,7 @@ import type { WhatsNewCategory } from "./types";
 import { plainEntries, previewEntries, previewSections, type PreviewEntry } from "./updatedPreview";
 import { ChipNotes, DigestNotes, HeadlineNotes, LedgerNotes, NotesRow } from "./UpdatedNotesLooks";
 import { parsePreviewMode, type UpdatedPreviewMode } from "./updatedPreviewMode";
-import { CopyVersion } from "./UpdateSurfaces";
+import { cardVersion, CopyVersion } from "./UpdateSurfaces";
 import { GoBack, GoBackHeaderLink, type GoBackLook } from "./GoBack";
 
 /** How the changes stand (`sections` ships): under their areas' headers with a gap between pills
@@ -114,7 +114,7 @@ export function UpdatedNotes({
   const themed = parsePreviewMode(useDecoration("updated-card-preview"));
   const titlesOnly = (mode ?? themed) === "beside-titles";
   const [copied, setCopied] = useState(false);
-  const scroller = useRef<HTMLElement | null>(null);
+  const scroller = useRef<HTMLDivElement | null>(null);
   const { entries, maintenance } = useMemo(
     () => plainEntries(previewEntries(data, span, strings.language), strings.language),
     [data, span, strings.language],
@@ -131,14 +131,7 @@ export function UpdatedNotes({
   const titleKey = data.delivery === "background" ? "updates.card.updatedBehind" : "updates.card.updatedTo";
   const [before, after] = strings.format(titleKey, "\u0000").split("\u0000");
   return (
-    <section
-      className="wn-notes"
-      data-look={look}
-      data-titles={titlesOnly ? "" : undefined}
-      aria-labelledby={titleId}
-      ref={scroller}
-      {...{ [CARD_SCROLL_ATTRIBUTE]: "" }}
-    >
+    <section className="wn-notes" data-look={look} data-titles={titlesOnly ? "" : undefined} aria-labelledby={titleId}>
       <header className="wn-notes-head">
         <div className="wn-notes-title" id={titleId}>
           {before}
@@ -149,92 +142,102 @@ export function UpdatedNotes({
           {goBackLook === "header" && <GoBackHeaderLink goBack={data.goBack} strings={strings} actions={actions} />}
           <button type="button" className="wn-notes-whatsnew" onClick={() => actions.openChangelog()}>
             {strings.t("changelog.page.title")}
+            <Icon name="arrow.up.right" />
           </button>
         </span>
-        {/* The full version under the title, unless the title already says it (a release). */}
+        {/* Show the short build number and copy the full version. */}
         {name !== data.version && (
           <div className="wn-notes-version">
             <CopyVersion version={data.version} strings={strings} onCopied={setCopied}>
-              {data.version}
+              {cardVersion(data.version)}
             </CopyVersion>
             <span aria-live="polite">{copied && ` · ${strings.t("updates.card.copied")}`}</span>
           </div>
         )}
       </header>
-      {(entries.length > 0 || maintenance > 0) && look === "release" && (
-        <ReleaseList entries={entries} maintenance={maintenance} strings={strings} actions={actions} rows={rows} />
-      )}
-      {entries.length > 0 && look === "digest" && (
-        <DigestNotes entries={entries} titlesOnly={titlesOnly} strings={strings} actions={actions} />
-      )}
-      {entries.length > 0 && look === "chips" && (
-        <ChipNotes entries={entries} titlesOnly={titlesOnly} strings={strings} actions={actions} />
-      )}
-      {entries.length > 0 && look === "headline" && (
-        <HeadlineNotes entries={entries} titlesOnly={titlesOnly} strings={strings} actions={actions} />
-      )}
-      {entries.length > 0 && look === "ledger" && <LedgerNotes entries={entries} strings={strings} actions={actions} />}
-      {entries.length > 0 && look === "flat" && (
-        <WindowedRows
-          group="flat"
-          entries={entries}
-          rows={rows}
-          className="wn-notes-list"
-          data-look={look}
-          data-head={head}
-          aria-label={strings.t("changelog.page.title")}
-        />
-      )}
-      {entries.length > 0 && (look === "sections" || look === "divided") && (
-        <ul className="wn-notes-list" data-look={look} data-head={head} aria-label={strings.t("changelog.page.title")}>
-          {sections.map((section) => {
-            const label = section.area
-              ? strings.t(`updates.area.${section.area}`)
-              : strings.t("changelog.page.otherArea");
-            return (
-              <li key={section.area ?? "other"} className="wn-notes-section" data-area={section.area ?? "other"}>
-                <h3 className="wn-notes-area">
+      <div className="wn-notes-scroll" ref={scroller} {...{ [CARD_SCROLL_ATTRIBUTE]: "" }}>
+        {(entries.length > 0 || maintenance > 0) && look === "release" && (
+          <ReleaseList entries={entries} maintenance={maintenance} strings={strings} actions={actions} rows={rows} />
+        )}
+        {entries.length > 0 && look === "digest" && (
+          <DigestNotes entries={entries} titlesOnly={titlesOnly} strings={strings} actions={actions} />
+        )}
+        {entries.length > 0 && look === "chips" && (
+          <ChipNotes entries={entries} titlesOnly={titlesOnly} strings={strings} actions={actions} />
+        )}
+        {entries.length > 0 && look === "headline" && (
+          <HeadlineNotes entries={entries} titlesOnly={titlesOnly} strings={strings} actions={actions} />
+        )}
+        {entries.length > 0 && look === "ledger" && (
+          <LedgerNotes entries={entries} strings={strings} actions={actions} />
+        )}
+        {entries.length > 0 && look === "flat" && (
+          <WindowedRows
+            group="flat"
+            entries={entries}
+            rows={rows}
+            className="wn-notes-list"
+            data-look={look}
+            data-head={head}
+            aria-label={strings.t("changelog.page.title")}
+          />
+        )}
+        {entries.length > 0 && (look === "sections" || look === "divided") && (
+          <ul
+            className="wn-notes-list"
+            data-look={look}
+            data-head={head}
+            aria-label={strings.t("changelog.page.title")}
+          >
+            {sections.map((section) => {
+              const label = section.area
+                ? strings.t(`updates.area.${section.area}`)
+                : strings.t("changelog.page.otherArea");
+              return (
+                <li key={section.area ?? "other"} className="wn-notes-section" data-area={section.area ?? "other"}>
+                  <h3 className="wn-notes-area">
+                    <span className="wn-notes-area-icon" aria-hidden="true">
+                      <AreaIcon area={section.area} />
+                    </span>
+                    <span className="wn-notes-area-name">{label}</span>
+                    <span className="wn-notes-area-count">{section.items.length}</span>
+                  </h3>
+                  <WindowedRows
+                    group={section.area ?? "other"}
+                    entries={section.items}
+                    rows={rows}
+                    className="wn-notes-rows"
+                    aria-label={label}
+                  />
+                </li>
+              );
+            })}
+            {maintenance > 0 && (
+              <li className="wn-notes-section" data-area="maintenance">
+                <button
+                  type="button"
+                  className="wn-notes-area wn-notes-maintenance"
+                  onClick={() => actions.openChangelog()}
+                >
                   <span className="wn-notes-area-icon" aria-hidden="true">
-                    <AreaIcon area={section.area} />
+                    <Icon name="hammer" className="area-symbol" />
                   </span>
-                  <span className="wn-notes-area-name">{label}</span>
-                  <span className="wn-notes-area-count">{section.items.length}</span>
-                </h3>
-                <WindowedRows
-                  group={section.area ?? "other"}
-                  entries={section.items}
-                  rows={rows}
-                  className="wn-notes-rows"
-                  aria-label={label}
-                />
+                  <span className="wn-notes-area-name">{strings.t("changelog.page.maintenance")}</span>
+                  <span className="wn-notes-area-count">{maintenance}</span>
+                </button>
               </li>
-            );
-          })}
-          {maintenance > 0 && (
-            <li className="wn-notes-section" data-area="maintenance">
-              <button
-                type="button"
-                className="wn-notes-area wn-notes-maintenance"
-                onClick={() => actions.openChangelog()}
-              >
-                <span className="wn-notes-area-icon" aria-hidden="true">
-                  <Icon name="hammer" className="area-symbol" />
-                </span>
-                <span className="wn-notes-area-name">{strings.t("changelog.page.maintenance")}</span>
-                <span className="wn-notes-area-count">{maintenance}</span>
-              </button>
-            </li>
-          )}
-        </ul>
-      )}
-      {below > 0 && (
-        <div className="wn-notes-more" aria-hidden="true">
-          <svg viewBox="0 0 12 12" width="12" height="12">
-            <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-          </svg>
-          {strings.format("updates.card.more", String(below))}
-        </div>
-      )}
+            )}
+          </ul>
+        )}
+        {below > 0 && (
+          <div className="wn-notes-more" aria-hidden="true">
+            <svg viewBox="0 0 12 12" width="12" height="12">
+              <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+            {strings.format("updates.card.more", String(below))}
+          </div>
+        )}
+      </div>
       {goBackLook !== "header" && (
         <GoBack
           goBack={data.goBack}
@@ -344,7 +347,7 @@ function WindowedRows({
   const { windowed, counters } = rows;
   const ul = useRef<HTMLUListElement>(null);
   // The card's scroller, found from the list: its ref is set after this group's effects run.
-  const scroller = useCallback(() => ul.current?.closest<HTMLElement>(".wn-notes") ?? null, []);
+  const scroller = useCallback(() => ul.current?.closest<HTMLElement>(".wn-notes-scroll") ?? null, []);
   // Where the group starts in the scroller's content, and the gap between its rows (the `sections`
   // look's pills stand apart). A group above it growing moves it, so the whole list is watched.
   const [place, setPlace] = useState({ top: 0, gap: 0 });

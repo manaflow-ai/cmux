@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 public import CmuxNextHomeModel
 
@@ -49,11 +50,11 @@ extension HomeNativeTranscriptView {
     /// Whether the Chief pet shows (`DesignSettings.homeChiefPetEnabled`, from `home.chiefPetEnabled`):
     /// the first-run panel's pet row reads Show or Hide Chief Pet.
     func followChiefPet() {
-        withObservationTracking {
+        follows["chiefPet"] = CancellableTracking.track {
             firstRun.setPetShown(DesignSettings.shared.homeChiefPetEnabled)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followChiefPet() }
-        }
+        }.registration.held
     }
 
     /// The user's agents for the first-run panel's glance (the host maps

@@ -118,6 +118,7 @@ import threading
 import time
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -145,6 +146,12 @@ LOAD_WAIT_S = 120.0
 # went to waits and the check stopped at 15 of 48 rounds with every row refused. 300 s is the idle run's 255 s of waits
 # (job 141274368830, cmux31, 48 rounds) with room.
 LOAD_WAIT_TOTAL_S = 300.0
+# A round whose KIND_FRONT cell is still short of --min-quiet quiet measured rounds may wait past the shared budget, up to
+# this much more. Without it, a Mac that ran quiet at the start spent the 300 s on early warm and cold_after_update rounds,
+# then launched its 18 back-to-back cold_install:terminal rounds at once into their own load (13-19 at 1 min): 4 of 27
+# cold_install rounds came in at or under 0.5 per core and goal startup-matrix had no value (cmuxterm-hq run 47551223162,
+# build 4754941361301). Five 120 s waits fit, and round_fits still holds the plan to --deadline-s.
+LOAD_WAIT_RESERVE_S = 600.0
 LOAD_POLL_S = 5.0
 MIN_QUIET_ROUNDS = 5
 # The plan stops starting rounds this many seconds after the check began, so its TTI lines print inside the workflow
@@ -1230,6 +1237,20 @@ def round_wait(per_round: float, total: float, spent: float) -> float:
     return round(max(0.0, min(per_round, total - spent)), 1)
 
 
+def cell_short(rounds: list[dict], kind: str, which: str, bound: float, min_quiet: int) -> bool:
+    """Whether the KIND_FRONT cell has fewer than MIN_QUIET quiet measured rounds so far, by percentiles()'s rule: so it
+    would be refused if the plan stopped now."""
+    quiet = [r for r in rounds if r.get("kind") == kind and r.get("front") == which and r.get("load") != "busy"
+             and not ((lpc := _num(r.get("load_per_core"))) is not None and lpc > bound)
+             and isinstance(r.get("input_ms"), (int, float))]
+    return len(quiet) < min_quiet
+
+
+def next_round_wait(per_round: float, total: float, reserve: float, spent: float, short: bool) -> float:
+    """round_wait, with RESERVE more budget for a round whose cell is short of quiet rounds (LOAD_WAIT_RESERVE_S)."""
+    return round_wait(per_round, total + (reserve if short else 0.0), spent)
+
+
 def check(args) -> int:
     import fresh_home_launch_smoke as smoke
     result: dict = {"rounds": [], "recoveries": []}
@@ -1268,7 +1289,9 @@ def check(args) -> int:
         slowest = 0.0
         waited = 0.0
         for n, (kind, which) in enumerate(args.plan, 1):
-            args.round_wait = round_wait(args.load_wait, args.load_wait_total, waited)
+            short = cell_short(result["rounds"], kind, which, args.max_load_per_core, args.min_quiet)
+            args.round_wait = next_round_wait(args.load_wait, args.load_wait_total,
+                                              getattr(args, "load_wait_reserve", LOAD_WAIT_RESERVE_S), waited, short)
             if not round_fits(began, time.monotonic(), slowest, args.deadline_s, args.round_wait):
                 result["deadline"] = {"rounds_run": n - 1, "of": len(args.plan), "deadline_s": args.deadline_s,
                                       "elapsed_s": round(time.monotonic() - began, 1), "slowest_round_s": round(slowest, 1),
@@ -1407,6 +1430,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--load-wait", type=float, default=LOAD_WAIT_S, help="seconds one round may wait for the load bound")
     parser.add_argument("--load-wait-total", type=float, default=LOAD_WAIT_TOTAL_S,
                         help="seconds the whole plan's rounds may wait for the load bound; once spent, rounds launch at once")
+    parser.add_argument("--load-wait-reserve", type=float, default=LOAD_WAIT_RESERVE_S,
+                        help="seconds past --load-wait-total that rounds of a cell still short of --min-quiet quiet "
+                             "measured rounds may wait for the load bound")
     parser.add_argument("--min-quiet", type=int, default=MIN_QUIET_ROUNDS,
                         help="a KIND_FRONT cell with fewer quiet measured rounds posts no p50/p95 (refused)")
     parser.add_argument("--fake-agent", default=str(rr.DEFAULT_FAKE_AGENT))

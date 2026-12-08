@@ -60,6 +60,8 @@ pub const REFRESH_MARGIN_SECS: i64 = 300;
 /// Spawn metadata for a token obtained from this daemon's ChatGPT store.
 pub(crate) const LOCAL_EXPIRY_ENV: &str = "ACPMUX_LOCAL_CHATGPT_EXPIRY";
 /// How long a token `_acpmux/connections/credential` hands a Cloud machine must still be good for.
+/// A machine's token is also refreshed once half its lifetime is spent, so a Cloud chat keeps
+/// half a token's life (about 5 days for ChatGPT's 10-day tokens) when this Mac goes away.
 pub const CREDENTIAL_MARGIN_SECS: i64 = 600;
 /// How long a sign-in waits for its callback.
 const ATTEMPT_TTL: Duration = Duration::from_secs(15 * 60);
@@ -378,18 +380,19 @@ impl Service {
     /// when needed. One refresh per account at a time: concurrent callers wait for it and
     /// read its result.
     pub async fn token(&self, home: &Path, id: &str) -> Result<(String, i64), Failure> {
-        self.refresh_token(home, id, REFRESH_MARGIN_SECS, 0).await
+        self.refresh_token(home, id, REFRESH_MARGIN_SECS, 0, false).await
     }
 
     /// `token`, good for at least `margin` seconds (a machine launch asks for
-    /// [`CREDENTIAL_MARGIN_SECS`]).
+    /// [`CREDENTIAL_MARGIN_SECS`]), and refreshed once half its lifetime is spent: a Cloud
+    /// machine gets a token with at least half its life left.
     pub async fn token_lasting(
         &self,
         home: &Path,
         id: &str,
         margin: i64,
     ) -> Result<(String, i64), Failure> {
-        self.refresh_token(home, id, margin, margin).await
+        self.refresh_token(home, id, margin, margin, true).await
     }
 
     async fn refresh_token(
@@ -398,6 +401,7 @@ impl Service {
         id: &str,
         refresh_margin: i64,
         minimum_lifetime: i64,
+        half_life: bool,
     ) -> Result<(String, i64), Failure> {
         let lock = self.lock_for(id);
         let _one = lock.lock().await;
@@ -438,8 +442,10 @@ impl Service {
             if !record.signed_in() {
                 return Err(Failure::new("signed_out", "sign in with ChatGPT again"));
             }
+            let margin =
+                if half_life { refresh_margin.max(record.half_life()) } else { refresh_margin };
             if !record.access_token.is_empty()
-                && record.expires_at.saturating_sub(now_unix()) > refresh_margin
+                && record.expires_at.saturating_sub(now_unix()) > margin
             {
                 return Ok((record.access_token, record.expires_at));
             }
