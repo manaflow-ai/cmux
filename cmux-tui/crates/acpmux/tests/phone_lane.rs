@@ -430,17 +430,18 @@ async fn a_new_credential_for_the_phone_leaves_its_open_lane_open() {
         let (mut lane, answer) = Link::phone(&path, PHONE).await;
         assert_eq!(answer["result"]["fullAccess"], full_access, "{tag}: {answer}");
         // On, the Mac's own chat; off, one the phone started on the lane before the new credential.
-        let s = if full_access {
-            mac.mac_chat(&d).await
+        let (s, long_turn) = if full_access {
+            (mac.mac_chat(&d).await, "long-step")
         } else {
-            let r = lane.call("session/new", app_tab_new(&d, "fakeclaude")).await;
-            r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{tag}: {r}")).to_owned()
+            let r = lane.call("session/new", app_tab_new(&d, "ftarget")).await;
+            let s = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{tag}: {r}"));
+            (s.to_owned(), "until-cancel")
         };
         let (now, _) = hub.pairing.issue_phone(RECORD).unwrap();
         assert_ne!(now.id, before, "{tag}: a new credential");
         assert_eq!(hub.pairing.full_access(&now.id), full_access, "{tag}: the setting stays");
         assert!(!lane.ends_within(Duration::from_millis(300)).await, "{tag}: the lane ended");
-        let p = json!({"sessionId": s, "prompt": [{"type": "text", "text": "long-step"}]});
+        let p = json!({"sessionId": s, "prompt": [{"type": "text", "text": long_turn}]});
         let turn = lane.send("session/prompt", p).await;
         turn_runs(&mut mac, &s, tag).await;
         lane.notify("session/cancel", json!({"sessionId": s})).await;
