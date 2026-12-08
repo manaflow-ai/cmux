@@ -135,6 +135,10 @@ pub const MAX_HYSTERESIS: f64 = 8.0;
 pub const OUTDENT_MIN: f64 = 12.0;
 /// Two edges closer than this are the same edge (a block ends at a row).
 const SAME_EDGE: f64 = 0.5;
+/// The share of a group's last row that must be under a card whose rows were
+/// lifted from right under the group before it joins the group
+/// ([`Geometry::edge_y`]).
+const JOIN_OVERLAP: f64 = 0.25;
 
 /// The one rule for how far a sidebar row moves in for its group level
 /// (`SidebarIndent`, nested-groups prototype).
@@ -477,6 +481,15 @@ impl Geometry {
         grab - x >= OUTDENT_MIN.max(indent.step)
     }
 
+    /// Which of the two places at `end` the dragged rows were lifted from,
+    /// when the app named their own place ([`Self::home`]) and it is one of
+    /// them: true for a place in a group that ends there, false for the
+    /// place after the groups.
+    fn home_side(&self, end: &BlockEnd<'_>) -> Option<bool> {
+        let home = self.home.as_ref()?;
+        if end.inside.contains(home) { Some(true) } else { end.is_outside(home).then_some(false) }
+    }
+
     /// The one row of the line right under `row`, when nothing but row spacing is between them.
     fn row_under(&self, row: &Slot) -> Option<&Slot> {
         let edge = row.frame.max_y() - SAME_EDGE;
@@ -557,6 +570,20 @@ impl Geometry {
     ///   the two thresholds flips nothing.
     /// - Sideways: the pointer one indent step left of where the drag began
     ///   ([`Self::outdents`]) is out, wherever the card is on the boundary.
+    /// - Its own place: rows lifted from this end have their gap here from
+    ///   the first move, so the card rests on the boundary before it has gone
+    ///   anywhere, and where it rests is one of the two places. Back there it
+    ///   reads that place, as a tab let go where it was picked up moves
+    ///   nothing in the tab strips (driven in a running copy, 2026-12-08:
+    ///   the row under a group, dragged up into it and brought back to the
+    ///   point it was pressed at, still read "last in the group", and a
+    ///   release made it a member). From under the groups
+    ///   ([`Self::home_side`] false) the card joins with [`JOIN_OVERLAP`] of
+    ///   the last row under it, not at the first point over it (the spacing
+    ///   between two rows is less than a press travels before it is a drag),
+    ///   and is out again once clear of that row. From a group's end (true)
+    ///   it leaves as any card does, and is in again once back in the gap it
+    ///   left.
     #[allow(clippy::too_many_arguments)]
     fn at_block_end(
         &self,
@@ -589,10 +616,14 @@ impl Geometry {
         if (moving_up && top < mid) || (centre < mid && bottom < gap) {
             return None;
         }
-        let outdent = self.outdents(x);
-        let stays_in =
-            if inside { !outdent && centre < gap + gap_height } else { !outdent && top < max };
-        if stays_in {
+        let stays_in = match (self.home_side(&end), inside) {
+            (Some(false), false) => top < max - row.frame.abs_height() * JOIN_OVERLAP,
+            (Some(false), true) => top < max,
+            (Some(true), false) => bottom <= gap + gap_height + SAME_EDGE,
+            (_, true) => centre < gap + gap_height,
+            (_, false) => top < max,
+        };
+        if stays_in && !self.outdents(x) {
             return Some(end.hold());
         }
         // Out of the groups. Nothing takes the drop after them: the row rule.
@@ -628,7 +659,11 @@ impl Geometry {
     /// is after the group until its centre passes the next row's middle. A
     /// pointer moved left of the drag's start is out on the last row too. A
     /// drag's first move (`holds` false) is left to the row rule: the card is
-    /// still over its own place, which may be either.
+    /// still over its own place, which may be either. When the app named
+    /// that place ([`Self::home_side`]) it decides here as it does there: a
+    /// card from under the groups is after them while it is clear of the
+    /// last row, and a card from a group's end is in the group while it is
+    /// in the gap it left, coming down or coming up.
     #[allow(clippy::too_many_arguments)]
     fn entering(
         &self,
@@ -653,14 +688,21 @@ impl Geometry {
             && let Some(end) = self.block_end(at)
         {
             let max = at.frame.max_y();
+            let home = self.home_side(&end);
+            if home == Some(false) && top >= max {
+                return Some(max);
+            }
             if y < max - SAME_EDGE {
                 return outdent.then_some(max);
             }
             let spacing = end.next.map_or(0.0, |next| next.frame.min_y() - max);
-            let in_frame = centre < max + spacing + shift(spacing);
-            return (comes_down && !outdent && in_frame).then(|| end.hold());
+            let bottom_of_gap = max + spacing + shift(spacing);
+            let back = home == Some(true) && bottom <= bottom_of_gap + SAME_EDGE;
+            let in_frame = comes_down && centre < bottom_of_gap;
+            return (!outdent && (in_frame || back)).then(|| end.hold());
         }
-        if !comes_down {
+        // Coming up, only a card that knows its own place is asked anywhere but at its top edge.
+        if !comes_down && self.home.is_none() {
             return None;
         }
         let over = self.row_over(at)?;
@@ -668,10 +710,19 @@ impl Geometry {
         if end.next.is_none_or(|next| next.key != at.key) {
             return None;
         }
+        let home = self.home_side(&end);
         let spacing = at.frame.min_y() - over.frame.max_y();
         let gap = over.frame.max_y() + spacing;
-        if !outdent && centre < gap + shift(spacing) {
+        let back = home == Some(true) && bottom <= gap + shift(spacing) + SAME_EDGE;
+        if !comes_down && !back {
+            return None;
+        }
+        let clear = home == Some(false) && top >= over.frame.max_y();
+        if !outdent && !clear && (back || centre < gap + shift(spacing)) {
             return Some(end.hold());
+        }
+        if !comes_down {
+            return None;
         }
         let probe = gap.max(centre - shift(spacing));
         (zone(at, x, probe) == Zone::Before).then(|| at.frame.min_y())
@@ -825,7 +876,8 @@ impl Geometry {
     /// keeps `current`. The midpoint rule (Lawrence 2026-10-20) with the
     /// turning-back hysteresis. At the end of a group the card's place decides
     /// between the two drops the one gap means ([`Self::at_block_end`],
-    /// [`Self::entering`]), with thresholds of its own for a turn.
+    /// [`Self::entering`]), with thresholds of its own for a turn, and for
+    /// rows that were lifted from that end ([`Self::home`]).
     #[allow(clippy::too_many_arguments)]
     pub fn edge_y(
         &self,
