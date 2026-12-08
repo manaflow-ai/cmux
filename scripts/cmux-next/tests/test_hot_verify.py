@@ -1409,6 +1409,8 @@ class PublishedPullRequestWebTest(unittest.TestCase):
         planned = {"head": self.HEAD, "pr": 62289}
 
         def run(argv, **_kw):
+            if "ls-remote" in argv:
+                return subprocess.CompletedProcess(argv, origin_exit, "", "")
             if "merge-base" in argv:
                 return subprocess.CompletedProcess(argv, 1, "", "")
             if "log" in argv:
@@ -1419,28 +1421,38 @@ class PublishedPullRequestWebTest(unittest.TestCase):
         side.name = "side"  # the pooled web tree's folder (web_checkout's pool)
         with unittest.mock.patch.object(hv, "published_web_key", return_value=None), \
                 unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
-                unittest.mock.patch.object(hv, "git", return_value=""), \
                 unittest.mock.patch.object(hv, "base_tip", return_value="origin/feat-cmux-next"), \
                 unittest.mock.patch.object(hv, "web_checkout", return_value=Path("/tree")), \
                 unittest.mock.patch.object(hv, "free_port", return_value=1), \
                 unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
-            done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
-        self.assertEqual(done["how"], "dev server")
+            for origin_exit in (0, 128):
+                with self.subTest(origin_exit=origin_exit):
+                    done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+                    self.assertEqual(done["how"], "dev server")
 
-    def test_a_head_of_a_pr_not_on_the_base_still_stops(self):
+    def test_untrusted_head_distinguishes_failed_origin_query_from_no_branches(self):
         planned = {"head": self.HEAD, "pr": 62289}
 
         def run(argv, **_kw):
+            if "ls-remote" in argv:
+                return subprocess.CompletedProcess(argv, origin_exit, "", origin_stderr)
             return subprocess.CompletedProcess(argv, 1 if "merge-base" in argv else 0, "", "")
 
         side = unittest.mock.Mock(env=lambda: {})
         with unittest.mock.patch.object(hv, "published_web_key", return_value=None), \
                 unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
-                unittest.mock.patch.object(hv, "git", return_value=""), \
                 unittest.mock.patch.object(hv, "base_tip", return_value="origin/feat-cmux-next"), \
+                unittest.mock.patch.object(hv, "web_checkout") as web_checkout, \
                 unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
-            with self.assertRaises(hv.LookError):
-                hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+            for origin_exit, origin_stderr, reason in (
+                (0, "", "is on no branch of origin"),
+                (128, "fatal: could not read from private origin", "could not list origin branches"),
+            ):
+                with self.subTest(origin_exit=origin_exit):
+                    with self.assertRaisesRegex(hv.LookError, reason) as error:
+                        hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+                    self.assertNotIn("private origin", str(error.exception))
+            web_checkout.assert_not_called()
 
     def test_stop_ends_a_dev_server_still_starting_before_server_off(self):
         side = hv.Side("t")

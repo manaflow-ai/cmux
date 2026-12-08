@@ -26,8 +26,6 @@ final class ExtensionActionToolbar {
     private weak var anchorView: NSView?
     private var observation: ObservationLoop?
     private(set) var buttons: [String: ExtensionActionButton] = [:]
-    /// A pinned button's drag: the trackpad tick each time the others slide for a new slot (`+Reorder`).
-    var dragHaptics = DragReorderHaptics<Int>()
     private(set) lazy var puzzle: ChromeIconButton = {
         let button = ChromeIconButton(icon: .browserToolbarExtensions, label: Strings.extensions,
                                       action: #selector(MenuTrampoline.fire), target: trampoline, toolbar: true)

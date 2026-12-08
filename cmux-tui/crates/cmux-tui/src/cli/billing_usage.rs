@@ -308,9 +308,17 @@ fn read_included() -> Option<Value> {
         crate::cli::api_tokens::Signer::Env => crate::cli::inference_gateway::TokenSource::Env,
         crate::cli::api_tokens::Signer::App => crate::cli::inference_gateway::TokenSource::App,
     };
+    read_included_with(&source, &env)
+}
+
+/// [`read_included`] with its token source and environment given (the seeded-secret test).
+fn read_included_with(
+    source: &crate::cli::inference_gateway::TokenSource,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<Value> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
     let (token, issued_by) =
-        runtime.block_on(crate::cli::inference_gateway::backend_credential(&source, None)).ok()?;
+        runtime.block_on(crate::cli::inference_gateway::backend_credential(source, None)).ok()?;
     let token = zeroize::Zeroizing::new(token);
     let named = env("CMUX_PLATFORM_URL")
         .or_else(|| env("CMUX_PLATFORM_ORIGIN"))
