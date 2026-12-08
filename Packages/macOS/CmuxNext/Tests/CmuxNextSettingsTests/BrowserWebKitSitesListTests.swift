@@ -33,7 +33,7 @@ struct BrowserWebKitSitesListTests {
     @Test func theDefaultsAreListedAsBuiltInWithSpotify() throws {
         let read = snapshot([:]).browserSiteEngines
         let sites = read.webKitSites
-        #expect(sites.allSatisfy(\.builtIn))
+        #expect(sites.allSatisfy { $0.builtIn })
         #expect(sites.map(\.pattern) == BrowserSiteEngines.fallback.rules.filter { $0.value == .webkit }.keys.sorted())
         #expect(sites.contains(BrowserSiteEngines.WebKitSite(pattern: "spotify.com", builtIn: true)))
         #expect(read.engine(for: URL(string: "https://open.spotify.com/")) == .webkit)

@@ -12,7 +12,7 @@ const { changeValue, click, ops, renderCard, rowElement, settle } = await import
 const { SettingRow } = await import("./components/SettingRow");
 const { rowsByKey } = await import("./schema");
 const { mockWebKitSites } = await import("./mockProvider");
-const { webKitSiteHost } = await import("./editors/WebKitSitesEditor");
+const { webKitSiteHost } = await import("./editors/webKitSiteHost");
 const { t } = await import("./strings");
 
 const KEY = "browser.learnedWebKitSites";
@@ -41,7 +41,9 @@ test("the router's built-in WebKit sites are listed read-only above the person's
   const row = rowElement(page.container, KEY);
   // The defaults of browser.siteEngines that open in WebKit, every one, Spotify among them.
   const defaults = rowsByKey.get(ENGINES)!.default as Record<string, string>;
-  const webkitDefaults = Object.keys(defaults).filter((site) => defaults[site] === "webkit").sort();
+  const webkitDefaults = Object.keys(defaults)
+    .filter((site) => defaults[site] === "webkit")
+    .sort();
   expect(ruleSites(row)).toEqual(webkitDefaults);
   expect(ruleSites(row)).toContain("spotify.com");
   const spotify = row.querySelector('[data-webkit-rule="spotify.com"]')!;
@@ -58,7 +60,9 @@ test("the router's built-in WebKit sites are listed read-only above the person's
 
 test("the person's own WebKit rules are listed but not as built-in", async () => {
   const page = await renderCard(<SettingRow row={rowsByKey.get(KEY)!} />, {
-    mock: { values: { [KEY]: [], [ENGINES]: { "spotify.com": "webkit", "example.com": "webkit", "netflix.com": "chromium" } } },
+    mock: {
+      values: { [KEY]: [], [ENGINES]: { "spotify.com": "webkit", "example.com": "webkit", "netflix.com": "chromium" } },
+    },
   });
   const row = rowElement(page.container, KEY);
   expect(ruleSites(row)).toEqual(["spotify.com", "example.com"]);

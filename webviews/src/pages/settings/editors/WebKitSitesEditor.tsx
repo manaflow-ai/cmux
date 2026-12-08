@@ -5,26 +5,12 @@ import { useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
-import { isHost } from "../validate";
 import type { WebKitRuleSite } from "../ops";
 import type { EditorProps } from "./types";
+import { webKitSiteHost } from "./webKitSiteHost";
 
 export const WEBKIT_SITES_KEY = "browser.learnedWebKitSites";
 const NO_SITES: WebKitRuleSite[] = [];
-
-/**
- * What a typed site is stored as, the way the app reads `browser.learnedWebKitSites`
- * (`BrowserSiteEngines.learnedPattern`): lowercase, no scheme, `*.` or trailing dot or slash.
- * Null when it names no host (a path, a space, an empty field).
- */
-export function webKitSiteHost(raw: string): string | null {
-  let host = raw.trim().toLowerCase();
-  const scheme = host.indexOf("://");
-  if (scheme >= 0) host = host.slice(scheme + 3);
-  if (host.startsWith("*.")) host = host.slice(2);
-  host = host.replace(/[./]+$/, "");
-  return host !== "" && !host.includes("/") && isHost(host) ? host : null;
-}
 
 /** A host-only rule covers its host and every subdomain (`spotify.com` covers `open.spotify.com`). */
 function coveredBy(host: string, pattern: string): boolean {
