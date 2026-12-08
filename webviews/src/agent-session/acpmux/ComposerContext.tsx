@@ -228,6 +228,8 @@ export function ComposerContext({
   unavailableExpanded,
   cloudStartOut = false,
   github: githubSeam,
+  home,
+  completeFolder,
 }: {
   summary?: Summary;
   sessions?: readonly Session[];
@@ -353,6 +355,10 @@ export function ComposerContext({
   /// Gallery and test seam: the folder menu's GitHub part (githubRepos.ts); defaults to the page's store.
   /// Shown only for a new chat with Cloud picked.
   github?: GitHubPicker;
+  /// This Mac's home folder, forwarded to FolderPopover for `~` path completion.
+  home?: string;
+  /// Host `folder.complete` override forwarded to FolderPopover.
+  completeFolder?: import("./newtab/omnibarReads").CompleteFolder;
 }) {
   acpmuxPerf.render("composer:context");
   // Machines and folders read only where each chat runs (`placeFields`): other changes (status, unread,
@@ -1252,6 +1258,8 @@ export function ComposerContext({
               cloningRepository={cloningRepository}
               {...(pendingRepository ? { pendingRepository } : {})}
               macPaths={cloudSide && cloudListsThisMac}
+              {...(home ? { home } : {})}
+              {...(completeFolder ? { completeFolder } : {})}
               onNewWorktree={
                 !cloudSide && currentFolder && onNewWorktree ? () => onNewWorktree(currentFolder) : undefined
               }
@@ -1866,10 +1874,10 @@ function LocationPicker({
     setQuery("");
   };
   const button = <LocationFace icon={icon} value={value} chevron middle={middle} />;
-  // The folder field suggests paths; a typed path matching none is offered as typed.
-  const typedPath = allowPath && /^(?:\/|~\/)/.test(query.trim()) ? query.trim() : undefined;
+  // The folder field suggests paths; a typed path leads ahead of matching folders so typing `/` picks `/` directly.
+  const typedPath = allowPath && /^(?:\/|~(?:\/|$))/.test(query.trim()) ? query.trim() : undefined;
   const suggestions = shown.map((option) => option.id);
-  if (typedPath && !suggestions.includes(typedPath)) suggestions.push(typedPath);
+  if (typedPath && !suggestions.includes(typedPath)) suggestions.unshift(typedPath);
   return (
     // tooltip-allow: the computer chip shows only its icon in narrow panes.
     <span
@@ -1907,7 +1915,7 @@ function LocationPicker({
           onSubmit={(id) => {
             const option = options.find((candidate) => candidate.id === id);
             if (option?.disabled) return;
-            if (option || (allowPath && /^(?:\/|~\/)/.test(id))) pick(id);
+            if (option || (allowPath && /^(?:\/|~(?:\/|$))/.test(id))) pick(id);
           }}
           onCancel={() => changeOpen(false)}
           cancelOnBlur={false}

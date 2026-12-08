@@ -213,3 +213,150 @@ test("the Cloud folders used last join the recents; older ones stay under their 
   expect(rows[6]!.getAttribute("data-section")).toBe("cloud-chats-2");
   expect(rows[6]!.querySelector(".acpmux-menu-description")?.textContent).toBe("/home/cmux/work/repo-1");
 });
+
+async function pressKey(window: JSDOM["window"], popup: () => HTMLElement, key: string) {
+  const input = popup().querySelector<HTMLInputElement>("input")!;
+  await act(async () => {
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+}
+
+async function waitForRows(check: () => boolean) {
+  const deadline = Date.now() + 1_000;
+  while (!check() && Date.now() < deadline) {
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+  }
+}
+
+test("typing / leads with Use / and lists root subdirectories instead of unrelated projects", async () => {
+  const picked: string[] = [];
+  const asked: string[] = [];
+  const { window, popup } = await openPicker(
+    660,
+    [
+      { id: "/Users/lawrence/fun/cmuxterm-hq", label: "cmuxterm-hq" },
+      { id: "/Users/lawrence/fun/multibash", label: "multibash" },
+    ],
+    {
+      current: "/Users/lawrence/fun/cmuxterm-hq",
+      onPick: (cwd) => picked.push(cwd),
+      completeFolder: async (path) => {
+        asked.push(path);
+        return path === "/" ? ["Applications", "tmp", "Users"] : [];
+      },
+    },
+  );
+  await typePath(window, popup, "/");
+  const rowLabels = () =>
+    [...popup().querySelectorAll<HTMLElement>(".acpmux-location-folders .acpmux-menu-label")].map(
+      (node) => node.textContent,
+    );
+  // Immediately shows Use / first and the known root segment Users, never buried under nested projects.
+  expect(rowLabels()).toEqual(["Use /", "Users"]);
+  await waitForRows(() => rowLabels().includes("Applications"));
+  expect(asked).toEqual(["/"]);
+  expect(rowLabels()).toEqual(["Use /", "Applications", "tmp", "Users"]);
+  await pressKey(window, popup, "Enter");
+  expect(picked).toEqual(["/"]);
+});
+
+test("typing a partial directory completes into it on Tab and picks a child on Enter", async () => {
+  const picked: string[] = [];
+  const asked: string[] = [];
+  const listings: Record<string, string[]> = {
+    "/": ["Applications", "Users", "tmp"],
+    "/Users": ["Shared", "lawrence"],
+    "/Users/lawrence": ["code", "fun"],
+  };
+  const { window, popup } = await openPicker(
+    660,
+    [{ id: "/Users/lawrence/fun/cmuxterm-hq", label: "cmuxterm-hq" }],
+    {
+      onPick: (cwd) => picked.push(cwd),
+      completeFolder: async (path) => {
+        asked.push(path);
+        return listings[path] ?? [];
+      },
+    },
+  );
+  const rowLabels = () =>
+    [...popup().querySelectorAll<HTMLElement>(".acpmux-location-folders .acpmux-menu-label")].map(
+      (node) => node.textContent,
+    );
+  await typePath(window, popup, "/u");
+  expect(rowLabels()).toEqual(["Users", "Use /u"]);
+  await pressKey(window, popup, "Tab");
+  expect(popup().querySelector<HTMLInputElement>("input")!.value).toBe("/Users/");
+  await waitForRows(() => rowLabels().includes("Shared"));
+  expect(asked).toContain("/Users");
+  expect(rowLabels()).toEqual(["Use /Users", "lawrence", "Shared"]);
+  await typePath(window, popup, "/Users/lawrence/f");
+  await waitForRows(() => rowLabels().includes("fun"));
+  expect(rowLabels()).toEqual(["fun", "Use /Users/lawrence/f"]);
+  await pressKey(window, popup, "Enter");
+  expect(picked).toEqual(["/Users/lawrence/fun"]);
+});
+
+test("typing ~ and ~/ completes home subdirectories while keeping ~ on Tab", async () => {
+  const picked: string[] = [];
+  const asked: string[] = [];
+  const { window, popup } = await openPicker(
+    660,
+    [{ id: "/Users/lawrence/fun", label: "fun" }],
+    {
+      onPick: (cwd) => picked.push(cwd),
+      completeFolder: async (path) => {
+        asked.push(path);
+        return path === "/Users/lawrence" ? ["code", "fun"] : [];
+      },
+    },
+  );
+  const rowLabels = () =>
+    [...popup().querySelectorAll<HTMLElement>(".acpmux-location-folders .acpmux-menu-label")].map(
+      (node) => node.textContent,
+    );
+  await typePath(window, popup, "~");
+  await waitForRows(() => rowLabels().includes("code"));
+  expect(asked).toEqual(["/Users/lawrence"]);
+  expect(rowLabels()).toEqual(["Use ~", "code", "fun"]);
+  await pressKey(window, popup, "Tab");
+  expect(popup().querySelector<HTMLInputElement>("input")!.value).toBe("~/");
+  await typePath(window, popup, "~//fun");
+  expect(rowLabels()).toEqual(["fun"]);
+  // Known project rows keep their project badge in path mode.
+  expect(popup().querySelector("[data-directory] .acpmux-project-badge")).not.toBeNull();
+  await pressKey(window, popup, "Tab");
+  expect(popup().querySelector<HTMLInputElement>("input")!.value).toBe("~/fun/");
+  await pressKey(window, popup, "Enter");
+  expect(picked).toEqual(["/Users/lawrence/fun"]);
+});
+
+test("remote folder popover stays case-sensitive and never asks this Mac's disk when typing /", async () => {
+  const asked: string[] = [];
+  const picked: string[] = [];
+  const { window, popup } = await openPicker(
+    660,
+    [{ id: "/home/dev/App", label: "App" }],
+    {
+      remote: true,
+      onPick: (cwd) => picked.push(cwd),
+      completeFolder: async (path) => {
+        asked.push(path);
+        return ["Users"];
+      },
+    },
+  );
+  const rowLabels = () =>
+    [...popup().querySelectorAll<HTMLElement>(".acpmux-location-folders .acpmux-menu-label")].map(
+      (node) => node.textContent,
+    );
+  await typePath(window, popup, "/");
+  // fixed-wait: wait past FOLDER_LIST_SETTLE_MS (60ms) to verify remote path typing never queries folder.complete
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 90))));
+  expect(asked).toEqual([]);
+  expect(rowLabels()).toEqual(["Use /", "home"]);
+  await typePath(window, popup, "/home/dev/app");
+  expect(rowLabels()).toEqual(["Use /home/dev/app"]);
+  await pressKey(window, popup, "Enter");
+  expect(picked).toEqual(["/home/dev/app"]);
+});

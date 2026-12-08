@@ -432,7 +432,7 @@ export function Combobox({
       event.preventDefault();
       event.preventBaseUIHandler?.();
       completionRef.current = { text: completed, key: next };
-      update(completed);
+      changeQuery(completed);
     }
   };
   const renderItemContent = (item: string) => (renderItem ? renderItem(item) : item);
