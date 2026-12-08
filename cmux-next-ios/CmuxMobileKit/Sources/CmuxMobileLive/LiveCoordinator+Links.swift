@@ -720,6 +720,7 @@ extension LiveCoordinator {
                 if owner.workspacesRebind?.id == id { owner.workspacesRebind?.attempt = attempt }
                 coordinator.armWorkspacesDeadline(owner, link)
                 let pagesBefore = owner.workspaces.listResume?.count ?? 0
+                let rowsBefore = WorkspaceSync.syncResume(macID) ?? 0
                 await withTaskCancellationHandler { await attempt.value } onCancel: { attempt.cancel() }
                 if !counted {
                     // Any answer from the Mac proves a route: a refusal, an error reply, any reply bytes.
@@ -732,7 +733,9 @@ extension LiveCoordinator {
                 }
                 // A try that read more of a long list before it stopped is progress, not a failure:
                 // the tries start over, so a slow relay that keeps cutting a 110-page read finishes it.
-                if (owner.workspaces.listResume?.count ?? 0) > pagesBefore { owner.workspacesRebindTries = 0 }
+                if (owner.workspaces.listResume?.count ?? 0) > pagesBefore || (WorkspaceSync.syncResume(macID) ?? 0) > rowsBefore {
+                    owner.workspacesRebindTries = 0
+                }
                 // Ended (a new link, Retry, the Mac's removal): the deadline now is whoever ended it's.
                 guard !Task.isCancelled else { return finished() }
                 owner.workspacesTimeout?.cancel()
@@ -857,9 +860,16 @@ extension LiveCoordinator {
     /// nothing was read yet (a Mac that answers nothing still fails as before).
     func resumeWorkspaces(_ session: MacSession, _ link: any MacLink) async -> Bool {
         guard session.currentLink === link, session.link.phase.isConnected,
-              let resume = session.workspaces.freshResume, resume.macID == session.macID,
               let client = session.workspaces.daemon else { return false }
-        log.info("workspaces: the list stopped after \(resume.count, privacy: .public) pages: going on from there on a new channel")
+        if let resume = session.workspaces.freshResume, resume.macID == session.macID {
+            log.info("workspaces: the list stopped after \(resume.count, privacy: .public) pages: going on from there on a new channel")
+        } else if let rows = WorkspaceSync.syncResume(session.macID), rows > 0 {
+            // A Mac read by id (`workspace-list-sync-v1`): the next try asks only for what changed past
+            // the held rows' cursor, and the rows it lacks.
+            log.info("workspaces: the list stopped after \(rows, privacy: .public) rows: going on from there on a new channel")
+        } else {
+            return false
+        }
         await client.close()
         return true
     }

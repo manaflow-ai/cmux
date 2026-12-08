@@ -401,6 +401,7 @@ extension WorkspaceSync {
     nonisolated static func syncList(
         from seed: WorkspaceListLoad, first: Data? = nil,
         prefix: (@Sendable (Data) async -> Void)? = nil,
+        progress: (@Sendable (WorkspaceListLoad) async -> Void)? = nil,
         request: @escaping @Sendable (Data) async throws -> Data
     ) async throws -> SyncedList {
         var load = seed
@@ -482,6 +483,10 @@ extension WorkspaceSync {
                     if try load.apply(reply) == .whole { group.cancelAll(); return .whole(reply) }
                 }
                 await show()
+                // What is held so far, kept after every reply (holding is a copy under a lock; the
+                // disk write is debounced): a stall the coordinator ends by closing the channel
+                // resumes from it, whoever sees the end first.
+                await progress?(load.resumable)
             }
             group.cancelAll()
             let list = try load.snapshot()

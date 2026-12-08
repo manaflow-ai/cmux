@@ -1556,7 +1556,10 @@ extension WorkspaceSync {
                     unchangedReply: Bool = false) async throws -> Data? {
         let result: SyncedList
         do {
-            result = try await Self.syncList(from: seed, first: first, prefix: firstRowsHandler(for: client)) { body in
+            let progress: @Sendable (WorkspaceListLoad) async -> Void = { [weak self] load in
+                await self?.keepSyncProgress(load, macID: macID, client: client)
+            }
+            result = try await Self.syncList(from: seed, first: first, prefix: firstRowsHandler(for: client), progress: progress) { body in
                 let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
                 return try await client.requestReceiving("list-workspaces", params: fields).data
             }
@@ -1579,6 +1582,20 @@ extension WorkspaceSync {
             }
             return list
         }
+    }
+
+    /// A sync read's rows so far, held while its line is the sync's (``syncedList``).
+    private func keepSyncProgress(_ load: WorkspaceListLoad, macID: String, client: DaemonClient) {
+        guard self.client === client, load.cursor != nil else { return }
+        Self.heldLists.hold(load, for: macID)
+    }
+
+    /// A Mac read by id whose last read stopped before the whole list (`heldLists`): how many rows it
+    /// holds, nil when there is none to go on from. The coordinator's rebind goes on from it, as it
+    /// goes on from a paged read's `listResume`.
+    nonisolated static func syncResume(_ macID: String) -> Int? {
+        guard let held = heldLists.load(for: macID), held.cursor != nil, !held.isComplete else { return nil }
+        return held.heldIDs.count
     }
 
     /// What `isUnchanged` reads as the daemon's `unchanged` answer.
