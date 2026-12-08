@@ -491,17 +491,22 @@ checks only identity:
 - A machine peer keeps the pre-T45 rules (`ChiefPolicy::for_machine()`,
   `chief_policy/machine.rs`): default deny, exact command and parameter
   lists, and only conversations between the owner and agents.
-- Agent verbs on this lane follow the phone's own Full access, as on
-  `daemon`: before the phone's first line hostd marks the connection the
-  phone's lane (`set-client-info` with the link's device id and
-  `phone-lane-v1`, without `remote`), and the owner opens the acpmux links
-  for the phone's `agent-session-*` and `mobile-chat-*` verbs naming the
-  phone. An owner older than the lane gets none of those verbs
-  (`daemon.outdated`, as on `daemon`). The owner normally reaches the Mac
-  app's acpmux and pairing store;
-  an owner another build started reaches that build's acpmux, which serves
-  the lane by its own record of the phone, or under the dashboard's Web
-  rules when it has none. A machine peer's Chief lane is not marked.
+- When the Chief shares the Mac app's acpmux (the app says so at hostd's
+  launch, `CMUX_MOBILE_CHIEF_PHONE_LANE=1`; on NIGHTLY, not isolated), agent
+  verbs on this lane follow the phone's own Full access, as on `daemon`:
+  before the phone's first line hostd marks the connection the phone's lane
+  (`set-client-info` with the link's device id and `phone-lane-v1`, without
+  `remote`), and the owner opens the acpmux links for the phone's
+  `agent-session-*` and `mobile-chat-*` verbs naming the phone. An owner
+  older than the lane gets none of those verbs (`daemon.outdated`, as on
+  `daemon`).
+- Open gap (T45): when the Chief runs its own acpmux (every build but
+  NIGHTLY, an isolated Chief, `CMUX_CHIEF_OWN_ACPMUX=1`, or an app too old
+  to say), that acpmux holds no phone records, so hostd does not mark the
+  Chief lane: the owner serves the phone's Chief agent verbs on its own
+  acpmux link, as before T45, not by the phone's Full access or removal. A
+  follow-up gives the Chief's acpmux one source of phone records and closes
+  it. A machine peer's Chief lane is not marked.
 
 | Rule 2 question | Answer |
 | --- | --- |
