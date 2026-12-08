@@ -826,3 +826,31 @@ fn the_bridging_steps_of_a_moved_chat_answer_over_the_channel() {
     assert_eq!(waiting["steps"][1]["step"], "workingSet");
     assert_eq!(waiting["steps"][1]["progress"], "waiting");
 }
+
+#[test]
+fn a_promoted_folder_says_its_row_and_comes_back_beside_what_is_there() {
+    let dir = std::env::temp_dir().join(format!("cmux-promote-ffi-{}", std::process::id()));
+    let gone = dir.join("gone");
+    let taken = dir.join("taken");
+    std::fs::create_dir_all(&taken).unwrap();
+    let candidate = ok(
+        c"cloud_move_promote_row",
+        json!({"local": gone, "record": true, "partialReason": "source_missing"}),
+    );
+    assert_eq!(candidate, json!({"state": "candidate"}));
+    let promoted = ok(
+        c"cloud_move_promote_row",
+        json!({"local": gone, "record": true, "promoted": true, "missing": 4}),
+    );
+    assert_eq!(promoted, json!({"state": "promoted", "missing": 4}));
+    let back =
+        ok(c"cloud_move_promote_row", json!({"local": taken, "record": true, "promoted": true}));
+    assert_eq!(back["state"], "promoted_source_back");
+    assert_eq!(ok(c"cloud_move_promote_target", json!({"folder": gone}))["target"], json!(gone));
+    assert_eq!(
+        ok(c"cloud_move_promote_target", json!({"folder": taken}))["target"],
+        json!(dir.join("taken (from Cloud)"))
+    );
+    assert_eq!(call(c"cloud_move_promote_row", &json!({})).0, ERR_INVALID);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
