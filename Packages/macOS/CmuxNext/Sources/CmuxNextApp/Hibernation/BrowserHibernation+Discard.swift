@@ -211,8 +211,7 @@ extension BrowserHibernation {
             let (value, busy) = try await ControlDeadline.shared.run(method: "hibernation.probe", deadline: .now + limit) { @MainActor in
                 (try await tab.evaluate(BrowserPageBusy.fieldProbeScript, world: .isolated, gesture: .cmux), try await tab.pageBusy())
             }
-            guard case .string(let json) = value, let data = json.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Bool] else { return unanswered(tab) }
+            guard case .string(let json) = value, let object = await PageProbe.decodeFieldReply(json) else { return unanswered(tab) }
             // The recorder knows the person's edits (`BrowserPageBusy`); a page loaded before it compares every field.
             return PageProbe(playingMedia: PageProbe.tabPlays(tab.state.media, muted: tab.state.isAudioMuted) || (object["media"] ?? true), mediaSession: PageProbe.resumable(tab.state.media), editedForm: busy.editedForm ?? object["form"] ?? true,
                              mediaPlays: PageProbe.plays(tab.state.media) || (object["plays"] ?? false), capturing: busy.capturing, webAudio: busy.audio, beforeUnload: busy.beforeUnload,
