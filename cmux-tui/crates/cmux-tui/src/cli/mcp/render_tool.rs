@@ -42,6 +42,30 @@ pub(super) fn descriptor() -> Value {
     })
 }
 
+/// The page payload attached to a code-mode `cmux_exec` call log entry (`shown`) so the chat
+/// transcript can draw the render card above the turn's answer even when `render` ran inside
+/// `cmux_exec` rather than as a top-level MCP tool (matching `acpmux_wrap_up`'s `shown` box).
+pub(super) fn shown(arguments: &Map<String, Value>) -> Option<Value> {
+    let html = arguments
+        .get("html")
+        .and_then(Value::as_str)
+        .filter(|html| !html.trim().is_empty() && html.len() <= MAX_HTML_BYTES)?;
+    let mut map = Map::new();
+    map.insert("html".into(), json!(html));
+    if let Some(title) = arguments
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|title| !title.is_empty() && title.chars().count() <= MAX_TITLE_CHARS)
+    {
+        map.insert("title".into(), json!(title));
+    }
+    if let Some(id) = arguments.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        map.insert("id".into(), json!(id));
+    }
+    Some(Value::Object(map))
+}
+
 /// The receipt for a page the chat can show, or why it cannot.
 /// `renders` holds the ids this server returned; the page's own id joins it.
 pub(super) fn receipt(

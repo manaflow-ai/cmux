@@ -6,6 +6,7 @@
 import { createContext } from "react";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { documentName, type Artifact } from "./artifactPreview";
+import { readAnswer } from "./cmuxExec";
 import { PrefixFlatCache, type PrefixFlat } from "./prefixFlatMap";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -25,6 +26,8 @@ export const RENDER_FRAME_MIN_HEIGHT = 120;
 
 /// The tool's own name at the end of its title; a trailing "(server)" note is allowed.
 const NAME = /(?:^|[_./:\s])(?:html_)?render(?:\s*\([^)]*\))?$/i;
+/// Code-mode `cmux_exec` calls that invoked `cmux.render(...)` record the page on `call_log[].shown`.
+const EXEC_NAME = /(?:^|[_./:\s])cmux_exec(?:\s*\([^)]*\))?$/i;
 
 /// Statuses of a call that did not render: it failed, or its turn was cancelled before it ran.
 const NOT_RENDERED = new Set(["failed", "pending", "in_progress"]);
@@ -49,9 +52,28 @@ export function renderCall(tool: Tool): RenderCall | undefined {
 }
 
 function readCall(tool: Tool): RenderCall | undefined {
-  if (NOT_RENDERED.has(tool.status ?? "") || !NAME.test(tool.title.trim())) return undefined;
-  if (tool.output && REFUSED.test(tool.output) && !RENDERED.test(tool.output)) return undefined;
-  const input = parseInput(tool.inputSummary);
+  if (NOT_RENDERED.has(tool.status ?? "")) return undefined;
+  const title = tool.title.trim();
+  if (NAME.test(title)) {
+    if (tool.output && REFUSED.test(tool.output) && !RENDERED.test(tool.output)) return undefined;
+    return buildRenderCall(parseInput(tool.inputSummary));
+  }
+  if (EXEC_NAME.test(title) && tool.output) {
+    const answer = readAnswer(tool.output);
+    const log = answer?.callLog;
+    if (!log) return undefined;
+    for (let i = log.length - 1; i >= 0; i -= 1) {
+      const entry = log[i];
+      if (entry?.name === "render" && entry.ok && entry.shown) {
+        const call = buildRenderCall(entry.shown);
+        if (call) return call;
+      }
+    }
+  }
+  return undefined;
+}
+
+function buildRenderCall(input: Record<string, unknown> | undefined): RenderCall | undefined {
   const html = input?.html;
   if (typeof html !== "string" || !html.trim()) return undefined;
   // A call with no title of its own is named by its page's <title>, as a fence's card is.

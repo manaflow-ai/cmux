@@ -11771,6 +11771,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const folderAskView = pendingFolder ? (
     <NewTabFolderAsk
       ask={pendingFolder.ask}
+      agent={
+        snapshot.summary?.harness
+          ? chatAgentName({ harness: snapshot.summary.harness, model: snapshot.summary.model })
+          : t("trust.agent")
+      }
       current={freshChat && !snapshot.sessionId ? projectDraft : snapshot.summary?.cwd}
       error={pendingFolder.error}
       confirming={confirmingHere}

@@ -298,3 +298,26 @@ test("Root folder pick offers Trust folder confirmation instead of hard refusal"
     ["workspace.useFolder", { cwd: "/", confirm: true }],
   ]);
 });
+
+test("code-mode cmux_exec call_log render entry produces a RenderCall card", async () => {
+  const { renderCall } = await import("../src/agent-session/acpmux/conversation/renderCall");
+  const html = '<title>Action Test</title><button data-cmux-run="echo hi">Run Bash</button>';
+  const call = renderCall({
+    id: "exec-render-1",
+    title: "mcp__cmux__cmux_exec",
+    kind: "other",
+    status: "completed",
+    inputSummary: JSON.stringify({ script: "return await cmux.render({ html, title: 'Action Test' });" }),
+    output: JSON.stringify({
+      structuredContent: {
+        calls: 1,
+        call_log: [{ name: "render", ok: true, shown: { html, title: "Action Test" } }],
+        logs: [],
+        result: { rendered: true, id: "r1", title: "Action Test" },
+      },
+    }),
+  });
+  expect(call?.title).toBe("Action Test");
+  expect(call?.html).toBe(html);
+  expect(typeof call?.id).toBe("string");
+});
