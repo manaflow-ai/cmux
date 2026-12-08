@@ -24,7 +24,7 @@ extension TabStripView {
         var needsYouMark = DesignSettings.shared.attention.mark
         /// The glow breathes only while loops run (Reduce Motion, speed off).
         var animatesLoops = Motion.indicators.animatesLoops
-        /// Window style (`appearance.chromeStyle`: Flat, Flat (No Border), Shell, Connected Tab Sheet).
+        /// Window style (`appearance.chromeStyle`: Flat, Shell, Connected Tab Sheet).
         var chromeStyle = DesignSettings.shared.chromeStyle
         /// Flush corner state (`CornerFlush.current`).
         var cornerFlush = CornerFlush.current
