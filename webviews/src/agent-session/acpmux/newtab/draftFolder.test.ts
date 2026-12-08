@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { AcpmuxSnapshot } from "../model";
-import { shownCloudStartPick, withCloudStartPick, withDraftFolder } from "./draftFolder";
+import { shownCloudStartPick, withCloudStartPick, withDraftFolder, withSeededLocalPick } from "./draftFolder";
 
 const page = { sessionId: undefined, summary: undefined } as unknown as AcpmuxSnapshot;
 
@@ -47,4 +49,39 @@ test("a repository picked for an empty chat's Cloud start shows on its folder ch
   expect(withDraftFolder(chat, "/tmp/other")).toBe(chat);
   // A page with no session names the picked folder, as before.
   expect(withDraftFolder(page, "/tmp/other").summary?.cwd).toBe("/tmp/other");
+});
+
+test("a seeded local pick shows inherited harness and model before a session starts", () => {
+  const drafted = withDraftFolder(page, "/Users/me/src/app");
+  const seeded = withSeededLocalPick(
+    drafted,
+    { harness: "codex", model: "gpt-6.2-sol", effort: "high" },
+    { cloudPicked: false, autoPicked: false },
+  );
+  expect(seeded.summary?.cwd).toBe("/Users/me/src/app");
+  expect(seeded.summary?.harness).toBe("codex");
+  expect(seeded.summary?.model).toBe("gpt-6.2-sol");
+  expect(seeded.summary?.pendingEffort).toBe("high");
+
+  // Cloud/Auto picks, active switches, and started sessions are never overridden.
+  expect(
+    withSeededLocalPick(drafted, { harness: "codex" }, { cloudPicked: true, autoPicked: false }),
+  ).toBe(drafted);
+  expect(
+    withSeededLocalPick(drafted, { harness: "codex" }, { cloudPicked: false, autoPicked: true }),
+  ).toBe(drafted);
+  const started = {
+    sessionId: "s1",
+    summary: { sessionId: "s1", harness: "claude", model: "opus" },
+  } as unknown as AcpmuxSnapshot;
+  expect(
+    withSeededLocalPick(started, { harness: "codex" }, { cloudPicked: false, autoPicked: false }),
+  ).toBe(started);
+});
+
+test("empty QuickSurface centers vertically while transcript/floating states stay bottom-aligned", () => {
+  const css = readFileSync(join(import.meta.dir, "..", "styles.css"), "utf8");
+  expect(css).toContain(
+    ".acpmux-quick:not([data-has-transcript]):not([data-floating]){justify-content:center;justify-content:safe center}",
+  );
 });

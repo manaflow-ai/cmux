@@ -71,3 +71,29 @@ export function heldPick(snapshot: AcpmuxSnapshot): { harness?: string; model?: 
   const model = snapshot.summary?.model;
   return model && model !== "default" ? { harness, model } : { harness };
 }
+
+/// An inherited local agent/model/effort seeded before a session exists (Start Agent from Any App).
+export type SeededLocalPick = { harness: string; model?: string; effort?: string };
+
+/// Projects a seeded local pick onto a sessionless composer snapshot so the model and permission
+/// chips display the inherited harness/model before the first Send (without overriding a Cloud pick,
+/// a running switch, or a started session).
+export function withSeededLocalPick(
+  snapshot: AcpmuxSnapshot,
+  seeded: SeededLocalPick | undefined,
+  options: { cloudPicked: boolean; autoPicked: boolean },
+): AcpmuxSnapshot {
+  if (!seeded || snapshot.sessionId || options.cloudPicked || options.autoPicked) return snapshot;
+  if (heldPick(snapshot).harness !== undefined) return snapshot;
+  if (snapshot.summary?.harness) return snapshot;
+  return {
+    ...snapshot,
+    summary: {
+      ...snapshot.summary,
+      sessionId: "",
+      harness: seeded.harness,
+      ...(seeded.model ? { model: seeded.model } : {}),
+      ...(seeded.effort ? { pendingEffort: seeded.effort } : {}),
+    },
+  } as AcpmuxSnapshot;
+}

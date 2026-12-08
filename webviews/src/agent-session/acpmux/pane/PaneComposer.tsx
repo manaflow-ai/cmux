@@ -1127,9 +1127,9 @@ export function drawPaneComposer({
             onCompact={compactChat}
             draft={draft}
             onDraftSettled={setDraftSettled}
-            onUnsentDraft={quick ? undefined : onNewChatDraft}
+            onUnsentDraft={onNewChatDraft}
             onTyping={quick ? undefined : onCloudTyping}
-            onCloudMachinePicked={quick ? undefined : onCloudMachinePicked}
+            onCloudMachinePicked={onCloudMachinePicked}
             onPromptEdit={quick ? undefined : wakeOnTyping}
             onSuggestionTaken={() => directClient.current?.takeSuggestion()}
             keptAttachments={quick ? undefined : keptAttachments}
@@ -1327,6 +1327,9 @@ export function drawPaneComposer({
                 if (typeof started === "string") {
                   directClient.current?.notice(started);
                   return false;
+                }
+                if (started === true && surfaceRef.current === "quick") {
+                  startInBackground(text, Promise.resolve(true));
                 }
                 // The folder picked (here or by an earlier Cloud start) is Cloud's next default, kept apart from This
                 // Mac's (newtab/startedProject.ts, cmux#53226); an unpicked tab-folder GitHub origin never is.
@@ -1875,7 +1878,7 @@ export function drawPaneComposer({
             onBrowseProject={
               folderChoiceOffered
                 ? chooseWorkspaceFolder
-                : freshChat && !quick
+                : freshChat
                   ? (request?: BrowseRequest) =>
                       callNative<{ cwd?: string }>("project.browse").then((result) => {
                         if (result?.cwd && !request?.deferPick) void chooseProject(result.cwd);

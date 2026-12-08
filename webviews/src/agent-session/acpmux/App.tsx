@@ -105,9 +105,11 @@ import { storedProjectList, storeProjectList } from "./newtab/projectListStore";
 import {
   heldPick,
   shownCloudStartPick,
+  type SeededLocalPick,
   withDraftFolder,
   withCloudStartFolder,
   withCloudStartPick,
+  withSeededLocalPick,
 } from "./newtab/draftFolder";
 import { clearCloudModePick, useCloudModePick } from "./cloudModePick";
 import { refreshCloudLastPickForAdoption, useCloudLastPick } from "./cloudLastPick";
@@ -566,6 +568,7 @@ import {
   cloudSendAfterCheck,
   pageOnOtherMachine,
   pickOnlyNewChat,
+  quickCloudOfferable,
 } from "./cloudRun";
 import { promptBeforeTyped, type CloudStartDraft } from "./cloudStartCarry";
 import {
@@ -4941,7 +4944,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (snapshot.summary?.sessionId === snapshot.sessionId || snapshot.switching !== undefined) &&
     snapshot.switching?.phase !== "failed" &&
     sessionSelection?.state !== "pending" &&
-    surface !== "quick" &&
     !snapshot.summary?.peer &&
     snapshot.summary?.hostKind !== "cloud" &&
     snapshot.origin !== "remote" &&
@@ -4956,8 +4958,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     selectionPending: sessionSelection?.state === "pending",
     quick: surface === "quick",
   });
-  /// Cloud as where this new chat runs: wherever Sandboxed is, in an empty local chat, or on a pick-only page.
-  const cloudOfferable = !onOtherMachinePage && (sandboxOfferable || emptyLocalChat || pickOnlyChat);
+  const quickCloud = quickCloudOfferable({
+    quick: surface === "quick",
+    fresh: freshChat,
+    onOtherMachine: onOtherMachinePage,
+    sessionId: snapshot.sessionId,
+    summarySessionId: snapshot.summary?.sessionId,
+    switching: snapshot.switching !== undefined,
+    selectionPending: sessionSelection?.state === "pending",
+    cloudV2: cloudV2On(catalog),
+  });
+  /// Cloud as where this new chat runs: wherever Sandboxed is, in an empty local chat, on a pick-only page, or in the quick launcher with Cloud v2.
+  const cloudOfferable =
+    !onOtherMachinePage &&
+    (sandboxOfferable || quickCloud || (surface !== "quick" && emptyLocalChat) || pickOnlyChat);
   const cloudOffered = sandbox.checked && cloudOfferable;
   /// The tab's Sandboxed result (sandboxRun.ts SandboxTab): its run (running, receipt, or an answer that may hide a live Run) or a refusal before any Run.
   const sandboxView = sandbox.view();
@@ -5004,6 +5018,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// New Cloud Chat (the handshake's `pickCloud`), counted: the New Tab page or this composer picks Cloud once offered.
   const [cloudPickRequest, setCloudPickRequest] = useState(0);
   const [cloudPicksDone, setCloudPicksDone] = useState(0);
+  /// Inherited local harness/model/effort seeded before a session opens (Start Agent from Any App).
+  const [seededLocalPick, setSeededLocalPick] = useState<SeededLocalPick | undefined>();
+  useEffect(() => {
+    if (snapshot.sessionId || switchView.intent !== undefined) setSeededLocalPick(undefined);
+  }, [snapshot.sessionId, switchView.intent]);
   /// This new chat's Cloud environment (Environment chip, CLOUD_ENVIRONMENTS_ENABLED): Auto until picked, and Auto again once its Cloud send goes, a chat starts here or another new chat shows.
   const cloudEnvironment = useChatCloudEnvironment(`${snapshot.sessionId ?? ""}:${newTabGeneration}`);
   /// The project the New Tab page shows (its own pick, NewTabScreen `onProjectShown`), for this page only.
@@ -5126,7 +5145,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const requestFolderLatest = useRef<
     (cwd: string, use: (folder: string) => void, cancel?: (refusal?: unknown) => void) => Promise<void>
   >(() => Promise.resolve());
-  const pickComposerMode = (mode: RunMode) => {
+  const pickComposerMode = (mode: RunMode, options?: { remember?: boolean }) => {
     if (mode !== sandboxModeRows.mode) {
       dropFolderRequest.current?.();
       folderPick.current += 1;
@@ -5143,7 +5162,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setProjectDraft("");
     }
     composerModeNow.current = mode;
-    sandboxModeRows.onMode(mode);
+    sandboxModeRows.onMode(mode, options);
   };
   // The chip's folder as Cloud becomes the mode: picked in the menu, by the folder default (Start New Chats In, last place) or carried over. `late`: the app's Cloud pick answered after the mode was set, so only a folder picked here stays (cmux#53226).
   const cloudFolderDefault = (late = false) => {
@@ -5201,7 +5220,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudOptions: sandboxModeRows.cloudOptions,
       // An empty local chat offers Cloud, not Sandboxed (`emptyLocalChat`).
       ...(sandboxOffered ? {} : { sandbox: false as const }),
-      onMode: (mode: RunMode) => composerModePick.current(mode),
+      onMode: (mode: RunMode, options?: { remember?: boolean }) => composerModePick.current(mode, options),
       ...(autoRow ? { auto: autoRow } : {}),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the row's pick reads the latest handler (pickAutoRef)
@@ -5238,7 +5257,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // holds it for its first send (direct.ts holdStartMode). A Cloud start carries its own mode; another machine's
   // chat keeps its daemon's.
   const startBucket = cloudPicked ? undefined : autoPicked ? ("cloud" as const) : ("local" as const);
-  const startHarness = autoPicked ? cloudModeHarness : snapshot.summary?.harness;
+  const startHarness = autoPicked ? cloudModeHarness : (snapshot.summary?.harness ?? seededLocalPick?.harness);
   const cloudLast = useCloudLastPick();
   const modeFor = useNewChatModes();
   const modeForRef = useRef(modeFor);
@@ -5497,6 +5516,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     };
   }, [cloudV2Picked]);
   const directProjectsRef = useRef<Project[]>(NO_PROJECTS);
+  /// Notifies the Quick Composer hand-off once a Cloud v2 start opens its session.
+  const cloudQuickLanded = useRef<(sessionId: string) => void>(() => undefined);
   /// A Cloud start (cloudV2.ts): it opens a chat on the bridge harness through the harness switch and sends the
   /// prompt there. A build whose acpmux lists no bridge has no Cloud, and the start says so.
   const [startCloud] = useState(() =>
@@ -5532,6 +5553,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         const sessionId = await opening;
         if (sessionId) {
           if (!sent) void directClient.current?.send(prompt.text, prompt.attachments).catch(() => undefined);
+          cloudQuickLanded.current(sessionId);
           return { sessionId };
         }
         // The switch's failed card would repeat the Cloud start's: its words go to that card, and it goes.
@@ -7254,6 +7276,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     handOff.current.landed = true;
     flushOpenInWindow();
   };
+  cloudQuickLanded.current = (sessionId: string) => {
+    if (surfaceRef.current !== "quick") return;
+    sessionIdRef.current = sessionId;
+    promptLanded.current();
+  };
   const cancelOpenInWindow = () => {
     handOff.current.pending = false;
   };
@@ -8863,9 +8890,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // While a Cloud start shows in place of the chat, the chip names the folder it copies (cmux#46023),
     // unless a folder was picked here since: the next send copies that pick.
     const withPick = withCloudStartPick(withCommands, cloudStartPickShown);
-    return projectDraft !== undefined
-      ? withDraftFolder(withPick, projectDraft)
-      : withCloudStartFolder(withPick, cloudStartFolderShown);
+    const drafted =
+      projectDraft !== undefined
+        ? withDraftFolder(withPick, projectDraft)
+        : withCloudStartFolder(withPick, cloudStartFolderShown);
+    return withSeededLocalPick(drafted, seededLocalPick, {
+      cloudPicked,
+      autoPicked,
+    });
   }, [
     snapshot,
     projectDraft,
@@ -8881,6 +8913,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     autoPicked,
     cloudModePick,
     listShown,
+    seededLocalPick,
   ]);
   // What the composer draws from: the same object until something it shows changes
   // (composer/composerView.ts), so a tool call or row doesn't redraw it. While another machine is
@@ -8931,7 +8964,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   if (defaultFolderNow !== defaultFolder) setDefaultFolder(defaultFolderNow);
   const folderRunDefault = useMemo(
     () =>
-      sandboxOffered && !onOtherMachine
+      (sandboxOffered || (quick && cloudOffered)) && !onOtherMachine
         ? newChatRunLocation(
             newChatsIn,
             folderRunLocation(defaultFolderNow?.folder, snapshot.sessions, snapshot.peerKinds),
@@ -8941,6 +8974,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [
       lastPlace,
       sandboxOffered,
+      quick,
+      cloudOffered,
       onOtherMachine,
       newChatsIn,
       defaultFolderNow?.folder,
@@ -8959,6 +8994,35 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         snapshot.peers,
         snapshot.peerConnected,
       );
+  /// Start Agent's quick panel inherits the last-used peer machine (`newTabStartMachine`) once
+  /// connected, matching New Tab's remembered machine inheritance.
+  const quickMachineSeeded = useRef(false);
+  useEffect(() => {
+    if (
+      !quick ||
+      !handshaken ||
+      clientEpoch === 0 ||
+      !freshChat ||
+      snapshot.sessionId ||
+      snapshot.summary?.peer ||
+      cloudPicked ||
+      runModePicked.current ||
+      !newTabStartMachine ||
+      quickMachineSeeded.current
+    )
+      return;
+    quickMachineSeeded.current = true;
+    void callNative("chat.new", { peer: newTabStartMachine }).catch(() => undefined);
+  }, [
+    quick,
+    handshaken,
+    clientEpoch,
+    freshChat,
+    snapshot.sessionId,
+    snapshot.summary?.peer,
+    cloudPicked,
+    newTabStartMachine,
+  ]);
   /// The chat the folder default last saw (its session, or the New Tab adoption).
   const defaultedChat = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -9426,6 +9490,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       automationView,
       setShortcuts,
       setCloudPickRequest,
+      setSeededLocalPick,
       setCloudStart,
       composerHandle,
       externalWaiting,
@@ -10445,7 +10510,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const cloudPickPending = cloudPickRequest > cloudPicksDone;
   const takeCloudPick = useCallback(() => setCloudPicksDone(cloudPickRequest), [cloudPickRequest]);
   const pickCloudInComposer = useEffectEvent(() => {
-    if (sandbox.mode !== "cloud") composerModeRows.onMode("cloud");
+    if (sandbox.mode !== "cloud") composerModeRows.onMode("cloud", quick ? { remember: false } : undefined);
   });
   /// The classic page has no Where menu: New Cloud Chat leaves it for the chat composer (as a Cloud
   /// send does, `cloudLeftPage`), which then picks Cloud.

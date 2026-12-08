@@ -31,7 +31,8 @@ import { setAttentionTabs } from "../needsYou/attentionTabs";
 import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab } from "../newtab/adoption";
 import { markMockPage, publishSessions } from "../newtab/chatStore";
 import { markDocumentBecameChat } from "../newtab/bootHandoff";
-import type { CloudStartPick } from "../newtab/draftFolder";
+import type { CloudStartPick, SeededLocalPick } from "../newtab/draftFolder";
+import { holdCloudAgentPick } from "../cloudAgentPick";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
@@ -383,6 +384,7 @@ export type PaneSnapshotArgs = {
   >;
   setShortcuts: React.Dispatch<React.SetStateAction<Readonly<Record<string, string>>>>;
   setCloudPickRequest: React.Dispatch<React.SetStateAction<number>>;
+  setSeededLocalPick: React.Dispatch<React.SetStateAction<SeededLocalPick | undefined>>;
   setCloudStart: React.Dispatch<React.SetStateAction<CloudStartProgress | undefined>>;
   composerHandle: React.RefObject<ComposerHandle | null>;
   externalWaiting: React.RefObject<boolean>;
@@ -554,6 +556,7 @@ export function paneSnapshotEffect({
   automationView,
   setShortcuts,
   setCloudPickRequest,
+  setSeededLocalPick,
   setCloudStart,
   composerHandle,
   externalWaiting,
@@ -1459,8 +1462,36 @@ export function paneSnapshotEffect({
       if (seeded) setDraft(seeded);
       // Integrate a Harness… from the palette or menu opened this tab (cx-uj5g8).
       if (host.harnesses === true) setHarnessesOpen(true);
-      // New Cloud Chat from the palette opened this tab: it picks Cloud, like the Where menu's Cloud row.
-      if (host.pickCloud === true) setCloudPickRequest((count) => count + 1);
+      // New Cloud Chat from the palette (or Start Agent from a Cloud chat) opened this page: pick Cloud.
+      if (host.pickCloud === true) {
+        if (typeof host.harness === "string" && host.harness)
+          holdCloudAgentPick(
+            {
+              harness: host.harness,
+              ...(typeof host.model === "string" && host.model ? { model: host.model } : {}),
+              ...(typeof host.effort === "string" && host.effort ? { effort: host.effort } : {}),
+              handed: true,
+            },
+            { remember: false },
+          );
+        setCloudPickRequest((count) => count + 1);
+      }
+      if (
+        !reconnect &&
+        !host.sessionId &&
+        host.pickCloud !== true &&
+        !host.peer &&
+        typeof host.harness === "string" &&
+        host.harness
+      ) {
+        setSeededLocalPick({
+          harness: host.harness,
+          ...(typeof host.model === "string" && host.model ? { model: host.model } : {}),
+          ...(typeof host.effort === "string" && host.effort ? { effort: host.effort } : {}),
+        });
+      } else if (!reconnect && host.sessionId) {
+        setSeededLocalPick(undefined);
+      }
       pendingPrompt = composerDraft(host.prompt) ?? pendingPrompt;
       pendingAttachments = host.promptAttachments ?? pendingAttachments;
       // A person-seeded prompt has a single-use host ticket bound to its promptId (cx-k21v gap 4); a CLI, MCP or script seed has none and the host refuses its send.

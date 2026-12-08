@@ -373,5 +373,153 @@ struct FloatingChatTests {
         #expect(none["ok"] as? Bool == true)
         #expect(none["value"] is NSNull)
     }
+
+    @Test func quickComposerSeedInheritsActiveChatAndLastUsedChoices() {
+        let home = "/Users/tester"
+        let agentHomes = AgentHome(base: "/Users/tester/Library/Application Support/cmux-next/agent-home")
+        var lastPicks = AgentPaneLastPicks()
+        lastPicks.record(.init(harness: "claude", model: "claude-opus-5-5"), folder: "/Users/tester/src/alpha")
+        lastPicks.record(.init(harness: "codex", model: "gpt-6.2-sol"), folder: "/Users/tester/src/beta")
+
+        // Active local chat: inherits folder, harness, and model (like Cmd-D / Cmd-Shift-D).
+        let fromLocalChat = QuickComposerSeed.resolve(
+            startAs: AgentChatStartPick(harness: "claude", model: "claude-sonnet-5-0", place: .local),
+            focusedFolder: "/Users/tester/src/alpha/",
+            focusedIsLocal: true,
+            startedProject: "/Users/tester/src/beta",
+            cloudStartedProject: "github:acme/cloud",
+            lastAgent: "codex",
+            lastPicks: lastPicks,
+            homeFolder: home,
+            agentHomes: agentHomes
+        )
+        #expect(fromLocalChat.surface == .quick)
+        #expect(fromLocalChat.cwd == "/Users/tester/src/alpha")
+        #expect(fromLocalChat.harness == "claude")
+        #expect(fromLocalChat.model == "claude-sonnet-5-0")
+        #expect(!fromLocalChat.picksCloud)
+        #expect(fromLocalChat.host == nil)
+
+        // Active Cloud chat: picks Cloud, inherits Cloud folder, harness, model, and effort.
+        let fromCloudChat = QuickComposerSeed.resolve(
+            startAs: AgentChatStartPick(harness: "codex", model: "gpt-6.2-sol", effort: "high", place: .cloud),
+            focusedFolder: "/Users/tester/src/alpha",
+            focusedIsLocal: true,
+            startedProject: "/Users/tester/src/beta",
+            cloudStartedProject: "github:acme/cloud",
+            lastAgent: "claude",
+            lastPicks: lastPicks,
+            homeFolder: home,
+            agentHomes: agentHomes
+        )
+        #expect(fromCloudChat.surface == .quick)
+        #expect(fromCloudChat.picksCloud)
+        #expect(fromCloudChat.cwd == "github:acme/cloud")
+        #expect(fromCloudChat.harness == "codex")
+        #expect(fromCloudChat.model == "gpt-6.2-sol")
+        #expect(fromCloudChat.effort == "high")
+
+        // Active peer machine chat: inherits peer host, remote folder, harness, and model.
+        let fromPeerChat = QuickComposerSeed.resolve(
+            startAs: AgentChatStartPick(harness: "codex", model: "default", place: .machine, peer: "studio"),
+            focusedFolder: "/home/dev/repo/",
+            focusedIsLocal: false,
+            startedProject: "/Users/tester/src/beta",
+            cloudStartedProject: nil,
+            lastAgent: nil,
+            lastPicks: lastPicks,
+            homeFolder: home,
+            agentHomes: agentHomes
+        )
+        #expect(fromPeerChat.surface == .quick)
+        #expect(fromPeerChat.host == "studio")
+        #expect(fromPeerChat.cwd == "/home/dev/repo")
+        #expect(fromPeerChat.harness == "codex")
+        #expect(fromPeerChat.model == nil)
+
+        // No active chat (e.g. browser, New Tab, or home/tmp folder): falls back to last-used project & picks (like Cmd-N).
+        let fromFallback = QuickComposerSeed.resolve(
+            startAs: nil,
+            focusedFolder: "/tmp/scratch",
+            focusedIsLocal: true,
+            startedProject: "/Users/tester/src/alpha",
+            cloudStartedProject: nil,
+            lastAgent: "codex",
+            lastPicks: lastPicks,
+            homeFolder: home,
+            agentHomes: agentHomes
+        )
+        #expect(fromFallback.surface == .quick)
+        #expect(fromFallback.cwd == "/Users/tester/src/alpha")
+        #expect(fromFallback.harness == "claude")
+        #expect(fromFallback.model == "claude-opus-5-5")
+
+        // Home folder and agent-home are never inherited as the project folder.
+        let fromHome = QuickComposerSeed.resolve(
+            startAs: nil,
+            focusedFolder: home,
+            focusedIsLocal: true,
+            startedProject: "/Users/tester/Library/Application Support/cmux-next/agent-home/ws-1",
+            cloudStartedProject: nil,
+            lastAgent: "codex",
+            lastPicks: lastPicks,
+            homeFolder: home,
+            agentHomes: agentHomes
+        )
+        #expect(fromHome.cwd == nil)
+        #expect(fromHome.harness == "codex")
+        #expect(fromHome.model == "gpt-6.2-sol")
+    }
+
+    @Test func reopeningAnUntouchedQuickComposerRefreshesSeedWhileKeepingTypedDrafts() async throws {
+        let page = FileManager.default.temporaryDirectory.appending(path: "quick-seed-refresh-\(UUID().uuidString)/index.html")
+        try FileManager.default.createDirectory(at: page.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("<html></html>".utf8).write(to: page)
+
+        let window = FakeWindow()
+        var current = AgentPaneSeed(cwd: "/Users/tester/src/alpha", surface: .quick, harness: "claude")
+        var madeSeeds: [AgentPaneSeed] = []
+        let controller = QuickComposerController(
+            makeChat: { session in
+                let seed = current
+                madeSeeds.append(seed)
+                return AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: session, seed: AgentPaneSeedSource(seed)), source: .bundled(page))
+            },
+            makeWindow: { window },
+            openInWindow: { _ in true },
+            startInBackground: { _ in true },
+            floating: { false },
+            currentSeed: { current }
+        )
+
+        controller.show()
+        let first = try #require(controller.chat)
+        #expect(madeSeeds.count == 1)
+        #expect(madeSeeds.last?.cwd == "/Users/tester/src/alpha")
+
+        // Hide and reopen with unchanged seed: reuses the warm chat.
+        controller.hide()
+        controller.show()
+        #expect(controller.chat === first)
+        #expect(madeSeeds.count == 1)
+
+        // Hide while untouched, context changes in cmux: reopening refreshes with the new seed.
+        controller.hide()
+        current = AgentPaneSeed(cwd: "/Users/tester/src/beta", surface: .quick, harness: "codex", picksCloud: true)
+        controller.show()
+        let refreshed = try #require(controller.chat)
+        #expect(refreshed !== first)
+        #expect(madeSeeds.count == 2)
+        #expect(madeSeeds.last?.cwd == "/Users/tester/src/beta")
+        #expect(madeSeeds.last?.picksCloud == true)
+
+        // Type a draft, hide, change context: reopening preserves the typed draft.
+        _ = await refreshed.model.respond(to: Self.request("chat.unsentDraft", ["text": "keep my draft"]))
+        controller.hide()
+        current = AgentPaneSeed(cwd: "/Users/tester/src/gamma", surface: .quick, harness: "claude")
+        controller.show()
+        #expect(controller.chat === refreshed)
+        #expect(madeSeeds.count == 2)
+    }
 }
 

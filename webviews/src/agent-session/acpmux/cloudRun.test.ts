@@ -11,6 +11,7 @@ import {
   cloudStartFolder,
   cloudStartKeys,
   pickOnlyNewChat,
+  quickCloudOfferable,
   makeCloudSignInRetry,
   newTabProjectPick,
   composerCloudStartFolder,
@@ -314,9 +315,30 @@ test("a page whose chat runs on another machine never offers or picks Cloud", ()
     /const onOtherMachinePage = pageOnOtherMachine\(\{ cloudMachineID, origin: snapshot\.origin, summary: snapshot\.summary \}\);/,
   );
   expect(source).toMatch(
-    /const cloudOfferable = !onOtherMachinePage && \(sandboxOfferable \|\| emptyLocalChat \|\| pickOnlyChat\);/,
+    /const cloudOfferable =\s*!onOtherMachinePage &&\s*\(sandboxOfferable \|\| quickCloud \|\| \(surface !== "quick" && emptyLocalChat\) \|\| pickOnlyChat\);/,
   );
   expect(source).toMatch(/const cloudPicked = sandbox\.mode === "cloud" && !onOtherMachinePage && /);
+});
+
+test("Start Agent quick panel offers Cloud with Cloud v2 before a chat starts", () => {
+  const base = {
+    quick: true,
+    fresh: true,
+    onOtherMachine: false,
+    switching: false,
+    selectionPending: false,
+    cloudV2: true,
+  };
+  expect(quickCloudOfferable(base)).toBe(true);
+  // An empty local session opened by switching harness/model keeps Cloud offered.
+  expect(quickCloudOfferable({ ...base, sessionId: "s1", summarySessionId: "s1" })).toBe(true);
+  expect(quickCloudOfferable({ ...base, sessionId: "s1", switching: true })).toBe(true);
+  // Off when Cloud v2 is unavailable, on another machine, not quick, or once a chat started.
+  expect(quickCloudOfferable({ ...base, cloudV2: false })).toBe(false);
+  expect(quickCloudOfferable({ ...base, onOtherMachine: true })).toBe(false);
+  expect(quickCloudOfferable({ ...base, quick: false })).toBe(false);
+  expect(quickCloudOfferable({ ...base, fresh: false })).toBe(false);
+  expect(quickCloudOfferable({ ...base, selectionPending: true })).toBe(false);
 });
 
 test("a page's Cloud send that ended here puts its folder back on the composer's chip (cmux#63348)", () => {
