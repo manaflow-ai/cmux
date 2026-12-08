@@ -3,7 +3,7 @@ import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Select } from "../../../ui/Select";
 import { useCardWindow, windowGap } from "../cardWindow";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
 import { Icon } from "../icons";
 import type { VaultDelivery, VaultEntry, VaultGrant, VaultRun, VaultState } from "../ops";
 import { locale, t } from "../strings";
@@ -76,7 +76,7 @@ type Failure = { message: string; keyShaped?: string } | null;
 
 export function EnvironmentVaultCard() {
   const store = useStore();
-  const [state, setState] = useState<VaultState | null>(null);
+  const [state, setState] = useCardMemory<VaultState>("environmentVault");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure>(null);
   const [notice, setNotice] = useState<string | null>(null);
