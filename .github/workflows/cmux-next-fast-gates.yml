@@ -1070,7 +1070,7 @@ jobs:
           elif [[ -n "$CONCURRENCY_KEY" ]]; then
             reuse=(--concurrency-receipt "$GITHUB_OUTPUT")
           fi
-          python3 -I scripts/ci/fast_gate_static_checks.py --repo "$GITHUB_WORKSPACE" --base HEAD^1 --head HEAD --summary "$GITHUB_STEP_SUMMARY" "${reuse[@]}"
+          python3 -I scripts/ci/fast_gate_static_checks.py --repo "$GITHUB_WORKSPACE" --base HEAD^1 --head HEAD --summary "$GITHUB_STEP_SUMMARY" ${reuse[@]+"${reuse[@]}"}
 
       - name: Save the green fallback concurrency comparison
         if: ${{ success() && steps.static-guards.outputs.concurrency_pass == 'true' }}
