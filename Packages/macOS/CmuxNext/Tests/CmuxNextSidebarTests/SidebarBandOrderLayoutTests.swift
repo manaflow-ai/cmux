@@ -42,6 +42,11 @@ struct SidebarBandOrderLayoutTests {
         layout.rows.filter { $0.section == band }.map(\.key)
     }
 
+    /// Whether `key` is a block row's (the module's own `isBlock` is private to the file that reads it).
+    static func isBlock(_ key: SidebarRowKey) -> Bool {
+        if case .block = key { true } else { false }
+    }
+
     // MARK: The same rows as with one block
 
     @Test func aBandWithItsGroupsAfterItsItemsLaysOutAsItDidWithOneBlockAtALongListsSize() {
@@ -66,7 +71,7 @@ struct SidebarBandOrderLayoutTests {
         #expect(after.rows.map(\.height) == before.rows.map(\.height))
         #expect(after == before)
         #expect(Self.bandKeys(after).first == .block(Self.pinned))
-        #expect(Self.bandKeys(after).filter(\.isBlock).count == 1)
+        #expect(Self.bandKeys(after).filter(Self.isBlock).count == 1)
     }
 
     @Test func runsTheLayoutIsNotGivenChangeNoRow() {
