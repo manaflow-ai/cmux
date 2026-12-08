@@ -1,4 +1,6 @@
 @testable import CmuxNextSettings
+import CmuxNextActions
+import CmuxNextDesign
 import Foundation
 import Testing
 
@@ -8,7 +10,9 @@ import Testing
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let file = dir.appendingPathComponent("cmux-next.json")
         try Data(json.utf8).write(to: file)
-        let controller = SettingsController(fileURL: file, buildDefaults: defaults)
+        let controller = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: file,
+                                            managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [],
+                                            buildDefaults: defaults)
         await controller.reload()
         return (controller, dir)
     }

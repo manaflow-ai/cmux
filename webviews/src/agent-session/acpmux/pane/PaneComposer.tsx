@@ -1171,6 +1171,7 @@ export function drawPaneComposer({
                 !snapshot.summary?.watching &&
                 !authBlock &&
                 !cloningGitHub &&
+                !composerSettingsSnapshot().reroutePromptsToAgyTerminal &&
                 !autoSendGate.picked &&
                 !(sandboxHoldsChat && !sandboxDraftMoved) &&
                 !sandboxPickedNotOffered &&
@@ -1198,26 +1199,37 @@ export function drawPaneComposer({
               // receipt, no acpmux chat starts. While the tab's run holds the chat nothing else sends Sandboxed; a
               // composer kept for a refused draft sends Persistent once picked. Trust continuation uses
               // ComposerHandle.send(force), never bypassing auth.
-              if (authBlock || cloningGitHub) return false;
-              if (!cloudPicked && composerSettingsSnapshot().reroutePromptsToAgyTerminal) {
+              if (cloningGitHub) return false;
+              const canRerouteToAgyTerminal =
+                composerSettingsSnapshot().reroutePromptsToAgyTerminal &&
+                surfaceRef.current !== "quick" &&
+                !cloudPicked &&
+                !sandboxing &&
+                !sandboxPickedNotOffered &&
+                !(sandboxHoldsChat && !sandboxDraftMoved) &&
+                !remoteChat &&
+                !onOtherMachine &&
+                !startsElsewhere &&
+                !machinePeer &&
+                snapshot.summary?.hostKind !== "cloud" &&
+                !snapshot.startsOnCloud &&
+                !snapshot.summary?.host &&
+                !snapshot.summary?.peer &&
+                !(cloudWakeChat && cloudRecovery.state !== "deleted") &&
+                !snapshot.summary?.watching;
+              if (canRerouteToAgyTerminal) {
                 const rerouteAttachments = shellContextAttachments(chips ?? [], (id) => shellRuns.get(id));
                 const reroutePayload = buildAgyTerminalReroutePayload(text, rerouteAttachments, {
                   cwd: !snapshot.sessionId ? projectDraft : snapshot.summary?.cwd,
                   harness: composerSnapshot.summary?.harness ?? healthHarness,
                 });
                 if (reroutePayload) {
-                  const holder = composerHandle.current;
-                  void callNative("chat.rerouteToTerminal", reroutePayload).then(
-                    () => {
-                      promptLanded.current();
-                    },
-                    () => {
-                      (composerHandle.current ?? holder)?.restore(text, rerouteAttachments);
-                    },
-                  );
-                  return true;
+                  return callNative("chat.rerouteToTerminal", reroutePayload).then(() => {
+                    promptLanded.current();
+                  });
                 }
               }
+              if (authBlock) return false;
               // A send to this pane's own chat that nothing else takes first (Cloud start or wake, sandbox, folder
               // trust, held fork, Start Agent, View Only): it leaves the composer at once and waits in the pane, in
               // order, for acpmux or earlier sends. (A still-attaching file never holds it: composer/sendBehind.ts,

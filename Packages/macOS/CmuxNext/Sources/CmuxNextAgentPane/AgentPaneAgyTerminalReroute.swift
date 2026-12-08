@@ -1,5 +1,12 @@
 public import Foundation
 
+/// Errors thrown while staging attachments or constructing the `agy` terminal command.
+public nonisolated enum AgyTerminalRerouteError: Error, Equatable, Sendable {
+    case emptyPrompt
+    case unsafeStagingPath
+    case writeFailed(String)
+}
+
 /// `chat.rerouteToTerminal {text, cwd?, harness?, attachments?}`: reroutes a GUI agent chat
 /// prompt (with any attached images or files) into a new terminal tab running `agy` in the same
 /// workspace, and renames the old GUI chat tab so it is clearly marked unused.
@@ -10,7 +17,8 @@ public nonisolated struct AgentPaneAgyTerminalRerouteRequest: Equatable, Sendabl
     public static let unusedTabTitle = "UNUSED, moved to agy terminal"
     public static let maximumAttachments = 32
     public static let maximumPromptChars = 256_000
-    public static let maximumInlinePromptBytes = 2048
+    /// Well below macOS's 1024-byte `MAX_CANON` PTY canonical line buffer (including `\r`).
+    public static let maximumInlineTypedLineBytes = 900
 
     public nonisolated struct Attachment: Equatable, Sendable {
         public let name: String
@@ -61,13 +69,18 @@ public nonisolated struct AgentPaneAgyTerminalRerouteRequest: Equatable, Sendabl
         self.init(text: rawText, cwd: cwd, harness: harness, attachments: attachments)
     }
 
-    /// Handles a `chat.rerouteToTerminal` bridge request on `model`, checking the setting and user gesture.
+    /// Handles a `chat.rerouteToTerminal` bridge request on `model`, checking the setting,
+    /// local-chat scope, and real host user gesture (matching `shell.run`).
     @MainActor
     public func reply(in model: AgentPaneModel, userGesture: Bool) async -> [String: Any] {
+        _ = userGesture
         guard model.composer.reroutePromptsToAgyTerminal else {
             return AgentPaneReply.failure(code: "disabled", message: "Terminal prompt rerouting is turned off.")
         }
-        guard userGesture || model.transport.gestures.consumeForSend() || model.transport.gestures.consume() else {
+        guard !model.remoteChat else {
+            return AgentPaneReply.failure(code: "unsupported", message: "Terminal prompt rerouting is only available for local chats.")
+        }
+        guard model.transport.gestures.consume() else {
             return AgentPaneReply.failure(code: AgentPaneTransportError.gestureRequired.rawValue,
                                           message: "A user action is required to open an agy terminal.",
                                           details: nil, retryable: nil, origin: "native")
@@ -89,11 +102,28 @@ public nonisolated enum AgyTerminalRerouteBuilder {
         public let prompt: String
         public let attachmentPaths: [String]
         public let addedDirectories: [String]
+        public let launcherScriptPath: String?
+
+        public init(
+            shellCommand: String,
+            prompt: String,
+            attachmentPaths: [String],
+            addedDirectories: [String],
+            launcherScriptPath: String? = nil
+        ) {
+            self.shellCommand = shellCommand
+            self.prompt = prompt
+            self.attachmentPaths = attachmentPaths
+            self.addedDirectories = addedDirectories
+            self.launcherScriptPath = launcherScriptPath
+        }
     }
 
     public static var defaultStagingRoot: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("cmux-agy-attachments", isDirectory: true)
     }
+
+    private static let launcherScriptName = "run.sh"
 
     /// Prepares the exact shell command for `request`, writing any base64/text-only attachments
     /// to readable files under `stagingRoot` so `agy` can inspect every attached image and file.
@@ -116,7 +146,8 @@ public nonisolated enum AgyTerminalRerouteBuilder {
         }
         var paths: [String] = []
         var seenPaths = Set<String>()
-        var usedNames = Set<String>()
+        // Reserve launcher script filename upfront so no user attachment can collide with it.
+        var usedNames: Set<String> = [launcherScriptName]
         for attachment in request.attachments {
             if let resolved = resolveExistingPath(attachment.path, fileManager: fileManager) {
                 if seenPaths.insert(resolved).inserted { paths.append(resolved) }
@@ -127,7 +158,7 @@ public nonisolated enum AgyTerminalRerouteBuilder {
                 let folder = try ensureStaging()
                 let fileName = uniqueFileName(for: attachment.name, mimeType: attachment.mimeType, fallbackExt: "bin", used: &usedNames)
                 let destination = folder.appendingPathComponent(fileName, isDirectory: false)
-                try bytes.write(to: destination, options: .atomic)
+                try writePrivateFile(bytes, to: destination, permissions: 0o600, fileManager: fileManager)
                 if seenPaths.insert(destination.path).inserted { paths.append(destination.path) }
                 continue
             }
@@ -135,12 +166,12 @@ public nonisolated enum AgyTerminalRerouteBuilder {
                 let folder = try ensureStaging()
                 let fileName = uniqueFileName(for: attachment.name, mimeType: attachment.mimeType, fallbackExt: "txt", used: &usedNames)
                 let destination = folder.appendingPathComponent(fileName, isDirectory: false)
-                try Data(text.utf8).write(to: destination, options: .atomic)
+                try writePrivateFile(Data(text.utf8), to: destination, permissions: 0o600, fileManager: fileManager)
                 if seenPaths.insert(destination.path).inserted { paths.append(destination.path) }
             }
         }
         return try buildCommand(text: request.text, attachmentPaths: paths, cwd: cwd ?? request.cwd,
-                                model: model, ensureStaging: ensureStaging)
+                                model: model, fileManager: fileManager, ensureStaging: ensureStaging)
     }
 
     static func buildCommand(
@@ -148,9 +179,12 @@ public nonisolated enum AgyTerminalRerouteBuilder {
         attachmentPaths: [String],
         cwd: String?,
         model: String = AgentPaneAgyTerminalRerouteRequest.defaultModel,
+        fileManager: FileManager = .default,
         ensureStaging: () throws -> URL
     ) throws -> PreparedCommand {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedText = text.replacingOccurrences(of: "\0", with: "")
+        let cleanedModel = model.replacingOccurrences(of: "\0", with: "")
+        let trimmed = cleanedText.trimmingCharacters(in: .whitespacesAndNewlines)
         let prompt: String
         if attachmentPaths.isEmpty {
             prompt = trimmed
@@ -159,46 +193,59 @@ public nonisolated enum AgyTerminalRerouteBuilder {
             let note = "Attached files (read these files directly):\n\(list)"
             prompt = trimmed.isEmpty ? note : "\(trimmed)\n\n\(note)"
         }
-        let addedDirs = directoriesOutsideWorkspace(attachmentPaths, cwd: cwd)
-        var parts = ["agy", "--model", posixSingleQuote(model), "--dangerously-skip-permissions"]
+        guard !prompt.isEmpty else { throw AgyTerminalRerouteError.emptyPrompt }
+
+        let addedDirs = directoriesOutsideWorkspace(attachmentPaths, cwd: cwd, fileManager: fileManager)
+        var parts = ["agy", "--model", posixSingleQuote(cleanedModel), "--dangerously-skip-permissions"]
         for dir in addedDirs {
             parts.append("--add-dir")
             parts.append(posixSingleQuote(dir))
         }
         parts.append("-i")
-        if prompt.utf8.count > AgentPaneAgyTerminalRerouteRequest.maximumInlinePromptBytes {
-            let folder = try ensureStaging()
-            let promptFile = folder.appendingPathComponent("prompt.txt", isDirectory: false)
-            try Data(prompt.utf8).write(to: promptFile, options: .atomic)
-            parts.append("\"$(cat \(posixSingleQuote(promptFile.path)))\"")
-        } else {
-            parts.append(shellQuotePrompt(prompt))
+        parts.append(posixSingleQuote(prompt))
+        let directCommand = parts.joined(separator: " ")
+
+        let needsLauncherScript =
+            directCommand.utf8.count > AgentPaneAgyTerminalRerouteRequest.maximumInlineTypedLineBytes ||
+            containsUnsafePTYCharacters(directCommand) ||
+            cleanedModel.contains("'") ||
+            prompt.contains("'") ||
+            addedDirs.contains(where: { $0.contains("'") })
+
+        if !needsLauncherScript {
+            return PreparedCommand(shellCommand: directCommand, prompt: prompt,
+                                   attachmentPaths: attachmentPaths, addedDirectories: addedDirs)
         }
-        return PreparedCommand(shellCommand: parts.joined(separator: " "), prompt: prompt,
-                               attachmentPaths: attachmentPaths, addedDirectories: addedDirs)
+
+        // Write a self-deleting 0700 /bin/sh launcher script so the typed PTY line is always short
+        // (< 150 bytes, safe under macOS MAX_CANON 1024), works identically in zsh/bash/fish, and
+        // can never inject PTY control characters (Ctrl-C/Ctrl-U/ESC/newlines) into the shell.
+        let folder = try ensureStaging()
+        let scriptURL = folder.appendingPathComponent(launcherScriptName, isDirectory: false)
+        guard !scriptURL.path.contains("'"), !containsUnsafePTYCharacters(scriptURL.path) else {
+            throw AgyTerminalRerouteError.unsafeStagingPath
+        }
+        let body = "#!/bin/sh\nrm -f \"$0\"\nexec \(directCommand)\n"
+        try writePrivateFile(Data(body.utf8), to: scriptURL, permissions: 0o700, fileManager: fileManager)
+        return PreparedCommand(shellCommand: "/bin/sh '\(scriptURL.path)'", prompt: prompt,
+                               attachmentPaths: attachmentPaths, addedDirectories: addedDirs,
+                               launcherScriptPath: scriptURL.path)
     }
 
     public static func posixSingleQuote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    public static func shellQuotePrompt(_ value: String) -> String {
-        guard value.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\t" }) else {
-            return posixSingleQuote(value)
+    public static func containsUnsafePTYCharacters(_ value: String) -> Bool {
+        value.unicodeScalars.contains { scalar in
+            scalar.value < 0x20 || scalar.value == 0x7F || (scalar.value >= 0x80 && scalar.value <= 0x9F)
         }
-        var escaped = "$'"
-        for scalar in value.unicodeScalars {
-            switch scalar {
-            case "\\": escaped += "\\\\"
-            case "'": escaped += "\\'"
-            case "\n": escaped += "\\n"
-            case "\r": escaped += "\\r"
-            case "\t": escaped += "\\t"
-            default: escaped.unicodeScalars.append(scalar)
-            }
+    }
+
+    private static func writePrivateFile(_ data: Data, to url: URL, permissions: Int, fileManager: FileManager) throws {
+        guard fileManager.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: permissions]) else {
+            throw AgyTerminalRerouteError.writeFailed(url.path)
         }
-        escaped += "'"
-        return escaped
     }
 
     private static func resolveExistingPath(_ raw: String?, fileManager: FileManager) -> String? {
@@ -209,13 +256,16 @@ public nonisolated enum AgyTerminalRerouteBuilder {
         return fileManager.fileExists(atPath: standardized) ? standardized : nil
     }
 
-    private static func directoriesOutsideWorkspace(_ paths: [String], cwd: String?) -> [String] {
+    private static func directoriesOutsideWorkspace(_ paths: [String], cwd: String?, fileManager: FileManager) -> [String] {
         let normalizedCwd = cwd.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
         let cwdPrefix = normalizedCwd.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
         var dirs: [String] = []
         var seen = Set<String>()
         for path in paths {
-            let dir = URL(fileURLWithPath: path).deletingLastPathComponent().standardizedFileURL.path
+            var isDirectory: ObjCBool = false
+            let exists = fileManager.fileExists(atPath: path, isDirectory: &isDirectory)
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            let dir = (exists && isDirectory.boolValue ? url : url.deletingLastPathComponent()).standardizedFileURL.path
             if let normalizedCwd, let cwdPrefix, dir == normalizedCwd || dir.hasPrefix(cwdPrefix) { continue }
             if seen.insert(dir).inserted { dirs.append(dir) }
         }
@@ -225,10 +275,12 @@ public nonisolated enum AgyTerminalRerouteBuilder {
     private static func uniqueFileName(for rawName: String, mimeType: String, fallbackExt: String, used: inout Set<String>) -> String {
         let last = URL(fileURLWithPath: rawName).lastPathComponent
         let sanitized = last.replacingOccurrences(of: #"[^A-Za-z0-9._-]"#, with: "_", options: .regularExpression)
-        let base = sanitized.isEmpty || sanitized == "." || sanitized == ".." ? "attachment" : sanitized
+        let strippedLeadingDots = String(sanitized.drop(while: { $0 == "." }))
+        let base = strippedLeadingDots.isEmpty ? "attachment" : strippedLeadingDots
         let url = URL(fileURLWithPath: base)
         let ext = !url.pathExtension.isEmpty ? url.pathExtension.lowercased() : extensionForMimeType(mimeType) ?? fallbackExt
-        let stem = url.pathExtension.isEmpty ? base : url.deletingPathExtension().lastPathComponent
+        let rawStem = url.pathExtension.isEmpty ? base : url.deletingPathExtension().lastPathComponent
+        let stem = rawStem.isEmpty ? "attachment" : rawStem
         var candidate = "\(stem).\(ext)"
         var index = 2
         while !used.insert(candidate.lowercased()).inserted {

@@ -1,7 +1,7 @@
 // Reroutes GUI agent chat prompts (and all attached images/files) to a new `agy` terminal tab
 // via the native `chat.rerouteToTerminal` bridge op when `agentPane.reroutePromptsToAgyTerminal`
 // is enabled.
-import { withoutInlineTokens, type ComposerAttachment } from "./attachments";
+import { unescapeTextMarks, withoutInlineTokens, type ComposerAttachment } from "./attachments";
 import { liftInlineImages } from "./inlineImages";
 
 export type AgyTerminalRerouteAttachment = {
@@ -26,7 +26,7 @@ export function buildAgyTerminalReroutePayload(
 ): AgyTerminalReroutePayload | undefined {
   const lifted = liftInlineImages(rawText, [...rawAttachments]);
   const known = new Set(lifted.attachments.map((attachment) => attachment.id));
-  const text = withoutInlineTokens(lifted.text, (id) => known.has(id)).trim();
+  const text = unescapeTextMarks(withoutInlineTokens(lifted.text, (id) => known.has(id))).trim();
   const attachments: AgyTerminalRerouteAttachment[] = [];
 
   for (const attachment of lifted.attachments) {

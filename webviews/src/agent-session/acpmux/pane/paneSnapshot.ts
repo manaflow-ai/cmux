@@ -62,8 +62,7 @@ import { modeBucket } from "./modeBucket";
 import type { NewChatPrewarm } from "../newChatPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
 import { setStartModeSource } from "../startMode";
-import { composerSettingsSnapshot, setAttachmentView } from "../composerSettings";
-import { buildAgyTerminalReroutePayload } from "../agyTerminalReroute";
+import { setAttachmentView } from "../composerSettings";
 import { setStartRecoveryPreview } from "../startRecoveryPreview";
 import { setPromptSurfaces } from "../surfaces/promptSurface";
 import { preparedMockTransport } from "../mockTransport";
@@ -1769,19 +1768,6 @@ export function paneSnapshotEffect({
       ) => {
         if (expectedSessionId && (directClient.current !== client || client.selectedSession !== expectedSessionId))
           throw startCancelled();
-        if (!seeded && composerSettingsSnapshot().reroutePromptsToAgyTerminal) {
-          const reroutePayload = buildAgyTerminalReroutePayload(text, attachments, {
-            cwd: client.shownSession()?.cwd,
-            harness: client.shownSession()?.harness ?? client.startHarness,
-          });
-          if (reroutePayload) {
-            await postNative("chat.rerouteToTerminal", reroutePayload);
-            accepted?.(client.shownSession()?.sessionId);
-            taken?.();
-            promptLanded.current();
-            return;
-          }
-        }
         // The reader sent it: by default the transcript jumps to the latest message, even scrolled up. With the preference off, only a reader already at the latest row follows; an up-scroll keeps its row and offset.
         if (shouldScrollToBottomAfterSend(scrollToBottomOnSendRef.current, followingTranscript.current)) {
           setSends((count) => count + 1);

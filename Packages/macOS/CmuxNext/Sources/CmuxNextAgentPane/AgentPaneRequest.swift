@@ -515,12 +515,12 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
         return false
     }
 
-    /// An upload: the person's files, never logged.
+    /// An upload or reroute with attachments: the person's files, never logged.
     public var carriesFiles: Bool {
-        if case .upload = self { return true }
-        if case .uploadStage = self { return true }
-        if case .uploadStageForSend = self { return true }
-        return false
+        switch self {
+        case .upload, .uploadStage, .uploadStageForSend, .rerouteToAgyTerminal: true
+        default: false
+        }
     }
 
     /// A transport request: frequent and carrying chat content, so never logged with its values.

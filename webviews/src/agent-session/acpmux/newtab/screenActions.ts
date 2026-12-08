@@ -56,9 +56,9 @@ export function newTabScreenActions(deps: {
   return {
     async onAsk(harness, text, picked, model, noProject, attachments, saved) {
       const peer = saved?.peer;
-      if (!peer && composerSettingsSnapshot().reroutePromptsToAgyTerminal) {
+      if (!peer && deps.startsHere?.() !== false && composerSettingsSnapshot().reroutePromptsToAgyTerminal) {
         const reroutePayload = buildAgyTerminalReroutePayload(text, attachments ?? [], {
-          cwd: noProject ? undefined : picked ?? cwd,
+          cwd: noProject ? undefined : picked ?? deps.chatCwd ?? cwd,
           harness,
         });
         if (reroutePayload) {
