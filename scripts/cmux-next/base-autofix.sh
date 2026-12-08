@@ -301,6 +301,26 @@ if new_aliases is not None and old_aliases is not None:
     for id in sorted(n for n in os.listdir(ad) if not n.startswith(".")) if os.path.isdir(ad) else []:
         if new_aliases.get(id) != old_aliases.get(id):
             print(f"rm\t{markers}/aliases/{id}\t")
+# A tier/<list>/<id> marker marks an id added to palette.daily or palette.niche awaiting the FFI re-pin.
+def palette_tier(text, list_name):
+    try:
+        items = json.loads(text)["palette"][list_name]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return set(items) if isinstance(items, list) else None
+try:
+    with open(os.path.join(repo, export)) as f:
+        new_export_text = f.read()
+except OSError:
+    new_export_text = None
+if new_export_text is not None:
+    for list_name in ("daily", "niche"):
+        items = palette_tier(new_export_text, list_name)
+        td = os.path.join(repo, markers, "tier", list_name)
+        if items is not None and os.path.isdir(td):
+            for id in sorted(n for n in os.listdir(td) if not n.startswith(".")):
+                if id in items:
+                    print(f"rm\t{markers}/tier/{list_name}/{id}\t")
 FIELDS
   )
 fi

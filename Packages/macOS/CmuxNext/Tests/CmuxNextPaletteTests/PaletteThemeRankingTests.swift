@@ -66,6 +66,16 @@ struct PaletteThemeRankingTests {
         let noop = PaletteCommand(id: "run", title: "Run", effect: .perform {})
         let actions: [PaletteItem] = [
             PaletteItem(
+                id: "action:space.setTheme",
+                title: "Set Space Theme…",
+                symbol: "paintbrush",
+                section: actionSection,
+                keywords: ["room", "profile", "theme", "colors", "ghostty", "appearance"],
+                primary: noop,
+                rankBias: 120,
+                actionID: "space.setTheme"
+            ),
+            PaletteItem(
                 id: "action:workspace.setTheme",
                 title: "Set Workspace Theme…",
                 symbol: "paintbrush",
@@ -76,13 +86,13 @@ struct PaletteThemeRankingTests {
                 actionID: "workspace.setTheme"
             ),
             PaletteItem(
-                id: "action:space.setTheme",
-                title: "Set Space Theme…",
-                symbol: "paintbrush",
+                id: "action:browserTheme",
+                title: "Browser Theme…",
+                symbol: "circle.righthalf.filled",
                 section: actionSection,
-                keywords: ["room", "profile", "theme", "colors", "ghostty", "appearance"],
+                keywords: ["browser", "appearance", "dark"],
                 primary: noop,
-                actionID: "space.setTheme"
+                actionID: "browserTheme"
             ),
             PaletteItem(
                 id: "action:appearance.customize",
@@ -119,19 +129,31 @@ struct PaletteThemeRankingTests {
         }
 
         let themeOrder = rankedIDs(for: "theme")
-        #expect(themeOrder.first == "setting:appearance.theme")
-        #expect(themeOrder.dropFirst().first == "action:workspace.setTheme")
+        #expect(Array(themeOrder.prefix(4)) == [
+            "setting:appearance.theme",
+            "action:space.setTheme",
+            "action:workspace.setTheme",
+            "action:browserTheme",
+        ])
         let customizeRank = try #require(themeOrder.firstIndex(of: "action:appearance.customize"))
-        let spaceRank = try #require(themeOrder.firstIndex(of: "action:space.setTheme"))
-        #expect(customizeRank > spaceRank)
+        let browserRank = try #require(themeOrder.firstIndex(of: "action:browserTheme"))
+        #expect(customizeRank > browserRank)
 
+        #expect(Array(rankedIDs(for: "them").prefix(4)) == [
+            "setting:appearance.theme",
+            "action:space.setTheme",
+            "action:workspace.setTheme",
+            "action:browserTheme",
+        ])
         for query in [
-            "them", "default theme", "global theme", "change theme", "set theme",
+            "default theme", "global theme", "change theme", "set theme",
             "switch theme", "color theme", "choose theme", "pick theme", "select theme",
         ] {
             #expect(rankedIDs(for: query).first == "setting:appearance.theme", "query: \(query)")
         }
+        #expect(rankedIDs(for: "space theme").first == "action:space.setTheme")
         #expect(rankedIDs(for: "workspace theme").first == "action:workspace.setTheme")
+        #expect(rankedIDs(for: "browser theme").first == "action:browserTheme")
         #expect(rankedIDs(for: "customize").first == "action:appearance.customize")
     }
 }

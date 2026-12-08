@@ -102,23 +102,48 @@ fn ranked_root(query: &str) -> Result<Vec<String>, String> {
 fn theme_query_leads_with_global_theme_above_workspace_and_customize() -> Result<(), String> {
     let order = ranked_root("theme")?;
     let head: Vec<&str> = order.iter().take(10).map(String::as_str).collect();
-    assert_eq!(head.first().copied(), Some(GLOBAL_THEME_ID), "{head:?}");
-    assert_eq!(head.get(1).copied(), Some("action:workspace.setTheme"), "{head:?}");
+    assert_eq!(
+        head.get(..4),
+        Some(
+            [
+                GLOBAL_THEME_ID,
+                "action:space.setTheme",
+                "action:workspace.setTheme",
+                "action:browserTheme",
+            ]
+            .as_slice()
+        ),
+        "{head:?}"
+    );
 
     let pos = |id: &str| order.iter().position(|row| row == id);
     let customize = pos("action:appearance.customize").ok_or("customize missing")?;
-    let space = pos("action:space.setTheme").ok_or("space.setTheme missing")?;
+    let browser = pos("action:browserTheme").ok_or("browserTheme missing")?;
     assert!(
-        customize > space,
-        "Customize Appearance ({customize}) must rank below Set Space Theme ({space}): {head:?}"
+        customize > browser,
+        "Customize Appearance ({customize}) must rank below Browser Theme ({browser}): {head:?}"
     );
     Ok(())
 }
 
 #[test]
 fn theme_prefix_and_natural_phrases_lead_with_global_theme() -> Result<(), String> {
+    let them = ranked_root("them")?;
+    let them_head: Vec<&str> = them.iter().take(6).map(String::as_str).collect();
+    assert_eq!(
+        them_head.get(..4),
+        Some(
+            [
+                GLOBAL_THEME_ID,
+                "action:space.setTheme",
+                "action:workspace.setTheme",
+                "action:browserTheme",
+            ]
+            .as_slice()
+        ),
+        "\"them\": {them_head:?}"
+    );
     for query in [
-        "them",
         "default theme",
         "global theme",
         "change theme",
