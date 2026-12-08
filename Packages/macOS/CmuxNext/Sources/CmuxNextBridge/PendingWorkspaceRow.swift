@@ -26,7 +26,11 @@ public struct PendingWorkspaceRow: Equatable {
     /// drop's gap, by its neighbours, so rows that come or go before the workspace lands keep it where it was dropped.
     /// Nil off the row's own machine section: a workspace never changes machine.
     public func dropped(at position: DropPosition, in sections: [SidebarRowSection]) -> WorkspaceSlot? {
-        guard position.section == .machine(machine), let gap = WorkspaceGap(position, in: sections, moving: [id]) else { return nil }
+        let onMachine = position.section == .machine(machine)
+        let inPinnedGroup = position.group.map {
+            WorkspaceSlot.customGroupMatches($0, in: position.section, sections: sections, machine: .machine(machine))
+        } ?? false
+        guard onMachine || inPinnedGroup, let gap = WorkspaceGap(position, in: sections, moving: [id]) else { return nil }
         return .gap(gap)
     }
 

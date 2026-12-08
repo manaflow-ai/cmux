@@ -588,6 +588,89 @@ fn a_drag_never_crosses_the_pin_tier() {
     assert!(table.values().all(|row| !row.before && !row.after && !row.into));
 }
 
+#[test]
+fn unpinned_workspace_drags_into_and_out_of_pinned_group_without_pinning() {
+    let mut doc = doc();
+    let sec = machine_section_id(A);
+    apply_in_place(
+        &mut doc,
+        &[
+            Op::Adopt {
+                refs: vec![WorkspaceRef::new(A, "a3"), WorkspaceRef::new(B, "b1")],
+                to: None,
+            },
+            Op::Pin { items: vec![ws(A, "a1")] },
+            group("gp", "Pinned Group", &sec, None, vec![ws(A, "a2")]),
+            Op::Pin { items: vec!["gp".into()] },
+        ],
+        &mut minter(),
+    )
+    .unwrap();
+    check(&doc).expect("the pinned group passes the invariants");
+    let live = vec![
+        LiveWorkspace { session_id: A.into(), workspace_id: "a1".into(), title: None },
+        LiveWorkspace { session_id: A.into(), workspace_id: "a2".into(), title: None },
+        LiveWorkspace { session_id: A.into(), workspace_id: "a3".into(), title: None },
+        LiveWorkspace { session_id: B.into(), workspace_id: "b1".into(), title: None },
+    ];
+    let rows = view(&doc, &ViewRequest { live, ..ViewRequest::default() });
+
+    // Unpinned workspace a3: allowed into pinned group gp and beside its member a2,
+    // refused at Pinned's top level (beside a1 or before/after gp header).
+    let table = accept::drag_begin(&doc, &rows, &[ws(A, "a3")]);
+    assert!(table["gp"].into, "unpinned workspace drops into pinned group: {:?}", table["gp"]);
+    assert!(
+        !table["gp"].before && !table["gp"].after,
+        "unpinned workspace cannot drop beside pinned group at top-level Pinned: {:?}",
+        table["gp"]
+    );
+    assert!(
+        table[&ws(A, "a2")].before && table[&ws(A, "a2")].after,
+        "unpinned workspace drops beside member inside pinned group: {:?}",
+        table[&ws(A, "a2")]
+    );
+    assert!(
+        !table[&ws(A, "a1")].before && !table[&ws(A, "a1")].after,
+        "unpinned workspace still cannot drop beside individually pinned workspace"
+    );
+
+    // Member a2 of pinned group gp: not individually pinned, so it drags out to its machine list
+    // and cannot drag to Pinned's top level.
+    let table = accept::drag_begin(&doc, &rows, &[ws(A, "a2")]);
+    assert!(
+        table[&ws(A, "a3")].before && table[&ws(A, "a3")].after,
+        "member of pinned group drags out to its machine list: {:?}",
+        table[&ws(A, "a3")]
+    );
+    assert!(table[&sec].into, "member of pinned group drops into its machine section");
+    assert!(
+        !table[&ws(A, "a1")].before && !table[&ws(A, "a1")].after,
+        "member of pinned group cannot individually pin itself at top-level Pinned"
+    );
+    assert!(
+        !table["gp"].before && !table["gp"].after,
+        "member of pinned group cannot land before/after its pinned group at top-level Pinned"
+    );
+
+    // Individually pinned workspace a1: reorders beside pinned group gp at top-level Pinned,
+    // never silently unpins into gp or into the machine list.
+    let table = accept::drag_begin(&doc, &rows, &[ws(A, "a1")]);
+    assert!(
+        table["gp"].before && table["gp"].after && !table["gp"].into,
+        "individually pinned workspace reorders around pinned group, not into it: {:?}",
+        table["gp"]
+    );
+    assert!(
+        !table[&ws(A, "a2")].before && !table[&ws(A, "a2")].after,
+        "individually pinned workspace does not enter pinned group members"
+    );
+
+    // Cross-machine workspace b1: refused inside machine A's pinned group.
+    let table = accept::drag_begin(&doc, &rows, &[ws(B, "b1")]);
+    assert!(!table["gp"].into, "other machine workspace cannot join machine A's pinned group");
+    assert_eq!(table[&ws(A, "a2")].refusal.as_deref(), Some("cross_machine"));
+}
+
 fn rows_live() -> Vec<LiveWorkspace> {
     ["a1", "a2", "a3"]
         .map(|id| LiveWorkspace { session_id: A.into(), workspace_id: id.into(), title: None })

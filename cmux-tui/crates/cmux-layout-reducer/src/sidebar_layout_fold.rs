@@ -506,6 +506,45 @@ pub fn can_place(ws: &Workspace, section: &Section) -> bool {
     }
 }
 
+/// Whether `ws` may live in `group` of `section`, enforcing the group tree's machine for
+/// custom/pinned sections (cycle-safe).
+pub fn can_place_in_group(ws: &Workspace, section: &Section, group: &str) -> bool {
+    if !can_place(ws, section) {
+        return false;
+    }
+    if section.machine().is_some() {
+        return true;
+    }
+    let groups: Vec<&Group> = section
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            Node::Group(group) => Some(group),
+            Node::Workspace(_) | Node::Item(_) => None,
+        })
+        .collect();
+    let root_of = |start: &str| -> String {
+        let mut current = start;
+        let mut seen = HashSet::new();
+        while seen.insert(current) {
+            let Some(found) = groups.iter().find(|g| g.id == current) else { break };
+            let Some(parent) = found.parent.as_deref() else { break };
+            if !groups.iter().any(|g| g.id == parent) {
+                break;
+            }
+            current = parent;
+        }
+        current.to_owned()
+    };
+    let root = root_of(group);
+    let tree_machine = groups
+        .iter()
+        .filter(|g| root_of(&g.id) == root)
+        .flat_map(|g| g.workspaces.iter())
+        .find_map(|w| w.machine_id.as_deref());
+    tree_machine.is_none_or(|machine| ws.machine_id.as_deref() == Some(machine))
+}
+
 /// One dragged workspace: the section index it leaves and the group it leaves (nil: a loose row).
 #[derive(Debug, Clone)]
 struct Moving {
@@ -708,10 +747,13 @@ impl DragLook {
         let s = self.sections.iter().position(|section| section.id() == position.section)?;
         let section = self.sections.get(s)?;
         // The moves `reorder` refuses leave the rows where they were.
-        if position.group.is_some() && section.machine().is_none() {
+        if position.group.is_some() && section.id() == SectionId::Pinned {
             return None;
         }
-        if !self.moving.iter().all(|m| can_place(&m.ws, section)) {
+        if !self.moving.iter().all(|m| match &position.group {
+            Some(group) => can_place_in_group(&m.ws, section, group),
+            None => can_place(&m.ws, section),
+        }) {
             return None;
         }
         // A section the move leaves with no node, or that had none.

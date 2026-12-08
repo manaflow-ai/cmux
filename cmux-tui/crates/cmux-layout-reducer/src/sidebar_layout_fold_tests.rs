@@ -544,13 +544,17 @@ fn remove_workspaces(ids: &HashSet<String>, sections: &mut [Section]) -> Vec<Wor
 /// `SidebarEdits.reorder(prunes: false)`: nil where it refuses.
 fn reorder(ids: &[String], position: &Gap, sections: &[Section]) -> Option<Vec<Section>> {
     let s = sections.iter().position(|section| section.id() == position.section)?;
-    if position.group.is_some() && sections[s].machine().is_none() {
+    if position.group.is_some() && sections[s].id() == SectionId::Pinned {
         return None;
     }
     let wanted: HashSet<String> = ids.iter().cloned().collect();
     let moving: Vec<&Workspace> =
         sections.iter().flat_map(section_workspaces).filter(|w| wanted.contains(&w.id)).collect();
-    if moving.is_empty() || !moving.iter().all(|w| can_place(w, &sections[s])) {
+    let placeable = moving.iter().all(|w| match &position.group {
+        Some(group) => can_place_in_group(w, &sections[s], group),
+        None => can_place(w, &sections[s]),
+    });
+    if moving.is_empty() || !placeable {
         return None;
     }
     if let Some(group) = &position.group

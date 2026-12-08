@@ -35,6 +35,7 @@ fn default_tab_into_end() -> f64 {
 pub enum SectionId {
     Pinned,
     Machine { id: String },
+    Custom { id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -193,6 +194,19 @@ fn locate_group<'a>(id: &str, sections: &'a [Section]) -> Option<(usize, &'a Nod
             _ => None,
         })
     })
+}
+
+fn group_machine<'a>(id: &str, sections: &'a [Section]) -> Option<&'a str> {
+    let (section_index, node) = locate_group(id, sections)?;
+    if let Some(machine) = sections[section_index].machine.as_deref() {
+        return Some(machine);
+    }
+    match node {
+        Node::Group { machine, workspaces, .. } => {
+            machine.as_deref().or_else(|| workspaces.first().map(|w| w.machine.as_str()))
+        }
+        Node::Workspace { .. } => None,
+    }
 }
 
 fn workspace<'a>(id: &str, sections: &'a [Section]) -> Option<&'a Workspace> {
@@ -414,22 +428,42 @@ fn leading_ungrouped(target: Target, moving: &[String], sections: &[Section]) ->
     }
 }
 
+/// Keep a drop on the bottom edge of a grouped workspace in a custom/pinned section inside that
+/// group instead of escaping to top-level of the custom section (where drops are refused).
+fn keep_in_custom_group(target: Target, row: &Row) -> Target {
+    match (&target, &row.key, &row.group) {
+        (
+            Target::Position { section: SectionId::Custom { .. }, group: None, .. },
+            RowKey::Workspace { .. },
+            Some(group),
+        ) => Target::Position {
+            section: row.section.clone(),
+            group: Some(group.clone()),
+            index: row.sibling_index + 1,
+        },
+        _ => target,
+    }
+}
+
 fn is_valid(target: &Target, ids: &[String], sections: &[Section]) -> bool {
-    let section = match target {
+    let (section, target_group) = match target {
         Target::Position { section, group, .. } => {
             let Some(section) =
                 sections.iter().find(|candidate| section_eq(&candidate.id, section))
             else {
                 return false;
             };
-            if group.is_some() && section.machine.is_none() {
+            if group.is_some() && matches!(section.id, SectionId::Pinned) {
                 return false;
             }
-            section
+            if group.is_none() && matches!(section.id, SectionId::Custom { .. }) {
+                return false;
+            }
+            (section, group.as_deref())
         }
         Target::IntoGroup { group } => {
             let Some((section_index, _)) = locate_group(group, sections) else { return false };
-            &sections[section_index]
+            (&sections[section_index], Some(group.as_str()))
         }
         Target::OntoWorkspace { workspace: target } => {
             // A loose workspace of a machine section, not one of the dragged.
@@ -446,12 +480,16 @@ fn is_valid(target: &Target, ids: &[String], sections: &[Section]) -> bool {
             if section.machine.is_none() {
                 return false;
             }
-            section
+            (section, None)
         }
     };
+    let required_machine = section
+        .machine
+        .as_deref()
+        .or_else(|| target_group.and_then(|group| group_machine(group, sections)));
     ids.iter().all(|id| {
         workspace(id, sections).is_some_and(|workspace| {
-            section.machine.as_deref().is_none_or(|machine| machine == workspace.machine)
+            required_machine.is_none_or(|machine| machine == workspace.machine)
         })
     })
 }
@@ -523,6 +561,7 @@ pub fn resolve(request: &Request) -> Option<Target> {
                 request.group_exit_fraction,
                 request.section_top_fraction,
             )?;
+            let target = keep_in_custom_group(target, row);
             let target = if request.ungrouped_first {
                 leading_ungrouped(target, ids, &request.sections)
             } else {
@@ -571,6 +610,11 @@ pub fn resolve_tab_drop(request: &TabRequest) -> Option<TabDrop> {
         request.group_exit_fraction,
         request.section_top_fraction,
     )?;
+    let target = keep_in_custom_group(target, row);
+    let custom_group_ok = |group: &str| match group_machine(group, &request.sections) {
+        Some(machine) => machine_ok(Some(machine)),
+        None => request.source_machine.is_some(),
+    };
     match target {
         Target::Position { section: SectionId::Machine { id: machine }, group, index }
             if machine_ok(Some(machine.as_str())) =>
@@ -581,10 +625,22 @@ pub fn resolve_tab_drop(request: &TabRequest) -> Option<TabDrop> {
                 index,
             })
         }
+        Target::Position {
+            section: SectionId::Custom { id },
+            group: Some(group),
+            index,
+        } if custom_group_ok(&group) => Some(TabDrop::NewWorkspace {
+            section: SectionId::Custom { id },
+            group: Some(group),
+            index,
+        }),
         Target::IntoGroup { group } => {
             let (section_index, _) = locate_group(&group, &request.sections)?;
-            let machine = request.sections[section_index].machine.as_deref();
-            machine_ok(machine).then_some(TabDrop::IntoGroup { group })
+            let allowed = match &request.sections[section_index].id {
+                SectionId::Custom { .. } => custom_group_ok(&group),
+                _ => machine_ok(request.sections[section_index].machine.as_deref()),
+            };
+            allowed.then_some(TabDrop::IntoGroup { group })
         }
         _ => None,
     }
@@ -603,21 +659,24 @@ pub fn tab_drop_refusal(request: &TabRequest) -> Option<TabRefusal> {
     let workspace_machine = workspace_id
         .and_then(|id| workspace(id, &request.sections))
         .map(|workspace| workspace.machine.as_str());
+    let group_machine =
+        row.group.as_deref().and_then(|id| group_machine(id, &request.sections));
     let section_machine = match &row.section {
         SectionId::Machine { id } => Some(id.as_str()),
-        SectionId::Pinned => None,
+        SectionId::Pinned | SectionId::Custom { .. } => None,
     };
+    let is_pinned_area = matches!(row.section, SectionId::Pinned | SectionId::Custom { .. });
     let reason = if let (Some(source), Some(machine)) =
-        (request.source_machine.as_deref(), workspace_machine.or(section_machine))
+        (request.source_machine.as_deref(), workspace_machine.or(group_machine).or(section_machine))
     {
         if source != machine {
             Refusal::OtherMachine
-        } else if matches!(row.section, SectionId::Pinned) {
+        } else if is_pinned_area {
             Refusal::PinnedArea
         } else {
             Refusal::OtherMachine
         }
-    } else if matches!(row.section, SectionId::Pinned) {
+    } else if is_pinned_area {
         Refusal::PinnedArea
     } else {
         Refusal::OtherMachine

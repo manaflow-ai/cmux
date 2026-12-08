@@ -129,10 +129,9 @@ nonisolated struct RustRow: Codable {
             case .item:
                 if let group = row.group?.rawValue { itemTops[group] = max(itemTops[group] ?? -.infinity, Double(row.y)) }
                 continue
-            case .folder, .status, .listHeader, .emptyGroup:
+            case .folder, .status, .listHeader, .emptyGroup, .block:
                 continue
-            default:
-                if case .custom = row.section { continue } // the older resolver knows Pinned and machines only
+            case .section, .group, .workspace, .emptySection:
                 if soleRowsAsHeaders, let header = row.standingHeader {
                     resolvable.append(RustRow(header))
                     continue

@@ -142,8 +142,8 @@ nonisolated struct SidebarDragLook {
         guard splices, let s = sections.firstIndex(where: { $0.id == position.section }) else { return nil }
         let section = sections[s]
         // The moves `reorder` refuses leave the rows where they were.
-        if position.group != nil, section.machine == nil { return nil }
-        guard moving.allSatisfy({ SidebarEdits.canPlace($0.ws, in: section) }) else { return nil }
+        if position.group != nil, section.id == .pinned { return nil }
+        guard moving.allSatisfy({ SidebarEdits.canPlace($0.ws, in: section, group: position.group) }) else { return nil }
         // A section the move leaves with no node, or that had none: `make` draws it empty, or not at all.
         guard section.nodes.count - (looseLeaving[s] ?? 0) > 0 else { return nil }
         let m = metrics.resolved(for: options)

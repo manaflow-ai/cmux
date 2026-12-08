@@ -496,6 +496,51 @@ pub fn can_place(workspace: &Workspace, section: &Section) -> bool {
     section.id.machine().is_none_or(|machine| machine == workspace.machine)
 }
 
+/// The machine of `group`'s tree in `section`, from its first workspace across the root group and
+/// all descendant subgroups (cycle-safe). None when the tree has no workspaces.
+pub(crate) fn group_tree_machine<'a>(group: &str, section: &'a Section) -> Option<&'a str> {
+    if let Some(machine) = section.id.machine() {
+        return Some(machine);
+    }
+    let groups: Vec<&Group> = section
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            Node::Group { group } => Some(group),
+            Node::Workspace { .. } | Node::Item { .. } => None,
+        })
+        .collect();
+    let root_of = |start: &str| -> String {
+        let mut current = start;
+        let mut seen = HashSet::new();
+        while seen.insert(current) {
+            let Some(found) = groups.iter().find(|g| g.id == current) else { break };
+            let Some(parent) = found.parent.as_deref() else { break };
+            if !groups.iter().any(|g| g.id == parent) {
+                break;
+            }
+            current = parent;
+        }
+        current.to_owned()
+    };
+    let root = root_of(group);
+    groups
+        .iter()
+        .filter(|g| root_of(&g.id) == root)
+        .flat_map(|g| g.workspaces())
+        .next()
+        .map(|ws| ws.machine.as_str())
+}
+
+/// Whether `workspace` may live in `group` of `section` (matching the section's machine, or for
+/// custom/pinned sections, matching the group tree's machine if any).
+pub(crate) fn can_place_in_group(workspace: &Workspace, section: &Section, group: &str) -> bool {
+    if !can_place(workspace, section) {
+        return false;
+    }
+    group_tree_machine(group, section).is_none_or(|machine| machine == workspace.machine)
+}
+
 // MARK: Edits
 
 fn clamp(index: i64, count: usize) -> usize {
@@ -514,15 +559,19 @@ fn reorder(ids: &[String], position: &Position, sections: &mut [Section], prunes
     let Some(target) = sections.iter().find(|section| section.id == position.section) else {
         return false;
     };
-    if position.group.is_some() && target.id.machine().is_none() {
+    if position.group.is_some() && target.id == SectionId::Pinned {
         return false;
     }
     let ordered = tree_order(ids, sections);
     if ordered.is_empty() {
         return false;
     }
-    let placeable =
-        ordered.iter().filter_map(|id| workspace(id, sections)).all(|ws| can_place(ws, target));
+    let placeable = ordered.iter().filter_map(|id| workspace(id, sections)).all(|ws| {
+        match &position.group {
+            Some(group) => can_place_in_group(ws, target, group),
+            None => can_place(ws, target),
+        }
+    });
     if !placeable {
         return false;
     }
