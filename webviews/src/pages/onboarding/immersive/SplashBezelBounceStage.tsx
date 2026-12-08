@@ -50,6 +50,12 @@ function initialsFromMemberName(name: string | undefined): string {
 
 export const CMUX_DARK_ICON_DATA_URI = cmuxDarkIconImg;
 
+// The intro sidebar's titlebar glyph inks, as the real dark sidebar draws them (toggle, back, a
+// disabled forward, new workspace).
+const INTRO_TOGGLE_INK = "rgba(255, 255, 255, 0.56)"; // colour-allow: approved immersive onboarding studio palette
+const INTRO_GLYPH_INK = "rgba(255, 255, 255, 0.58)"; // colour-allow: approved immersive onboarding studio palette
+const INTRO_FORWARD_INK = "rgba(255, 255, 255, 0.46)"; // colour-allow: approved immersive onboarding studio palette
+
 const CMD_TEXT = "cmux welcome";
 
 // Exact true-color ANSI gradient & copy from `CLI/cmux.swift printWelcome` and `cmux-motd`
@@ -1346,7 +1352,7 @@ export function SplashBezelBounceStage({
               style={{
                 left: sbMetrics.toggleCenterX,
                 top: sbMetrics.toggleCenterY,
-                color: "rgba(255, 255, 255, 0.56)",
+                color: INTRO_TOGGLE_INK,
               }}
             >
               <svg width={sbMetrics.toggleSvgSize} height={sbMetrics.toggleSvgSize} viewBox="0 0 24 24" fill="none">
@@ -1361,7 +1367,7 @@ export function SplashBezelBounceStage({
             <span
               className="imm-bb-intro-sidebar-icon"
               aria-hidden="true"
-              style={{ left: sbMetrics.backCenterX, top: sbMetrics.backCenterY, color: "rgba(255, 255, 255, 0.58)" }}
+              style={{ left: sbMetrics.backCenterX, top: sbMetrics.backCenterY, color: INTRO_GLYPH_INK }}
             >
               <svg width={sbMetrics.arrowSvgSize} height={sbMetrics.arrowSvgSize} viewBox="0 0 24 24" fill="none">
                 <path
@@ -1376,7 +1382,7 @@ export function SplashBezelBounceStage({
               style={{
                 left: sbMetrics.forwardCenterX,
                 top: sbMetrics.forwardCenterY,
-                color: "rgba(255, 255, 255, 0.46)",
+                color: INTRO_FORWARD_INK,
               }}
             >
               <svg width={sbMetrics.arrowSvgSize} height={sbMetrics.arrowSvgSize} viewBox="0 0 24 24" fill="none">
@@ -1389,7 +1395,7 @@ export function SplashBezelBounceStage({
             <span
               className="imm-bb-intro-sidebar-icon"
               aria-hidden="true"
-              style={{ left: sbMetrics.plusCenterX, top: sbMetrics.plusCenterY, color: "rgba(255, 255, 255, 0.58)" }}
+              style={{ left: sbMetrics.plusCenterX, top: sbMetrics.plusCenterY, color: INTRO_GLYPH_INK }}
             >
               <svg width={sbMetrics.plusSvgSize} height={sbMetrics.plusSvgSize} viewBox="0 0 24 24" fill="none">
                 <path d="M12 5L12 19M5 12L19 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
