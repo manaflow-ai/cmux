@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import Darwin
 public import Foundation
 
 private struct UserClosedState: Sendable {
@@ -86,7 +87,8 @@ public final class ActionJournal: Sendable {
         }
     }
 
-    /// Lock-free, non-blocking enqueue. Safe to call on the main thread; never performs I/O.
+    /// Lock-free, non-blocking enqueue. Safe to call on the main thread; never performs I/O
+    /// and defers ISO-8601 string formatting to the background flush queue.
     @discardableResult
     public func record(_ input: ActionJournalRecord) -> Bool {
         var record = input.sanitized()
@@ -94,10 +96,10 @@ public final class ActionJournal: Sendable {
             record.seq = nextSeq.wrappingAdd(1, ordering: .relaxed).oldValue
         }
         if record.atMs == 0 {
-            record.atMs = UInt64(max(0, Date().timeIntervalSince1970 * 1000.0))
+            record.atMs = Self.nowUnixMs()
         }
-        if record.at.isEmpty {
-            record.at = formatActionJournalUTC(record.atMs)
+        if record.source == nil {
+            record.source = "app"
         }
         if record.isUser && (record.kind == ActionJournalKind.close.rawValue
             || record.kind == ActionJournalKind.reopen.rawValue
@@ -106,6 +108,9 @@ public final class ActionJournal: Sendable {
             closedState.withLock { $0.apply(record) }
         }
         if store == nil {
+            if record.at.isEmpty {
+                record.at = formatActionJournalUTC(record.atMs)
+            }
             inMemory.withLock { list in
                 if list.count >= 2048 {
                     list.removeFirst(list.count - 2047)
@@ -267,6 +272,14 @@ public final class ActionJournal: Sendable {
             total: all.count,
             entries: filtered
         )
+    }
+
+    private static func nowUnixMs() -> UInt64 {
+        var ts = timespec()
+        clock_gettime(CLOCK_REALTIME, &ts)
+        let sec = UInt64(max(0, ts.tv_sec))
+        let ms = UInt64(max(0, ts.tv_nsec)) / 1_000_000
+        return sec &* 1000 &+ ms
     }
 
     private static func fnv1a64(_ text: String) -> UInt64 {

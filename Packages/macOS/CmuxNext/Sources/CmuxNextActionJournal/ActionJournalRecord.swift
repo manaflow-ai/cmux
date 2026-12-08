@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// High-level action kind recorded in the user & agent action journal.
 public enum ActionJournalKind: String, Codable, Equatable, Sendable {
@@ -39,6 +39,7 @@ public struct ActionJournalRecord: Codable, Equatable, Sendable {
     public var actionID: String
     public var actor: String
     public var actorKind: String
+    public var source: String?
     public var entrypoint: String?
     public var workspaceID: String?
     public var workspaceKey: String?
@@ -59,6 +60,7 @@ public struct ActionJournalRecord: Codable, Equatable, Sendable {
         case actionID = "action_id"
         case actor
         case actorKind = "actor_kind"
+        case source
         case entrypoint
         case workspaceID = "workspace_id"
         case workspaceKey = "workspace_key"
@@ -80,6 +82,7 @@ public struct ActionJournalRecord: Codable, Equatable, Sendable {
         actionID: String,
         actor: String,
         actorKind: ActionJournalActorKind,
+        source: String? = "app",
         entrypoint: String? = nil,
         workspaceID: String? = nil,
         workspaceKey: String? = nil,
@@ -99,6 +102,7 @@ public struct ActionJournalRecord: Codable, Equatable, Sendable {
         self.actionID = actionID
         self.actor = actor
         self.actorKind = actorKind.rawValue
+        self.source = source
         self.entrypoint = entrypoint
         self.workspaceID = workspaceID
         self.workspaceKey = workspaceKey
@@ -232,15 +236,15 @@ public func parseActionJournalSinceSeconds(_ text: String) -> Double? {
 }
 
 /// Formats unix epoch milliseconds as ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SS.mmmZ`)
-/// using pure integer math (fast, allocation-minimal, thread-safe).
+/// using pure integer math and a fixed 24-byte ASCII buffer (zero Foundation printf).
 public func formatActionJournalUTC(_ unixMs: UInt64) -> String {
     let totalSeconds = unixMs / 1000
-    let millis = unixMs % 1000
+    let millis = Int(unixMs % 1000)
     let days = Int64(totalSeconds / 86_400)
     let secOfDay = totalSeconds % 86_400
-    let hour = secOfDay / 3600
-    let minute = (secOfDay % 3600) / 60
-    let second = secOfDay % 60
+    let hour = Int(secOfDay / 3600)
+    let minute = Int((secOfDay % 3600) / 60)
+    let second = Int(secOfDay % 60)
     let z = days + 719_468
     let era = (z >= 0 ? z : z - 146_096) / 146_097
     let doe = UInt64(z - era * 146_097)
@@ -248,11 +252,26 @@ public func formatActionJournalUTC(_ unixMs: UInt64) -> String {
     let y = Int64(yoe) + era * 400
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
     let mp = (5 * doy + 2) / 153
-    let day = doy - (153 * mp + 2) / 5 + 1
-    let month = mp < 10 ? mp + 3 : mp - 9
-    let year = month <= 2 ? y + 1 : y
-    return String(
-        format: "%04lld-%02llu-%02lluT%02llu:%02llu:%02llu.%03lluZ",
-        year, month, day, hour, minute, second, millis
-    )
+    let day = Int(doy - (153 * mp + 2) / 5 + 1)
+    let month = Int(mp < 10 ? mp + 3 : mp - 9)
+    let year = Int(max(0, min(9999, month <= 2 ? y + 1 : y)))
+
+    @inline(__always) func digit(_ v: Int) -> UInt8 { UInt8(48 + (v % 10)) }
+    let bytes: [UInt8] = [
+        digit(year / 1000), digit(year / 100), digit(year / 10), digit(year),
+        0x2D, // '-'
+        digit(month / 10), digit(month),
+        0x2D, // '-'
+        digit(day / 10), digit(day),
+        0x54, // 'T'
+        digit(hour / 10), digit(hour),
+        0x3A, // ':'
+        digit(minute / 10), digit(minute),
+        0x3A, // ':'
+        digit(second / 10), digit(second),
+        0x2E, // '.'
+        digit(millis / 100), digit(millis / 10), digit(millis),
+        0x5A, // 'Z'
+    ]
+    return String(decoding: bytes, as: UTF8.self)
 }

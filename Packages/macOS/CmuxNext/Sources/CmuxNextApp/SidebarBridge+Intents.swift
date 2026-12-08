@@ -14,6 +14,7 @@ import CmuxNextSidebarActions
 extension SidebarBridge {
     func handle(_ intent: SidebarIntent) {
         guard let state else { return }
+        recordSidebarIntent(intent, state: state)
         // A group's fold is view state: this window shows it now, on that group's rows only, then tells the
         // document (its owner of record) the value. No round trip and no rebuild (state-ownership-DESIGN.md).
         if case let .toggleCollapse(.group(group)) = intent, let doc = services.sidebarDoc.activeStore,
@@ -58,16 +59,6 @@ extension SidebarBridge {
         case .select(let id):
             // A placeholder row is no workspace: never claimed or shown.
             guard !model.isPlaceholder(id) else { return }
-            let selectedWorkspace = services.machines.workspace(id: id.rawValue)?.0
-            services.actionJournal.recordUIEvent(
-                kind: .focus,
-                targetKind: "workspace",
-                actionID: "sidebar.select",
-                workspaceID: id.rawValue,
-                workspaceKey: selectedWorkspace?.key?.rawValue,
-                windowID: state.id,
-                title: selectedWorkspace?.title
-            )
             model.apply(intent)
             // A pick in this window's sidebar shows here, also a workspace another window lists.
             services.windows.show(workspaceID: id.rawValue, in: state, from: .thisWindow)
@@ -84,32 +75,11 @@ extension SidebarBridge {
             services.windows.show(workspaceID: id.rawValue, in: state, from: .thisWindow)
             command("workspace.open_url", on: daemon, for: intent) { c in try await WorkspaceOpenURLClient(c).open(url, inWorkspace: resource) }
         case .reorder(let ids, let position):
-            if let first = ids.first {
-                let ws = services.machines.workspace(id: first.rawValue)?.0
-                services.actionJournal.recordUIEvent(
-                    kind: .move,
-                    targetKind: "workspace",
-                    actionID: "sidebar.reorder",
-                    workspaceID: first.rawValue,
-                    workspaceKey: ws?.key?.rawValue,
-                    windowID: state.id,
-                    title: ws?.title
-                )
-            }
             // A pending edit, as on the personal path: each command's echo shows no step between.
             SidebarDaemonReorder.reorder(ids, to: position, in: model.sections, edit: rows.edits.add(intent), bridge: self)
         case .rename(let id, let name):
             model.apply(intent)
             guard let (workspace, daemon) = services.machines.workspace(id: id.rawValue), let key = workspace.key else { return }
-            services.actionJournal.recordUIEvent(
-                kind: .rename,
-                targetKind: "workspace",
-                actionID: "sidebar.rename",
-                workspaceID: id.rawValue,
-                workspaceKey: key.rawValue,
-                windowID: state.id,
-                title: name
-            )
             command("rename-workspace", on: daemon, for: intent, change: .renameWorkspace(key: key, name: name)) { c in _ = try await c.renameWorkspace(key, to: name) }
         case .close(let ids):
             // The row's close button is an entrypoint of `closeWorkspace`, so it asks the same confirmation and ends the terminals too.
@@ -257,6 +227,158 @@ extension SidebarBridge {
         rows.show(SidebarScreenActions(macs: services.macScreenPages.hub?.macScreenAvailability ?? [:], aliases: DaemonService.screenDeviceAliases(in: services.machines.daemons), sharing: services.macScreenPages.hub?.sharesMacScreen ?? false).applying(to: sections), shownAt: shownAt)
         model.profiles = SidebarSpaceBar.profiles(services.machines.local, window: state.id, windows: services.windows)
         groupFlow.openPendingEditor()
+    }
+
+    /// Records sidebar user intents before personal-organization / `sidebarDoc` early returns so
+    /// every sidebar selection, reorder, pin, rename, group operation, and batch close is captured.
+    private func recordSidebarIntent(_ intent: SidebarIntent, state: WindowState) {
+        let journal = services.actionJournal
+        switch intent {
+        case .select(let id):
+            guard !model.isPlaceholder(id) else { return }
+            let ws = services.machines.workspace(id: id.rawValue)?.0
+            journal.recordUIEvent(
+                kind: .focus,
+                targetKind: "workspace",
+                actionID: "sidebar.select",
+                workspaceID: id.rawValue,
+                workspaceKey: ws?.key?.rawValue,
+                windowID: state.id,
+                title: ws?.title
+            )
+        case .selectTab(let wsID, let tab):
+            let ws = services.machines.workspace(id: wsID.rawValue)?.0
+            journal.recordUIEvent(
+                kind: .focus,
+                targetKind: "tab",
+                actionID: "sidebar.selectTab",
+                workspaceID: wsID.rawValue,
+                workspaceKey: ws?.key?.rawValue,
+                tabID: tab.rawValue,
+                windowID: state.id
+            )
+        case .closeTab(let wsID, let tab):
+            let ws = services.machines.workspace(id: wsID.rawValue)?.0
+            journal.recordUIEvent(
+                kind: .close,
+                targetKind: "tab",
+                actionID: "sidebar.closeTab",
+                workspaceID: wsID.rawValue,
+                workspaceKey: ws?.key?.rawValue,
+                tabID: tab.rawValue,
+                windowID: state.id
+            )
+        case .close(let ids) where ids.count > 1:
+            for id in ids {
+                let ws = services.machines.workspace(id: id.rawValue)?.0
+                journal.recordUIEvent(
+                    kind: .close,
+                    targetKind: "workspace",
+                    actionID: "sidebar.closeSelection",
+                    workspaceID: id.rawValue,
+                    workspaceKey: ws?.key?.rawValue,
+                    windowID: state.id,
+                    title: ws?.title
+                )
+            }
+        case .closeGroup(let group):
+            for member in model.group(group)?.workspaces ?? [] {
+                let ws = services.machines.workspace(id: member.id.rawValue)?.0
+                journal.recordUIEvent(
+                    kind: .close,
+                    targetKind: "workspace",
+                    actionID: "sidebar.closeGroup",
+                    workspaceID: member.id.rawValue,
+                    workspaceKey: ws?.key?.rawValue,
+                    windowID: state.id,
+                    title: ws?.title
+                )
+            }
+        case .reorder(let ids, _):
+            if let first = ids.first {
+                let ws = services.machines.workspace(id: first.rawValue)?.0
+                journal.recordUIEvent(
+                    kind: .move,
+                    targetKind: "workspace",
+                    actionID: "sidebar.reorder",
+                    workspaceID: first.rawValue,
+                    workspaceKey: ws?.key?.rawValue,
+                    windowID: state.id,
+                    title: ws?.title
+                )
+            }
+        case .rename(let id, let name):
+            let ws = services.machines.workspace(id: id.rawValue)?.0
+            journal.recordUIEvent(
+                kind: .rename,
+                targetKind: "workspace",
+                actionID: "sidebar.rename",
+                workspaceID: id.rawValue,
+                workspaceKey: ws?.key?.rawValue,
+                windowID: state.id,
+                title: name
+            )
+        case .setPinned(let ids, let pinned):
+            for id in ids {
+                let ws = services.machines.workspace(id: id.rawValue)?.0
+                journal.recordUIEvent(
+                    kind: pinned ? .pin : .unpin,
+                    targetKind: "workspace",
+                    actionID: pinned ? "sidebar.pinWorkspace" : "sidebar.unpinWorkspace",
+                    workspaceID: id.rawValue,
+                    workspaceKey: ws?.key?.rawValue,
+                    windowID: state.id,
+                    title: ws?.title
+                )
+            }
+        case .dropOnLayoutSection(let ids, _, _):
+            if let first = ids.first {
+                let ws = services.machines.workspace(id: first.rawValue)?.0
+                journal.recordUIEvent(
+                    kind: .move,
+                    targetKind: "workspace",
+                    actionID: "sidebar.dropOnLayoutSection",
+                    workspaceID: first.rawValue,
+                    workspaceKey: ws?.key?.rawValue,
+                    windowID: state.id,
+                    title: ws?.title
+                )
+            }
+        case .openPort(let id, _, _):
+            let ws = services.machines.workspace(id: id.rawValue)?.0
+            journal.recordUIEvent(
+                kind: .open,
+                targetKind: "tab",
+                actionID: "sidebar.openPort",
+                workspaceID: id.rawValue,
+                workspaceKey: ws?.key?.rawValue,
+                windowID: state.id
+            )
+        case .createGroup:
+            journal.recordUIEvent(kind: .open, targetKind: "group", actionID: "sidebar.createGroup", windowID: state.id)
+        case .renameGroup(_, let name):
+            journal.recordUIEvent(kind: .rename, targetKind: "group", actionID: "sidebar.renameGroup", windowID: state.id, title: name)
+        case .move, .ungroup, .reorderGroup:
+            journal.recordUIEvent(kind: .move, targetKind: "group", actionID: "sidebar.groupMove", windowID: state.id)
+        case .toggleCollapse, .toggleLayoutSection:
+            journal.recordUIEvent(kind: .click, targetKind: "sidebar", actionID: "sidebar.toggleCollapse", windowID: state.id)
+        case .switchProfile:
+            journal.recordUIEvent(kind: .focus, targetKind: "profile", actionID: "sidebar.switchProfile", windowID: state.id)
+        case .reorderProfile:
+            journal.recordUIEvent(kind: .move, targetKind: "profile", actionID: "sidebar.reorderProfile", windowID: state.id)
+        case .setColor(let ids, _):
+            if let first = ids.first {
+                journal.recordUIEvent(kind: .command, targetKind: "workspace", actionID: "sidebar.setColor", workspaceID: first.rawValue, windowID: state.id)
+            }
+        case .activateItem:
+            journal.recordUIEvent(kind: .click, targetKind: "sidebar", actionID: "sidebar.activateItem", windowID: state.id)
+        case .close, .newWorkspace, .viewScreen, .shareScreen, .newProfile, .openProfileInNewWindow,
+             .installUpdate, .downloadUpdate, .setAutomaticUpdates, .openUpdateLink, .openUpdateChanges,
+             .noticeAction, .dismissNotice, .openWhatsNew, .dismissUpdated, .hideNowPlayingCard,
+             .addItems, .nowPlaying, .toggleWorkspaceAudio, .layout, .setIcon, .setGroupPinned,
+             .setGroupIcon, .openGroup, .groupEditorEnded, .setGroupColor:
+            break
+        }
     }
 
     /// Sends one command for `intent`, shown at once through the store's intent log when it has a store

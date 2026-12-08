@@ -114,7 +114,8 @@ extension ControlRouter {
         let executor = self.executor
         let progress = call.progress
         let wait = call.params["wait"]?.boolValue ?? true
-        let scope = progress.track(ControlCommandScope(idempotencyKey: key))
+        let batchOrigin = requests.first.flatMap { Self.daemonOriginOverride(for: $0, idempotencyKey: key) }
+        let scope = progress.track(ControlCommandScope(idempotencyKey: key, originOverride: batchOrigin))
         let expired = ControlError.timeout(call.method, after: max(call.deadline - .now, .zero))
         var runs: [ControlActionRun] = []
         runs.reserveCapacity(requests.count)

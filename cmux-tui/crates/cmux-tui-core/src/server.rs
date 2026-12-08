@@ -115,6 +115,7 @@ mod browser_runtime;
 #[path = "server/image_paste.rs"]
 mod image_paste;
 mod scripts;
+mod v12_action_record;
 #[cfg(unix)]
 pub use browser_runtime::BROWSER_RUNTIME_CAPABILITY;
 #[path = "server/window_title.rs"]

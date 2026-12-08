@@ -121,6 +121,9 @@ final class AppControl {
         services.errorJournal = errors; DebugTimings.markLaunch("control.errors_made")
         service.router.register(ErrorJournalControl(journal: errors.journal, sources: errors.sources).methods)
         service.router.register(ActionJournalControl(journal: services.actionJournal.journal).methods)
+        service.router.setMethodObserver { [journal = services.actionJournal.journal] event in
+            ActionJournalService.recordControlMethod(event, into: journal)
+        }
         service.router.register([
             // CPU and memory per tab and workspace, two samples `interval_ms` apart.
             .async("resources") { [weak services] call in

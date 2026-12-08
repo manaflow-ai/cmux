@@ -864,15 +864,16 @@ final class AppServices {
             self?.notifications.noteMouseDown(in: event.window, at: event.locationInWindow, left: event.type == .leftMouseDown,
                                               screen: event.type == .leftMouseDown ? app?.mouseDownScreenLocation : nil,
                                               synthetic: synthetic)
-            if let self {
-                self.actionJournal.noteMouseDown(event: event, synthetic: synthetic, services: self)
-            }
             self?.browserHost?.noteInput(event)
             // A click anywhere ends link hints and a waiting chord (it may move the keyboard).
             self?.linkHints.cancel()
             self?.windowHints.cancel()
             self?.keyRouter.cancelChord()
             self?.keyRouter.creationInputCoordinator.personActed(in: event.window, event: event) // the person's click ends their claim
+        }
+        (NSApp as? CmuxApplication)?.sendActionObserver = { [weak self] action, _, sender in
+            guard let self else { return }
+            self.actionJournal.noteSendAction(action: action, sender: sender, services: self)
         }
         (NSApp as? CmuxApplication)?.keyDownObserver = { [weak self] _ in self?.notifications.endViewHolds() }
         pages.place = { [weak self] tab in self.flatMap { let daemon = $0.machines.daemon(forTab: tab); return daemon.store.tab(surface: tab.surface) === tab ? (daemon.store, daemon.isLocal) : nil } } // a tab no tree lists is no machine's

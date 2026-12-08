@@ -344,6 +344,14 @@ extension WindowManager {
         }
         guard let controller = controller(for: id) else { return nil }
         if let frame { controller.window?.setFrame(frame, display: true) }
+        services.actionJournal.recordUIEvent(
+            kind: .open,
+            targetKind: "window",
+            actionID: "window.open",
+            workspaceID: workspaces.first,
+            windowID: id,
+            entrypoint: "app"
+        )
         return controller
     }
 
@@ -392,6 +400,13 @@ extension WindowManager {
             return WindowRegistry.Changes()
         }
         guard let reopened, let controller = controller(for: reopened) else { return false }
+        services.actionJournal.recordUIEvent(
+            kind: .reopen,
+            targetKind: "window",
+            actionID: "window.reopen",
+            windowID: reopened,
+            entrypoint: "app"
+        )
         bringToFront(controller)
         return true
     }

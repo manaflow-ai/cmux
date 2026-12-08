@@ -80,6 +80,8 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
     /// Set once by `AppServices`: a nil-targeted action's target instead of the responder chain's (`found`), or nil to
     /// keep it, when validated and when sent (Home's `PrimaryInputPasteRoute`, Chromium's Paste and Match Style).
     var actionTargetOverride: ((Selector, AnyObject?) -> AnyObject?)?
+    /// Set once by `AppServices`: notified when a real user `sendAction` succeeds (native controls & menus, zero `hitTest`).
+    var sendActionObserver: ((Selector, Any?, Any?) -> Void)?
 
     @objc(isHandlingSendEvent)
     func isHandlingSendEvent() -> Bool { handlingSendEvent }
@@ -166,7 +168,11 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
 
     /// Sends a nil-targeted action where it was validated: AppKit's own send skips `target(forAction:)` (macOS 27, ⇧⌘V).
     override func sendAction(_ action: Selector, to target: Any?, from sender: Any?) -> Bool {
-        super.sendAction(action, to: target ?? self.target(forAction: action, to: nil, from: sender), from: sender)
+        let handled = super.sendAction(action, to: target ?? self.target(forAction: action, to: nil, from: sender), from: sender)
+        if handled, !currentEventIsSynthetic {
+            sendActionObserver?(action, target, sender)
+        }
+        return handled
     }
 
     /// An exception AppKit caught on the main thread. With `NSApplicationCrashOnExceptions` AppKit traps

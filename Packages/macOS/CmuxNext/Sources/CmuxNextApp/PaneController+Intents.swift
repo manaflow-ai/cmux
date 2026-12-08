@@ -80,7 +80,16 @@ extension PaneController {
                 windowID: state?.id
             )
             StripOrder.reorder(id, to: to, in: self)
-        case .reorderTabs(let order): StripOrder.reorder(toward: order, in: self)
+        case .reorderTabs(let order):
+            services.actionJournal.recordUIEvent(
+                kind: .move,
+                targetKind: "tab",
+                actionID: "tabStrip.reorderTabs",
+                workspaceID: state?.workspaceID,
+                paneID: paneKey,
+                windowID: state?.id
+            )
+            StripOrder.reorder(toward: order, in: self)
         case .newTab(_, let opensWorkspace, let sameKind):
             StripNewTab.request(pane: paneKey, machineID: daemon.machineID, opensWorkspace: opensWorkspace, sameKind: sameKind) {
                 _ = services.registry.perform($0, invocation: $1)
@@ -130,13 +139,39 @@ extension PaneController {
             _ = services.registry.perform(PaneToolbar.zoom, invocation: Self.zoomInvocation(pane: paneKey, machineID: daemon.machineID))
         case .moveToNewSplit(let id, let direction):
             guard let tab = tab(id) else { return }
+            services.actionJournal.recordUIEvent(
+                kind: .split,
+                targetKind: "tab",
+                actionID: "tabStrip.moveToNewSplit",
+                workspaceID: state?.workspaceID,
+                tabID: id.rawValue,
+                paneID: paneKey,
+                windowID: state?.id
+            )
             TabMoves.toNewSplit(tab, pane: pane, edge: direction == .right ? .right : .bottom, services: services)
         case .moveToNewColumn(let id):
             guard let tab = tab(id) else { return }
+            services.actionJournal.recordUIEvent(
+                kind: .move,
+                targetKind: "tab",
+                actionID: "tabStrip.moveToNewColumn",
+                workspaceID: state?.workspaceID,
+                tabID: id.rawValue,
+                paneID: paneKey,
+                windowID: state?.id
+            )
             TabMoves.toNewColumn(tab, anchor: pane, services: services)
         case .dragBegan(let start): services.dragSession.begin(start, from: self)
         case .groupDragBegan(let start): services.dragSession.beginGroup(start, from: self)
         case .toggleGroupCollapsed, .moveGroup, .addToGroup, .removeFromGroup, .group, .createGroup:
+            services.actionJournal.recordUIEvent(
+                kind: .command,
+                targetKind: "tabGroup",
+                actionID: "tabStrip.group",
+                workspaceID: state?.workspaceID,
+                paneID: paneKey,
+                windowID: state?.id
+            )
             handleGroup(intent)
         }
     }

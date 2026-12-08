@@ -48,6 +48,7 @@ fn sample_record(
         action_id: format!("{target_kind}.{}", kind.as_str()),
         actor: actor.to_owned(),
         actor_kind: actor_kind.as_str().to_owned(),
+        source: Some("daemon".to_owned()),
         entrypoint: Some("key".to_owned()),
         workspace_id: Some("ws_test1".to_owned()),
         workspace_key: Some("11111111-1111-4111-8111-111111111111".to_owned()),
@@ -331,4 +332,64 @@ fn user_closed_workspace_cannot_be_reopened_by_agent_or_recovery_but_user_can() 
     );
 
     mux.shutdown();
+}
+
+#[test]
+fn incremental_app_tail_sees_app_closes_and_misses_stay_fast() {
+    let dir = TestTempDir::new("app-tail");
+    let journal = ActionJournal::open(Some(dir.path()));
+    let journal_dir = dir.path().join(JOURNAL_DIR_NAME);
+
+    // 1. Write 200 daemon records so daemon-actions.jsonl is non-empty.
+    for i in 0..200u64 {
+        let mut rec = sample_record(ActionKind::Focus, "pane", "user", ActorKind::User);
+        rec.at_ms = 1_700_000_000_000 + i;
+        assert!(journal.record(rec));
+    }
+    journal.flush();
+
+    // 2. Write an app-side user close directly into app-actions.jsonl (simulates macOS app process).
+    let mut app_close = sample_record(ActionKind::Close, "workspace", "user", ActorKind::User);
+    app_close.source = Some("app".to_owned());
+    app_close.at_ms = 1_700_000_500_000;
+    app_close.at = format_iso8601_utc_ms(app_close.at_ms);
+    app_close.workspace_id = Some("ws_from_app".to_owned());
+    app_close.workspace_key = Some("22222222-2222-4222-8222-222222222222".to_owned());
+    let write_res =
+        store::append_batch(&journal_dir, APP_FILE_STEM, &[app_close], RotationConfig::default());
+    assert!(write_res.is_ok(), "failed to write app-actions.jsonl: {write_res:?}");
+
+    assert!(journal.was_workspace_closed_by_user(
+        Some("ws_from_app"),
+        Some("22222222-2222-4222-8222-222222222222")
+    ));
+
+    // 3. Measure 1000 miss lookups: must only stat app-actions.jsonl (no flush, no file read).
+    let miss_start = Instant::now();
+    for _ in 0..1000 {
+        assert!(!journal.was_workspace_closed_by_user(Some("ws_never_closed"), None));
+    }
+    let miss_ns = miss_start.elapsed().as_nanos() / 1000;
+    println!("OVERHEAD_RUST_MISS_LOOKUP: ns_per_miss={miss_ns}");
+    assert!(miss_ns < 50_000, "miss lookup too slow: {miss_ns} ns/op");
+}
+
+#[test]
+fn relayed_app_agent_origins_are_attributed_as_agents_not_user() {
+    let frontend = Actor::Frontend { install_id: "mac-1".to_owned() };
+    assert_eq!(classify_actor(&frontend, "cmux-next"), (ActorKind::User, "user".to_owned()));
+    assert_eq!(classify_actor(&frontend, "cmux-next:mcp"), (ActorKind::Mcp, "mcp".to_owned()));
+    assert_eq!(
+        classify_actor(&frontend, "cmux-next:chief"),
+        (ActorKind::Agent, "chief".to_owned())
+    );
+    assert_eq!(
+        classify_actor(&frontend, "cmux-next:agent:sess_9"),
+        (ActorKind::Agent, "agent:sess_9".to_owned())
+    );
+    assert_eq!(
+        classify_actor(&frontend, "cmux-next:script"),
+        (ActorKind::Script, "script".to_owned())
+    );
+    assert_eq!(classify_actor(&frontend, "cmux-next:cli"), (ActorKind::Cli, "cli".to_owned()));
 }

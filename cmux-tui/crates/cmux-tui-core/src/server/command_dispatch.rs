@@ -33,7 +33,11 @@ pub(super) fn handle_command_with_cancellation(
     let public_ids = cmd.names_a_terminal_view()
         && mux.control_clients().supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
     let pruned = cmd.prunes_its_own_reply();
+    let tracked_action = v12_action_record::begin(mux, client, &cmd);
     let mut result = dispatch_command(mux, client, cmd, writer, cancellation);
+    if let (Some(tracked), Ok(reply)) = (tracked_action, &result) {
+        v12_action_record::finish(mux, tracked, reply);
+    }
     if public_ids && let Ok(reply) = &mut result {
         *reply = cmd_terminals::with_public_ids(mux, std::mem::take(reply));
     }

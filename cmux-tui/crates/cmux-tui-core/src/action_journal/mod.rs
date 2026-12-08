@@ -115,6 +115,8 @@ pub struct ActionRecord {
     pub actor: String,
     pub actor_kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entrypoint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
@@ -291,6 +293,7 @@ struct Shared {
     wake_cv: Condvar,
     flushed_cv: Condvar,
     closed_index: RwLock<UserClosedIndex>,
+    app_tail: Mutex<store::AppTailState>,
     in_memory: Mutex<VecDeque<ActionRecord>>,
     dir: Option<PathBuf>,
     rotation: RotationConfig,
@@ -314,6 +317,7 @@ impl ActionJournal {
         let dir = session_dir.map(|base| base.join(JOURNAL_DIR_NAME));
         let mut closed_index = UserClosedIndex::default();
         let mut next_seq = 1u64;
+        let mut app_tail = store::AppTailState::default();
         if let Some(journal_dir) = dir.as_deref() {
             let existing = store::read_all_from_dir(journal_dir, rotation.max_rotated_files);
             for record in &existing {
@@ -322,6 +326,7 @@ impl ActionJournal {
                     next_seq = record.seq.saturating_add(1);
                 }
             }
+            app_tail = store::init_app_tail_to_current(journal_dir);
         }
         let shared = Arc::new(Shared {
             ring: LockFreeRing::new(),
@@ -335,6 +340,7 @@ impl ActionJournal {
             wake_cv: Condvar::new(),
             flushed_cv: Condvar::new(),
             closed_index: RwLock::new(closed_index),
+            app_tail: Mutex::new(app_tail),
             in_memory: Mutex::new(VecDeque::new()),
             dir,
             rotation,
@@ -351,7 +357,8 @@ impl ActionJournal {
         Self { shared, next_seq: AtomicU64::new(next_seq), writer: Mutex::new(writer) }
     }
 
-    /// Non-blocking enqueue into the lock-free ring buffer. Never performs file I/O.
+    /// Non-blocking enqueue into the lock-free ring buffer. Never performs file I/O
+    /// and defers ISO-8601 string formatting to the background writer thread.
     pub fn record(&self, mut record: ActionRecord) -> bool {
         record = record.sanitized();
         if record.seq == 0 {
@@ -360,8 +367,8 @@ impl ActionJournal {
         if record.at_ms == 0 {
             record.at_ms = now_unix_ms();
         }
-        if record.at.is_empty() {
-            record.at = format_iso8601_utc_ms(record.at_ms);
+        if record.source.is_none() {
+            record.source = Some("daemon".to_owned());
         }
         if record.is_user()
             && matches!(record.kind.as_str(), "close" | "reopen" | "open")
@@ -370,6 +377,9 @@ impl ActionJournal {
             index.apply(&record);
         }
         if self.shared.dir.is_none() {
+            if record.at.is_empty() {
+                record.at = format_iso8601_utc_ms(record.at_ms);
+            }
             let mut mem = self.shared.in_memory.lock().recover_poison();
             if mem.len() >= IN_MEMORY_LIMIT {
                 mem.pop_front();
@@ -430,6 +440,7 @@ impl ActionJournal {
             action_id: action_id.to_owned(),
             actor: actor_name,
             actor_kind: actor_kind.as_str().to_owned(),
+            source: Some("daemon".to_owned()),
             entrypoint,
             workspace_id,
             workspace_key,
@@ -461,20 +472,29 @@ impl ActionJournal {
         }
     }
 
-    /// Refreshes the user-closed index from any app-written JSONL segments on
-    /// disk so daemon guards immediately see UI closes written by the macOS app.
-    pub fn refresh_closed_index_from_disk(&self) {
+    /// Incrementally tails newly appended lines from `app-actions.jsonl` (written
+    /// by the macOS app process) into `closed_index`. When `app-actions.jsonl` has
+    /// not changed since the last check, this performs only a single `stat` with
+    /// zero file reads, zero JSON parsing, and zero writer-thread flushing.
+    pub fn sync_app_closes_incremental(&self) {
         let Some(dir) = self.shared.dir.as_deref() else {
             return;
         };
-        self.flush();
-        let records = store::read_all_from_dir(dir, self.shared.rotation.max_rotated_files);
+        let new_records = {
+            let mut tail = self.shared.app_tail.lock().recover_poison();
+            store::read_app_records_incremental(
+                dir,
+                &mut tail,
+                self.shared.rotation.max_rotated_files,
+            )
+        };
+        if new_records.is_empty() {
+            return;
+        }
         if let Ok(mut index) = self.shared.closed_index.write() {
-            let mut rebuilt = UserClosedIndex::default();
-            for record in &records {
-                rebuilt.apply(record);
+            for record in &new_records {
+                index.apply(record);
             }
-            *index = rebuilt;
         }
     }
 
@@ -496,7 +516,7 @@ impl ActionJournal {
             return true;
         }
         if self.shared.dir.is_some() {
-            self.refresh_closed_index_from_disk();
+            self.sync_app_closes_incremental();
             return check_mem();
         }
         false
@@ -514,7 +534,7 @@ impl ActionJournal {
             return true;
         }
         if self.shared.dir.is_some() {
-            self.refresh_closed_index_from_disk();
+            self.sync_app_closes_incremental();
             return check_mem();
         }
         false
@@ -532,7 +552,7 @@ impl ActionJournal {
             return true;
         }
         if self.shared.dir.is_some() {
-            self.refresh_closed_index_from_disk();
+            self.sync_app_closes_incremental();
             return check_mem();
         }
         false
@@ -588,6 +608,10 @@ impl Drop for ActionJournal {
 
 fn writer_loop(shared: Arc<Shared>) {
     let mut batch = Vec::with_capacity(64);
+    let mut writer = shared
+        .dir
+        .clone()
+        .map(|dir| store::RotatingWriter::new(dir, DAEMON_FILE_STEM, shared.rotation));
     loop {
         let (generation, shutting_down) = {
             let mut wake = shared.wake_lock.lock().recover_poison();
@@ -605,8 +629,8 @@ fn writer_loop(shared: Arc<Shared>) {
             if drained == 0 {
                 break;
             }
-            if let Some(dir) = shared.dir.as_deref() {
-                let _ = store::append_batch(dir, DAEMON_FILE_STEM, &batch, shared.rotation);
+            if let Some(writer) = writer.as_mut() {
+                let _ = writer.append_batch(&mut batch);
             }
         }
 

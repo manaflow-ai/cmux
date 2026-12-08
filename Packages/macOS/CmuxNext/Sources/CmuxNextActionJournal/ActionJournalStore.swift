@@ -1,3 +1,5 @@
+import CmuxNextCompat
+import Darwin
 public import Foundation
 
 /// Configuration for size-rotated append-only action journal files.
@@ -13,10 +15,24 @@ public struct ActionJournalRotation: Equatable, Sendable {
 
 /// File-backed JSONL store for `app-actions*.jsonl` (writer) and merged reader
 /// across both `app-actions*.jsonl` and `daemon-actions*.jsonl`.
-public struct ActionJournalStore: Sendable {
+///
+/// Keeps a persistent POSIX append file descriptor, tracked byte size, and reusable
+/// `JSONEncoder` on the background writer queue so each flush batch performs a single
+/// `write()` syscall with zero per-batch `stat`/`open`/`seek`/`close` churn.
+public final class ActionJournalStore: Sendable {
     public let directory: URL
     public let rotation: ActionJournalRotation
     public let fileStem: String
+
+    private struct WriterState: @unchecked Sendable {
+        var fd: Int32 = -1
+        var currentSize: UInt64 = 0
+        var dirReady: Bool = false
+        var chunk = Data()
+        let encoder = JSONEncoder()
+    }
+
+    private let writer = Mutex<WriterState>(WriterState())
 
     public init(
         directory: URL,
@@ -26,6 +42,15 @@ public struct ActionJournalStore: Sendable {
         self.directory = directory
         self.rotation = rotation
         self.fileStem = fileStem
+    }
+
+    deinit {
+        writer.withLock { state in
+            if state.fd >= 0 {
+                Darwin.close(state.fd)
+                state.fd = -1
+            }
+        }
     }
 
     public func activeURL(stem: String? = nil) -> URL {
@@ -55,45 +80,93 @@ public struct ActionJournalStore: Sendable {
         return urls
     }
 
-    /// Appends `records` as NDJSON to the active file, rotating whenever adding
-    /// the next record would exceed `rotation.maxFileBytes`. Called exclusively on the background writer queue.
+    /// Formats missing UTC timestamps off-main and appends `records` as NDJSON to the
+    /// active file, rotating whenever adding the next record would exceed `rotation.maxFileBytes`.
     public func appendBatch(_ records: [ActionJournalRecord]) throws {
         guard !records.isEmpty else { return }
-        let fm = FileManager.default
-        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        let encoder = JSONEncoder()
-        let active = activeURL()
-        var currentSize = (try? fm.attributesOfItem(atPath: active.path)[.size] as? NSNumber)?.uint64Value ?? 0
-        var chunk = Data()
-        chunk.reserveCapacity(records.count * 192)
-
-        func flushChunk() throws {
-            guard !chunk.isEmpty else { return }
-            if !fm.fileExists(atPath: active.path) {
-                fm.createFile(atPath: active.path, contents: chunk)
-            } else {
-                let handle = try FileHandle(forWritingTo: active)
-                defer { try? handle.close() }
-                try handle.seekToEnd()
-                try handle.write(contentsOf: chunk)
+        let activePath = activeURL().path
+        try writer.withLock { state in
+            if !state.dirReady {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                state.dirReady = true
             }
-            chunk.removeAll(keepingCapacity: true)
-        }
-
-        for record in records {
-            guard let encoded = try? encoder.encode(record.sanitized()) else { continue }
-            let lineLen = UInt64(encoded.count + 1)
-            if currentSize > 0 && currentSize &+ lineLen > rotation.maxFileBytes {
-                try flushChunk()
-                try rotate()
-                currentSize = 0
+            if state.fd < 0 {
+                try Self.openAppendHandle(path: activePath, state: &state)
             }
-            chunk.append(encoded)
-            chunk.append(0x0A)
-            currentSize &+= lineLen
+            state.chunk.removeAll(keepingCapacity: true)
+            state.chunk.reserveCapacity(records.count * 192)
+
+            for raw in records {
+                var record = raw.sanitized()
+                if record.at.isEmpty {
+                    record.at = formatActionJournalUTC(record.atMs)
+                }
+                guard let encoded = try? state.encoder.encode(record) else { continue }
+                let lineLen = UInt64(encoded.count + 1)
+                if state.currentSize > 0 && state.currentSize &+ lineLen > rotation.maxFileBytes {
+                    try Self.writeChunk(state: &state)
+                    Self.closeHandle(state: &state)
+                    try rotate()
+                    state.currentSize = 0
+                    try Self.openAppendHandle(path: activePath, state: &state)
+                }
+                state.chunk.append(encoded)
+                state.chunk.append(0x0A)
+                state.currentSize &+= lineLen
+            }
+            try Self.writeChunk(state: &state)
         }
-        try flushChunk()
+    }
+
+    private static func openAppendHandle(path: String, state: inout WriterState) throws {
+        let fd = path.withCString { cPath in
+            Darwin.open(cPath, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
+        }
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        var st = stat()
+        if fstat(fd, &st) == 0 && st.st_size > 0 {
+            state.currentSize = UInt64(st.st_size)
+        } else {
+            state.currentSize = 0
+        }
+        state.fd = fd
+    }
+
+    private static func closeHandle(state: inout WriterState) {
+        if state.fd >= 0 {
+            Darwin.close(state.fd)
+            state.fd = -1
+        }
+    }
+
+    private static func writeChunk(state: inout WriterState) throws {
+        guard !state.chunk.isEmpty, state.fd >= 0 else { return }
+        let fd = state.fd
+        var writeError: POSIXError?
+        state.chunk.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var written = 0
+            let total = raw.count
+            // wakeup-allow: bounded POSIX write loop finishing one chunk buffer
+            while written < total {
+                let n = Darwin.write(fd, base.advanced(by: written), total - written)
+                if n > 0 {
+                    written += n
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    writeError = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    break
+                }
+            }
+        }
+        state.chunk.removeAll(keepingCapacity: true)
+        if let writeError {
+            Self.closeHandle(state: &state)
+            throw writeError
+        }
     }
 
     private func rotate() throws {

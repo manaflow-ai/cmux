@@ -29,6 +29,16 @@ extension WorkspaceContentController {
             if handles.sizeValues(sizes.values) == nil { applyLayoutIfChanged() }
             guard let wire = handles.gestureSizeValues(sizes.values, noticeOn: daemon) else { return layoutModel.rejectTransaction(sizes.transaction) }
             let isAutomatedSizing = LayoutSizingBatch.isEmitting(in: layoutModel)
+            if !isAutomatedSizing {
+                services.actionJournal.recordUIEvent(
+                    kind: .move,
+                    targetKind: "pane",
+                    actionID: "layout.resize",
+                    workspaceID: workspace.id,
+                    workspaceKey: workspace.key?.rawValue,
+                    windowID: state.id
+                )
+            }
             let expectedRevision = isAutomatedSizing ? LayoutSizingCoordinator.layoutRevision(for: sizes.values, in: layoutModel, screens: handles.screens, workspace: workspace) : nil
             let commands = LayoutSizeCommands(wire, transaction: gestureTransactions.number(for: sizes.transaction), batch: daemon.supports(DaemonCapability.layoutSizesBatch.rawValue), expectedLayoutRevision: expectedRevision)
             sendGesture(sizes.transaction, label: commands.label, layoutSizing: isAutomatedSizing, sizeWrite: true) { try await commands.send(on: $0) }
@@ -80,6 +90,14 @@ extension WorkspaceContentController {
             let provisional = ProvisionalPane(rowHeight: height)
             createInKeysTurn("newRow", provisional: provisional) { command.intendNow(on: self.daemon, provisional: provisional) }
         case .selectScreen(let screen):
+            services.actionJournal.recordUIEvent(
+                kind: .focus,
+                targetKind: "screen",
+                actionID: "layout.selectScreen",
+                workspaceID: workspace.id,
+                workspaceKey: workspace.key?.rawValue,
+                windowID: state.id
+            )
             // Every screen switch (switcher click, screen actions) focuses the
             // screen's most recently focused pane (its active
             // pane), through the coordinator so history and the window's
@@ -92,14 +110,59 @@ extension WorkspaceContentController {
             // No `.ended` will come for this gesture (its target went away); nothing of it was sent.
             return
         case .setFloatingFrame(let pane, _), .raiseFloatingPane(let pane):
+            services.actionJournal.recordUIEvent(
+                kind: .focus,
+                targetKind: "pane",
+                actionID: "layout.floatingPane",
+                workspaceID: workspace.id,
+                workspaceKey: workspace.key?.rawValue,
+                paneID: pane.rawValue,
+                windowID: state.id
+            )
             if let handle = handles.panes[pane] { daemon.bringFloatingPaneToFront(handle, frame: intent.floatingFrame) }
         case .dropTab(let tabID, let target):
+            services.actionJournal.recordUIEvent(
+                kind: .move,
+                targetKind: "tab",
+                actionID: "layout.dropTab",
+                workspaceID: workspace.id,
+                workspaceKey: workspace.key?.rawValue,
+                tabID: tabID.rawValue,
+                windowID: state.id
+            )
             drop(tabID, on: target)
         case .newColumn(let after, _):
+            services.actionJournal.recordUIEvent(
+                kind: .split,
+                targetKind: "pane",
+                actionID: "layout.newColumn",
+                workspaceID: workspace.id,
+                workspaceKey: workspace.key?.rawValue,
+                paneID: after.rawValue,
+                windowID: state.id
+            )
             newColumn(after: after, options: SpawnOptions(cwd: panes[after]?.selectedTab?.cwd, size: workspaceProjectedNewColumnTerminalSize(self, after: after), workspace: workspace.key))
         case .newColumnLeft(let pane, _):
+            services.actionJournal.recordUIEvent(
+                kind: .split,
+                targetKind: "pane",
+                actionID: "layout.newColumnLeft",
+                workspaceID: workspace.id,
+                workspaceKey: workspace.key?.rawValue,
+                paneID: pane.rawValue,
+                windowID: state.id
+            )
             newColumn(after: pane, left: true, options: SpawnOptions(cwd: panes[pane]?.selectedTab?.cwd, size: workspaceProjectedNewColumnTerminalSize(self, after: pane, left: true), workspace: workspace.key))
         case .split(let pane, let axis):
+            services.actionJournal.recordUIEvent(
+                kind: .split,
+                targetKind: "pane",
+                actionID: axis == .horizontal ? "layout.splitRight" : "layout.splitDown",
+                workspaceID: workspace.id,
+                workspaceKey: workspace.key?.rawValue,
+                paneID: pane.rawValue,
+                windowID: state.id
+            )
             guard let handle = handles.panes[pane], let model = daemon.store.pane(handle) else { return }
             let cwd = panes[pane]?.selectedTab?.cwd
             let direction: SplitDirection = axis == .horizontal ? .right : .down

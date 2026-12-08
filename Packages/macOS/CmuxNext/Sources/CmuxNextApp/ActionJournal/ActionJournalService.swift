@@ -4,18 +4,29 @@ import CmuxNextActionJournal
 import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextCompat
+import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextFocusUI
 import Foundation
 
 /// App-level owner of the lock-free user & agent action journal.
 ///
-/// Wires into `ActionRegistry`, direct UI intents (`SidebarBridge`, `PaneController`,
-/// `WorkspaceContentController`), window close (`WindowManager`), UI control clicks,
+/// Wires into `ActionRegistry`, `ControlRouter` (off-main agent/MCP/CLI calls),
+/// direct UI intents (`SidebarBridge`, `PaneController`, `WorkspaceContentController`),
+/// window lifecycle (`WindowManager`), native AppKit `sendAction` (zero `hitTest`),
 /// and privacy-safe typing presence (`KeyRouter.onTyping`). Never performs I/O on MainActor.
 @MainActor
 final class ActionJournalService {
+    private static let typingCoalesceNs: UInt64 = 1_000_000_000
+
     let journal: ActionJournal
+
+    /// Fast-path MainActor coalesce cache so 99%+ of keystrokes return in ~20 ns
+    /// without touching Carbon `IsSecureEventInputEnabled()`, `NSStringFromClass`,
+    /// or window/workspace lookups.
+    private var lastTypingUptimeNs: UInt64 = 0
+    private var lastTypingWindowID: ObjectIdentifier?
+    private var lastTypingResponderID: ObjectIdentifier?
 
     init(environment: AppEnvironment) {
         let dir = Self.resolveDirectory(environment: environment)
@@ -45,11 +56,27 @@ final class ActionJournalService {
     /// Never inspects or stores typed text, and skips immediately when secure input or
     /// a password field (`NSSecureTextField`) is active.
     func noteTyping(in window: NSWindow?, services: AppServices) {
-        if IsSecureEventInputEnabled() { return }
         guard let window else { return }
-        if Self.isSecureResponder(window.firstResponder) { return }
-        let app = NSApp as? CmuxApplication
-        if app?.currentEventIsSynthetic == true { return }
+        if (NSApp as? CmuxApplication)?.currentEventIsSynthetic == true { return }
+
+        let nowNs = DispatchTime.now().uptimeNanoseconds
+        let winObjID = ObjectIdentifier(window)
+        let responder = window.firstResponder
+        let respObjID = responder.map(ObjectIdentifier.init)
+        if winObjID == lastTypingWindowID
+            && respObjID == lastTypingResponderID
+            && nowNs >= lastTypingUptimeNs
+            && (nowNs &- lastTypingUptimeNs) < Self.typingCoalesceNs
+        {
+            return
+        }
+
+        if IsSecureEventInputEnabled() { return }
+        if Self.isSecureResponder(responder) { return }
+
+        lastTypingUptimeNs = nowNs
+        lastTypingWindowID = winObjID
+        lastTypingResponderID = respObjID
 
         let controller = services.windows.controllers.first { $0.window === window }
         let windowID = controller?.state.id
@@ -60,7 +87,7 @@ final class ActionJournalService {
         let tab = pane?.selectedTab
         let tabID = tab?.id
         let surfaceKind = Self.classifySurfaceKind(
-            firstResponder: window.firstResponder,
+            firstResponder: responder,
             tabKind: tab?.kind
         )
         let surfaceID = tab.map { "surface_\($0.surface.rawValue)" } ?? tabID ?? paneID
@@ -77,36 +104,54 @@ final class ActionJournalService {
         )
     }
 
-    /// Records real user clicks on AppKit UI controls (`NSControl` / `NSButton` with
-    /// accessibility identifier or action selector), never reading text values.
-    func noteMouseDown(event: NSEvent, synthetic: Bool, services: AppServices) {
-        if synthetic { return }
-        guard event.type == .leftMouseDown || event.type == .rightMouseDown else { return }
-        guard let window = event.window, let contentView = window.contentView else { return }
-        let hitView = contentView.hitTest(event.locationInWindow)
-        guard let control = Self.nearestControl(from: hitView) else { return }
-        if control is NSSecureTextField || control is NSTextField { return }
+    /// Records real user clicks on native AppKit controls (`NSControl`) and responder-chain
+    /// menu items (`NSMenuItem` not already owned by `ActionRegistry`) via `NSApplication.sendAction`.
+    /// Zero view-tree `hitTest`, never reads control text values.
+    func noteSendAction(action: Selector, sender: Any?, services: AppServices) {
+        let kind: ActionJournalKind
+        let targetKind: String
+        let actionID: String
+        let entrypoint: String
+        let window: NSWindow?
 
-        let actionID = Self.controlActionID(for: control)
-        let controller = services.windows.controllers.first { $0.window === window }
+        if let menuItem = sender as? NSMenuItem {
+            // ActionRegistry menu items are already recorded with canonical id + target.
+            if ActionRegistry.menuRun(of: menuItem) != nil { return }
+            kind = .command
+            targetKind = "menu"
+            actionID = "menu.\(NSStringFromSelector(action))"
+            entrypoint = "menu"
+            window = NSApp.keyWindow
+        } else if let control = sender as? NSControl {
+            if control is NSSecureTextField || control is NSTextField { return }
+            kind = .click
+            targetKind = "control"
+            actionID = Self.controlActionID(for: control, selector: action)
+            entrypoint = "pointer"
+            window = control.window ?? NSApp.keyWindow
+        } else {
+            return
+        }
+
+        let controller = window.flatMap { win in services.windows.controllers.first { $0.window === win } }
         let workspaceID = controller?.state.workspaceID
         let workspaceKey = workspaceID.flatMap { services.machines.workspace(id: $0)?.0.key?.rawValue }
-        let windowID = controller?.state.id
 
         journal.record(ActionJournalRecord(
-            kind: .click,
-            targetKind: "control",
+            kind: kind,
+            targetKind: targetKind,
             actionID: actionID,
             actor: "user",
             actorKind: .user,
-            entrypoint: "pointer",
+            source: "app",
+            entrypoint: entrypoint,
             workspaceID: workspaceID,
             workspaceKey: workspaceKey,
-            windowID: windowID
+            windowID: controller?.state.id
         ))
     }
 
-    /// Records a direct UI lifecycle event (e.g. Sidebar / TabStrip / Layout intent or Window close).
+    /// Records a direct UI lifecycle event (e.g. Sidebar / TabStrip / Layout intent or Window lifecycle).
     func recordUIEvent(
         kind: ActionJournalKind,
         targetKind: String,
@@ -119,15 +164,14 @@ final class ActionJournalService {
         title: String? = nil,
         entrypoint: String = "pointer"
     ) {
-        let isPerson = ActionRunScope.isPersonsAction()
-        let actorKind: ActionJournalActorKind = isPerson ? .user : Self.mapOrigin(ActionRunScope.current?.origin ?? .cli)
-        let actorName = isPerson ? "user" : actorKind.rawValue
+        let (actorKind, actorName) = Self.classifyCurrentScope()
         journal.record(ActionJournalRecord(
             kind: kind,
             targetKind: targetKind,
             actionID: actionID,
             actor: actorName,
             actorKind: actorKind,
+            source: "app",
             entrypoint: entrypoint,
             workspaceID: workspaceID,
             workspaceKey: workspaceKey,
@@ -135,6 +179,28 @@ final class ActionJournalService {
             paneID: paneID,
             windowID: windowID,
             title: title
+        ))
+    }
+
+    /// Off-main recorder for mutating control-socket methods (`browser.page.*`, `settings.set`,
+    /// `notifications.*`, etc.) called by agents, MCP, CLI, or scripts. Adds 0 ns to MainActor
+    /// and never records typed text or form values.
+    nonisolated static func recordControlMethod(_ event: ControlMethodEvent, into journal: ActionJournal) {
+        let (actorKind, actorName) = classifyControlCaller(event)
+        let (kind, targetKind) = classifyControlMethod(event.method)
+        journal.record(ActionJournalRecord(
+            kind: kind,
+            targetKind: targetKind,
+            actionID: event.method,
+            actor: actorName,
+            actorKind: actorKind,
+            source: "app",
+            entrypoint: event.origin,
+            workspaceID: event.workspaceID,
+            tabID: event.tabID,
+            paneID: event.paneID,
+            surfaceID: event.tabID,
+            surfaceKind: event.method.hasPrefix("browser.") ? "browser" : nil
         ))
     }
 
@@ -179,6 +245,7 @@ final class ActionJournalService {
             actionID: canonical,
             actor: actorName,
             actorKind: actorKind,
+            source: "app",
             entrypoint: entrypoint,
             workspaceID: workspaceID,
             workspaceKey: workspaceKey,
@@ -189,7 +256,34 @@ final class ActionJournalService {
         ))
     }
 
+    private static func classifyCurrentScope() -> (ActionJournalActorKind, String) {
+        if let override = DaemonCommandScope.current?.originOverride,
+           let suffix = override.split(separator: ":", maxSplits: 1).dropFirst().first
+        {
+            return parseOriginSuffix(String(suffix))
+        }
+        if ActionRunScope.isPersonsAction() {
+            return (.user, "user")
+        }
+        if let session = ActionRunScope.current?.callerAgentSession, !session.isEmpty {
+            return (.agent, "agent:\(session)")
+        }
+        if let app = ActionRunScope.current?.callerApp, !app.isEmpty {
+            return (.app, "app:\(app)")
+        }
+        if let term = ActionRunScope.current?.callerTerminal, !term.isEmpty {
+            return (.cli, "terminal:\(term)")
+        }
+        let kind = mapOrigin(ActionRunScope.current?.origin ?? .cli)
+        return (kind, kind.rawValue)
+    }
+
     private static func classifyActor(invocation: ActionInvocation) -> (ActionJournalActorKind, String) {
+        if let override = DaemonCommandScope.current?.originOverride,
+           let suffix = override.split(separator: ":", maxSplits: 1).dropFirst().first
+        {
+            return parseOriginSuffix(String(suffix))
+        }
         if invocation.isPersonsOwnRun {
             return (.user, "user")
         }
@@ -204,6 +298,55 @@ final class ActionJournalService {
         }
         let kind = mapOrigin(invocation.origin)
         return (kind, kind.rawValue)
+    }
+
+    nonisolated private static func classifyControlCaller(_ event: ControlMethodEvent) -> (ActionJournalActorKind, String) {
+        if event.callerHomeChat {
+            return (.agent, "chief")
+        }
+        if let session = event.callerAgentSession, !session.isEmpty {
+            return (.agent, "agent:\(session)")
+        }
+        if let app = event.callerApp, !app.isEmpty {
+            return (.app, "app:\(app)")
+        }
+        if let term = event.callerTerminal, !term.isEmpty {
+            return (.cli, "terminal:\(term)")
+        }
+        return parseOriginSuffix(event.origin)
+    }
+
+    nonisolated private static func parseOriginSuffix(_ raw: String) -> (ActionJournalActorKind, String) {
+        let lower = raw.lowercased()
+        if lower == "chief" || lower.contains("optchat") { return (.agent, "chief") }
+        if lower == "mcp" || lower.hasPrefix("mcp:") { return (.mcp, raw) }
+        if lower == "agent" || lower.hasPrefix("agent:") { return (.agent, raw) }
+        if lower == "app" || lower.hasPrefix("app:") { return (.app, raw) }
+        if lower == "script" || lower.hasPrefix("script:") { return (.script, raw) }
+        if lower == "remote" || lower.hasPrefix("remote:") { return (.remote, raw) }
+        if lower == "page" || lower.hasPrefix("page:") { return (.page, raw) }
+        if lower == "user" { return (.user, "user") }
+        return (.cli, raw.isEmpty ? "cli" : raw)
+    }
+
+    nonisolated private static func classifyControlMethod(_ method: String) -> (ActionJournalKind, String) {
+        let lower = method.lowercased()
+        if lower.hasPrefix("browser.page.") {
+            if lower.hasSuffix(".click") || lower.hasSuffix(".hover") {
+                return (.click, "browser")
+            }
+            if lower.hasSuffix(".fill") || lower.hasSuffix(".type") || lower.hasSuffix(".press") {
+                return (.typing, "browser")
+            }
+            if lower.hasSuffix(".close") { return (.close, "tab") }
+            if lower.hasSuffix(".open") { return (.open, "tab") }
+            return (.command, "browser")
+        }
+        if lower.hasPrefix("settings.") { return (.command, "settings") }
+        if lower.hasPrefix("notifications.") { return (.command, "notification") }
+        if lower.hasPrefix("bookmarks.") { return (.command, "bookmark") }
+        if lower.hasPrefix("permissions.") { return (.command, "permission") }
+        return (.command, "control")
     }
 
     private static func mapOrigin(_ origin: ActionOrigin) -> ActionJournalActorKind {
@@ -240,14 +383,14 @@ final class ActionJournalService {
 
     private static func classifyAction(canonicalID: String) -> (ActionJournalKind, String) {
         let lower = canonicalID.lowercased()
-        // Window close
+        // Window
         if lower == "closewindow" || lower == "closeallwindows" || lower.hasPrefix("window.close") {
             return (.close, "window")
         }
         if lower == "newwindow" || lower == "app.newwindow" {
             return (.open, "window")
         }
-        // Workspace actions
+        // Workspace
         if lower == "reopenclosedworkspace" {
             return (.reopen, "workspace")
         }
@@ -255,6 +398,7 @@ final class ActionJournalService {
             return (.close, "workspace")
         }
         if lower == "newtab" || lower == "openfolder" || lower == "newbrowserworkspace"
+            || lower == "agent.opensessionworkspace"
             || lower.hasPrefix("workspace.new") || lower.hasPrefix("workspace.duplicate")
         {
             return (.open, "workspace")
@@ -271,7 +415,7 @@ final class ActionJournalService {
         if lower == "palette.toggleworkspacepin" || lower == "workspace.toggletop" {
             return (.pin, "workspace")
         }
-        // Tab actions
+        // Tab
         if lower == "reopenclosedbrowserpanel" || lower == "screen.reopenclosed" {
             return (.reopen, "tab")
         }
@@ -293,7 +437,7 @@ final class ActionJournalService {
         if lower == "palette.toggletabpin" {
             return (.pin, "tab")
         }
-        // Pane actions
+        // Pane
         if lower.hasPrefix("split") || lower == "newpaneautolayout" {
             return (.split, "pane")
         }
@@ -319,10 +463,7 @@ final class ActionJournalService {
             return true
         }
         let className = NSStringFromClass(type(of: responder))
-        if className.localizedCaseInsensitiveContains("SecureText") {
-            return true
-        }
-        return false
+        return className.contains("SecureText") || className.contains("Password")
     }
 
     private static func classifySurfaceKind(firstResponder: NSResponder?, tabKind: TabKind?) -> String {
@@ -341,26 +482,11 @@ final class ActionJournalService {
         }
     }
 
-    private static func nearestControl(from view: NSView?) -> NSControl? {
-        var current = view
-        var depth = 0
-        // wakeup-allow: bounded ancestor walk of at most 8 views
-        while let node = current, depth < 8 {
-            if let control = node as? NSControl { return control }
-            current = node.superview
-            depth += 1
-        }
-        return nil
-    }
-
-    private static func controlActionID(for control: NSControl) -> String {
+    private static func controlActionID(for control: NSControl, selector: Selector) -> String {
         let identifier = control.accessibilityIdentifier()
         if !identifier.isEmpty {
             return "control.\(identifier)"
         }
-        if let action = control.action {
-            return "control.\(NSStringFromSelector(action))"
-        }
-        return "control.\(NSStringFromClass(type(of: control)))"
+        return "control.\(NSStringFromSelector(selector))"
     }
 }

@@ -184,7 +184,10 @@ extension ControlRouter {
         let executor = self.executor
         let progress = call.progress
         let wait = call.params["wait"]?.boolValue ?? true
-        let scope = progress.track(ControlCommandScope(idempotencyKey: key))
+        let scope = progress.track(ControlCommandScope(
+            idempotencyKey: key,
+            originOverride: Self.daemonOriginOverride(for: request, idempotencyKey: key)
+        ))
         let expired = ControlError.timeout(call.method, after: max(call.deadline - .now, .zero))
         // A later step of a composite call (`file.open`'s next path) follows steps that may have applied.
         let firstStep = !progress.hasStarted
@@ -244,6 +247,27 @@ extension ControlRouter {
             return mapReply(.object(immediate))
         }
         return try await settling.value.get()
+    }
+
+    /// Computes a daemon mutation origin override (`cmux-next:<caller>`) when an app action
+    /// was invoked by an agent, Chief, MCP, CLI, or script rather than the user.
+    static func daemonOriginOverride(for request: ControlActionRequest, idempotencyKey: String?) -> String? {
+        if request.callerHomeChat || idempotencyKey?.hasPrefix("optchat-") == true {
+            return "cmux-next:chief"
+        }
+        if let session = request.callerAgentSession, !session.isEmpty {
+            return "cmux-next:agent:\(session)"
+        }
+        if let app = request.callerApp, !app.isEmpty {
+            return "cmux-next:app:\(app)"
+        }
+        if let terminal = request.callerTerminal, !terminal.isEmpty {
+            return "cmux-next:terminal:\(terminal)"
+        }
+        if request.origin != "user" && !request.origin.isEmpty {
+            return "cmux-next:\(request.origin)"
+        }
+        return nil
     }
 
     /// The fields the run's value-producing work returned (`ActionRegistry.track(result:)`),

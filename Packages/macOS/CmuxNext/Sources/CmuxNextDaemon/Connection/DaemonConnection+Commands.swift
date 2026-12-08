@@ -10,8 +10,9 @@ extension DaemonConnection {
     /// A fresh mutation identity, or one derived from the running action's
     /// idempotency key (`DaemonCommandScope`), so a retried action replays.
     public func mutation() -> MutationIdentity {
-        guard let derived = DaemonCommandScope.current?.nextMutationID() else { return MutationIdentity(origin: Self.origin) }
-        return MutationIdentity(origin: Self.origin, mutationID: derived)
+        let origin = DaemonCommandScope.current?.originOverride ?? Self.origin
+        guard let derived = DaemonCommandScope.current?.nextMutationID() else { return MutationIdentity(origin: origin) }
+        return MutationIdentity(origin: origin, mutationID: derived)
     }
 
     // Workspaces

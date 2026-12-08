@@ -155,6 +155,20 @@ struct ActionJournalTests {
         let deltaNs = withJournalNs > baselineNs ? withJournalNs - baselineNs : 0
         print("OVERHEAD_SWIFT: baseline_ns=\(baselineNs) with_journal_ns=\(withJournalNs) delta_ns=\(deltaNs) sink=\(sink)")
         #expect(withJournalNs < 100_000)
+
+        // Typing coalesce hot-path: 10,000 rapid keystrokes on same surface coalesce to 1 record.
+        let typingStart = DispatchTime.now().uptimeNanoseconds
+        var acceptedTyping = 0
+        for _ in 0..<10_000 {
+            if journal.recordTyping(surfaceID: "surface_1", surfaceKind: "terminal", isSecureInput: false) {
+                acceptedTyping += 1
+            }
+        }
+        let typingNs = (DispatchTime.now().uptimeNanoseconds - typingStart) / 10_000
+        print("OVERHEAD_SWIFT_TYPING_COALESCE: ns_per_key=\(typingNs) accepted=\(acceptedTyping)")
+        #expect(acceptedTyping == 1)
+        #expect(typingNs < 10_000)
+
         journal.flushSync()
     }
 }

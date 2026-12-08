@@ -47,6 +47,10 @@ public final class DaemonCommandScope: Sendable {
     }
 
     public let idempotencyKey: String?
+    /// Optional daemon mutation origin override (e.g. `cmux-next:mcp`, `cmux-next:chief`,
+    /// `cmux-next:agent:<session>`) so mutations sent by the app on behalf of an agent or
+    /// automation caller are attributed to that caller on the daemon instead of `user`.
+    public let originOverride: String?
     // crash-allow: an immutable pointer to a Rust scope that locks its own Mutex on every call (ffi.rs cmux_daemon_scope_call)
     private struct Handle: @unchecked Sendable {
         let raw: OpaquePointer
@@ -57,9 +61,10 @@ public final class DaemonCommandScope: Sendable {
     private let idleWaiters = Mutex<[CheckedContinuation<Void, Never>]>([])
     private let createdAt = ContinuousClock.now
 
-    public init(idempotencyKey: String? = nil) {
+    public init(idempotencyKey: String? = nil, originOverride: String? = nil) {
         let key = idempotencyKey.flatMap { $0.isEmpty ? nil : $0 }
         self.idempotencyKey = key
+        self.originOverride = originOverride.flatMap { $0.isEmpty ? nil : $0 }
         handle = Array((key ?? "").utf8).withUnsafeBufferPointer { cmux_daemon_scope_new($0.baseAddress, $0.count) }
             .map(Handle.init(raw:))
     }
