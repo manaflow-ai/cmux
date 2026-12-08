@@ -10,8 +10,10 @@ alone = true
 timeout = 1800
 title = "Old and new peers talk in both directions"
 about = "acpmux, cmux-remote, cmux-mobile-link and the relay frame run their new code against a peer that knows only the PR base's messages, both ways, and fail on a message the other side never listed; each protocol's wire manifest matches its code"
-needs = ["rust"]
+# cmux-remote builds libghostty-vt with the Zig version pinned by ghostty-next.
+needs = ["rust", "zig"]
 inputs = [
+  "ghostty-next",
   "cmux-tui/spec/wire/**",
   "cmux-tui/crates/cmux-wire-lockstep/**",
   "cmux-tui/crates/acpmux/spec/**",
