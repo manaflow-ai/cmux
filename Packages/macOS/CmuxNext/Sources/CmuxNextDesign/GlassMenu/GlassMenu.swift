@@ -53,7 +53,7 @@ public final class GlassMenu {
         // A click in a submenu, or in the menu a submenu opened from, is inside the menu.
         host.keepsOpen = { [weak self] event in
             guard let self else { return false }
-            return self.isInChain(event.window) || self.isOnAnchor(event)
+            return self.isInChainCard(event) || self.isOnAnchor(event)
         }
         // A submenu giving the keys back, or taking them, never closes a layer: the root's rules
         // (a click elsewhere, the app going inactive, Escape) close the whole chain.
@@ -219,7 +219,7 @@ public final class GlassMenu {
             chain.append(current)
             menu = current.child
         }
-        for current in chain.reversed() where current.isShown && current.panel.frame.contains(point) {
+        for current in chain.reversed() where current.isShown && current.panel.popupCardFrame.contains(point) {
             let local = current.list.convert(current.panel.convertPoint(fromScreen: point), from: nil)
             return (current, current.list.index(at: local))
         }
@@ -312,6 +312,12 @@ public final class GlassMenu {
     private func isOnAnchor(_ event: NSEvent) -> Bool {
         guard let anchor = root.anchorView, let window = anchor.window, event.window === window else { return false }
         return anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil))
+    }
+
+    /// `event` landed inside one of this chain's menu cards (excluding the transparent shadow band).
+    private func isInChainCard(_ event: NSEvent) -> Bool {
+        guard let window = event.window, isInChain(window) else { return false }
+        return window.containsPopupCardClick(event)
     }
 
     /// `window` is one of this chain's panels.

@@ -18,7 +18,15 @@ public extension NSWindow {
     /// the content edge nearest `anchor` (screen coordinates), at the
     /// anchor's horizontal center when that falls inside the popup.
     func popupPivot(toward anchor: CGRect) -> CGPoint {
-        let bounds = contentView?.bounds ?? CGRect(origin: .zero, size: frame.size)
+        let host = contentView as? PopupHostView
+        let cardBounds: CGRect? = host.flatMap { host in
+            if !host.card.frame.isEmpty { return host.card.frame }
+            let resting = host.restingCardRect
+            return resting.width > 0 && resting.height > 0 ? resting : nil
+        }
+        let bounds = cardBounds
+            ?? contentView?.bounds
+            ?? CGRect(origin: .zero, size: frame.size)
         let x = min(max(anchor.midX - frame.minX, bounds.minX), bounds.maxX)
         // Window content is y-up: an anchor above the popup pivots on its top edge.
         let y = anchor.midY >= frame.midY ? bounds.maxY : bounds.minY
