@@ -3648,7 +3648,10 @@ function recorded(result: MutationResult): HistoryMutationResult {
  * defaults (unset: all of them) labeled built-in, built-in first (BrowserSiteEngines.webKitSites). */
 export function mockWebKitSites(value: unknown): WebKitRuleSite[] {
   const defaults = (rowsByKey.get("browser.siteEngines")?.default ?? {}) as Record<string, string>;
-  const rules = (value && typeof value === "object" && !Array.isArray(value) ? value : defaults) as Record<string, string>;
+  const rules = (value && typeof value === "object" && !Array.isArray(value) ? value : defaults) as Record<
+    string,
+    string
+  >;
   return Object.keys(rules)
     .filter((site) => rules[site] === "webkit")
     .map((site) => ({ site, built_in: defaults[site] === "webkit" }))

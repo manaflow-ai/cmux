@@ -18,7 +18,7 @@ import { mockDefaultEnvironment, mockTeamEnvironment } from "./mockCloudEnvironm
 import type { CloudEnvironment } from "../cloud/environmentModel";
 import { mockThemeColors } from "./mockThemes";
 import { schema } from "./schema";
-import { mockDevicesState, mockDomains } from "./mockProvider";
+import { mockDevicesState, mockDomains, mockWebKitSites } from "./mockProvider";
 import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 import MARTIN_PANDEMONIUM from "../../gallery/fixtures/art/martin-pandemonium.jpg?inline";
 import FRIEDRICH_FOREST_MOONLIGHT from "../../gallery/fixtures/art/friedrich-forest-moonlight.jpg?inline";
@@ -1119,6 +1119,13 @@ Object.assign(variants, {
   }),
   "not-found": variant("general", { options: { failing: { "cmux.settings.snapshot": "cmux.settings.not_found" } } }),
   "managed-controls": variant("browser", { focus: "browser.remoteLocalhost" }),
+  // Sites Moved to WebKit: the built-in browser.siteEngines sites (Spotify, Netflix, ...) above one learned site.
+  "webkit-sites": variant("browser", {
+    focus: "browser.learnedWebKitSites",
+    host: { ...host, browser_webkit_sites: mockWebKitSites(undefined) },
+    options: { values: { "browser.learnedWebKitSites": ["listen.tidal.com"] } },
+    note: "The built-in WebKit sites, read-only and labeled Built-in, above the person's own site and the Add field.",
+  }),
   "empty-rooms": variant("rooms", { host: { ...host, rooms: [], browser_profiles: [] } }),
   "unsupported-rooms": variant("rooms", { host: { ...host, rooms: null } }),
   "empty-machines": variant("machines", { host: { ...host, machines: [] } }),
