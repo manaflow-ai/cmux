@@ -12,6 +12,7 @@ import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
+import { INCLUDED_MARK } from "../../../agent-session/acpmux/cloudV2Inference";
 import { consentView, type ConsentPort, type InferenceTiers } from "../../../agent-session/acpmux/inferenceConsent";
 import { InferenceConsentDialog } from "../../../agent-session/acpmux/InferenceConsentDialog";
 import { intl } from "../../../ui/intl";
@@ -22,6 +23,7 @@ import { keepCloudIncluded } from "../../../agent-session/acpmux/cloudIncludedKe
 import { settingsKeys } from "../queries";
 import { locale } from "../strings";
 import { GroupHeader } from "./GroupHeader";
+import { ModelProviderMark } from "./ModelProviderMark";
 
 const INCLUDED_MODELS_KEY = [...settingsKeys.all, "cloudInference"] as const;
 
@@ -142,7 +144,10 @@ export function IncludedModelsView({
         {offer.map((entry) => (
           <div className="row" key={entry.id} data-included-model={entry.id}>
             <div className="flex items-center justify-between gap-4">
-              <span>{entry.name}</span>
+              <div className="flex min-w-0 items-center gap-2.5">
+                <ModelProviderMark mark={{ agent: INCLUDED_MARK }} />
+                <span>{entry.name}</span>
+              </div>
               <span className="row-help m-0" data-included-model-tier={entry.tier}>
                 {t(entry.tier === "retained" ? "cloudIncluded.settings.tierShared" : "cloudIncluded.settings.tierZdr")}
               </span>

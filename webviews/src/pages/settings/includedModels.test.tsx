@@ -73,6 +73,9 @@ test("the model is listed under the backend's name, and Zero data retention is o
   const element = section(rendered)!;
   expect(element.querySelector("h3")?.textContent).toBe("Included models");
   expect(element.querySelector("[data-included-model]")?.textContent).toBe("Particle-1Zero data retention");
+  const mark = element.querySelector("[data-included-model] .models-provider-mark svg");
+  expect(mark).not.toBeNull();
+  expect(mark?.getAttribute("data-agent")).toBe("cmux");
   expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("on");
   expect(toggle(rendered).getAttribute("aria-checked")).toBe("true");
   // What turning it off gives is the backend's number, whatever it is.
