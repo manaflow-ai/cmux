@@ -1258,6 +1258,8 @@ test("the account corner shows the selected harness's launch account before a ch
   expect(popup().querySelector(".acpmux-cols-profile")?.getAttribute("aria-label")).toContain("Codex Work");
   await click(tab("Claude"));
   expect(popup().querySelector(".acpmux-cols-profile")?.getAttribute("aria-label")).toContain("Claude New Chat");
+  await openCard();
+  expect(cardWho().detail).toContain("Default");
   expect(requests).toBe(1);
   expect(calls.picks).toEqual([]);
   expect(calls.routes).toEqual([]);

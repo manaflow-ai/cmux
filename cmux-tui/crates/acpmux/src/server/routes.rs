@@ -47,8 +47,8 @@ fn params_of(file: &routes::RouteFile) -> Value {
     v
 }
 
-/// The account a new local chat of this profile would use. Only display fields cross the
-/// bridge; a preview does not start a harness or try its credentials.
+/// The account a new local chat uses without a chat or a workspace route in its session env.
+/// The local pane starts it this way. The bridge only needs the account’s display fields.
 fn preview_account(
     profile: &crate::config::HarnessProfile,
     family: &str,

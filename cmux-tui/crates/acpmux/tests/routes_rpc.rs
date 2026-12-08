@@ -291,7 +291,21 @@ notes = "The work account"
     // The default route reaches the harness; the profile's key and the
     // inherited token do not.
     local.ok("_acpmux/route/default.set", json!({"scope": "global", "routeId": "proxy-a"})).await;
-    let new = local.ok("session/new", json!({"cwd": std::env::temp_dir(), "mcpServers": []})).await;
+    let workspace = "05acdcc7-58c0-44a1-9e4d-3afc29204965";
+    local
+        .ok(
+            "_acpmux/route/default.set",
+            json!({"scope": format!("workspace:{workspace}"), "routeId": "proxy-b"}),
+        )
+        .await;
+    // The app supplies a workspace ID for placement without making it a session env route scope.
+    let new = local
+        .ok(
+            "session/new",
+            json!({"cwd": std::env::temp_dir(), "mcpServers": [],
+                "_meta": {"acpmux": {"workspaceId": workspace}}}),
+        )
+        .await;
     let id = new["sessionId"].as_str().unwrap().to_owned();
     assert_eq!(
         local.env_of(&id, "ANTHROPIC_BASE_URL").await,
@@ -372,6 +386,25 @@ notes = "The work account"
     );
     assert_eq!(
         preview["accountPreviews"]["fake-codex"]["id"], "codex-login", "{preview}"
+    );
+    // A session started with an explicit workspace env uses the workspace's route instead.
+    let scoped = local
+        .ok(
+            "session/new",
+            json!({"cwd": std::env::temp_dir(), "mcpServers": [],
+                "_meta": {"acpmux": {"env": {"CMUX_WORKSPACE_ID": workspace}}}}),
+        )
+        .await;
+    let scoped_id = scoped["sessionId"].as_str().unwrap();
+    let scoped_routes = app.ok("_acpmux/route/list", json!({"sessionId": scoped_id})).await;
+    assert_eq!(
+        scoped_routes["active"],
+        json!({"routeId": "proxy-b", "scope": "workspace"}),
+        "{scoped_routes}"
+    );
+    assert_eq!(
+        local.env_of(scoped_id, "ANTHROPIC_BASE_URL").await,
+        "ANTHROPIC_BASE_URL=http://127.0.0.1:9/b"
     );
     assert!(preview.get("bindings").is_none(), "{preview}");
     assert!(!preview.to_string().contains("ROUTES_TEST_KEY"), "{preview}");

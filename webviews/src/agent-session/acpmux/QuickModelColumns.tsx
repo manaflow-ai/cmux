@@ -1310,11 +1310,12 @@ function Columns({
         : (signIn ?? routeFace?.name ?? fallbackName);
   // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
+  const defaultAccount = preview?.source === "route" || preview?.source === "profile";
   const faceDetail = signedOut
     ? owner?.logInLabel
       ? ownerName
       : t("picker.signInToUse", { harness: ownerName })
-    : [kindLabel(activeAccount?.kind), accountHarness]
+    : [defaultAccount ? t("picker.default") : undefined, kindLabel(activeAccount?.kind), accountHarness]
         // Never the name again under itself ("Claude Code / Claude Code", cmux#66053): a harness
         // whose default route is named as the harness has nothing more to say there.
         .filter((part) => !!part && part !== faceName)
