@@ -28,6 +28,7 @@ import argparse, json, os, plistlib, signal, socket, statistics, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
+from build_names import of_app, socket_paths  # noqa: E402
 
 p = argparse.ArgumentParser()
 p.add_argument("--app", required=True)
@@ -42,7 +43,12 @@ os.makedirs(o.out, exist_ok=True)
 APP = o.app.rstrip("/")
 with open(os.path.join(APP, "Contents/Info.plist"), "rb") as f:
     BINARY = os.path.join(APP, "Contents/MacOS", plistlib.load(f)["CFBundleExecutable"])
-SOCKET = f"/tmp/cmux-debug-{o.tag}.sock"
+# The app's own control socket, as the build names it (build_names.py): the moved one first, then its /tmp link.
+SOCKETS = socket_paths(of_app(APP)["socket"], os.environ["HOME"])
+
+
+def socket_path():
+    return next((path for path in SOCKETS if os.path.exists(path)), SOCKETS[-1])
 WINDOW = (40, 40, 1280, 760)
 
 
@@ -50,7 +56,7 @@ def rpc(method, params=None, timeout=30):
     try:
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         conn.settimeout(timeout)
-        conn.connect(SOCKET)
+        conn.connect(socket_path())
         conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
         buf = b""
         while not buf.endswith(b"\n"):
@@ -110,8 +116,6 @@ with open(config, "w") as f:
 ghostty = os.path.join(scratch, "ghostty")
 with open(ghostty, "w") as f:
     f.write("background = #ff00ff\nforeground = #ff00ff\ncursor-color = #ff00ff\n")
-if os.path.exists(SOCKET):
-    os.unlink(SOCKET)
 env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
        "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": config, "CMUX_NEXT_GHOSTTY_CONFIG": ghostty,
@@ -122,7 +126,7 @@ log = open(os.path.join(o.out, "app.log"), "a")
 app = subprocess.Popen([BINARY, "--skip-onboarding"], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
 result = {"arm": o.arm, "notes": []}
 try:
-    if not wait(lambda: os.path.exists(SOCKET) and "error" not in (rpc("debug.focus") or {"error": 1}), 180):
+    if not wait(lambda: any(os.path.exists(path) for path in SOCKETS) and "error" not in (rpc("debug.focus") or {"error": 1}), 180):
         sys.exit(f"TRDL-FAIL {o.arm} app did not come up")
     rpc("debug.onboarding", {"action": "close"})
     action("newTab", focus=True)
