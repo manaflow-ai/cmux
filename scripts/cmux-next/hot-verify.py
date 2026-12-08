@@ -2052,6 +2052,10 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
             shutil.rmtree(tree, ignore_errors=True)
     if not (tree / ".git").exists():
         tree.parent.mkdir(parents=True, exist_ok=True)
+        # A pooled tree whose folder went away (a cache sweep, a killed look) stays registered in REPO, and
+        # `worktree add` then refuses it: "is a missing but already registered worktree" (cmux#75271's look on
+        # a gui-01 Mac mini, 2026-12-08). Prune the stale record first.
+        git(repo, "worktree", "prune", check=False)
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
         git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
         git(tree, "checkout", "-q", head)
