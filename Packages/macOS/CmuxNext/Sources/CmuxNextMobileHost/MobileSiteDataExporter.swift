@@ -50,7 +50,9 @@ public struct MobileSiteDataExporter {
 
     public func read(_ request: MobileHostSiteDataRequest) async throws -> MobileHostSiteData {
         let initial = snapshot()
-        guard !initial.incognito, !initial.agentsProfile else { throw MobileSiteDataExportError.privateProfile }
+        // Incognito pages stay hidden from other devices. The Agents profile is the person's too and goes like any
+        // other (T45, Aziz 2026-12-06: "everything should be allowed by default").
+        guard !initial.incognito else { throw MobileSiteDataExportError.privateProfile }
         func checkPage() throws {
             guard isCurrent(), snapshot() == initial, initial.url == request.url, !initial.isLoading else {
                 throw MobileSiteDataExportError.pageChanged

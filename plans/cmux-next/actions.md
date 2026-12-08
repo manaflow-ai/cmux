@@ -40,7 +40,7 @@ Declare its placements (menu, group, rank) and whether the CLI offers it, or nam
 - `pane`: 142
 - `screen`: 65
 - `tab`: 113
-- `terminal`: 44
+- `terminal`: 42
 - `browser`: 273
 - `sidebar`: 93
 - `notifications`: 34
@@ -49,9 +49,9 @@ Declare its placements (menu, group, rank) and whether the CLI offers it, or nam
 - `remote`: 39
 - `settings`: 189
 
-## Counts (1599 actions)
+## Counts (1597 actions)
 
-Palette 1539, CLI verbs 922, right-click 626, MCP tools 837.
+Palette 1537, CLI verbs 920, right-click 626, MCP tools 835.
 
 ## Menus
 
@@ -158,7 +158,7 @@ Palette 1539, CLI verbs 922, right-click 626, MCP tools 837.
 
 **minimalMenu** (4): `space.newWindow`, `space.setDefaults`, `space.clearDefaults`, `browserProfile.clearSpaceDefault`
 
-**pointerMenuTrim** (89): `reopenPreviousSession`, `copyWorkspaceSSHError`, `revealWorkspaceInFinder`, `palette.copyWorkspaceIDAndRef`, `palette.openWorkspacePullRequests`, `workspace.newAtTop`, `workspace.newAtBottom`, `workspace.copyPath`, `pane.moveToWorkspace`, `space.new`, `space.newIncognito`, `workspace.unpinFromSpace`, `terminal.setTheme`, `terminal.clearTheme`, `newPaneAutoLayout`, `newFloatingPane`, `triggerFlash`, `palette.swapWithSession`, `toggleCanvasLayout`, `palette.newSimulatorPane`, `palette.toggleTabUnread`, `palette.toggleFullWidthTab`, `tab.muteOtherAudio`, `tab.screenshot`, `workspace.showResources`, `terminal.keep`, `terminal.pinTail`, `browser.resetPinnedTab`, `browserProfile.move`, `browserProfile.setProxy`, `browserProfile.clearProxy`, `toggleSidebar`, `palette.enableMinimalMode`, `palette.disableMinimalMode`, `agentChat.toggleNotificationMute`, `agentPane.adoptAsChief`, `agent.moveToMachine`, `remote.connect`, `device.add`, `remote.newGroup`, `remote.openTerminalHere`, `workspace.setRemoteLocalhost`, `cloud.computerControl`, `cloud.chiefComputer`, `workspace.setTint`, `hibernateTab`, `neverHibernateSite`, `wakeTab`, `workspace.archiveSettled`, `tab.moveToSpace`, `tab.moveToWindow`, `tab.duplicateToNewSplit`, `column.moveLeft`, `column.moveRight`, `column.center`, `column.widthOneThird`, `column.widthHalf`, `column.widthTwoThirds`, `column.widthFull`, `column.dock`, `column.dockLeft`, `column.dockRight`, `column.dockTop`, `column.dockBottom`, `column.float`, `column.undock`, `workspace.dockLeft`, `workspace.dockRight`, `workspace.dockTop`, `workspace.dockBottom`, `workspace.undock`, `workspace.toggleDockFloating`, `window.movePaneToDock`, `sidebar.home.add`, `sidebar.noFade.on`, `sidebar.noFade.off`, `sidebar.controlsOnHover.on`, `sidebar.controlsOnHover.off`, `sidebar.floatOnHover.on`, `sidebar.floatOnHover.off`, `sidebar.custom.toggle`, `sidebar.groupBy.none`, `sidebar.groupBy.folder`, `sidebar.density.compact`, `sidebar.density.comfortable`, `sidebar.density.expanded`, `sidebar.compactList.toggle`, `sidebar.layout.reset`, `appStore.show`
+**pointerMenuTrim** (87): `reopenPreviousSession`, `copyWorkspaceSSHError`, `revealWorkspaceInFinder`, `palette.copyWorkspaceIDAndRef`, `palette.openWorkspacePullRequests`, `workspace.newAtTop`, `workspace.newAtBottom`, `workspace.copyPath`, `pane.moveToWorkspace`, `space.new`, `space.newIncognito`, `workspace.unpinFromSpace`, `newPaneAutoLayout`, `newFloatingPane`, `triggerFlash`, `palette.swapWithSession`, `toggleCanvasLayout`, `palette.newSimulatorPane`, `palette.toggleTabUnread`, `palette.toggleFullWidthTab`, `tab.muteOtherAudio`, `tab.screenshot`, `workspace.showResources`, `terminal.keep`, `terminal.pinTail`, `browser.resetPinnedTab`, `browserProfile.move`, `browserProfile.setProxy`, `browserProfile.clearProxy`, `toggleSidebar`, `palette.enableMinimalMode`, `palette.disableMinimalMode`, `agentChat.toggleNotificationMute`, `agentPane.adoptAsChief`, `agent.moveToMachine`, `remote.connect`, `device.add`, `remote.newGroup`, `remote.openTerminalHere`, `workspace.setRemoteLocalhost`, `cloud.computerControl`, `cloud.chiefComputer`, `workspace.setTint`, `hibernateTab`, `neverHibernateSite`, `wakeTab`, `workspace.archiveSettled`, `tab.moveToSpace`, `tab.moveToWindow`, `tab.duplicateToNewSplit`, `column.moveLeft`, `column.moveRight`, `column.center`, `column.widthOneThird`, `column.widthHalf`, `column.widthTwoThirds`, `column.widthFull`, `column.dock`, `column.dockLeft`, `column.dockRight`, `column.dockTop`, `column.dockBottom`, `column.float`, `column.undock`, `workspace.dockLeft`, `workspace.dockRight`, `workspace.dockTop`, `workspace.dockBottom`, `workspace.undock`, `workspace.toggleDockFloating`, `window.movePaneToDock`, `sidebar.home.add`, `sidebar.noFade.on`, `sidebar.noFade.off`, `sidebar.controlsOnHover.on`, `sidebar.controlsOnHover.off`, `sidebar.floatOnHover.on`, `sidebar.floatOnHover.off`, `sidebar.custom.toggle`, `sidebar.groupBy.none`, `sidebar.groupBy.folder`, `sidebar.density.compact`, `sidebar.density.comfortable`, `sidebar.density.expanded`, `sidebar.compactList.toggle`, `sidebar.layout.reset`, `appStore.show`
 
 ## Exemptions: mcp
 

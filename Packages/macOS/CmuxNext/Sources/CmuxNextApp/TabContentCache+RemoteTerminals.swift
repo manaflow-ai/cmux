@@ -31,7 +31,7 @@ extension TabContentCache {
                                       initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(identity, carrying: carried)
         // Its link state is the terminal's session's; it has no tab there.
-        let entry = TerminalEntry(validity: validity, session: session, io: io, themeKey: TerminalThemeKey(machine: daemon.machineID, tab: tab),
+        let entry = TerminalEntry(validity: validity, session: session, io: io,
                                   store: daemon.store, surface: TerminalAttachment.unresolvedSurface)
         terminals[key] = entry
         session.delegate = sessionDelegate

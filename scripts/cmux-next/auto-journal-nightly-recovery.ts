@@ -571,6 +571,8 @@ async function main() {
     for (const secret of secrets.filter(Boolean)) message = message.split(secret).join("[redacted]");
     writeFileSync(path.join(out, "failure.txt"), message.replace(/sk-ant-oat01-[\x21-\x7e]+/g, "[redacted]"), { mode: 0o600 });
     evidence.error = `verification failed during ${stage}; details retained privately`;
+    // A failing stage must say why in the job log: the redacted first 400 characters (secrets already removed above).
+    console.error(`::error::auto-journal recovery failed during ${stage}: ${message.replace(/[\r\n]+/g, " | ").replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "[email]").slice(0, 400)}`);
   } finally {
     sock?.close();
     stubChild?.kill("SIGTERM");

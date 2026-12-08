@@ -37,6 +37,10 @@ test("the Cloud bridge is never named: a chat on it is its agent's, else Cloud",
   const { agentName, chatAgentName } = await import("./agents");
   expect(agentName("cloud-v2", "Cloud V2")).toBe("Cloud");
   expect(agentName("cloud-v2")).toBe("Cloud");
+  // A name a picker gave the entry (the agent the chat runs, cmux for the included models) is that entry's.
+  expect(agentName("cloud-v2", "cmux")).toBe("cmux");
+  expect(agentName("cloud-v2", "Claude Code")).toBe("Claude Code");
+  expect(agentName("cloud-v2", "cloud-v2")).toBe("Cloud");
   expect(chatAgentName({ harness: "cloud-v2", model: "claude/claude-opus-5-5" }, "Cloud V2")).toBe("Claude Code");
   expect(chatAgentName({ harness: "cloud-v2", model: "codex/default" })).toBe("Codex");
   expect(chatAgentName({ harness: "cloud-v2" }, "Cloud V2")).toBe("Cloud");

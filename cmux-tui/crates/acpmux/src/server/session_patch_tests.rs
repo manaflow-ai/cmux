@@ -191,3 +191,37 @@ fn the_row_sent_longest_ago_goes_first() {
     assert!(matches!(rows.change("a", false, &json!({"n": 2})), Change::Patch { .. }));
     assert!(matches!(rows.change("b", false, &json!({"n": 1})), Change::Whole { row_seq: 1 }));
 }
+
+/// A change hashes each value of the new row once, the shape the connection keeps: the diff
+/// compares that shape with the held one, never hashing the row again (it hashed every row twice,
+/// about half of `send_row` with 25 chats streaming).
+#[test]
+fn a_change_hashes_the_new_row_once() {
+    let row = |n: u64| json!({"status": "running", "seq": n, "title": "t", "timeBreakdown": {"totalMs": n, "spans": spans(0..64, 63)}, "tools": [{"name": "a"}, {"name": "b"}]});
+    let mut rows = SentRows::default();
+    let before = hashed();
+    rows.change("s", true, &row(1));
+    let whole = hashed() - before;
+    let before = hashed();
+    let Change::Patch { patch, .. } = rows.change("s", true, &row(2)) else {
+        panic!("a second row of the same kind is a patch")
+    };
+    assert_eq!(hashed() - before, whole, "a patch hashes what the whole row did, once");
+    assert_eq!(patch["seq"], json!(2), "{patch}");
+    assert_eq!(patch["timeBreakdown"]["totalMs"], json!(2), "{patch}");
+    assert!(patch.get("tools").is_none() && patch.get("status").is_none(), "{patch}");
+}
+
+/// A number is hashed by its value: equal numbers are the same row, different ones are not,
+/// whatever their form.
+#[test]
+fn numbers_hash_by_their_value() {
+    assert_eq!(
+        roundtrip(json!({"a": 1, "b": -1, "c": 1.5}), json!({"a": 1, "b": -1, "c": 1.5})),
+        json!({})
+    );
+    let patch = roundtrip(json!({"a": 1, "b": -1, "c": 1.5}), json!({"a": 2, "b": -2, "c": 2.5}));
+    assert_eq!(patch, json!({"a": 2, "b": -2, "c": 2.5}));
+    assert_eq!(roundtrip(json!({"a": 1}), json!({"a": 1.0})), json!({"a": 1.0}));
+    assert_eq!(roundtrip(json!({"a": u64::MAX}), json!({"a": -1})), json!({"a": -1}));
+}

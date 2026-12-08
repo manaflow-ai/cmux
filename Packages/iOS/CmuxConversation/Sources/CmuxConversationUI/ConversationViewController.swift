@@ -15,6 +15,10 @@ public struct ConversationPresentationOptions {
     public var trailingSymbol: String
     /// Host customization; the default retains the Messages presentation.
     public var header: ConversationHeaderPresentation
+    /// A conversation with no messages yet opens with the keyboard up, as a new message does in
+    /// Messages. False for one that is a tab's root (Chief's): the app opens on it, and a keyboard
+    /// nobody asked for would cover the tab bar.
+    public var focusesComposerWhenEmpty: Bool
 
     public init(
         placeholder: String? = nil,
@@ -22,7 +26,8 @@ public struct ConversationPresentationOptions {
         serviceSubtitle: String? = nil,
         unreadCount: Int = 0,
         trailingSymbol: String = "video",
-        header: ConversationHeaderPresentation = .init()
+        header: ConversationHeaderPresentation = .init(),
+        focusesComposerWhenEmpty: Bool = true
     ) {
         self.placeholder = placeholder
         self.serviceTitle = serviceTitle
@@ -30,6 +35,7 @@ public struct ConversationPresentationOptions {
         self.unreadCount = unreadCount
         self.trailingSymbol = trailingSymbol
         self.header = header
+        self.focusesComposerWhenEmpty = focusesComposerWhenEmpty
     }
 }
 
@@ -51,6 +57,19 @@ public final class ConversationViewController: UIViewController {
         didSet {
             guard oldValue != headerAccessoryRoom, isViewLoaded else { return }
             view.setNeedsLayout()
+        }
+    }
+    /// How far the message field rests below the bottom safe-area edge with no keyboard
+    /// (``ConversationKeyboardPinGeometry/restingFieldDrop``): a host whose bottom safe area ends
+    /// at its own bar adds it, and a gap, to keep the field off the bar.
+    public static var restingFieldDrop: CGFloat { ConversationKeyboardPinGeometry.restingFieldDrop }
+    /// The host says why the conversation is not connected somewhere else (Chief's root shows a
+    /// toast for the link to the Mac, no Mac, or Chief not started there): the header's
+    /// "Connecting…" line stays off while it does, so the screen says one thing.
+    public var connectionStatusHidden = false {
+        didSet {
+            guard oldValue != connectionStatusHidden, isViewLoaded else { return }
+            updateConnectionStatus()
         }
     }
     /// The header's bottom edge in this controller's view, below its
@@ -194,6 +213,8 @@ public final class ConversationViewController: UIViewController {
     var backUnreadCount: Int?
     private var headerUnreadCount: Int { backUnreadCount ?? options.unreadCount }
     private var lastBottomInset: CGFloat = 0
+    /// The transcript's size at the last layout pass (``followNewestAfterResize()``).
+    private var lastTranscriptSize: CGSize = .zero
     /// Whether the reader is following the bottom. Only the reader's own
     /// scrolling (or a send) changes it; inset changes never do.
     var isPinnedToBottom = true
@@ -266,6 +287,8 @@ public final class ConversationViewController: UIViewController {
     var photoDrawer: ConversationPhotoSheetController?
     var photoSheetLink: CADisplayLink?
     var pickedAssets: [String: UUID] = [:]
+    /// A received video being read from the owner to play (one at a time).
+    var loadingVideoID: String?
     /// The open Quick Look preview's data source (photos and documents).
     var quickLookPresenter: ConversationQuickLookPresenter?
     /// The photo viewer's zoom transition (the presented viewer holds it weakly).
@@ -417,10 +440,7 @@ public final class ConversationViewController: UIViewController {
             top.edge = .top
             header.addInteraction(top)
             collectionView.bottomEdgeEffect.style = .soft
-            let bottom = UIScrollEdgeElementContainerInteraction()
-            bottom.scrollView = collectionView
-            bottom.edge = .bottom
-            composerContainer.addInteraction(bottom)
+            composer.addBottomEdge(for: collectionView, host: composerContainer)
         }
 
         installGestures()
@@ -491,6 +511,7 @@ public final class ConversationViewController: UIViewController {
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        configureHeaderPlaceholder()
         if hidesNavigationBar { navigationController?.setNavigationBarHidden(true, animated: animated) }
         // In front: the theme takes this conversation's text size.
         ConversationThemeOwners.appeared(self)
@@ -564,6 +585,7 @@ public final class ConversationViewController: UIViewController {
             view.layoutIfNeeded()
         }
         updateInsets()
+        followNewestAfterResize()
         // A full field stops 3.3 pt below the header's bottom edge (and below a
         // host's pinned row), just under the name pill (Messages: field top 157.3 pt, pill bottom 148.6 pt).
         let fieldBottom = composerContainer.frame.maxY - 4
@@ -690,6 +712,18 @@ public final class ConversationViewController: UIViewController {
             }
         }
         lastBottomInset = bottom
+    }
+
+    /// The transcript took a new size (its first real one, when it was built off screen at a
+    /// zero or interim size; a rotation) while the reader rests on the newest message: it stays
+    /// on the newest. ``updateInsets()`` keeps it there only when an inset moves.
+    private func followNewestAfterResize() {
+        let size = collectionView.bounds.size
+        guard size != lastTranscriptSize else { return }
+        lastTranscriptSize = size
+        guard hasPositionedInitially, isPinnedToBottom, !collectionView.isTracking, !collectionView.isDecelerating else { return }
+        collectionView.layoutIfNeeded()
+        collectionView.contentOffset = bottomOffset
     }
 
     /// 0 with the keyboard hidden, 1 when it is fully shown (the share of the
@@ -943,10 +977,8 @@ public final class ConversationViewController: UIViewController {
         detailsController?.storeDidChange(change)
         switch change {
         case .connection:
-            header.setConnectionStatus(store.connection == .connected ? nil : String(localized: "conversation.header.connecting", defaultValue: "Connecting…", bundle: .module))
-            // A host's pinned row sits under that line: it moves with it.
-            parent?.view.setNeedsLayout()
-            if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: headerUnreadCount) }
+            updateConnectionStatus()
+            if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: headerUnreadCount) } else { configureHeaderPlaceholder() }
             return
         case .readState:
             updateCatchUp()
@@ -1215,6 +1247,24 @@ public final class ConversationViewController: UIViewController {
     private var isHeldPageLandingScheduled = false
     private var rebuildSerial = 0
 
+    /// The header's "Connecting…" line while the store is not connected, unless the host says why
+    /// itself (``connectionStatusHidden``).
+    func updateConnectionStatus() {
+        let connecting = store.connection != .connected && !connectionStatusHidden
+        header.setConnectionStatus(connecting ? String(localized: "conversation.header.connecting", defaultValue: "Connecting…", bundle: .module) : nil)
+        // A host's pinned row sits under that line: it moves with it.
+        parent?.view.setNeedsLayout()
+    }
+
+    /// Until the store names the conversation, the host's placeholder
+    /// (``ConversationHeaderPresentation/placeholder``): its name and avatar instead of a blank
+    /// header. The store's info replaces it the first time rows apply with it.
+    func configureHeaderPlaceholder() {
+        guard store.info == nil, let placeholder = options.header.placeholder else { return }
+        let me = store.meID ?? placeholder.participants.first(where: \.isMe)?.id
+        header.configure(info: placeholder, meID: me, unreadCount: headerUnreadCount)
+    }
+
     private var hasConfiguredHeader = false
     private var configuredHeaderTitle: String?
     private var didFocusEmptyConversation = false
@@ -1222,7 +1272,7 @@ public final class ConversationViewController: UIViewController {
     /// A conversation with no messages yet opens with the keyboard up, as a
     /// new message does in Messages.
     func focusComposerIfEmpty() {
-        guard !didFocusEmptyConversation, store.hasLoadedNewest, store.older == .exhausted,
+        guard options.focusesComposerWhenEmpty, !didFocusEmptyConversation, store.hasLoadedNewest, store.older == .exhausted,
               store.messages.isEmpty, view.window != nil else { return }
         didFocusEmptyConversation = true
         composer.textView.becomeFirstResponder()
@@ -1643,14 +1693,26 @@ public final class ConversationViewController: UIViewController {
                 collectionView.setContentOffset(collectionView.contentOffset, animated: false)
                 isScrollingToTop = false
             }
+            // A whole new window (the server's newest page over the kept messages, a trim) while the
+            // reader rests on the newest message: it stays on the newest, as a first load does. A row
+            // kept in place there needs a row on screen to keep: before the transcript was first laid
+            // out in a window (a tab's root, built at launch, takes the page while off screen) there
+            // was none, and the transcript stayed where the kept rows had put it, on old history.
+            let followsNewest = change == .reset && wasAtBottom && !collectionView.isTracking && !collectionView.isDecelerating
             UIView.performWithoutAnimation {
                 self.collectionView.performBatchUpdates(updates)
                 if structural, !updated.isEmpty { self.collectionView.reconfigureItems(at: updated) }
-                // The batch already prepared the new layout, so the anchor is
-                // restored first: laying out at the stale offset would build
-                // a screenful of cells (a page landing above shifts every
-                // row) only to throw them away.
-                self.restore(anchor)
+                if followsNewest {
+                    self.isPinnedToBottom = true
+                    self.collectionView.layoutIfNeeded()
+                    self.collectionView.contentOffset = self.bottomOffset
+                } else {
+                    // The batch already prepared the new layout, so the anchor is
+                    // restored first: laying out at the stale offset would build
+                    // a screenful of cells (a page landing above shifts every
+                    // row) only to throw them away.
+                    self.restore(anchor)
+                }
                 self.collectionView.layoutIfNeeded()
             }
             glideRegrouped(from: screenBefore)
@@ -2362,8 +2424,8 @@ extension ConversationViewController {
         let width = collectionView.bounds.width
         let scale = view.window?.screen.scale ?? traitCollection.displayScale
         let cellLayout = layoutCache.layout(for: model, width: width, margins: transcriptMargins)
-        for (index, frame) in cellLayout.imageFrames.enumerated() where index < model.message.imageAttachments.count {
-            let attachment = model.message.imageAttachments[index]
+        for (index, frame) in cellLayout.imageFrames.enumerated() where index < model.message.mediaAttachments.count {
+            let attachment = model.message.mediaAttachments[index]
             let pixelWidth = frame.width * scale
             guard ConversationImageLoader.shared.cachedImage(for: attachment, pixelWidth: pixelWidth) == nil else { continue }
             Task { _ = await ConversationImageLoader.shared.image(for: attachment, pixelWidth: pixelWidth) }

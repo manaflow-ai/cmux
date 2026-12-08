@@ -5,7 +5,8 @@ import XCTest
 /// pull to refresh spinner overlays over the first list row a bit towards the end in both chiefs and
 /// workspaces lists."
 ///
-/// Each test pulls Home's Chiefs list or the Workspaces list all the way while the list rig's read takes
+/// Each test pulls the Workspaces list all the way (Home's Chiefs list went with Home, 2026-12-06: the
+/// Chief tab is the main Chief's conversation) while the list rig's read takes
 /// `fetch` seconds (6 by default), then checks what Mail does:
 /// - while the wheel turns, the rows rest a 60 pt slot lower than before the pull, under the wheel;
 /// - frame by frame (the app's DEBUG ledger, read from the drawn layers), the wheel never drew over the
@@ -15,25 +16,12 @@ import XCTest
 ///   answers (Aziz's iPhone, 2026-12-05, Workspaces: "it also gets stuck on spinning every time") ends
 ///   there too, the read carrying on unseen;
 /// - once done, the rows are back where they were and stay there: the slot never opens again without
-///   a new pull. On Home a read still out after the wheel speaks in its toast ("Reconnecting…", as a read
-///   with no pull does), which takes its room above the rows until the read answers: the rows rest under it.
+///   a new pull.
 /// Frames of each moment are attached; the run's video is the frame-by-frame proof.
 final class PullToRefreshSlotUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
-
-    // MARK: Home's Chiefs list
-
-    @MainActor func testHomeLight() { home(mode: "light") }
-    @MainActor func testHomeDark() { home(mode: "dark") }
-    /// Aziz's Home: one Chief row.
-    @MainActor func testHomeOneRowLight() { home(mode: "light", rows: 1) }
-    @MainActor func testHomeOneRowDark() { home(mode: "dark", rows: 1) }
-    /// The Mac's link down (kept rows under "Can't reach"): the pull reconnects, the toast it had stays.
-    @MainActor func testHomeLinkDownDark() { home(mode: "dark", demo: "retry-home-offline") }
-    /// A read that never answers: the wheel goes 2 s after the lift.
-    @MainActor func testHomeReadNeverAnswersLight() { home(mode: "light", rows: 1, fetch: 600) }
 
     // MARK: Workspaces
 
@@ -54,49 +42,19 @@ final class PullToRefreshSlotUITests: XCTestCase {
     /// the 2 s deadline, Mac Studio's rows and the asleep Mac's own rows and line still on screen.
     @MainActor func testWorkspacesOneMacAsleepLight() { workspaces(mode: "light", demo: Self.asleep, fetch: 600) }
     @MainActor func testWorkspacesOneMacAsleepDark() { workspaces(mode: "dark", demo: Self.asleep, fetch: 600) }
-    /// Home for the asleep Mac: once the wheel has gone with the read still out, "Reconnecting…" in the
-    /// toast, as with no pull.
-    @MainActor func testHomeOneMacAsleepLight() { home(mode: "light", demo: Self.asleepHome, fetch: 600) }
-    @MainActor func testHomeOneMacAsleepDark() { home(mode: "dark", demo: Self.asleepHome, fetch: 600) }
 
     private static let asleep = "pull-one-mac-asleep"
-    private static let asleepHome = "pull-one-mac-asleep-home"
 
     /// The case's word in its frames' names.
     private func variant(_ demo: String?) -> String {
         switch demo {
-        case nil, "home-pull-refresh"?: ""
-        case Self.asleep?, Self.asleepHome?: "-one-asleep"
+        case nil: ""
+        case Self.asleep?: "-one-asleep"
         default: "-linkdown"
         }
     }
 
     // MARK: The screens
-
-    @MainActor
-    private func home(mode: String, rows: Int? = nil, demo: String = "home-pull-refresh", fetch: Double = 6) {
-        let app = XCUIApplication()
-        app.launchArguments += ["-cmuxMobile.settings.appearance", mode]
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        if let rows { app.launchEnvironment["CMUX_MOBILE_HOME_PULL_ROWS"] = "\(rows)" }
-        prepare(app, fetch: fetch)
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-demo", demo]
-        app.launch()
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 5) { app.buttons.element(boundBy: 0).tap() }
-        defer { app.terminate() }
-        let row = app.buttons[rows == nil ? "home.row.stress-4" : "home.row.stress-0"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 30), "Home's rows\n\(app.debugDescription)")
-        let name = "home\(rows.map { "-\($0)row" } ?? "")\(variant(demo))\(fetch > 60 ? "-noanswer" : "")-\(mode)"
-        pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.33, dy: 0.25), home: true)
-        if demo == Self.asleepHome {
-            // The asleep Mac's read is still out: the toast a retry with no pull shows.
-            let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Reconnecting")).firstMatch
-            XCTAssertTrue(toast.waitForExistence(timeout: 3), "\(name): no Reconnecting toast after the wheel\n\(app.debugDescription)")
-            XCTAssertTrue(row.exists, "\(name): the asleep Mac's kept rows went\n\(app.debugDescription)")
-            attach(app, "\(name)-4-after-the-wheel")
-        }
-    }
 
     @MainActor
     private func workspaces(mode: String, demo: String? = nil, largeType: Bool = false, fetch: Double = 6) {
@@ -136,7 +94,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
     /// A short pull first opens the search drawer above the rows (it stays open, as on a phone), which
     /// is where the rows rest; then a full pull, held, and let go.
     @MainActor
-    private func pull(_ app: XCUIApplication, row: XCUIElement, name: String, fetch: Double, start: CGVector, home: Bool = false) {
+    private func pull(_ app: XCUIApplication, row: XCUIElement, name: String, fetch: Double, start: CGVector) {
         sleep(1)
         attach(app, "\(name)-1-idle")
         let top = row.frame.minY
@@ -186,13 +144,6 @@ final class PullToRefreshSlotUITests: XCTestCase {
         // Never past the deadline, 2 s after the lift, whatever the read does. The wheel's own end (its
         // trace's `E`), not the read's: a read that never answers never counts as ended.
         let ended = waitUntil(timeout: 8) { self.ledger(app).liftToEndMs >= 0 }
-        // Home: once the wheel has gone with its read still out, the toast says "Reconnecting…" (as a read with
-        // no pull does) and takes its room above the rows; it goes when the read answers. A read that answers
-        // is waited for, so the watch below sees no toast come or go; one that never does keeps it.
-        if home, fetch <= 60 {
-            _ = waitUntil(timeout: fetch + 5) { self.homeReading(app) == false }
-            sleep(1)
-        }
         let back = waitUntil(timeout: 5) { abs(offRest()) < 2 }
         // At rest it stays: the slot never opens again without a new pull (a 2 s watch).
         var afterwards: [CGFloat] = []
@@ -304,15 +255,6 @@ final class PullToRefreshSlotUITests: XCTestCase {
     private func bannerRoom(_ app: XCUIApplication) -> CGFloat {
         let banner = app.descendants(matching: .any).matching(identifier: "connection.banner").firstMatch
         return banner.exists ? banner.frame.height + 16 : 0
-    }
-
-    /// Home's pull probe: whether the refresh's read is still out (nil without the readout).
-    @MainActor
-    private func homeReading(_ app: XCUIApplication) -> Bool? {
-        let element = app.descendants(matching: .any)["list.pullToRefresh.readout"]
-        guard element.exists, let value = element.value as? String else { return nil }
-        if value.contains("reading=true") { return true }
-        return value.contains("reading=false") ? false : nil
     }
 
     @MainActor
