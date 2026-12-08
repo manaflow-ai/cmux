@@ -304,6 +304,8 @@ class Bridge(unittest.TestCase):
         self.assertEqual(env["CMUX_CLOUD_V2_URL"], "https://api.example/v1/cloud/v2")
         self.assertEqual(json.loads(env["CMUX_CLOUD_V2_TOKEN_COMMAND"]), [self.cli, "--json", "auth", "token"])
         self.assertEqual(env["ACPMUX_SOCKET"], "/h/.acpmux/builds/com.x.side/acpmux.sock")
+        self.assertNotIn("OPENAI_API_KEY", env)
+        self.assertNotIn("SECRET", json.dumps(env))
 
     def test_a_long_home_gets_acpmuxs_short_socket(self):
         home = Path("/Volumes/ephemeral0/cmux-ci/fleet-worker/steps/" + "b" * 24
@@ -313,8 +315,6 @@ class Bridge(unittest.TestCase):
         self.assertLessEqual(len(sock.encode()), 103)
         self.assertEqual(sock, "/tmp/acpmux-501/b5f5a8da8ed338c7.sock")  # cmux-agent-pane-policy tests/socket_alias.rs pins the same path
         self.assertEqual(cmv.acpmux_socket(Path("/h"), uid=501), "/h/acpmux.sock")
-        self.assertNotIn("OPENAI_API_KEY", env)
-        self.assertNotIn("SECRET", json.dumps(env))
 
     def test_no_api_origin_is_the_rigs_and_never_prints_the_token(self):
         with self.assertRaises(cmv.Rig) as caught:
