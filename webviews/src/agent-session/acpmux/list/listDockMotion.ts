@@ -38,7 +38,11 @@ export const HELD_RISE_QUIET_MS = 1200;
 
 /// The list as the stack's motion needs it: whether the view follows the latest row, and the reader's
 /// move of `delta` px made for them (listEngine.ts `moveBy`), which returns how far the view went.
-export type DockMotionView = { follows: () => boolean; moveBy: (delta: number) => number };
+export type DockMotionView = {
+  follows: () => boolean;
+  /** `quiet`: the move is for a change the list draws later (its scroll event renders nothing). */
+  moveBy: (delta: number, quiet?: boolean) => number;
+};
 
 /// The stack's motion as the measure reads it. `resized`: the stack's observer heard of a resize.
 /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink), 0 once it rests.

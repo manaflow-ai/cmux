@@ -45,7 +45,7 @@ const PRESSES = 6;
 const RUNS = Math.max(1, Number(process.env.SHIFT_ENTER_RUNS) || 5);
 // Dropped frames over the PRESSES keys, median of RUNS, in the one-line case (the field grows a line a key).
 // Chromium at 4x CPU throttle. WebKit is not budgeted: its runs span 9 to 87 on one host.
-const DROPPED_MEDIAN_BUDGET: Record<string, number | undefined> = { chromium: 99 };
+const DROPPED_MEDIAN_BUDGET: Record<string, number | undefined> = { chromium: 12 };
 const quantile = (values: number[], q: number) => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)]!;

@@ -33,6 +33,7 @@ import { WaitSpinner } from "../conversation/WaitSpinner";
 import { PANE_MARK_DELAY_MS } from "../paneLoadingTiming";
 import { OlderLoadingMark } from "./OlderLoadingMark";
 import { OLDER_SPINNER_BOX, showsOlderLoadingMark } from "./olderLoadingMarkModel";
+import { ROOM_LAG_PROPERTY } from "../list/useListView";
 
 type MinimapProps = React.ComponentProps<typeof ThreadMinimap>;
 
@@ -297,7 +298,8 @@ export function drawTranscriptShell({
                 // The rows' insets resolved once as px (`cmux.acpmux.rowInsetPx`, off by default; RowInsetPx.ts).
                 data-row-inset-px={rowInsetPxOn() || undefined}
                 style={{
-                  height: layout.totalHeight,
+                  // Plus the room a line of the prompt field took since the list drew (useListView.ts `useListDock`).
+                  height: `calc(${layout.totalHeight}px + var(${ROOM_LAG_PROPERTY}, 0px))`,
                   width: lane > 0 ? `calc(100% + ${lane}px)` : undefined,
                 }}
               >
