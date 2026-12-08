@@ -21,12 +21,15 @@ public nonisolated struct ScreenCaptureAccess: Sendable {
     /// Opens Privacy & Security › Screen & System Audio Recording in System Settings.
     public let openSettings: @MainActor @Sendable () -> Void
 
+    /// Opens Privacy & Security › Screen & System Audio Recording in System Settings.
+    @MainActor public static func openSystemSettings() {
+        if let url = settingsURL { _ = NSWorkspace.shared.openInForeground(url) }
+    }
+
     public init(
         preflight: @escaping @Sendable () -> Bool,
         request: @escaping @Sendable () -> Bool,
-        openSettings: @escaping @MainActor @Sendable () -> Void = {
-            if let url = ScreenCaptureAccess.settingsURL { _ = NSWorkspace.shared.openInForeground(url) }
-        }
+        openSettings: @escaping @MainActor @Sendable () -> Void = ScreenCaptureAccess.openSystemSettings
     ) {
         self.preflight = preflight
         self.request = request
