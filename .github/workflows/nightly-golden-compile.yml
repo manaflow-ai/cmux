@@ -51,6 +51,8 @@ jobs:
     # Swift compile, cut at 02:05. 75 min covers check + FFI build + compile with room.
     timeout-minutes: 75
     permissions:
+      # actions: write dispatches main's nightly-next tick the moment this commit is golden (the golden wake, below).
+      actions: write
       contents: read
       statuses: write # best-effort pending status
     outputs:
@@ -134,6 +136,27 @@ jobs:
             fi
           done
           echo "::warning title=golden status not written early::the compile job could not write nightly-golden/compile; the verdict job still writes it"
+      # The golden wake (Leo, 2026-12-08: "if it fucking built at 00:26, there's no reason why im getting it 2 fucking
+      # hours later"). This status is usually the last gate a commit passes, and nothing told the nightly-next tick:
+      # the commit waited for its 5-minute cron, a walk from the tip and the 10-minute cadence (3fc62c3a: golden
+      # 10:10Z, promotion asked 10:37Z). Dispatch main's tick with this commit as ready_sha: it asks this commit
+      # first, waits out no cadence, and keeps at most one wake waiting (nightly-next-tick.yml, "the golden wake").
+      # It runs from main: the feat-cmux-next copy of the tick has no ready_sha and its promotions are skipped
+      # (run 48037022923). The verdict job sends the same wake as the second sender.
+      - name: Wake main's nightly-next tick for the golden commit
+        if: steps.compile.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          COMPILED_SHA: ${{ steps.compile.outputs.sha }}
+        run: |
+          [[ "$COMPILED_SHA" =~ ^[0-9a-f]{40}$ && "$COMPILED_SHA" == "$BUILD_SHA" ]] || exit 0
+          # One try: the verdict job sends the same wake, and the tick's cron covers both.
+          if gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main -f ready_sha="$BUILD_SHA"; then
+            echo "woke main's nightly-next tick for golden $BUILD_SHA"
+          else
+            echo "::warning title=golden wake not sent::the compile job could not dispatch main's nightly-next tick; the verdict job sends it too, and the tick's cron covers it"
+          fi
       - name: Collect the first compiler diagnostic
         id: diagnostic
         if: failure() && !cancelled() && steps.compile.outcome == 'failure'
@@ -242,6 +265,12 @@ jobs:
         if: ${{ !cancelled() && steps.identity.outcome == 'success' && needs.compile.outputs.result == 'success' }}
         continue-on-error: true
         run: gh workflow run cmux-tui-tree-request.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$BUILD_SHA"
+      # The golden wake's second sender (the compile job sends it first): main's tick asks this commit at once.
+      - name: Wake main's nightly-next tick for the golden commit
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && needs.compile.outputs.result == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main -f ready_sha="$BUILD_SHA"
       # Ref repair can wait on GitHub. Start the tree request first so promotion can use the exact verdict and tree.
       - name: Advance the golden compile ref
         if: ${{ !cancelled() && steps.identity.outcome == 'success' && needs.compile.outputs.result == 'success' }}
