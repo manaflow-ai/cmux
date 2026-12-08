@@ -273,6 +273,7 @@ cmux-tui/crates/cmux-signed-bundle/Cargo.toml
 cmux-tui/crates/cmux-signed-bundle/src/**
 cmux-tui/crates/cmux-signed-envelope/Cargo.toml
 cmux-tui/crates/cmux-signed-envelope/src/**
+cmux-tui/crates/cmux-signed-envelope/tests/fixtures/production_ml_dsa_87_partner.json
 cmux-tui/crates/cmux-stack-auth/BrowserSignIn.md
 cmux-tui/crates/cmux-stack-auth/Cargo.toml
 cmux-tui/crates/cmux-stack-auth/src/**
