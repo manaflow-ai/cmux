@@ -3296,28 +3296,99 @@ button.menu-disclosure {
   color: var(--text);
 }
 
-.project-setup-add-menu-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-1);
+.project-setup-picker-popover {
+  padding: 0;
+  min-width: 340px;
+  max-width: min(460px, 92vw);
+  overflow: hidden;
 }
 
-.project-setup-add-caret {
+.project-setup-picker {
+  display: flex;
+  flex-direction: column;
+}
+
+.project-setup-picker-search {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.project-setup-picker-search-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted-text);
+}
+
+.project-setup-picker-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-detail);
+}
+
+.project-setup-picker-search-input::placeholder {
+  color: var(--soft-text);
+}
+
+.project-setup-picker-search-input:focus {
+  outline: none;
+}
+
+.project-setup-picker-actions {
+  display: flex;
+  flex-direction: column;
+  padding: var(--ds-space-1);
+  border-bottom: 1px solid var(--border);
+}
+
+.project-setup-picker-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: var(--ds-space-1);
+}
+
+.project-setup-picker-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  width: 100%;
+  min-height: var(--ds-control-sm, 28px);
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border: 0;
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-detail);
+  text-align: start;
+  cursor: default;
+}
+
+.project-setup-picker-item:hover:not(:disabled) {
+  background: var(--input-bg);
+}
+
+.project-setup-picker-lock,
+.project-setup-picker-ext {
+  flex: none;
   width: 12px;
   height: 12px;
+  color: var(--muted-text);
   opacity: 0.7;
 }
 
-.project-setup-add-menu {
-  min-width: 240px;
-}
-
-.project-setup-menu-row {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  min-width: 0;
-  width: 100%;
+.project-setup-picker-ext {
+  margin-inline-start: auto;
 }
 
 .project-setup-menu-icon {

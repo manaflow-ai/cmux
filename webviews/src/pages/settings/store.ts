@@ -150,6 +150,9 @@ import {
 /** Git repository metadata for a local project folder (matching the composer folder picker's `repos`). */
 export type WorktreeProjectRepo = { root: string; top?: string; name: string; branch?: string; github?: string };
 
+/** One GitHub repository reachable through the cmux GitHub App (`cmux.settings.worktree.github_repos`). */
+export type ConnectedGitHubRepo = { fullName: string; isPrivate: boolean; defaultBranch?: string };
+
 /** One Settings > Agents > Worktree Setup / Environments project: folder, name, saved recipe, optional git repo. */
 export type WorktreeProject = { path: string; name: string; saved?: WorktreeRecipe; repo?: WorktreeProjectRepo };
 
@@ -1247,6 +1250,49 @@ export class SettingsStore {
     return {
       ...(typeof src === "string" && src.startsWith("data:image/") ? { src } : {}),
       ...(PROJECT_GLYPHS.includes(glyph as ProjectGlyphName) ? { glyph: glyph as ProjectGlyphName } : {}),
+    };
+  }
+
+  /** Native macOS folder picker for Settings > Environments (`Add folder…`). */
+  async pickWorktreeFolder(): Promise<{ project: WorktreeProject | null; unsupported: boolean }> {
+    const reply = await this.request("cmux.settings.worktree.pick_folder", {});
+    if (!reply.ok) return { project: null, unsupported: isUnsupported(reply.error) };
+    const value = reply.value as { path?: unknown; name?: unknown; repo?: unknown } | null;
+    if (!value || typeof value.path !== "string" || !value.path) return { project: null, unsupported: false };
+    const name = typeof value.name === "string" && value.name ? value.name : value.path;
+    const repo = readWorktreeProjectRepo(value.repo);
+    return { project: { path: value.path, name, ...(repo ? { repo } : {}) }, unsupported: false };
+  }
+
+  /** Connected GitHub repositories reachable through the cmux GitHub App for Settings > Environments. */
+  async worktreeGitHubRepos(
+    query?: string,
+  ): Promise<{ repos: ConnectedGitHubRepo[]; truncated: boolean; connected: boolean; unsupported: boolean }> {
+    const reply = await this.request("cmux.settings.worktree.github_repos", query ? { query } : {});
+    if (!reply.ok) {
+      return { repos: [], truncated: false, connected: false, unsupported: isUnsupported(reply.error) };
+    }
+    const value = reply.value as { repos?: unknown; truncated?: unknown; connected?: unknown } | null;
+    const raw = Array.isArray(value?.repos) ? value.repos : [];
+    const repos: ConnectedGitHubRepo[] = raw.flatMap((entry) => {
+      if (!entry || typeof entry !== "object") return [];
+      const row = entry as { full_name?: unknown; private?: unknown; default_branch?: unknown };
+      if (typeof row.full_name !== "string" || !row.full_name.includes("/")) return [];
+      return [
+        {
+          fullName: row.full_name,
+          isPrivate: row.private !== false,
+          ...(typeof row.default_branch === "string" && row.default_branch
+            ? { defaultBranch: row.default_branch }
+            : {}),
+        },
+      ];
+    });
+    return {
+      repos,
+      truncated: value?.truncated === true,
+      connected: value?.connected === true,
+      unsupported: false,
     };
   }
 

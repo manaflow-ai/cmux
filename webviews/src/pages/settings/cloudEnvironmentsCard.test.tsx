@@ -223,8 +223,23 @@ test("search bar renders immediately during loading to prevent layout shift", as
   page.unmount();
 });
 
-test("Add environment menu picker offers folders, GitHub repository, and Connect GitHub App when disconnected", async () => {
+test("Add project… popover searches connected GitHub repos and folders, opens native folder picker, and links GitHub App", async () => {
   const page = await open((provider) => {
+    provider.worktreeGitHubConnected = true;
+    provider.worktreeGitHubRepos = [
+      { full_name: "manaflow-ai/docs", private: true, default_branch: "main" },
+      { full_name: "manaflow-ai/cmux", private: false, default_branch: "main" },
+    ];
+    provider.pickedWorktreeFolder = {
+      path: "/Users/you/src/picked-app",
+      name: "picked-app",
+      repo: {
+        root: "/Users/you/src/picked-app",
+        top: "/Users/you/src/picked-app",
+        name: "picked-app",
+        github: "manaflow-ai/picked-app",
+      },
+    };
     provider.accounts = {
       ...provider.accounts,
       github: {
@@ -245,15 +260,20 @@ test("Add environment menu picker offers folders, GitHub repository, and Connect
   expect(card(page.container).querySelector('[data-environments="refresh"]')).toBeNull();
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-menu="environments-add-row"]')!);
   await settle();
-  expect(document.querySelector('[data-value="add-github-repo"]')).not.toBeNull();
-  expect(document.querySelector('[data-value="connect-github-app"]')).not.toBeNull();
-  await click(document.querySelector<HTMLElement>('[data-value="add-github-repo"]')!);
-  await settle();
 
-  const form = () => card(page.container).querySelector<HTMLElement>('[data-environments-form="new"]');
-  expect(form()!.querySelector<HTMLButtonElement>('[data-environments="create"]')!.disabled).toBe(true);
-  await changeValue(form()!.querySelector<HTMLInputElement>('[data-environment-field="name"]')!, "manaflow-ai/docs");
-  await click(form()!.querySelector<HTMLButtonElement>('[data-environments="create"]')!);
+  // Top of popover: search bar, Add folder…, and Add GitHub repositories… (no duplicate Add project or folder…).
+  const pickerSearch = document.querySelector<HTMLInputElement>('[data-environments-picker="search"]')!;
+  expect(pickerSearch).not.toBeNull();
+  expect(document.querySelector('[data-value="pick-folder"]')).not.toBeNull();
+  expect(document.querySelector('[data-value="connect-github-app"]')).not.toBeNull();
+  expect(document.querySelector('[data-value="add-custom-project"]')).toBeNull();
+
+  // Search filters connected GitHub repos live inside the popover, and picking one creates & links it.
+  await changeValue(pickerSearch, "docs");
+  await settle();
+  const docsRepo = document.querySelector<HTMLButtonElement>('[data-value="add-repo:manaflow-ai/docs"]')!;
+  expect(docsRepo).not.toBeNull();
+  await click(docsRepo);
   await settle();
   await settle();
   expect(page.provider.cloudEnvironments.calls).toContainEqual({
@@ -267,6 +287,23 @@ test("Add environment menu picker offers folders, GitHub repository, and Connect
   expect(card(page.container).querySelector('[data-environments-view="detail"]')).not.toBeNull();
   expect(heroTitle(page.container)).toBe("docs");
   expect(card(page.container).querySelector(".project-setup-hero")?.textContent).toContain("manaflow-ai/docs");
+
+  // Back to list: Add folder… triggers the native macOS folder picker and creates/links the chosen folder.
+  await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="back"]')!);
+  await settle();
+  await click(card(page.container).querySelector<HTMLButtonElement>('[data-menu="environments-add-row"]')!);
+  await settle();
+  await click(document.querySelector<HTMLButtonElement>('[data-value="pick-folder"]')!);
+  await settle();
+  await settle();
+  expect(page.provider.cloudEnvironments.calls).toContainEqual({
+    method: "cloud.environment.create",
+    params: { environment: { name: "picked-app", setup_script: null } },
+  });
+  expect(page.provider.cloudEnvironments.calls).toContainEqual({
+    method: "cloud.environment.update",
+    params: { id: "env_000000000000000000000004", patch: { repo: "manaflow-ai/picked-app" } },
+  });
   page.unmount();
 });
 

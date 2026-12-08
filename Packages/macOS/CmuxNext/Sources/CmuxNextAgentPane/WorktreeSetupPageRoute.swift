@@ -1,12 +1,13 @@
-import Foundation
+public import Foundation
+public import CmuxNextCloud
 public import CmuxNextDaemon
 public import CmuxNextPages
 public import CmuxNextSettings
 
 /// Settings > Agents > Worktree Setup (design/worktree-setup.md) and Settings > Environments:
 /// `list`, `read {path}`, `save {path, worktree}` (forwarded to the session host's `project.list`,
-/// `git.worktree.setup` and `project.update`), plus `icon {path?, repo?}` (resolving the same
-/// project favicon, GitHub owner avatar, or framework glyph as the composer folder picker).
+/// `git.worktree.setup` and `project.update`), plus `icon {path?, repo?}`, `pick_folder`, and
+/// `github_repos {query?}` (matching the composer folder picker's icons, folder browser, and connected repos).
 @MainActor
 public final class WorktreeSetupPageRoute: PageProvider {
     public nonisolated static let prefix = "cmux.settings.worktree."
@@ -14,9 +15,17 @@ public final class WorktreeSetupPageRoute: PageProvider {
     static let maximumProjects = 200
 
     private let connection: @MainActor () -> DaemonConnection?
+    private let pickFolder: (@MainActor () async -> URL?)?
+    private let gitHubRepos: (@MainActor (String?) async -> Result<CloudGitHubRepos, CloudGitHubRepos.Failure>)?
 
-    public init(connection: @escaping @MainActor () -> DaemonConnection?) {
+    public init(
+        connection: @escaping @MainActor () -> DaemonConnection?,
+        pickFolder: (@MainActor () async -> URL?)? = nil,
+        gitHubRepos: (@MainActor (String?) async -> Result<CloudGitHubRepos, CloudGitHubRepos.Failure>)? = nil
+    ) {
         self.connection = connection
+        self.pickFolder = pickFolder
+        self.gitHubRepos = gitHubRepos
     }
 
     public func call(_ op: String, params: CmuxNextSettings.JSONValue, context: PageCallContext) async throws -> CmuxNextSettings.JSONValue {
@@ -38,6 +47,52 @@ public final class WorktreeSetupPageRoute: PageProvider {
             if let src { reply["src"] = .string(src) }
             if let glyph { reply["glyph"] = .string(glyph) }
             return .object(reply)
+        }
+        if op == Self.prefix + "pick_folder" {
+            guard context.userGesture else {
+                throw PageError(code: "cmux.settings.user_only", message: "only you can choose a folder")
+            }
+            guard let pickFolder else { throw PageError(code: "cmux.page.unavailable", message: "no folder picker") }
+            guard let url = await pickFolder() else { return .object([:]) }
+            let chosenPath = url.standardizedFileURL.path
+            let name = url.lastPathComponent.isEmpty ? chosenPath : url.lastPathComponent
+            let repos = await AgentPaneProjectRepoReader.reposInBackground(for: [chosenPath], limit: 1)
+            var reply: [String: CmuxNextSettings.JSONValue] = [
+                "path": .string(chosenPath),
+                "name": .string(name),
+            ]
+            if let repo = repos[chosenPath] {
+                reply["repo"] = repo.jsonValue
+            }
+            return .object(reply)
+        }
+        if op == Self.prefix + "github_repos" {
+            guard let gitHubRepos else {
+                return .object(["repos": .array([]), "truncated": .bool(false), "connected": .bool(false)])
+            }
+            let query = params["query"]?.stringValue
+            switch await gitHubRepos(query) {
+            case .success(let list):
+                let rows: [CmuxNextSettings.JSONValue] = list.repos.map { repo in
+                    var object: [String: CmuxNextSettings.JSONValue] = [
+                        "full_name": .string(repo.fullName),
+                        "private": .bool(repo.isPrivate),
+                    ]
+                    if let branch = repo.defaultBranch {
+                        object["default_branch"] = .string(branch)
+                    }
+                    return .object(object)
+                }
+                return .object([
+                    "repos": .array(rows),
+                    "truncated": .bool(list.truncated),
+                    "connected": .bool(true),
+                ])
+            case .failure(.notConnected):
+                return .object(["repos": .array([]), "truncated": .bool(false), "connected": .bool(false)])
+            case .failure(.unavailable):
+                return .object(["repos": .array([]), "truncated": .bool(false), "connected": .bool(false), "unavailable": .bool(true)])
+            }
         }
         let operation: String
         var fields: [String: CmuxNextSettings.JSONValue] = [:]

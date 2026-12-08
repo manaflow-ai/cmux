@@ -38,19 +38,19 @@ import {
 import { DOTENV_LINE_BREAK, KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../../shared/dotenv";
 import { focusRoute } from "../../../ui/focusRoute";
 import { motionMode } from "../../../ui/motion/motionMode";
-import { GitHubMark } from "../../../agent-session/acpmux/GitHubIcons";
+import { GitHubMark, LockIcon } from "../../../agent-session/acpmux/GitHubIcons";
 import { groupByRepo, type RepoFolder } from "../../../agent-session/acpmux/projectRepos";
 import { EnvironmentStore, type EnvironmentState } from "../../cloud/environmentStore";
 import { environmentErrorKeys, useEnvironmentReads } from "../../cloud/environmentView";
 import { L } from "../../cloud/strings";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
+import { Popover } from "../../../ui/Popover";
 import { useSettingsRouter, useSettingsSelector, useStore, useCardMemory } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
 import { sectionHref } from "../router";
-import type { SettingsState, SettingsStore, WorktreeProject } from "../store";
+import type { ConnectedGitHubRepo, SettingsState, SettingsStore, WorktreeProject } from "../store";
 import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
 import { orderedEnvironments, projectSetupAccess, selectedEnvironment } from "./projectSetup";
@@ -394,6 +394,13 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const [addMode, setAddMode] = useState<AddMode>(null);
   const [addingName, setAddingName] = useState("");
   const [justSaved, setJustSaved] = useState(false);
+  const [addPickerOpen, setAddPickerOpen] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [gitHubRepos, setGitHubRepos] = useState<ConnectedGitHubRepo[]>([]);
+  const [gitHubReposConnected, setGitHubReposConnected] = useState(false);
+  const [gitHubReposTruncated, setGitHubReposTruncated] = useState(false);
+  const addPickerTriggerRef = useRef<HTMLButtonElement>(null);
+  const pickerSearchRef = useRef<HTMLInputElement>(null);
 
   const pendingRef = useRef<PendingProject | null>(pendingProject);
   pendingRef.current = pendingProject;
@@ -431,16 +438,24 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const refresh = useCallback(async () => {
     const mine = ++generation.current;
     const projectsPromise = store.worktreeProjects().catch(() => ({ projects: [], error: null, unavailable: true }));
+    const gitHubReposPromise = store
+      .worktreeGitHubRepos()
+      .catch(() => ({ repos: [], truncated: false, connected: false, unsupported: true }));
     let next: Listing;
     try {
       next = { kind: "listed", environments: orderedEnvironments(await client.list()) };
     } catch (failure) {
       next = failureCode(failure) === "cloud_disabled" ? { kind: "unavailable" } : { kind: "failed" };
     }
-    const worktreeResult = await projectsPromise;
+    const [worktreeResult, reposResult] = await Promise.all([projectsPromise, gitHubReposPromise]);
     if (mine === generation.current) {
       setListing(next);
       setProjects(dedupeProjects(worktreeResult.projects));
+      if (!reposResult.unsupported) {
+        setGitHubRepos(reposResult.repos);
+        setGitHubReposConnected(reposResult.connected);
+        setGitHubReposTruncated(reposResult.truncated);
+      }
       setFresh(true);
     }
   }, [client, setListing, store]);
@@ -452,6 +467,26 @@ function Environments({ title, focus }: { title: string; focus: string | null })
       editor.close();
     };
   }, [editor, refresh]);
+
+  // When the Add project popover opens or its search changes on a truncated GitHub repo list, refresh connected repos.
+  useEffect(() => {
+    if (!addPickerOpen) return;
+    const trimmed = pickerQuery.trim();
+    if (trimmed && !gitHubReposTruncated) return;
+    let live = true;
+    void store
+      .worktreeGitHubRepos(trimmed || undefined)
+      .then((result) => {
+        if (!live || result.unsupported) return;
+        setGitHubRepos(result.repos);
+        setGitHubReposConnected(result.connected);
+        if (!trimmed) setGitHubReposTruncated(result.truncated);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [addPickerOpen, gitHubReposTruncated, pickerQuery, store]);
 
   const environments = listing.kind === "listed" ? listing.environments : [];
 
@@ -600,8 +635,23 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     void refresh();
   };
 
+  const pickFolderFromDisk = () =>
+    run(async () => {
+      setAddPickerOpen(false);
+      setPickerQuery("");
+      const { project } = await store.pickWorktreeFolder();
+      if (!project) return;
+      const existing = findMatchingEnvironmentByName(project.name, project.repo?.github, environments);
+      if (existing) {
+        openEnvironmentSubpage(existing.id);
+        return;
+      }
+      await create(project.name, project.repo?.github);
+    });
+
   const refreshLabel = t("settingsPage.cloudEnvironments.refresh");
   const normalizedQuery = query.trim().toLowerCase();
+  const normalizedPickerQuery = pickerQuery.trim().toLowerCase();
 
   // Only environments that already have configuration (vars, secrets, nested .env, script, or limited network)
   // appear in the initial list; everything else is picked via `+ Add project…` or search.
@@ -626,20 +676,31 @@ function Environments({ title, focus }: { title: string; focus: string | null })
       !pairedProjectPaths.has(project.path) &&
       !findMatchingEnvironmentByName(project.name, project.repo?.github, projectEnvironments),
   );
+  const knownRepoKeys = new Set<string>();
+  for (const env of projectEnvironments) {
+    if (env.repo) knownRepoKeys.add(env.repo.trim().toLowerCase());
+  }
+  for (const project of projects) {
+    if (project.repo?.github) knownRepoKeys.add(project.repo.github.trim().toLowerCase());
+  }
+  const availableGitHubRepos = gitHubRepos.filter((repo) => !knownRepoKeys.has(repo.fullName.toLowerCase()));
 
-  const matchesEnvOrProject = (env: CloudEnvironment, project: WorktreeProject | undefined) =>
-    env.name.toLowerCase().includes(normalizedQuery) ||
-    (env.repo?.toLowerCase().includes(normalizedQuery) ?? false) ||
-    (project?.name.toLowerCase().includes(normalizedQuery) ?? false) ||
-    (project?.path.toLowerCase().includes(normalizedQuery) ?? false) ||
-    (project?.repo?.github?.toLowerCase().includes(normalizedQuery) ?? false);
+  const matchesEnvOrProject = (env: CloudEnvironment, project: WorktreeProject | undefined, needle: string) =>
+    env.name.toLowerCase().includes(needle) ||
+    (env.repo?.toLowerCase().includes(needle) ?? false) ||
+    (project?.name.toLowerCase().includes(needle) ?? false) ||
+    (project?.path.toLowerCase().includes(needle) ?? false) ||
+    (project?.repo?.github?.toLowerCase().includes(needle) ?? false);
 
   const filteredConfiguredRows = normalizedQuery
-    ? configuredRows.filter(({ env, project }) => matchesEnvOrProject(env, project))
+    ? configuredRows.filter(({ env, project }) => matchesEnvOrProject(env, project, normalizedQuery))
     : configuredRows;
-  // Unconfigured environments and local projects surface only when searching or inside the `+ Add project…` picker.
+  // Unconfigured environments, connected GitHub repos, and local projects surface when searching or in `+ Add project…`.
   const filteredUnconfiguredEnvRows = normalizedQuery
-    ? unconfiguredEnvRows.filter(({ env, project }) => matchesEnvOrProject(env, project))
+    ? unconfiguredEnvRows.filter(({ env, project }) => matchesEnvOrProject(env, project, normalizedQuery))
+    : [];
+  const filteredSearchGitHubRepos = normalizedQuery
+    ? availableGitHubRepos.filter((repo) => repo.fullName.toLowerCase().includes(normalizedQuery))
     : [];
   const filteredUnconfiguredProjects = normalizedQuery
     ? unconfiguredProjects.filter(
@@ -666,9 +727,45 @@ function Environments({ title, focus }: { title: string; focus: string | null })
       (project) =>
         project.name.trim().toLowerCase() === normalizedQuery ||
         (project.repo?.github?.trim().toLowerCase() ?? "") === normalizedQuery,
-    );
+    ) &&
+    !availableGitHubRepos.some((repo) => repo.fullName.toLowerCase() === normalizedQuery);
 
-  const needsGitHubApp = Boolean(github && !github.signIn && github.connections.length === 0 && github.canConnect);
+  // Connected items inside the searchable `+ Add project…` popover.
+  const pickerShowNoFolder =
+    defaultEnv !== undefined &&
+    !defaultHasSetup &&
+    (!normalizedPickerQuery ||
+      "no folder".includes(normalizedPickerQuery) ||
+      defaultEnv.name.toLowerCase().includes(normalizedPickerQuery));
+  const pickerEnvRows = normalizedPickerQuery
+    ? unconfiguredEnvRows.filter(({ env, project }) => matchesEnvOrProject(env, project, normalizedPickerQuery))
+    : unconfiguredEnvRows;
+  const pickerGitHubRepos = normalizedPickerQuery
+    ? availableGitHubRepos.filter((repo) => repo.fullName.toLowerCase().includes(normalizedPickerQuery))
+    : availableGitHubRepos;
+  const pickerProjects = normalizedPickerQuery
+    ? unconfiguredProjects.filter(
+        (project) =>
+          project.name.toLowerCase().includes(normalizedPickerQuery) ||
+          project.path.toLowerCase().includes(normalizedPickerQuery) ||
+          (project.repo?.github?.toLowerCase().includes(normalizedPickerQuery) ?? false),
+      )
+    : unconfiguredProjects;
+  const pickerCanCreateTyped =
+    normalizedPickerQuery.length > 0 &&
+    !environments.some(
+      (row) =>
+        row.name.trim().toLowerCase() === normalizedPickerQuery ||
+        (row.repo?.trim().toLowerCase() ?? "") === normalizedPickerQuery,
+    ) &&
+    !projects.some(
+      (project) =>
+        project.name.trim().toLowerCase() === normalizedPickerQuery ||
+        (project.repo?.github?.trim().toLowerCase() ?? "") === normalizedPickerQuery,
+    ) &&
+    !availableGitHubRepos.some((repo) => repo.fullName.toLowerCase() === normalizedPickerQuery);
+  const gitHubConnected = gitHubReposConnected || (github?.connections.length ?? 0) > 0;
+  const canConnectGitHub = Boolean(github && !github.signIn && github.canConnect);
 
   // Subpage view: quiet breadcrumb back bar + clean project hero heading + 4 single-container config sections.
   if (subpageOpen && listing.kind === "listed" && shown) {
@@ -767,99 +864,8 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     );
   }
 
-  const renderAddProjectMenuItems = () => (
-    <>
-      {defaultEnv && !defaultHasSetup && (
-        <MenuItem key={defaultEnv.id} data-value="add-no-folder" onSelect={() => openEnvironmentSubpage(defaultEnv.id)}>
-          <span className="project-setup-menu-row">
-            <SettingsProjectIcon fallback="folder" variant="menu" />
-            <span className="project-setup-menu-name">No folder</span>
-            <span className="project-setup-menu-detail">{t("settingsPage.cloudEnvironments.default")}</span>
-          </span>
-        </MenuItem>
-      )}
-      {unconfiguredEnvRows.slice(0, 6).map(({ env, project }) => (
-        <MenuItem key={env.id} data-value={`add-env:${env.id}`} onSelect={() => openEnvironmentSubpage(env.id)}>
-          <span className="project-setup-menu-row">
-            <SettingsProjectIcon
-              path={project?.path}
-              repo={env.repo ?? project?.repo?.github}
-              root={project?.repo?.root}
-              variant="menu"
-            />
-            <span className="project-setup-menu-name">{env.name}</span>
-            <span className="project-setup-menu-detail project-setup-mono">
-              {env.repo ?? project?.repo?.github ?? (project ? parentFolderPath(project.path) : "")}
-            </span>
-          </span>
-        </MenuItem>
-      ))}
-      {unconfiguredProjects.slice(0, 12).map((project) => (
-        <MenuItem
-          key={project.path}
-          data-value={`add-folder:${project.path}`}
-          onSelect={() => void create(project.name, project.repo?.github).catch(() => undefined)}
-        >
-          <span className="project-setup-menu-row">
-            <SettingsProjectIcon
-              path={project.path}
-              repo={project.repo?.github}
-              root={project.repo?.root}
-              variant="menu"
-            />
-            <span className="project-setup-menu-name">{project.name}</span>
-            <span className="project-setup-menu-detail project-setup-mono">
-              {project.repo?.github ?? parentFolderPath(project.path)}
-            </span>
-          </span>
-        </MenuItem>
-      ))}
-      {((defaultEnv && !defaultHasSetup) || unconfiguredEnvRows.length > 0 || unconfiguredProjects.length > 0) && (
-        <MenuSeparator />
-      )}
-      <MenuItem
-        data-value="add-github-repo"
-        onSelect={() => {
-          setAddMode("repo");
-          setAddingName("");
-        }}
-      >
-        <span className="project-setup-menu-row">
-          <span className="project-setup-badge project-setup-badge--menu" aria-hidden="true">
-            <GitHubMark size={14} />
-          </span>
-          <span className="project-setup-menu-name">{t("settingsPage.cloudEnvironments.repo")}…</span>
-        </span>
-      </MenuItem>
-      {needsGitHubApp && github && (
-        <MenuItem data-value="connect-github-app" onSelect={() => void store.runAccounts({ action: "githubConnect" })}>
-          <span className="project-setup-menu-row">
-            <span className="project-setup-badge project-setup-badge--menu" aria-hidden="true">
-              <Icon name="arrow.up.right" className="project-setup-menu-icon" />
-            </span>
-            <span className="project-setup-menu-name">{github.connect} (GitHub App)</span>
-          </span>
-        </MenuItem>
-      )}
-      <MenuItem
-        data-value="add-custom-project"
-        onSelect={() => {
-          setAddMode("project");
-          setAddingName("");
-        }}
-      >
-        <span className="project-setup-menu-row">
-          <span className="project-setup-badge project-setup-badge--menu" aria-hidden="true">
-            <Icon name="plus" className="project-setup-menu-icon" />
-          </span>
-          <span className="project-setup-menu-name">Add project or folder…</span>
-        </span>
-      </MenuItem>
-    </>
-  );
-
-  // List view: quiet header, search bar always first (including while loading), `+ Add project…` pinned at top,
-  // followed only by configured environments linked with their local project/repo icons and metadata.
+  // List view: quiet header, search bar always first (including while loading), searchable `+ Add project…` picker
+  // pinned at top, followed only by configured environments linked with their local project/repo icons and metadata.
   return (
     <section ref={sectionRootRef} data-environments-view="list">
       <GroupHeader title={title} help={t("settingsPage.cloudEnvironments.intro")} />
@@ -927,13 +933,15 @@ function Environments({ title, focus }: { title: string; focus: string | null })
           </div>
         )}
         {listing.kind === "listed" && addMode === null && !normalizedQuery && (
-          <Menu>
-            <MenuButton
-              variant="ghost"
+          <>
+            <button
+              ref={addPickerTriggerRef}
+              type="button"
               className="row project-setup-list-row project-setup-list-action"
               data-menu="environments-add-row"
+              aria-expanded={addPickerOpen}
               disabled={busy}
-              label="Add project…"
+              onClick={() => setAddPickerOpen((open) => !open)}
             >
               <span className="project-setup-badge project-setup-badge--list" aria-hidden="true">
                 <Icon name="plus" className="project-setup-list-icon" />
@@ -941,11 +949,188 @@ function Environments({ title, focus }: { title: string; focus: string | null })
               <span className="project-setup-list-main">
                 <span className="project-setup-list-name">Add project…</span>
               </span>
-            </MenuButton>
-            <MenuPopup align="start" className="project-setup-add-menu">
-              {renderAddProjectMenuItems()}
-            </MenuPopup>
-          </Menu>
+            </button>
+            <Popover
+              open={addPickerOpen}
+              onOpenChange={(open) => {
+                setAddPickerOpen(open);
+                if (!open) setPickerQuery("");
+              }}
+              anchor={addPickerTriggerRef.current}
+              align="start"
+              label="Add project"
+              className="project-setup-picker-popover"
+              initialFocus={pickerSearchRef}
+            >
+              <div className="project-setup-picker">
+                <div className="project-setup-picker-search">
+                  <Icon name="search" className="project-setup-picker-search-icon" />
+                  <input
+                    ref={pickerSearchRef}
+                    type="search"
+                    className="project-setup-picker-search-input"
+                    data-environments-picker="search"
+                    aria-label={t("settingsPage.search")}
+                    placeholder="Search folders or GitHub repos…"
+                    value={pickerQuery}
+                    onChange={(event) => setPickerQuery(event.target.value)}
+                  />
+                </div>
+                <div className="project-setup-picker-actions">
+                  <button
+                    type="button"
+                    className="project-setup-picker-item"
+                    data-value="pick-folder"
+                    disabled={busy}
+                    onClick={() => void pickFolderFromDisk().catch(() => undefined)}
+                  >
+                    <span className="project-setup-badge project-setup-badge--menu" aria-hidden="true">
+                      <Icon name="folder" className="project-setup-menu-icon" />
+                    </span>
+                    <span className="project-setup-menu-name">Add folder…</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="project-setup-picker-item"
+                    data-value="connect-github-app"
+                    disabled={busy}
+                    onClick={() => {
+                      setAddPickerOpen(false);
+                      setPickerQuery("");
+                      if (canConnectGitHub) {
+                        void store.runAccounts({ action: "githubConnect" });
+                      } else {
+                        setAddMode("repo");
+                        setAddingName("");
+                      }
+                    }}
+                  >
+                    <span className="project-setup-badge project-setup-badge--menu" aria-hidden="true">
+                      <GitHubMark size={14} />
+                    </span>
+                    <span className="project-setup-menu-name">
+                      {gitHubConnected ? "Add GitHub repositories…" : "Connect GitHub repositories…"}
+                    </span>
+                    {canConnectGitHub && <Icon name="arrow.up.right" className="project-setup-picker-ext" />}
+                  </button>
+                </div>
+                <div className="project-setup-picker-list">
+                  {pickerShowNoFolder && defaultEnv && (
+                    <button
+                      type="button"
+                      className="project-setup-picker-item"
+                      data-value="add-no-folder"
+                      onClick={() => {
+                        setAddPickerOpen(false);
+                        setPickerQuery("");
+                        openEnvironmentSubpage(defaultEnv.id);
+                      }}
+                    >
+                      <SettingsProjectIcon fallback="folder" variant="menu" />
+                      <span className="project-setup-menu-name">No folder</span>
+                      <span className="project-setup-menu-detail">{t("settingsPage.cloudEnvironments.default")}</span>
+                    </button>
+                  )}
+                  {/* visible-only-ok: capped scrollable picker list (<= 40 items) */}
+                  {pickerEnvRows.slice(0, 20).map(({ env, project }) => (
+                    <button
+                      key={env.id}
+                      type="button"
+                      className="project-setup-picker-item"
+                      data-value={`add-env:${env.id}`}
+                      onClick={() => {
+                        setAddPickerOpen(false);
+                        setPickerQuery("");
+                        openEnvironmentSubpage(env.id);
+                      }}
+                    >
+                      <SettingsProjectIcon
+                        path={project?.path}
+                        repo={env.repo ?? project?.repo?.github}
+                        root={project?.repo?.root}
+                        variant="menu"
+                      />
+                      <span className="project-setup-menu-name">{env.name}</span>
+                      <span className="project-setup-menu-detail project-setup-mono">
+                        {env.repo ?? project?.repo?.github ?? (project ? parentFolderPath(project.path) : "")}
+                      </span>
+                    </button>
+                  ))}
+                  {/* visible-only-ok: capped scrollable picker list (<= 40 connected GitHub repos) */}
+                  {pickerGitHubRepos.slice(0, 40).map((repo) => {
+                    const leaf = repo.fullName.split("/").at(-1) ?? repo.fullName;
+                    return (
+                      <button
+                        key={repo.fullName}
+                        type="button"
+                        className="project-setup-picker-item"
+                        data-value={`add-repo:${repo.fullName}`}
+                        onClick={() => {
+                          setAddPickerOpen(false);
+                          setPickerQuery("");
+                          void create(repo.fullName, repo.fullName).catch(() => undefined);
+                        }}
+                      >
+                        <SettingsProjectIcon repo={repo.fullName} variant="menu" />
+                        <span className="project-setup-menu-name">{leaf}</span>
+                        {repo.isPrivate && (
+                          <span className="project-setup-picker-lock" aria-hidden="true">
+                            <LockIcon />
+                          </span>
+                        )}
+                        <span className="project-setup-menu-detail project-setup-mono">{repo.fullName}</span>
+                      </button>
+                    );
+                  })}
+                  {/* visible-only-ok: capped scrollable picker list (<= 40 local projects) */}
+                  {pickerProjects.slice(0, 40).map((project) => (
+                    <button
+                      key={project.path}
+                      type="button"
+                      className="project-setup-picker-item"
+                      data-value={`add-folder:${project.path}`}
+                      onClick={() => {
+                        setAddPickerOpen(false);
+                        setPickerQuery("");
+                        void create(project.name, project.repo?.github).catch(() => undefined);
+                      }}
+                    >
+                      <SettingsProjectIcon
+                        path={project.path}
+                        repo={project.repo?.github}
+                        root={project.repo?.root}
+                        variant="menu"
+                      />
+                      <span className="project-setup-menu-name">{project.name}</span>
+                      <span className="project-setup-menu-detail project-setup-mono">
+                        {project.repo?.github ?? parentFolderPath(project.path)}
+                      </span>
+                    </button>
+                  ))}
+                  {pickerCanCreateTyped && (
+                    <button
+                      type="button"
+                      className="project-setup-picker-item"
+                      data-value="add-typed"
+                      onClick={() => {
+                        const value = pickerQuery.trim();
+                        setAddPickerOpen(false);
+                        setPickerQuery("");
+                        void create(value).catch(() => undefined);
+                      }}
+                    >
+                      <span className="project-setup-badge project-setup-badge--menu" aria-hidden="true">
+                        <Icon name="plus" className="project-setup-menu-icon" />
+                      </span>
+                      <span className="project-setup-menu-name">
+                        {t("settingsPage.cloudEnvironments.create")} “{pickerQuery.trim()}”
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </Popover>
+          </>
         )}
         {listing.kind === "listed" && showNoFolder && defaultEnv && (
           <button
@@ -1085,6 +1270,31 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                       <span className="project-setup-list-detail project-setup-mono">{detail}</span>
                     </>
                   )}
+                </span>
+                <span className="project-setup-list-meta">Set up</span>
+                <Icon name="chevron.forward" className="project-setup-list-chevron" />
+              </button>
+            );
+          })}
+        {listing.kind === "listed" &&
+          filteredSearchGitHubRepos.map((repo) => {
+            const leaf = repo.fullName.split("/").at(-1) ?? repo.fullName;
+            return (
+              <button
+                key={repo.fullName}
+                type="button"
+                className="row project-setup-list-row"
+                data-project-repo-row={repo.fullName}
+                disabled={busy}
+                onClick={() => void create(repo.fullName, repo.fullName).catch(() => undefined)}
+              >
+                <SettingsProjectIcon repo={repo.fullName} variant="list" />
+                <span className="project-setup-list-main">
+                  <span className="project-setup-list-name">{leaf}</span>
+                  <span className="project-setup-list-dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="project-setup-list-detail project-setup-mono">{repo.fullName}</span>
                 </span>
                 <span className="project-setup-list-meta">Set up</span>
                 <Icon name="chevron.forward" className="project-setup-list-chevron" />

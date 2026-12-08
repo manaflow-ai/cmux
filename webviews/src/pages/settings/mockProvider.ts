@@ -965,6 +965,29 @@ export class MockSettingsProvider {
         if (owner && this.worktreeIcons.has(`owner:${owner}`)) return this.worktreeIcons.get(`owner:${owner}`)!;
         return {};
       },
+      "cmux.settings.worktree.pick_folder": () => {
+        if (!this.pickedWorktreeFolder) return {};
+        const picked = this.pickedWorktreeFolder;
+        return {
+          path: picked.path,
+          name: picked.name,
+          ...(picked.repo ? { repo: picked.repo } : {}),
+        };
+      },
+      "cmux.settings.worktree.github_repos": (params) => {
+        const query =
+          typeof (params as { query?: unknown })?.query === "string"
+            ? (params as { query: string }).query.trim().toLowerCase()
+            : "";
+        const filtered = query
+          ? this.worktreeGitHubRepos.filter((repo) => repo.full_name.toLowerCase().includes(query))
+          : this.worktreeGitHubRepos;
+        return {
+          repos: filtered,
+          truncated: false,
+          connected: this.worktreeGitHubConnected,
+        };
+      },
       "cmux.settings.worktree.save": (params) => {
         const { path, worktree } = params as { path: string; worktree: WorktreeRecipe | null };
         this.worktreeProjects = this.worktreeProjects.map((project) => {
@@ -1816,6 +1839,15 @@ export class MockSettingsProvider {
   worktreeReadHold: Promise<void> | null = null;
   /** Optional icons keyed by folder path, `owner/repo`, or `owner:<login>` for `cmux.settings.worktree.icon`. */
   worktreeIcons = new Map<string, { src?: string; glyph?: string }>();
+  /** Optional folder returned by `cmux.settings.worktree.pick_folder` in tests. */
+  pickedWorktreeFolder: {
+    path: string;
+    name: string;
+    repo?: { root: string; top: string; name: string; branch?: string; github?: string };
+  } | null = null;
+  /** Connected GitHub repos returned by `cmux.settings.worktree.github_repos` in tests. */
+  worktreeGitHubRepos: Array<{ full_name: string; private: boolean; default_branch?: string }> = [];
+  worktreeGitHubConnected = false;
   /** Settings > Agents > Worktree Setup: the session host's projects and each one's recipe files. */
   worktreeProjects: MockWorktreeProject[] = [
     {
