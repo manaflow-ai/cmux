@@ -51,9 +51,12 @@ final class GlassMenuStepperButton: NSView {
 
     override func isAccessibilityEnabled() -> Bool { isEnabled }
 
+    /// The capsule/circle corner radius of the button's hover and press fill (half its shorter side).
+    var fillCornerRadius: CGFloat { Metrics.capsuleRadius(bounds.size) } // radius-allow: capsule stepper control, concentric with GlassMenuStepperBox
+
     override func draw(_ dirtyRect: NSRect) {
         guard isEnabled, isHovering || isPressed else { return }
-        let radius = PopupStyle.standard.rowCornerRadius
+        let radius = fillCornerRadius
         performWithTheme {
             (isPressed ? Palette.pressedFill : Palette.hoverFill).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()

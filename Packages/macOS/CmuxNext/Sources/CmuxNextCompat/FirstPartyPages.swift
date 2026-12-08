@@ -14,9 +14,9 @@ public nonisolated struct FirstPartyPages {
     /// Keep this list in the compatibility module so native adapters agree without widening
     /// daemon permissions.
     public static let shippedIDs: Set<String> = [
-        "cmux.apps", "cmux.artifacts", "cmux.bookmarks", "cmux.changelog",
+        "cmux.add-device", "cmux.apps", "cmux.artifacts", "cmux.bookmarks", "cmux.changelog",
         "cmux.chief-inspector", "cmux.chief-usage", "cmux.chief-views", "cmux.cloud",
-        "cmux.debug-settings", "cmux.feed",
+        "cmux.cloud-pricing", "cmux.debug-settings", "cmux.feed",
         "cmux.files", "cmux.forum", "cmux.github", "cmux.glass-parity", "cmux.group-editor", "cmux.history",
         "cmux.home-channels", "cmux.icon-picker",
         "cmux.keybindings", "cmux.onboarding",
