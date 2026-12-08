@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48016021687",
+  "recorded_at": "2026-12-08T08:13:14Z",
+  "reason": "cmux-tui 7f8b461ff555 changes the image's cmux-tui (pinned edad6c8baa57)",
+  "dry_run": false,
+  "cmux_tui": "7f8b461ff555c49e00c310f97f9f94d39271dea9",
+  "fixes": [
+    {
+      "sha": "58b29e628b6fffb871610c0ea0f7cc200b54c22a",
+      "mergedAt": "2026-12-08T07:25:25Z",
+      "subject": "acpmux: daemon restart leaves an ended macOS login, keeping sessions (#77016)"
+    },
+    {
+      "sha": "6a370f22c6726d7b69e1e38496cf1fc24fbbea05",
+      "mergedAt": "2026-12-08T07:19:23Z",
+      "subject": "cmux app try: say why CMUX_APP_TRY_REPO is unusable instead of asking to set it (#76992)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-08T08:13:14Z",
+    "snapshot_id": "sh-32c5243b8dbc40f0a066593346f78954",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48016021687): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4e56ef6327b3a176635fc32fb47563e19603474b",
+    "image": "cloud-native-auto-7f8b461f-48016021687-1",
+    "revision": "ci-48016021687-1",
+    "at": "2026-12-08T08:13:14Z"
+  },
+  "rolled_back": false
+}
