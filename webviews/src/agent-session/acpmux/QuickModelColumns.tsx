@@ -396,7 +396,16 @@ function ColumnsPopoverSession({
     });
 
   const ladder = focus ? levelsOf(focus) : [];
-  const layout = usePickerLayout({
+  const {
+    align,
+    anchor,
+    setBodyNode,
+    setFrameNode,
+    natural,
+    startResize,
+    resetWidth,
+    resetHeight,
+  } = usePickerLayout({
     chipElement,
     modelsListElement,
     side,
@@ -692,11 +701,11 @@ function ColumnsPopoverSession({
         }
         onFinish(next, !!details?.escape);
       }}
-      anchor={layout.anchor}
+      anchor={anchor}
       label={t("picker.model")}
       className="acpmux-cols"
       side={side}
-      align={layout.align}
+      align={align}
       flip={false}
       popupSettle="own"
       initialFocus={field}
@@ -706,10 +715,10 @@ function ColumnsPopoverSession({
       <div
         className="acpmux-cols-resize"
         {...RESIZE_HANDLE_PROPS}
-        data-edge={layout.align === "end" ? "start" : "end"}
+        data-edge={align === "end" ? "start" : "end"}
         aria-hidden="true"
-        onPointerDown={(event) => layout.startResize(event, "width")}
-        onDoubleClick={layout.resetWidth}
+        onPointerDown={(event) => startResize(event, "width")}
+        onDoubleClick={resetWidth}
       />
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a pointer-only grip; the height also has its default */}
       <div
@@ -717,26 +726,26 @@ function ColumnsPopoverSession({
         {...RESIZE_HANDLE_PROPS}
         data-edge={side === "top" ? "top" : "bottom"}
         aria-hidden="true"
-        onPointerDown={(event) => layout.startResize(event, "height")}
-        onDoubleClick={layout.resetHeight}
+        onPointerDown={(event) => startResize(event, "height")}
+        onDoubleClick={resetHeight}
       />
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a pointer-only grip; both dimensions also have defaults */}
       <div
         className="acpmux-cols-resize-corner"
         {...RESIZE_HANDLE_PROPS}
-        data-edge={layout.align === "end" ? "start" : "end"}
+        data-edge={align === "end" ? "start" : "end"}
         data-side={side === "top" ? "top" : "bottom"}
         aria-hidden="true"
-        onPointerDown={(event) => layout.startResize(event, "both")}
+        onPointerDown={(event) => startResize(event, "both")}
         onDoubleClick={() => {
-          layout.resetWidth();
-          layout.resetHeight();
+          resetWidth();
+          resetHeight();
         }}
       />
       {/* ui-allow: Up, Down, Left, Right and Return move through the columns, as in a column browser. */}
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the field's keys bubble here: arrows move the columns */}
       <div
-        ref={layout.setFrameNode}
+        ref={setFrameNode}
         className="acpmux-cols-frame"
         onKeyDown={keyDown}
         onPointerDown={(event) => {
@@ -754,14 +763,14 @@ function ColumnsPopoverSession({
         }}
       >
         <div
-          ref={layout.setBodyNode}
+          ref={setBodyNode}
           className="acpmux-cols-body"
           style={
-            layout.natural?.effort
-              ? ({ "--acpmux-cols-tune-fit": `${layout.natural.effort}px` } as React.CSSProperties)
+            natural?.effort
+              ? ({ "--acpmux-cols-tune-fit": `${natural.effort}px` } as React.CSSProperties)
               : undefined
           }
-          data-tune-fit={layout.natural?.effort}
+          data-tune-fit={natural?.effort}
         >
           <div className="acpmux-cols-search">
             <AccountCardCorner
