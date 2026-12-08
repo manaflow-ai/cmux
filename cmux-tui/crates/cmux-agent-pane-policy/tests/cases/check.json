@@ -2341,6 +2341,7 @@
     "page_id": "54",
     "ticket": null,
     "other_meta": false,
+    "other_meta_keys": [],
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
