@@ -73,15 +73,8 @@ enum DebugObjectMenu {
                     for: entry, registry: services.registry, settings: services.settings), from: .overflow)
                 answer["menu"] = .string(menu)
             case "browserProfile":
-                // The browser toolbar's profile button menu of the focused pane's page on cmux's glass (tour:browser-profile-menu).
-                guard let entry = page(controller) else {
-                    return failure("the focused pane shows no browser page")
-                }
-                let scope = entry.chrome?.themeScope.fullStrength ?? window.themeScope.fullStrength
-                entry.chrome?.toolbarButtons.presentGlass(
-                    BrowserToolbarHandlers.profileMenu(forTab: entry.key, services: services, scope: scope),
-                    from: .profile
-                )
+                guard let entry = page(controller) else { return failure("the focused pane shows no browser page") }
+                entry.chrome?.toolbarButtons.presentGlass(BrowserToolbarHandlers.profileMenu(forTab: entry.key, services: services, scope: entry.chrome?.themeScope.fullStrength ?? window.themeScope.fullStrength), from: .profile)
                 answer["menu"] = .string(menu)
             case "customizations":
                 let item = CustomizationsMenu.item(registry: services.registry, settings: { [weak services] in services?.settings },

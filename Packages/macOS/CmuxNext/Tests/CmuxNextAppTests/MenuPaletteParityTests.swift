@@ -277,7 +277,7 @@ import Testing
         }
         #expect(subMoves == ["austin", ActionRegistry.agentBrowserProfileID, "lab-1", "lab-2", "probe"],
                 "overflow user profiles come first, then internal/lab/probe profiles")
-        #expect(submenu.items.contains(where: \.isSeparatorItem), "overflow and internal profiles are separated")
+        #expect(submenu.items.contains { $0.isSeparatorItem }, "overflow and internal profiles are separated")
 
         let palette = Self.paletteIDs(registry)
         let gaps = Self.gaps(in: [("many-profile menu", menu)], registry: registry, palette: palette)

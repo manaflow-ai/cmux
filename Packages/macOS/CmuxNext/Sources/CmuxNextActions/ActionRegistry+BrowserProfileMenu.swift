@@ -28,6 +28,13 @@ extension ActionRegistry {
         return suffixes.contains(where: { lowered.hasSuffix($0) })
     }
 
+    /// Combines persisted frecency scores with open browser tab profile IDs (+0.5 per open tab).
+    public nonisolated static func combineBrowserProfileScores(frecency: [String: Double], openTabProfiles: [String]) -> [String: Double] {
+        var scores = frecency.filter { $0.value > 0.01 }
+        for id in openTabProfiles { scores[id, default: 0] += 0.5 }
+        return scores
+    }
+
     /// Splits switchable profiles (excluding `current`) into at most `limit` top-level profiles ranked by descending
     /// usage score (stable on ties), overflow user profiles, and hidden internal/test profiles.
     public nonisolated static func partitionBrowserProfiles(
