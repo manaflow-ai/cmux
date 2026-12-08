@@ -64,6 +64,11 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlMast
 # Paths whose changes never reach the running app.
 INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/", "web/")
 INERT_SUFFIXES = (".md",)
+# A change to any of these needs a clean build, never a slot's incremental one (exit 3; tools/warm-slot's rule).
+CLEAN_BUILD = ("Package.swift", "Package.resolved", "*.xcodeproj/*", "project.yml", "*.xcconfig", "*.entitlements",
+               "Info.plist")
+EXIT_CLEAN = 3
+MODES = {"swift-live": "live", "rust-swap": "live", "rebuild": "incremental", "none": "live"}
 
 
 def log(msg: str) -> None:
@@ -86,12 +91,24 @@ def hosts_from(args_hosts: list[str] | None) -> list[str]:
         return args_hosts
     if os.environ.get("LOOP_HOSTS"):
         return [h for h in os.environ["LOOP_HOSTS"].split(",") if h]
+    return list(dict.fromkeys(DEFAULT_HOSTS + known_hosts()))
+
+
+def known_hosts() -> list[str]:
+    """Hosts this machine set a slot up on (`loop setup` records each)."""
     cfg = Path.home() / ".config/cmux-loop/hosts"
-    if cfg.is_file():
-        hosts = [line.strip() for line in cfg.read_text().splitlines() if line.strip() and not line.startswith("#")]
-        if hosts:
-            return hosts
-    return DEFAULT_HOSTS
+    if not cfg.is_file():
+        return []
+    return [line.strip() for line in cfg.read_text().splitlines() if line.strip() and not line.startswith("#")]
+
+
+def remember_host(host: str) -> None:
+    if host in known_hosts():
+        return
+    cfg = Path.home() / ".config/cmux-loop/hosts"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    with cfg.open("a") as fh:
+        fh.write(host + "\n")
 
 
 def remote(host: str, op: list[str], stdin: str | None = None, check=True, stream=False, timeout=None):
@@ -176,14 +193,21 @@ def snapshot_commit(repo: Path) -> str:
 def cmd_push(args) -> int:
     t0 = time.monotonic()
     phases: dict[str, float] = {}
-    repo = Path(run(["git", "rev-parse", "--show-toplevel"]).stdout.strip())
+    top = run(["git", "rev-parse", "--show-toplevel"], check=False)
+    repo = Path(top.stdout.strip()) if top.returncode == 0 else None
     branch_name = args.branch
     fetch_ref = None
+    want_sha = args.sha or None
     if branch_name and not args.diff:
-        local = run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{branch_name}^{{commit}}"], check=False)
-        sha = local.stdout.strip() if local.returncode == 0 else None
+        sha = None
+        if repo:
+            local = run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet",
+                         f"{want_sha or branch_name}^{{commit}}"], check=False)
+            sha = local.stdout.strip() if local.returncode == 0 else None
         if not sha:
             fetch_ref = branch_name
+    elif not repo:
+        raise SystemExit("loop push: not in a git checkout; name a branch")
     else:
         sha = snapshot_commit(repo)
         branch_name = run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
@@ -201,22 +225,28 @@ def cmd_push(args) -> int:
             raise SystemExit(f"loop: git push to {host}:{checkout} failed: {res.stderr.strip()[-800:]}")
     phases["send"] = round(time.monotonic() - t, 2)
     op = ["apply", "--slot", slot, "--branch", branch_name or ""]
-    op += ["--sha", sha] if sha else ["--fetch", fetch_ref]
-    if args.rebuild:
+    op += ["--sha", sha] if sha else ["--fetch", fetch_ref] + (["--want-sha", want_sha] if want_sha else [])
+    if args.rebuild or args.bundle:
         op.append("--rebuild")
+    if args.background:
+        op.append("--background")
     log(f"{host}/{slot}: applying {(sha or fetch_ref)[:12]} ({branch_name})")
     res = remote(host, op + ["--json"], check=False, stream=True, timeout=3600)
     try:
         out = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         out = {"ok": False, "error": f"remote apply exited {res.returncode}", "phases": {}}
+    if res.returncode == EXIT_CLEAN:
+        out["needs_clean"] = True
     out["phases"] = {**phases, **out.get("phases", {})}
-    out["total_s"] = round(time.monotonic() - t0, 2)
+    out["total_s"] = out["seconds"] = round(time.monotonic() - t0, 2)
     out["host"] = host
     if args.json:
         print(json.dumps(out))
     else:
         print_push(out)
+    if out.get("needs_clean"):
+        return EXIT_CLEAN
     return 0 if out.get("ok") else 1
 
 
@@ -258,6 +288,7 @@ def cmd_setup(args) -> int:
           "--placement", args.placement]
     if args.branch:
         op += ["--branch", args.branch]
+    remember_host(args.host)
     res = remote(args.host, op + (["--json"] if args.json else []), check=False, stream=True, timeout=7200)
     if res.stdout:
         print(res.stdout, end="")
@@ -491,12 +522,10 @@ def cas_counts(log: Path) -> dict:
     try:
         with log.open(errors="replace") as fh:
             for line in fh:
-                if "remark:" not in line:
-                    continue
-                low = line.lower()
-                if "cache hit" in low:
+                # Xcode 27.2: "note: local cache hit for key: llvmcas://..." / "... cache miss for key: ...".
+                if "cache hit for key" in line:
                     hits += 1
-                elif "cache miss" in low:
+                elif "cache miss for key" in line:
                     misses += 1
     except OSError:
         pass
@@ -690,6 +719,16 @@ def restore_base(p) -> float:
     return round(time.monotonic() - t, 2)
 
 
+class CleanBuild(Exception):
+    pass
+
+
+def needs_clean(files: list[str]) -> list[str]:
+    import fnmatch
+    return [f for f in files if any(fnmatch.fnmatch(f, pat) or fnmatch.fnmatch(f.rsplit("/", 1)[-1], pat)
+                                    for pat in CLEAN_BUILD)]
+
+
 def remote_apply(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
@@ -706,8 +745,17 @@ def remote_apply(args) -> int:
                 run(["git", "-C", str(p["checkout"]), "fetch", "--no-recurse-submodules", "origin",
                      f"+{args.fetch}:refs/remotes/origin/{args.fetch}"], timeout=600)
                 sha = git(p, "rev-parse", f"refs/remotes/origin/{args.fetch}")
+                if args.want_sha and not sha.startswith(args.want_sha):
+                    raise RuntimeError(f"origin/{args.fetch} is at {sha[:12]}, not {args.want_sha[:12]}")
             else:
                 sha = args.sha
+            out["sha"] = sha
+            clean = needs_clean([f for _, f in changed_files(p, state["built_sha"], sha)])
+            if clean:
+                out.update(needs_clean=clean[:10], mode="clean", error=f"needs a clean build: {', '.join(clean[:3])}")
+                raise CleanBuild()
+            if args.background:
+                os.environ["LOOP_BACKGROUND"] = "1"
             old_pins = git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False)
             git(p, "checkout", "--force", "--quiet", "--detach", sha)
             if git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False) != old_pins:
@@ -761,15 +809,21 @@ def remote_apply(args) -> int:
             phases["health"] = round(time.monotonic() - t, 2)
             out["health"] = h
             out["ok"] = h["ok"]
+            out["app_path"] = state.get("app")
+        except CleanBuild:
+            pass
         except Exception as e:  # noqa: BLE001 - reported to the caller as JSON
             out["error"] = str(e)[-2000:]
-        out["total_s"] = round(time.monotonic() - T, 2)
+        out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
+        out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
         state["last"] = {k: out.get(k) for k in ("sha", "rung", "ok", "phases", "total_s", "error")}
         state["last"]["ts"] = time.time()
         state["health"] = out.get("health")
         with (p["cache"] / "history.jsonl").open("a") as fh:
             fh.write(json.dumps(state["last"]) + "\n")
     print(json.dumps(out))
+    if out.get("needs_clean"):
+        return EXIT_CLEAN
     return 0 if out["ok"] else 1
 
 
@@ -791,6 +845,12 @@ def remote_status(args) -> int:
                 except BlockingIOError:
                     pass
         state["running"] = health(p, state["slot"])["ok"] if not args.fast else None
+        state["state"] = ("busy" if state.get("busy") else "free" if state.get("ready") and state["running"] is not False
+                          else "down" if state.get("ready") else "setup")
+        state["mode"] = MODES.get((state.get("last") or {}).get("rung") or "", "incremental")
+        state["app_path"] = state.get("app")
+        stamp = (state.get("last") or {}).get("ts") or (state.get("setup") or {}).get("ts")
+        state["updated_at"] = stamp
         slots.append(state)
     out = {"host": os.uname().nodename, "load": list(os.getloadavg()), "cores": os.cpu_count(), "slots": slots}
     print(json.dumps(out) if args.json else json.dumps(out, indent=2))
@@ -839,6 +899,9 @@ def main() -> int:
     s.add_argument("--host")
     s.add_argument("--slot")
     s.add_argument("--rebuild", action="store_true")
+    s.add_argument("--sha", help="the commit REF must be at (checked on the slot)")
+    s.add_argument("--bundle", action="store_true", help="an incremental build, never a live patch: app_path is a built app")
+    s.add_argument("--background", action="store_true", help="build at background QoS (taskpolicy -b) on the slot")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_push)
 
@@ -873,8 +936,10 @@ def main() -> int:
     s.add_argument("--slot", default="a")
     s.add_argument("--sha")
     s.add_argument("--fetch")
+    s.add_argument("--want-sha")
     s.add_argument("--branch")
     s.add_argument("--rebuild", action="store_true")
+    s.add_argument("--background", action="store_true")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_apply)
     s = rsub.add_parser("status")
