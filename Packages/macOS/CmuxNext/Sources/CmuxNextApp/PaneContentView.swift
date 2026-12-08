@@ -62,7 +62,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     let launchReveal: LaunchReveal
     var parked: [ParkedContent] = []
     var keepsClosedPage: ((NSView) -> Bool)? // asked before a closed tab's page leaves the window; true: `NewTabSparePool.keepInWindow` moved it
-    let browserChrome = BrowserPaneChrome(), rowField = PaneTabRowFieldRow() // the pane's browser tabs' one chrome; the shown view's address field in the tab row (`OmnibarPlacement`)
+    let browserChrome = BrowserPaneChrome(), rowField = PaneTabRowFieldRow(), ownOmnibars = PaneOwnOmnibarStates() // the pane's browser tabs' one chrome; the shown view's address field in the tab row (`OmnibarPlacement`) and its per-tab state
 
     init(stripModel: TabStripModel, reveal: LaunchReveal = .shared) {
         stripView = TabStripView(model: stripModel)
@@ -380,10 +380,9 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         refreshNativeToolOwner()
         syncStripSiteChrome()
         if let shown {
-            if parks {
-                retire(shown)
-            } else if !(keepsClosed && keepsClosedPage?(shown) == true) {
-                shown.removeFromSuperview()
+            if parks { retire(shown) } else {
+                NewTabPage.dismissOmnibarEditing(in: shown)
+                if !(keepsClosed && keepsClosedPage?(shown) == true) { shown.removeFromSuperview() }
             }
         }
         applyCornerRadius()
