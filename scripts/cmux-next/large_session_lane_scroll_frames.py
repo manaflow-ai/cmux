@@ -208,8 +208,8 @@ def app_function(frame: str) -> str | None:
             name = name.split(" in ", 1)[1]
         if name == before:
             break
-    if "thunk " in name or name.startswith("thunk") or name in ("main", "start") or name.startswith(HELPERS):
-        return None
+    if "thunk " in name or name.startswith("thunk") or name in ("main", "start") or name.startswith(HELPERS) or "__rust_" in name:
+        return None  # (`__rust_alloc`, `__rust_realloc`: the allocator's entries, under whatever mangling)
     name = re.sub(r"<[^<>]*>$", "", re.sub(r"\(.*$", "", name)).strip()
     return name or None
 

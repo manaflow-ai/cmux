@@ -389,6 +389,7 @@ class ScrollLane(unittest.TestCase):
                        "specialized Set._Variant.insert<A>(_:) (in CmuxNextApp) (/<compiler-generated>:0)",
                        "specialized __RawDictionaryStorage.find<A>(_:) (in CmuxNextApp) (/<compiler-generated>:0)",
                        "initializeWithCopy for SidebarRow (in CmuxNextApp) (/<compiler-generated>:0)",
+                       "_RNvCsfLfy6EI15iL_7___rustc14___rust_realloc (in libcmux_app_ffi.dylib) (alloc.rs:1)",
                        "_$LT$alloc..collections..btree..map..IntoIter$LT$K$C$V$C$A$GT$$u20$as$u20$core..ops..drop..Drop$GT$::drop (in libcmux_app_ffi.dylib) (map.rs:1)"):
             self.assertIsNone(name(helper), helper)
         self.assertEqual(name("CmuxNextApp +0x90c3d0"), "CmuxNextApp +0x90c3d0")  # no dSYM named it: still the app's
