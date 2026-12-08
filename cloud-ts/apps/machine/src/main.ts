@@ -241,6 +241,9 @@ const LINK_SILENT_MS = Number(process.env.CLOUD_TS_LINK_SILENT_MS ?? 50_000);
 let gen = 0; // bumped on every rebind, park and forced redial, so an older socket stops retrying
 let parked = false; // link closed on purpose before a pause; a resume or a boot-file write reopens it
 let parkedTicks = 0;
+// Parked means a pause is next, so the resume is the next thing to see: look every 40 ms, not every 250 ms (up to a
+// quarter second of every wake was this tick). A frozen VM runs no timers, so the shorter tick costs nothing asleep.
+const PARKED_TICK_MS = 40;
 let retry: Timer | null = null;
 let boundRaw = "";
 let connecting = false; // a dial is in flight (attempts open, no hello yet)
@@ -671,6 +674,7 @@ if (bootFile) {
       modelProxy?.woke();
       if (id) dial(soon(id));
     },
+    () => (parked ? PARKED_TICK_MS : 250),
   );
 } else {
   dial();
@@ -682,6 +686,7 @@ if (bootFile) {
       dbg(`resume gap ${Math.round(gap)} ms`);
       dial();
     },
+    () => (parked ? PARKED_TICK_MS : 250),
   );
 }
 // A parked machine that is never paused redials after 30 s. A link to a control plane that
