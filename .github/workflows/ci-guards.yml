@@ -628,6 +628,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_mac_jobs_no_sudo.py
 
+      - name: Validate commands on owned Linux secret runners
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_linux_secret_jobs_no_sudo.py
+
       - name: Validate the Linux batch workflow
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_pipeline_linux_batch.py
