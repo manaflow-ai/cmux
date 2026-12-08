@@ -117,8 +117,11 @@ if [[ -n "$stop" ]]; then
 fi
 
 base_ref="${CMUX_TRY_PR_BASE:-feat-cmux-next}"
-git -C "$ROOT" fetch --no-recurse-submodules -q origin "refs/pull/$pr/head" "refs/heads/$base_ref"
-head="$(git -C "$ROOT" rev-parse "FETCH_HEAD")"
+# Into a ref of the PR's own, not FETCH_HEAD: tries of several PRs started together in one checkout each rewrite
+# FETCH_HEAD, and one read another's head (2026-12-08, cmux35: #77011's try queued #77041's head).
+git -C "$ROOT" fetch --no-recurse-submodules -q origin "+refs/pull/$pr/head:refs/try-pr/$pr" \
+  "+refs/heads/$base_ref:refs/remotes/origin/$base_ref"
+head="$(git -C "$ROOT" rev-parse "refs/try-pr/$pr")"
 base="$(git -C "$ROOT" merge-base "$head" "origin/$base_ref")"
 
 result="$(python3 "$ROOT/scripts/cmux-next/live_apply.py" --repo "$ROOT" --json "$base" "$head")"

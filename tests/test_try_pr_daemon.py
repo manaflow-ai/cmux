@@ -247,6 +247,33 @@ class TryPrDaemonTests(unittest.TestCase):
         self.assertIn("so the fleet dev build, whose daemon is swapped in", out.stdout)
         self.assertIn("would wait for it and swap its bin/cmux into your app", out.stdout)
 
+    def test_a_try_started_beside_another_reads_its_own_pr_head(self):
+        # Several PRs tried at once in one checkout: each fetch rewrites FETCH_HEAD, so the head is read from a ref
+        # of the PR's own (2026-12-08, cmux35: #77011's try read #77041's head and queued its build).
+        self.push_pr(RUST)
+        mine = git(self.work, "rev-parse", "HEAD")
+        (self.work / WEB).write_text("// another PR\n")
+        git(self.work, "add", "-A")
+        git(self.work, *self.ident, "commit", "-q", "-m", "another")
+        other = git(self.work, "rev-parse", "HEAD")
+        subprocess.run(["git", "-C", str(self.work), "push", "-q", str(self.origin), "HEAD:refs/pull/2/head"],
+                       check=True, capture_output=True)
+        # A git whose every fetch is followed by the other try's: FETCH_HEAD then names PR 2's head.
+        wrap = self.tmp / "gitwrap"
+        wrap.mkdir()
+        (wrap / "git").write_text(f'''#!/bin/sh
+"{shutil.which("git")}" "$@"; code=$?
+case " $* " in *" fetch "*) printf '%s\\t\\tbranch of other\\n' {other} > "{self.checkout}/.git/FETCH_HEAD" ;; esac
+exit $code
+''')
+        (wrap / "git").chmod(0o755)
+        self.write_plan()
+        self.env["PATH"] = f"{wrap}:{self.env['PATH']}"
+        out = self.try_pr("--here", "--dry-run")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(f"#1 at {mine}:", out.stdout)
+        self.assertNotIn(other, out.stdout)
+
     def stub_side_instance(self):
         side = self.checkout / "scripts/cmux-next/side-instance.sh"
         side.write_text(SIDE)
