@@ -46,7 +46,7 @@ fn contains_finds_needles_anywhere() {
 fn contains_bench() {
     // A transcript line with a long run that nearly matches at every offset: the old search's
     // worst case, and what a tool-result line of a real chat is.
-    let line = "\"type\":\"user\" ".repeat(1).repeat(1) + &"\"type\":\"usex\"".repeat(200_000);
+    let line = "\"type\":\"user\" ".to_owned() + &"\"type\":\"usex\"".repeat(200_000);
     let (hay, needle) = (line.as_bytes(), br#""type":"assistant""#.as_slice());
     let t = std::time::Instant::now();
     let old = (0..20).filter(|_| hay.windows(needle.len()).any(|w| w == needle)).count();
