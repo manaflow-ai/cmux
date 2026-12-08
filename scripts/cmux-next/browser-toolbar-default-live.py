@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Live check: the browser toolbar shows only the essentials by default (cx-d0d.81).
+"""Live check: the browser toolbar's default and every Toolbar Buttons switch (cx-d0d.81).
 
   scripts/cmux-next/browser-toolbar-default-live.py --tag <tag> [--out DIR] [--app PATH] [--no-checks]
 
 Launches the tagged app (no activation, automation socket, its own cmux.json), opens a WebKit tab
 and reads `debug.extensions.toolbar`:
 
-  1. the default toolbar shows Back, Forward, Reload, the address bar and More, and no other
-     button (the media hub, zoom and Downloads have nothing to show on a fresh page, and no
-     extension is pinned, so the Extensions button is hidden);
-  2. `browser.toolbarButtons` naming every button (written to cmux.json) shows Favorites, design
-     mode, the profile, the theme and DevTools in every toolbar;
-  3. removing the key returns to the default.
+  1. the default toolbar shows Back, Forward, Reload, the address bar, the profile and More (the
+     media hub, zoom and Downloads have nothing to show on a fresh page, and no extension is
+     pinned, so the Extensions button is hidden);
+  2. each Settings switch (`browser.toolbarButtons`: media, favorites, downloads, devTools,
+     profile), flipped from the default, adds or removes exactly its button on that idle page, and
+     every switch on shows them all (Leo 2026-12-07: "these buttons dont seem to work");
+  3. Leo's list (media, zoom, favorites) shows the media hub and Bookmarks; the retired ids
+     (designMode, theme) show nothing;
+  4. removing the key returns to the default.
 
 Snapshots of each state in light and dark (`debug.window_snapshot`) go to --out. `--no-checks`
 only takes the snapshots (a build from before the change). GUI host only. Exits 1 when a check
@@ -143,7 +146,21 @@ if not opts.socket:
         stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     print(f"app pid {app.pid}, scratch {SCRATCH}, out {opts.out}", flush=True)
 
-ALL = ["media", "zoom", "favorites", "downloads", "designMode", "profile", "theme", "devTools"]
+# The Settings > Browser > Toolbar Buttons switches, in toolbar order, and the default list.
+SWITCHES = ["media", "favorites", "downloads", "devTools", "profile"]
+DEFAULT = ["profile"]
+
+
+def settle(expected, seconds=20):
+    """The buttons once they equal `expected` (sorted), else what shows after `seconds`."""
+    want = sorted(expected)
+    return quiet_wait(lambda: buttons() == want and buttons(), seconds) or buttons()
+
+
+def pin(ids):
+    write_config(json.dumps({"browser": {"toolbarButtons": ids}}) + "\n")
+
+
 try:
     wait_for(lambda: os.path.exists(SOCKET) and "error" not in (rpc("debug.focus") or {"error": 1}), "app socket", 180)
     if not windows():
@@ -153,20 +170,46 @@ try:
     wait_for(lambda: "omnibar" in (toolbar().get("frames") or {}), "a browser toolbar", 90)
     report = toolbar()
     safe_print("default toolbar", json.dumps(report.get("frames")), flush=True)
-    check(buttons() == ["overflow"], f"default: only More after the address bar: {buttons()}")
+    shown = settle(DEFAULT + ["overflow"])
+    check(shown == sorted(DEFAULT + ["overflow"]), f"default: the profile and More after the address bar: {shown}")
     check(not report.get("shows_extensions_button"), "default: no Extensions button with no pinned extension")
     check(all(k in report.get("frames", {}) for k in ("back", "forward", "reload", "omnibar")), "default: Back, Forward, Reload and the address bar")
     snapshot("default")
 
     if CONFIG:
-        write_config(json.dumps({"browser": {"toolbarButtons": ALL}}) + "\n")
-        pinned = quiet_wait(lambda: "favorites" in buttons() and buttons(), 20) or buttons()
-        check({"favorites", "designMode", "profile", "theme", "devTools", "overflow"} <= set(pinned),
-              f"every button pinned shows (media, zoom and Downloads only with content): {pinned}")
-        snapshot("all-pinned")
+        # Each switch flipped from the default (Leo 2026-12-07: "these buttons dont seem to work"): its
+        # button comes or goes on an idle page (nothing playing, 100 %, no download).
+        for button in SWITCHES:
+            ids = [b for b in SWITCHES if (b in DEFAULT) != (b == button)]
+            pin(ids)
+            shown = settle(ids + ["overflow"])
+            state = "off" if button in DEFAULT else "on"
+            check(shown == sorted(ids + ["overflow"]), f"{button} switched {state}: {shown}")
+            snapshot(f"switch-{button}-{state}")
+        pin(SWITCHES)
+        shown = settle(SWITCHES + ["overflow"])
+        check(shown == sorted(SWITCHES + ["overflow"]), f"every switch on: {shown}")
+        snapshot("every-switch-on")
+        # Leo's own list (his NIGHTLY's cmux-next.json): zoom is no switch now and drops quietly.
+        pin(["media", "zoom", "favorites"])
+        shown = settle(["media", "favorites", "overflow"])
+        check(shown == ["favorites", "media", "overflow"], f"Leo's list shows the media hub and Bookmarks: {shown}")
+        snapshot("leo-list")
+        # Design mode and the theme are no toolbar buttons (the omnibar's pointer, the More menu).
+        pin(["designMode", "theme"])
+        shown = settle(["overflow"])
+        check(shown == ["overflow"], f"retired ids show nothing: {shown}")
+        # The other lists weighed (ChoiceSetEditor.gallery.tsx), snapshots only: the old eight ids (on a
+        # build from before the change, what every switch on drew) and the three-switch list.
+        pin(["media", "zoom", "favorites", "downloads", "designMode", "profile", "theme", "devTools"])
+        safe_print("variant eight", settle(["never"], 5), flush=True)
+        snapshot("variant-eight")
+        pin(["favorites", "downloads", "devTools", "profile"])
+        safe_print("variant three", settle(["favorites", "downloads", "devTools", "profile", "overflow"]), flush=True)
+        snapshot("variant-three")
         write_config("{}\n")
-        back = quiet_wait(lambda: buttons() == ["overflow"] and buttons(), 20) or buttons()
-        check(back == ["overflow"], f"removing the key returns to the default: {back}")
+        back = settle(DEFAULT + ["overflow"])
+        check(back == sorted(DEFAULT + ["overflow"]), f"removing the key returns to the default: {back}")
 finally:
     if app:
         rpc("debug.quit", {"fixture_quit": "end-sessions"})
