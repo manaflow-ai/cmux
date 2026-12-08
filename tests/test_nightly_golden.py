@@ -189,8 +189,18 @@ class MoveGoldenTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(self.pushes, [])
 
+    def test_push_ref_fetches_without_a_depth_into_a_full_clone(self):
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(golden, "_is_shallow", return_value=False), \
+                mock.patch.object(golden.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            self.assertTrue(golden.push_ref("o/r", self.B, self.A))
+        fetch = run.call_args_list[0].args[0]
+        self.assertEqual(fetch, ["git", "fetch", "--no-tags", "https://github.com/o/r.git", self.A])
+
     def test_push_ref_leases_the_ref_and_keeps_the_token_off_the_command_line(self):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok-secret"}), \
+                mock.patch.object(golden, "_is_shallow", return_value=True), \
                 mock.patch.object(golden.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
