@@ -260,8 +260,8 @@ jobs:
             python3 -I scripts/ci/nightly_next_artifact_check.py commit --plist "$app/Contents/Info.plist" \
             --expected "$SOURCE_COMMIT" --expected-source "$SOURCE_COMMIT_FROM"
           check "Gatekeeper" ': rejected' spctl -a -vv --type execute "$app"
-          # The app carries its own ticket (two notary rounds), or only the DMG does (one round,
-          # CMUX_STAPLE_APP_IN_DMG=false in nightly-next-one): then Gatekeeper must still call the app
+          # The app carries its own ticket (nightly-next-one staples it, CMUX_STAPLE_APP_IN_DMG=true). A
+          # build published before 2026-12-07 has only the DMG's: then Gatekeeper must still call the app
           # notarized, which for an app with no stapled ticket is Apple's online answer.
           if ! xcrun stapler validate "$app"; then
             check "the app's notarization" 'not notarized' bash -c \

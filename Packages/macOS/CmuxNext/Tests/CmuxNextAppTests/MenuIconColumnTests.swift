@@ -39,10 +39,10 @@ struct MenuIconColumnTests {
         #expect(MenuIconColumn.rowsWithoutIcon(in: plain).isEmpty)
     }
 
-    /// The browser toolbar's More (⋮) menu, as `BrowserToolbarHandlers.overflowMenu` builds it (Show in Toolbar at the
-    /// end of Tools), on both engines.
+    /// The browser toolbar's More (⋮) menu, as `BrowserToolbarHandlers.overflowMenu` builds it: Atlas-style text-only
+    /// rows with no icon column (and no mixed icon/iconless rows).
     @Test(arguments: [false, true])
-    func browserMoreMenuGivesEveryRowAnIcon(chromium: Bool) {
+    func browserMoreMenuHasNoIconColumn(chromium: Bool) {
         let registry = Self.registry()
         let buttons = BrowserToolbarButtonsView()
         let entries: [ContextMenuEntry] = [
@@ -52,7 +52,8 @@ struct MenuIconColumnTests {
         let show = buttons.showInToolbarItem(enabled: true) { _ in }
         let more = registry.makeBrowserMoreMenu(tabKey: "t1", buttons: entries, chromium: chromium, toolsFooter: [show]) { buttons.zoomRow($0) }
         #expect(show.menu != nil, "Show in Toolbar is in the menu")
-        #expect(show.image != nil)
+        #expect(show.image == nil, "Browser More drops icons to stay text-only")
+        #expect(more.items.filter { !$0.isSeparatorItem && $0.view == nil }.allSatisfy { $0.image == nil })
         #expect(MenuIconColumn.rowsWithoutIcon(in: more).isEmpty, "rows with an empty icon slot")
     }
 
