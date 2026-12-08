@@ -120,22 +120,32 @@ fn open_pty(
     size: &mut libc::winsize,
 ) -> io::Result<()> {
     let mut second_tries: u32 = 0;
+    // A test's full table refuses every try of this open, as a real one does.
+    let injected = injected_open_failure();
     loop {
-        // SAFETY: out-pointers to live locals; no name buffer, default termios.
-        let opened = unsafe {
-            libc::openpty(
-                master,
-                slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                // A raw pointer: macOS takes `*mut winsize`, Linux `*const`.
-                std::ptr::from_mut(size),
-            )
+        let opened = if injected {
+            -1
+        } else {
+            // SAFETY: out-pointers to live locals; no name buffer, default termios.
+            unsafe {
+                libc::openpty(
+                    master,
+                    slave,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    // A raw pointer: macOS takes `*mut winsize`, Linux `*const`.
+                    std::ptr::from_mut(size),
+                )
+            }
         };
         if opened == 0 {
             return Ok(());
         }
-        let error = io::Error::last_os_error();
+        let error = if injected {
+            io::Error::from_raw_os_error(libc::ENXIO)
+        } else {
+            io::Error::last_os_error()
+        };
         let code = error.raw_os_error().unwrap_or(0);
         if code == libc::EINTR {
             continue;
@@ -145,28 +155,115 @@ fn open_pty(
             second_tries += 1;
             continue;
         }
-        return Err(io::Error::new(
-            error.kind(),
-            format!("open a PTY: {error}, {} tries ({})", second_tries + 1, pty_table()),
-        ));
+        let table = PtyTable::read();
+        let message = format!("open a PTY: {error}, {} tries ({table})", second_tries + 1);
+        // A full table: the holder answers PTY_EXHAUSTED, so the daemon can
+        // keep the tab and say why instead of a bare error (Ghostty's
+        // `error.OpenptyFailed` screen, src/termio/Thread.zig). A burst's
+        // refusal that outlasts the second tries while the table still has
+        // room stays a plain failure.
+        let full = injected
+            || code == libc::ENOSPC
+            || (PTY_TABLE_FULL.contains(&code) && !table.has_room());
+        if full {
+            return Err(io::Error::new(error.kind(), NoFreePty(message)));
+        }
+        return Err(io::Error::new(error.kind(), message));
     }
 }
 
-/// "N PTYs open of LIMIT": the `/dev/ttys*` nodes (macOS makes one per open
-/// PTY) and `kern.tty.ptmx_max`; a part that cannot be read says so.
-fn pty_table() -> String {
-    let open = std::fs::read_dir("/dev").map(|entries| {
-        entries
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"ttys"))
-            .count()
-    });
-    let open = open.map_or_else(|error| format!("unknown ({error})"), |count| count.to_string());
-    format!("{open} PTYs open of {}", ptmx_max())
+/// The errnos of a PTY open that stay after every second try: the machine's
+/// PTY table is full (`kern.tty.ptmx_max` on macOS, `/proc/sys/kernel/pty/max`
+/// on Linux). ENOSPC is Linux's word for it.
+const PTY_TABLE_FULL: [i32; 4] = [libc::ENXIO, libc::EAGAIN, -6, libc::ENOSPC];
+
+/// A PTY open refused because the machine has no free PTY (`PTY_TABLE_FULL`).
+#[derive(Debug)]
+pub struct NoFreePty(String);
+
+impl std::fmt::Display for NoFreePty {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoFreePty {}
+
+/// The holder's answer to a SPAWN that failed: its wire error code and words. A machine with no
+/// free PTY gets `PTY_EXHAUSTED`; a daemon that does not know that code reads it as `SPAWN_FAILED`.
+pub(crate) fn spawn_error(error: io::Error) -> (u16, String) {
+    use crate::error_code::{PTY_EXHAUSTED, SPAWN_FAILED};
+    (if is_no_free_pty(&error) { PTY_EXHAUSTED } else { SPAWN_FAILED }, error.to_string())
+}
+
+/// Whether a [`spawn`] failed because the machine has no free PTY.
+pub fn is_no_free_pty(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<NoFreePty>())
+}
+
+/// Whether this open stands for one a full PTY table refuses
+/// ([`crate::TEST_OPENPTY_FAILURES_ENV`]): true for the first N opens.
+fn injected_open_failure() -> bool {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static LEFT: OnceLock<AtomicU32> = OnceLock::new();
+    LEFT.get_or_init(|| {
+        let left = std::env::var(crate::TEST_OPENPTY_FAILURES_ENV).ok();
+        AtomicU32::new(left.and_then(|value| value.trim().parse().ok()).unwrap_or(0))
+    })
+    .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| left.checked_sub(1))
+    .is_ok()
+}
+
+/// The PTY table as this machine shows it: the `/dev/ttys*` nodes (macOS
+/// makes one per open PTY) and `kern.tty.ptmx_max`; `None` for a part that
+/// cannot be read.
+struct PtyTable {
+    open: Option<usize>,
+    limit: Option<usize>,
+}
+
+/// PTYs a table may still show free while it refuses opens: the nodes of
+/// PTYs that are closing, and opens racing this count.
+const PTY_TABLE_SLACK: usize = 4;
+
+impl PtyTable {
+    fn read() -> Self {
+        let open = std::fs::read_dir("/dev").ok().map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"ttys"))
+                .count()
+        });
+        Self { open, limit: ptmx_max() }
+    }
+
+    /// Whether the table has room left: both parts were read and the open
+    /// PTYs are clearly under the limit. A table not read counts as full.
+    fn has_room(&self) -> bool {
+        match (self.open, self.limit) {
+            (Some(open), Some(limit)) => open + PTY_TABLE_SLACK < limit,
+            _ => false,
+        }
+    }
+}
+
+impl std::fmt::Display for PtyTable {
+    /// "N PTYs open of LIMIT".
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.open {
+            Some(open) => write!(f, "{open} PTYs open of ")?,
+            None => f.write_str("an unread count of PTYs open of ")?,
+        }
+        match self.limit {
+            Some(limit) => write!(f, "{limit}"),
+            None => f.write_str("an unread limit"),
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn ptmx_max() -> String {
+fn ptmx_max() -> Option<usize> {
     let mut value: libc::c_int = 0;
     let mut length = size_of::<libc::c_int>();
     // SAFETY: a NUL-terminated name and an out-buffer of the length passed.
@@ -179,12 +276,12 @@ fn ptmx_max() -> String {
             0,
         )
     };
-    if read == 0 { value.to_string() } else { "an unread limit".to_string() }
+    if read == 0 { usize::try_from(value).ok() } else { None }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn ptmx_max() -> String {
-    "an unread limit".to_string()
+fn ptmx_max() -> Option<usize> {
+    None
 }
 
 const STAGE_CHDIR: u8 = b'C';

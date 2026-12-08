@@ -33,7 +33,7 @@ use super::detach_actor;
 use super::detach_committed_attach;
 use super::detach_own_view;
 use super::detached_event_json;
-use super::get_surface;
+use super::get_surface_without_start;
 use super::handle_attach_send_error;
 use super::kick_client;
 use super::mark_client_attached;
@@ -130,13 +130,22 @@ pub(super) fn detach_client(
     Ok(json!({}))
 }
 
+/// The tab a client's view attaches to: `server.rs` `get_surface`, with the
+/// view's start of a parked tab (`Mux::wake_lazy_tab_for_view`).
+fn view_surface(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> {
+    if mux.surface(id).is_none_or(|surface| surface.is_dead()) {
+        mux.wake_lazy_tab_for_view(id);
+    }
+    get_surface_without_start(mux, id)
+}
+
 pub(super) fn reattach_view(
     mux: &Arc<Mux>,
     client: u64,
     surface: SurfaceId,
     counts: Option<bool>,
 ) -> anyhow::Result<Value> {
-    get_surface(mux, surface)?;
+    view_surface(mux, surface)?;
     let participant = mux.reattach_terminal_own_view(surface, client, counts)?;
     let state = mux
         .terminal_size_state(surface)
@@ -255,7 +264,7 @@ pub(super) fn attach_surface(
             })?;
             let terminal = TerminalPublicId::parse(terminal)
                 .map_err(|_| anyhow::anyhow!("attachment_terminal_mismatch"))?;
-            mux.wake_lazy_terminal(&terminal);
+            mux.wake_lazy_terminal_for_view(&terminal);
             // The tab's view, not the runtime's catalog id: a terminal reopened or projected into
             // a new tab keeps its first surface id, and the client listening on its tab's surface
             // drops every event the stream names the runtime by (cmux#53022).
@@ -263,7 +272,7 @@ pub(super) fn attach_surface(
                 .ok_or_else(|| anyhow::anyhow!("attachment_terminal_mismatch"))?
         }
     };
-    let surface = get_surface(mux, surface_id)?;
+    let surface = view_surface(mux, surface_id)?;
     anyhow::ensure!(
         !mux.is_frontend_browser_surface(&surface),
         "surface {surface_id} is a frontend-rendered browser and has no daemon stream"

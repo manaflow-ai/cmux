@@ -25,6 +25,10 @@ extension DaemonStore {
     /// (``holdTabs(_:)``): out of the visible state, still listed by the live tree for its watchers.
     public func holdTabs(_ ids: Set<String>) { heldTabIDs.formUnion(ids) }
 
+    /// How many terminals run in this store's tree: the no-free-PTY notice says how much of a full
+    /// PTY table is cmux's (one PTY each).
+    public var runningTerminalCount: Int { liveTabs.count(where: \.isLiveTerminal) }
+
     /// The hide of `ids` ended (the close went out, or the tabs came back).
     public func releaseHeldTabs(_ ids: Set<String>) { heldTabIDs.subtract(ids) }
 

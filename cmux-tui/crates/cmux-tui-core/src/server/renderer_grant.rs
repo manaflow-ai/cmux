@@ -86,7 +86,7 @@ pub(super) fn mint_by_terminal(
         return Err(refused.into());
     }
     let terminal = TerminalPublicId::parse(terminal)?;
-    mux.wake_lazy_terminal(&terminal);
+    mux.wake_lazy_terminal_for_view(&terminal);
     let surface = mux
         .resource_surface_for_terminal(&terminal)
         .ok_or_else(|| anyhow::anyhow!("terminal {terminal} is not live"))?;
@@ -120,7 +120,7 @@ pub(super) fn create(
         return Err(ResourceError::new(FORBIDDEN, refused.message, refused.details, false));
     }
     let operation = "terminal.renderer_grant.create";
-    let (terminal_id, surface) = resource_terminal_surface(mux, &request.selectors)?;
+    let (terminal_id, surface) = resource_clients::resource_terminal_view(mux, &request.selectors)?;
     let ttl_ms = request.fields.get("ttl_ms").and_then(Value::as_u64).unwrap_or(30_000);
     let grant = surface.mint_renderer_grant(Duration::from_millis(ttl_ms)).map_err(|error| {
         match error.downcast_ref::<RendererGrantFailure>() {

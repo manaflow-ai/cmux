@@ -152,6 +152,9 @@ pub(crate) struct TerminalRespawns {
     lazy_created: Mutex<HashMap<String, lazy::LazyCreated>>,
     /// One park of a never-started tab at a time (`lazy.rs`).
     lazy_finish: Mutex<()>,
+    /// Parked terminals whose start on a need failed, by host terminal id
+    /// (`lazy.rs`): a need does not try again until a restart is asked.
+    failed_wakes: Mutex<HashSet<String>>,
 }
 
 /// At most this many command argvs are kept; the oldest goes first.
@@ -218,6 +221,7 @@ impl TerminalRespawns {
             lazy_start: AtomicBool::new(lazy::lazy_start_from_env()),
             lazy_created: Mutex::default(),
             lazy_finish: Mutex::new(()),
+            failed_wakes: Mutex::default(),
         }
     }
 
@@ -256,6 +260,7 @@ impl TerminalRespawns {
         self.argv.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
         self.guard.lock().unwrap_or_else(PoisonError::into_inner).forget(terminal_id);
         self.lazy_created.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
+        self.failed_wakes.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
     }
 
     pub(crate) fn argv(&self, terminal_id: &str) -> Option<Vec<String>> {
@@ -545,6 +550,7 @@ impl Mux {
         }
         match outcome {
             Ok(Some((surface, prefill))) => {
+                self.forget_failed_wake(&terminal_id);
                 self.forget_terminal_end(public_id.as_str());
                 self.emit(MuxEvent::TreeChanged);
                 let new_incarnation =
@@ -607,6 +613,9 @@ impl Mux {
                     );
                     return AfterTurn::Again(Box::new(again));
                 }
+                // Before the tab reads dead again: a view that attaches again
+                // then does not start it again (`lazy.rs` `wake_lazy_tab_for_view`).
+                self.note_failed_wake(&terminal_id);
                 clear_mark();
                 self.record_terminal_end(&terminal_id);
                 self.emit(MuxEvent::TreeChanged);
@@ -688,8 +697,14 @@ impl Mux {
             self.respawn_launch(&plan, record.as_ref(), program.as_ref(), seed_source, geometry);
         if never_started {
             launch.seed.clear();
-            // From its first start on it is an ordinary terminal.
-            self.forget_lazy_created(&plan.terminal_id);
+            // A create that found no free PTY starts as it asked, with its
+            // environment and shell arguments, at the tab's size now.
+            if let Some(mut asked) = self.no_pty_launch(&plan.terminal_id) {
+                if geometry.is_some() {
+                    (asked.cols, asked.rows) = (launch.options.cols, launch.options.rows);
+                }
+                launch.options = asked;
+            }
         }
         let workspace_key = {
             let mut registry =
@@ -746,6 +761,11 @@ impl Mux {
             launch.cell_pixels,
             &launch.seed,
         )?;
+        // From its first start on it is an ordinary terminal; a start that
+        // found no free PTY leaves it never started, with its asked launch.
+        if never_started {
+            self.forget_lazy_created(&plan.terminal_id);
+        }
         let _pending_host_release = PendingTerminalHostRelease(surface.clone());
         let mut forgot_kept = false;
         let activated = match self.install_respawned_runtime(&plan, &surface) {

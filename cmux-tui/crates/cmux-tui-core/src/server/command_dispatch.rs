@@ -56,8 +56,8 @@ fn dispatch_command(
     writer: &MessageWriter,
     cancellation: Option<&ConnectionCancellation>,
 ) -> anyhow::Result<Value> {
-    // Who a durable legacy command acts as (P8): read once per command.
-    let actor = origin_gate::connection_actor(mux, client);
+    // Who a durable legacy command acts as (P8), read once; a no-PTY tab parks at the end.
+    let (actor, _parks) = (origin_gate::connection_actor(mux, client), mux.lazy_request_scope());
     if let Some(remote) = remote_relay::intercept(mux, client, &cmd, writer) {
         return remote;
     }

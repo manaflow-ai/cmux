@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::super::{RESOURCE_WORKER_STACK_BYTES, RenderClientState, RenderService};
 use super::{
-    resource_stream_id, resource_terminal_surface, terminal_resource_patch,
-    terminal_resource_scroll, terminal_resource_snapshot,
+    resource_stream_id, resource_terminal_view, terminal_resource_patch, terminal_resource_scroll,
+    terminal_resource_snapshot,
 };
 use crate::apps::AppStreamSink;
 use crate::apps::routing::{answer, request};
@@ -53,8 +53,7 @@ pub(crate) fn open_app_terminal_attach(
         resource_router::parse_resource_request_as(&message, Actor::App { id: app.to_string() })
             .map_err(refused)?;
     let stream_id = resource_stream_id(&parsed).map_err(refused)?;
-    let (terminal_id, surface) =
-        resource_terminal_surface(mux, &parsed.selectors).map_err(refused)?;
+    let (terminal_id, surface) = resource_terminal_view(mux, &parsed.selectors).map_err(refused)?;
     let attach = surface.attach_render_stream().map_err(|error| {
         refused(ResourceError::operation_failed(OP, error.to_string(), json!({})))
     })?;

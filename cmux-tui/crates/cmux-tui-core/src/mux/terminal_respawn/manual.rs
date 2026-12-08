@@ -96,6 +96,9 @@ impl Mux {
             return Ok(recovered);
         }
         let mut plan = self.plan_user_restart(surface)?;
+        // Asked again (Restart, a shown workspace, a need that may try):
+        // a start that failed on an earlier need may try once more.
+        self.forget_failed_wake(&plan.terminal_id);
         // A frontend restores a session with one `restart-tab` per tab kept
         // with no `on_show` (the terminals that ran an agent): those take
         // their turns in line. Any other restart is taken as one the person
