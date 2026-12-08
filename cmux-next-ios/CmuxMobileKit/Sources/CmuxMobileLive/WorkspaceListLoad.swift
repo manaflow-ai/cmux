@@ -1,3 +1,4 @@
+import CmuxMobileModel
 import Foundation
 
 /// The phone's side of `workspace-list-sync-v1` (cmux-tui `workspace_delta.rs`): the Mac's list
