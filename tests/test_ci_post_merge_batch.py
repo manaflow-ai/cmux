@@ -2542,7 +2542,7 @@ class JudgeDeferTest(unittest.TestCase):
                 return {"jobs": jobs.get(int(path.split("/runs/")[1].split("/")[0]), [])}
             return None
 
-        batch = {**run(9, "b" * 40, ago(40)), "conclusion": "failure", "run_attempt": 1}
+        batch = {**run(9, "b" * 40, ago(40)), "conclusion": "success", "run_attempt": 1}
         args = Namespace(repo="o/r", branch="feat-cmux-next", window_minutes="120", dry_run=False)
         with mock.patch.object(pmb, "gh_api", api), mock.patch.object(pmb, "list_runs", lambda repo, branch: [batch]), \
                 mock.patch("sys.stdout"):
