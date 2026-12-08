@@ -205,8 +205,7 @@ extension KeyRouter {
     private func focusedAddressBar(in controller: WindowController) -> AddressBarView? {
         if case .addressBar = controller.focus.state.resolved, let pane = controller.focus.state.resolved.pane,
            case .browser(let entry)? = controller.content?.paneController(key: pane)?.currentContent { return entry.chrome?.addressBar }
-        guard let bar = NewTabPage.activeOmnibar(in: controller.content?.focusedPane), bar.editsAsFirstResponder else { return nil }
-        return bar
+        return NewTabPage.editingOmnibar(in: controller.content)
     }
 
     /// The React page the focused pane's selected tab shows, if any.

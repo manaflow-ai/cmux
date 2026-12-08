@@ -30,7 +30,7 @@ extension AppActions {
             ("omnibar.openInBackgroundTab", .newBackgroundTab), ("omnibar.openInForegroundTab", .newForegroundTab),
         ]
         for (id, disposition) in omnibarOpens {
-            registry.bind(id, isEnabled: { NewTabPage.activeOmnibar(in: scope(services, ActionInvocation()).pane)?.isEditing == true }, invoke: { NewTabPage.activeOmnibar(in: scope(services, $0).pane)?.commit(disposition) })
+            registry.bind(id, isEnabled: { (NewTabPage.editingOmnibar(in: services.windows.active?.content) ?? NewTabPage.activeOmnibar(in: scope(services, ActionInvocation()).pane))?.isEditing == true }, invoke: { (NewTabPage.editingOmnibar(in: services.windows.active?.content) ?? NewTabPage.activeOmnibar(in: scope(services, $0).pane))?.commit(disposition) })
         }
         // Shift-Cmd-G in a browser: the same Find Previous as Cmd-Opt-G.
         registry.bind("browser.findPrevious", isEnabled: { chrome() != nil }, invoke: { invocation in

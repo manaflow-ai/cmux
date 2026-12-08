@@ -67,7 +67,7 @@ import Testing
         let (services, pane) = try Self.setupPane(tabs: [TabSnapshot(surface: SurfaceID(rawValue: 2), title: "New Tab")])
         defer { pane.teardown() }
         let pageKey = try #require(services.daemon.store.tab(surface: SurfaceID(rawValue: 2))).id
-        let agentKey = AgentTabKey(key: pageKey, machine: "local")
+        let agentKey = AgentTabKey(machine: "local", key: pageKey)
         services.agentTabs.newTabPages[agentKey] = (AgentPaneNewTab(kind: .agent), NewTabPageHandler(open: { _, _ in }, jump: { _, _ in }, editShortcut: { _ in }))
         let url = try #require(URL(string: "https://www.google.com/search?q=hello+world"))
         pane.select(StripTabID(pageKey))

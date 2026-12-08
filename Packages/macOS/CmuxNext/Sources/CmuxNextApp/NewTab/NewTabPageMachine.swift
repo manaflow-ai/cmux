@@ -82,12 +82,13 @@ extension NewTabPage {
         if case .page(let view) = pane.currentContent, let bar = view.topBar as? MarkdownOmnibarBar { return bar.toolbar.addressBar }
         return (pane.view.rowField.shownOwnRow as? NewTabOmnibarRow)?.chrome.addressBar
     }
-
-    static func refusesPairingLink(_ url: URL, services: AppServices) -> Bool {
-        guard let refusal = MacScreenPages.pairingLinkRefusal(for: url.absoluteString) else { return false }
-        services.registry.refuse(refusal); return true
+    static func editingOmnibar(in content: WorkspaceContentController?) -> AddressBarView? {
+        if let bar = activeOmnibar(in: content?.focusedPane), bar.editsAsFirstResponder { return bar }
+        return content?.panes.values.lazy.compactMap(activeOmnibar(in:)).first(where: \.editsAsFirstResponder)
     }
-
+    static func refusesPairingLink(_ url: URL, services: AppServices) -> Bool {
+        guard let refusal = MacScreenPages.pairingLinkRefusal(for: url.absoluteString) else { return false }; services.registry.refuse(refusal); return true
+    }
     static func openOmnibar(_ url: URL, disposition: OmnibarDisposition, from key: String, machine: String?, services: AppServices) {
         guard !refusesPairingLink(url, services: services) else { return }
         if ChromiumPageRoute(url) == .passwordsPage { try? ChromiumPageRouter.showPasswords(services, focus: disposition != .newBackgroundTab); return }
@@ -95,24 +96,20 @@ extension NewTabPage {
         if let cloud = services.agentTabs.cloudPageOrigins[key], Self.opensOnCloud(AgentPaneOpenTab(kind: .browser, text: url.absoluteString, picked: true), chat: cloud, in: pane, services: services, close: {}) { return }
         openOmnibarURL(url, disposition: disposition, in: pane, opener: pane.pane.tabs.first(where: { $0.id == key })?.surface)
     }
-
     static func openOmnibarURL(_ url: URL, disposition: OmnibarDisposition, in pane: PaneController, opener: SurfaceID? = nil) {
-        let services = pane.services
-        guard !refusesPairingLink(url, services: services) else { return }
+        let services = pane.services; guard !refusesPairingLink(url, services: services) else { return }
         if ChromiumPageRoute(url) == .passwordsPage { try? ChromiumPageRouter.showPasswords(services, focus: disposition != .newBackgroundTab); return }
         if disposition == .newWindow { return openInNewWindow(url, from: pane, opener: opener) }
         _ = pane.newBrowserTab(url: url, engine: BrowserEngineTag.engine(for: url), background: disposition == .newBackgroundTab, opener: opener)
     }
-
     static func openInNewWindow(_ url: URL, from pane: PaneController, opener: SurfaceID? = nil) {
-        let services = pane.services, browserTabs = services.cache.browserTabs, daemon = pane.daemon
-        guard !refusesPairingLink(url, services: services) else { return }
+        let services = pane.services, browserTabs = services.cache.browserTabs, daemon = pane.daemon; guard !refusesPairingLink(url, services: services) else { return }
         if ChromiumPageRoute(url) == .passwordsPage { try? ChromiumPageRouter.showPasswords(services, focus: true); return }
         guard let routed = ChromiumPageRouter.routed(url, services: services, focus: true, in: pane) else { return }
         if services.viewers.openMarkdownHandoff(routed, in: pane, focus: true) { return }
         let engine = BrowserEngineTag.engine(for: routed) ?? FilePageOpener.tabEngine(for: routed), bound = pane.selectedTab.map { services.remoteLocalhost.boundMachine(ofTab: $0.id) != nil } ?? false
         guard !bound, BrowserAvailability(enabled: browserTabs.browserEnabled()).allows(routed.absoluteString), browserTabs.isAvailable(on: daemon), daemon === services.activeDaemon,
               !browserTabs.isIncognitoPane(pane.pane), case .open(let choice) = browserTabs.resolve(requested: engine, inherited: nil, url: routed) else { _ = pane.newBrowserTab(url: routed, engine: engine, background: false, opener: opener); return }
-        WorkspaceHandlers.show(.browser(WorkspaceFirstBrowserTab(url: routed.absoluteString, engine: choice.engine, profileID: browserTabs.resolveProfile(pane.pane, nil))) { _, created in browserTabs.opened(choice, created.surface, on: daemon) }, services: services, newWindow: true)
+        WorkspaceHandlers.show(.browser(WorkspaceFirstBrowserTab(url: routed.absoluteString, engine: choice.engine, profileID: browserTabs.resolveProfile(pane.pane, nil))) { _, created in await browserTabs.opened(choice, created.surface, on: daemon) }, services: services, newWindow: true)
     }
 }

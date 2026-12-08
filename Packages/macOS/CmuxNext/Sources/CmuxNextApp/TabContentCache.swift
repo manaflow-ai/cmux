@@ -238,7 +238,7 @@ final class TabContentCache {
         guard pendingBrowsers.insert(key).inserted, cef.notePoint("page_task") else { if loadInBackground { chromiumNow.pendingBackgroundLoads.insert(key) }; return nil }
         let standIn = restoringStandIn(tab, url: url) // a restored tab's address while its page is made
         Task {
-            defer { pendingBrowsers.remove(key) }
+            defer { pendingBrowsers.remove(key); chromiumNow.pendingBackgroundLoads.remove(key) }
             let page: any BrowserTab
             do {
                 page = try await makeCEFTab(cef.noted("history", await browserTabs.historyStarts.chromium(tab, cef.noted("configured", await chromiumConfiguration(for: tab, key: key, url: url, pane: loadInBackground ? ChromiumNewTabNow.paneID(for: tab, on: daemon, services: pageRequests.services) : nil, startsInBackground: loadInBackground)), cache: self)))
