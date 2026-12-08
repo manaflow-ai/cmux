@@ -457,3 +457,35 @@ fn commits_closer_than_the_quiet_period_are_not_checkpointed_by_the_quiet_rule()
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(counts.checkpoints, 0, "a WAL of 2 MiB under steady commits was checkpointed");
 }
+
+/// Commits that nobody announces (a background writer while no request is
+/// answered) are checkpointed by the size rule too: the WAL does not grow
+/// with them. One run wrote 10.8 GB of WAL beside a 2.9 GB database this
+/// way (a test that used the registry with no request, 2026-12-07).
+#[test]
+fn commits_nobody_announces_are_checkpointed_by_size() {
+    let (dir, connection) = database("unannounced");
+    let durability = WalDurability::attach(&connection, &dir.join("r.sqlite"), None, false);
+    let blob = vec![7u8; 64 * 1024];
+    // Four times the checkpoint size, and no `request_flush`.
+    let commits = 4 * CHECKPOINT_BYTES / blob.len() as u64;
+    for commit in 0..commits {
+        connection.execute("INSERT INTO t VALUES (?1)", [&blob]).unwrap();
+        // As a writer with work between its commits: the syncer gets to run.
+        if commit % 64 == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    // Counts, not a bound on the file: how far the WAL runs ahead of the syncer depends on the host.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while durability.checkpoint_counts().checkpoints < 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let counts = durability.checkpoint_counts();
+    drop(connection);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        counts.checkpoints >= 2 && counts.copied.page_bytes >= CHECKPOINT_BYTES,
+        "{counts:?} for {commits} commits of 64 KiB that nobody announced"
+    );
+}
