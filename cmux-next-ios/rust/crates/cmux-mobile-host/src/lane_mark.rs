@@ -4,6 +4,11 @@
 //! drops the capability and says nothing, and hostd then refuses the lane's agent verbs itself
 //! ([`Marked::Outdated`]), since that daemon would run them on its own link, as the Mac app's.
 //! Everything else on the lane (terminals, workspaces) goes on as before.
+//!
+//! hostd ships inside the Mac app, so it is as new as the app: a daemon (or a Chief's owner) older
+//! than it is the app's update still handing over to a new one (the app replaces an older daemon
+//! at launch; on NIGHTLY the Chief's owner from before the update is kept until it is idle). The
+//! Mac needs no update, so the refusal says so ([`DAEMON_UPDATING`]): retryable, in a moment.
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
@@ -125,16 +130,19 @@ pub(crate) enum Marked {
     Served,
     /// A daemon older than the phone's lane: it dropped [`PHONE_LANE_CAPABILITY`], so its links for
     /// the lane's agent verbs would be its own, the Mac app's rights whatever the phone's Full
-    /// access says. hostd refuses those verbs itself ([`Marked::refusal`]) until the daemon updates.
+    /// access says. hostd refuses those verbs itself ([`Marked::refusal`]) until the app's update
+    /// hands over to a new daemon.
     Outdated,
 }
 
-/// The reason a refusal of [`Marked::Outdated`] carries (`data.reason`), which the phone says in
-/// its own words (`AgentStartCopy.outdatedReasons`).
-pub const DAEMON_OUTDATED: &str = "daemon.outdated";
+/// The reason a refusal of [`Marked::Outdated`] carries (`data.reason`, with `retryable`): this
+/// Mac's cmux is finishing an update (hostd, from the app, is newer than the daemon), which the
+/// phone retries quietly before it says so in its own words. Never `daemon.outdated`: the Mac is
+/// already updated.
+pub const DAEMON_UPDATING: &str = "daemon.updating";
 
-const OUTDATED_MESSAGE: &str =
-    "this Mac's cmux daemon is from an older cmux and takes this phone's chats once it updates";
+/// What the refusal says, the Mac's English for an iPhone without its own words for the reason.
+const UPDATING_MESSAGE: &str = "cmux on this Mac is finishing an update; try again in a moment";
 
 /// The daemon commands that reach acpmux for the lane (cmux-tui `agent_session_link.rs`
 /// `AcpmuxSocket::for_client` and the daemon's own links of the agent transfer family).
@@ -145,8 +153,8 @@ const AGENT_OPERATIONS: &[&str] = &["agent.message.send", "diff.comments.send"];
 
 impl Marked {
     /// hostd's answer to `line` (a newline-stripped request) on a lane whose daemon is older than
-    /// it, with its newline: an agent verb is refused with [`DAEMON_OUTDATED`]; anything else,
-    /// and every line on a lane the daemon serves, is `None`.
+    /// it, with its newline: an agent verb is refused with [`DAEMON_UPDATING`], retryable;
+    /// anything else, and every line on a lane the daemon serves, is `None`.
     pub(crate) fn refusal(self, line: &[u8]) -> Option<Vec<u8>> {
         if self == Self::Served {
             return None;
@@ -158,15 +166,15 @@ impl Marked {
             if !AGENT_OPERATIONS.contains(&operation) {
                 return None;
             }
-            json!({"error": {"code": "origin.forbidden", "details": {"reason": DAEMON_OUTDATED},
-                "message": OUTDATED_MESSAGE, "retryable": false},
+            json!({"error": {"code": "origin.forbidden", "details": {"reason": DAEMON_UPDATING},
+                "message": UPDATING_MESSAGE, "retryable": true},
                 "id": id, "ok": false, "protocol": "cmux.protocol/2", "type": "response"})
         } else {
             let command = object.get("cmd").and_then(Value::as_str)?;
             if command != "chat-folder-add" && !AGENT_COMMANDS.iter().any(|verb| command.starts_with(verb)) {
                 return None;
             }
-            json!({"data": {"reason": DAEMON_OUTDATED}, "error": OUTDATED_MESSAGE,
+            json!({"data": {"reason": DAEMON_UPDATING, "retryable": true}, "error": UPDATING_MESSAGE,
                 "error_code": "not_trusted", "id": id, "ok": false})
         }
         .to_string()

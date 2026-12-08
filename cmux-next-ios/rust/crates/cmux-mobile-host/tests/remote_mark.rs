@@ -345,9 +345,11 @@ async fn answers(channel: &mut Channel, ids: &[&str]) -> std::collections::HashM
 
 /// T45: a daemon (or a Chief owner) older than the phone's lane drops `phone-lane-v1` and does not
 /// say the phone back, so its links for the lane's agent verbs would be its own, the Mac app's.
-/// hostd refuses those verbs itself (`daemon.outdated`, which the phone says as a Mac to update),
-/// and they never reach that daemon; the rest of the lane (here `conversation-list`) goes on. A
-/// daemon that says the phone back gets them.
+/// hostd refuses those verbs itself, and they never reach that daemon; the rest of the lane (here
+/// `conversation-list`) goes on. A daemon that says the phone back gets them. hostd ships with the
+/// app, so an older daemon or owner is the app's update still handing over (on NIGHTLY the Chief's
+/// owner from before the update is kept until it is idle): `daemon.updating`, retryable, which the
+/// phone retries quietly, never "Update cmux" on a Mac already updated.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_daemon_older_than_the_lane_gets_none_of_its_agent_verbs() {
     for (serves_lane, service) in [(false, "daemon"), (false, "chief"), (true, "daemon"), (true, "chief")] {
@@ -367,7 +369,10 @@ async fn a_daemon_older_than_the_lane_gets_none_of_its_agent_verbs() {
         } else {
             assert!(carried("a1").is_none(), "{service}: the start reached a daemon older than the lane");
             assert_eq!(answered["a1"]["ok"], json!(false), "{service}: {}", answered["a1"]);
-            assert_eq!(answered["a1"]["data"]["reason"], json!("daemon.outdated"), "{service}");
+            assert_eq!(answered["a1"]["data"]["reason"], json!("daemon.updating"), "{service}");
+            assert_eq!(answered["a1"]["data"]["retryable"], json!(true), "{service}");
+            let copy = "cmux on this Mac is finishing an update; try again in a moment";
+            assert_eq!(answered["a1"]["error"], json!(copy), "{service}");
         }
         channel.close("eof", "").await;
         host.stop().await;

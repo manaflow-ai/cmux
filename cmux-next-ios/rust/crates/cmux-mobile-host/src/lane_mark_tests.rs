@@ -105,10 +105,16 @@ async fn a_daemon_that_says_the_phone_back_serves_its_lane() {
     assert_eq!(marked(Lane::Machine, json!({})).await, Marked::Served);
 }
 
-/// T45: on a lane whose daemon is older than it, hostd refuses each agent verb itself with
-/// `daemon.outdated` (the daemon would run it on its own link, as the Mac app's), keeping the
-/// request's id and its protocol's error shape; every other request goes on. On a lane the daemon
-/// serves, nothing is refused here.
+/// T45: on a lane whose daemon is older than it, hostd refuses each agent verb itself (the daemon
+/// would run it on its own link, as the Mac app's), keeping the request's id and its protocol's
+/// error shape; every other request goes on. On a lane the daemon serves, nothing is refused here.
+/// hostd ships with the app, so a daemon older than it is the app's update still handing over to
+/// a new daemon: `daemon.updating`, retryable, said as a Mac finishing an update, never as a Mac
+/// to update.
+/// What the phone is told while this Mac's cmux finishes an update (the Mac's English, which an
+/// iPhone without its own words for `daemon.updating` shows).
+const UPDATING_COPY: &str = "cmux on this Mac is finishing an update; try again in a moment";
+
 #[test]
 fn on_a_daemon_older_than_the_lane_only_the_agent_verbs_are_refused() {
     let agent = [
@@ -128,7 +134,8 @@ fn on_a_daemon_older_than_the_lane_only_the_agent_verbs_are_refused() {
         assert_eq!(answer["id"], request["id"], "{answer}");
         assert_eq!(answer["ok"], json!(false), "{answer}");
         assert_eq!(answer["error_code"], json!("not_trusted"), "{answer}");
-        assert_eq!(answer["data"]["reason"], json!(DAEMON_OUTDATED), "{answer}");
+        assert_eq!(answer["data"], json!({"reason": "daemon.updating", "retryable": true}), "{answer}");
+        assert_eq!(answer["error"], json!(UPDATING_COPY), "{answer}");
     }
     for operation in ["agent.message.send", "diff.comments.send"] {
         let request = json!({"protocol": "cmux.protocol/2", "type": "request", "id": "r1",
@@ -137,7 +144,9 @@ fn on_a_daemon_older_than_the_lane_only_the_agent_verbs_are_refused() {
         let answer: Value = serde_json::from_slice(&answer).unwrap();
         assert_eq!(answer["id"], json!("r1"), "{answer}");
         assert_eq!(answer["type"], json!("response"), "{answer}");
-        assert_eq!(answer["error"]["details"]["reason"], json!(DAEMON_OUTDATED), "{answer}");
+        assert_eq!(answer["error"]["details"]["reason"], json!("daemon.updating"), "{answer}");
+        assert_eq!(answer["error"]["message"], json!(UPDATING_COPY), "{answer}");
+        assert_eq!(answer["error"]["retryable"], json!(true), "{answer}");
     }
     let others = [
         json!({"id": "o1", "cmd": "identify"}),
