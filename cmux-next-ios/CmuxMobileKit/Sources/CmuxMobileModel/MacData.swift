@@ -135,6 +135,10 @@ extension AppStore {
         var machine = macData[macID] ?? MacDataMachine()
         machine.handle(event)
         if macData[macID] != machine { macData[macID] = machine }
+        // The loading line says the rest of a list is on its way: only while rows keep arriving. A
+        // line that went, failed or is connecting again sends none, so the line goes (no spinner
+        // beside "couldn't load"); the next read's first rows bring it back.
+        if case .received = event {} else if listsLoadingMore.contains(macID) { listsLoadingMore.remove(macID) }
     }
 }
 
