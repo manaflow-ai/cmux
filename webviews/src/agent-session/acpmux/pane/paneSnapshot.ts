@@ -185,6 +185,7 @@ import {
   untilHostAnswers,
   pageClientLink,
   paneSends,
+  type PendingSubmit,
 } from "../sendWhenReady";
 import { paneReveal } from "../subagents/subagentPanes";
 import { newChatFolder } from "../startFolderModel";
@@ -280,7 +281,7 @@ export type PaneSnapshotArgs = {
   handshakenRef: React.RefObject<boolean>;
   reconnectingRef: React.RefObject<boolean>;
   setAwaitsChat: React.Dispatch<React.SetStateAction<boolean>>;
-  pendingSubmits: React.RefObject<(() => void)[]>;
+  pendingSubmits: React.RefObject<PendingSubmit[]>;
   setProjectDraft: React.Dispatch<React.SetStateAction<string | undefined>>;
   startedFromHint: React.RefObject<string | undefined>;
   setChooseFolder: React.Dispatch<React.SetStateAction<boolean>>;
@@ -1380,8 +1381,6 @@ export function paneSnapshotEffect({
       if (host.sandboxState === true) void sandbox.read();
       handshakenRef.current = true;
       reconnectingRef.current = false;
-      // Submits made on the New Tab page before acpmux answered go now, in order.
-      for (const run of pendingSubmits.current.splice(0)) run();
       if (
         !onboardingPinned &&
         ((host.newSession && !host.sessionId) ||
@@ -1495,11 +1494,16 @@ export function paneSnapshotEffect({
       if (!mock && !bridge && !(host.transport === "acpmux-websocket" && host.endpoint && host.token)) {
         // With no daemon to reach, nothing can fail and no send waits.
         paneSends.noAcpmux = true;
+        pageClientLink.back();
+        for (const entry of pendingSubmits.current.splice(0)) entry.run();
         setHostError(undefined);
         setHostErrorShown(false);
         return;
       }
       paneSends.noAcpmux = false;
+      // Until this client installs `window.cmuxAcpmuxActions`, client-only actions wait for it
+      // instead of falling through to the app, which has none of them (sendWhenReady.ts).
+      if (!window.cmuxAcpmuxActions) pageClientLink.lost();
       // Native chats never load the in-page daemon or fixtures. Keep this await in the mock branch so the native handshake starts in the same turn.
       const mockModule = mock ? (preparedMockTransport() ?? (await import("../mock"))) : undefined;
       if (cancelled) return;
@@ -3278,10 +3282,6 @@ export function paneSnapshotEffect({
         return sendPrompt(params);
       };
       notifyDraftActionsChanged();
-      // Sends made while no client was connected go now, on this one (sendWhenReady.ts).
-      pageClientLink.back();
-      // Sends made while the page connected go now, in order (sendWhenReady.ts).
-      acpmuxSendsReady();
       harnessSwitch.setHandlers({
         restore: (text, attachments) => {
           // A failed New Tab start never surrendered this draft; restoring it into the future chat
@@ -3318,6 +3318,11 @@ export function paneSnapshotEffect({
       };
       acpmuxPerf.markAgent("composerReady");
       client.snapshot();
+      // Sends and New Tab submits waited until actions, harnessSwitch, sendHold, and the initial
+      // snapshot were all wired; release them now, in order (sendWhenReady.ts).
+      pageClientLink.back();
+      acpmuxSendsReady();
+      for (const entry of pendingSubmits.current.splice(0)) entry.run();
       void client.warmRecentProjects();
       // New chats stay sessionless until folder trust is answered; `chat.send` creates the session
       // after Trust, so no harness hooks run first. A resumed chat is the tab's session from the
@@ -3348,6 +3353,8 @@ export function paneSnapshotEffect({
           setHostError(undefined);
           setHostErrorShown(false);
           setAwaitsChat(false);
+          pageClientLink.ended();
+          for (const entry of pendingSubmits.current.splice(0)) entry.cancel?.();
           return;
         }
         setSnapshot((current) => ({
@@ -3523,6 +3530,7 @@ export function paneSnapshotEffect({
     delete window.cmuxAcpmuxActions;
     // No client is coming: a send waiting for one returns to its composer.
     pageClientLink.ended();
+    for (const entry of pendingSubmits.current.splice(0)) entry.cancel?.();
     notifyDraftActionsChanged();
   };
 }
