@@ -5,52 +5,52 @@
       "comment" : "Accessibility label of the zero data retention hint over a Cloud chat's composer.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zero data retention"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عدم الاحتفاظ بالبيانات"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bez zadržavanja podataka"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen datalagring"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Datenspeicherung"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "Sin retención de datos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "Aucune conservation des données"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "Nessuna conservazione dei dati"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "មិនរក្សាទុកទិន្នន័យ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "데이터 보존 안 함"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "Ingen datalagring"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "Brak przechowywania danych"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "Retenção zero de dados"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "Без хранения данных"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "ไม่เก็บรักษาข้อมูล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "Sıfır veri saklama"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "Без зберігання даних"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "Không lưu giữ dữ liệu"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "零数据保留"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention"
+            "state" : "translated",
+            "value" : "零資料保留"
           }
         }
       }

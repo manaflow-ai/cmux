@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agents.trust.autoTrust.summary" : {
+      "comment" : "Settings > agents > Defaults and Permissions: the one-line description under the 'Trust own folders automatically' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trust folders under your project roots and org repositories without prompting."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يثق دون سؤال بالمجلدات ضمن جذور مشاريعك ومستودعات مؤسستك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vjeruje mapama unutar korijena projekata i repozitorija organizacije bez pitanja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Har tillid til mapper under dine projektrødder og organisationens repositories uden at spørge."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vertraut Ordnern unter deinen Projektwurzeln und Organisations-Repositorys ohne Nachfrage."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confía sin preguntar en las carpetas de tus raíces de proyecto y repositorios de la organización."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fait confiance sans demander aux dossiers de vos racines de projet et dépôts d’organisation."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Considera attendibili senza chiedere le cartelle dei tuoi progetti e dei repository del team."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロジェクトのルートと組織のリポジトリ配下のフォルダを、確認なしで信頼します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ទុកចិត្តថតក្រោមឫសគម្រោង និងឃ្លាំងរបស់អង្គការដោយមិនសួរ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로젝트 루트와 조직 저장소 아래의 폴더를 묻지 않고 신뢰합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stoler på mapper under prosjektrøttene og organisasjonsdepotene uten å spørre."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ufa bez pytania folderom w katalogach projektów i repozytoriach organizacji."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confia sem perguntar em pastas nas raízes de projeto e repositórios da organização."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Доверяет папкам в корнях проектов и репозиториях организации без запроса."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เชื่อถือโฟลเดอร์ใต้รูทโปรเจกต์และรีโพสิทอรีขององค์กรโดยไม่ถาม"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proje köklerinizin ve kuruluş depolarınızın altındaki klasörlere sormadan güvenir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Довіряє папкам у коренях проєктів і репозиторіях організації без запиту."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tin cậy thư mục trong gốc dự án và kho mã của tổ chức mà không hỏi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无需提示即信任项目根目录和组织代码库下的文件夹。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無需提示即信任專案根目錄和組織儲存庫下的資料夾。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

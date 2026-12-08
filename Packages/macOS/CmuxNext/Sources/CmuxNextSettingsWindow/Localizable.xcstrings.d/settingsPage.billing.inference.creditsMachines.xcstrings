@@ -5,52 +5,52 @@
       "comment" : "Billing: the wallet of bought credits that pay for Cloud machine time past the plan.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Machine time credits"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رصيد وقت الأجهزة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Krediti za vrijeme mašine"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kreditter til maskintid"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credits für Maschinenzeit"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "Créditos de tiempo de máquina"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "Crédits de temps machine"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "Crediti per il tempo macchina"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "ក្រេឌីតពេលម៉ាស៊ីន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "머신 시간 크레딧"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "Kreditter for maskintid"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "Kredyty na czas maszyn"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "Créditos de tempo de máquina"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "Кредиты на время машин"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "เครดิตเวลาเครื่อง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "Makine süresi kredileri"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "Кредити на час машин"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "Tín dụng thời gian máy"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "机器时长额度"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machine time credits"
+            "state" : "translated",
+            "value" : "機器時數額度"
           }
         }
       }

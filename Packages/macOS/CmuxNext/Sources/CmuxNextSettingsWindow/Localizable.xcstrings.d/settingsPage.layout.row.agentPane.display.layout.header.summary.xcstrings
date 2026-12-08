@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.display.layout.header.summary" : {
+      "comment" : "Settings > chat > Display and Layout: the one-line description under the 'Chat header' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep chat header tools visible at all times or reveal them only on hover."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أبقِ أدوات ترويسة المحادثة ظاهرة دائمًا أو أظهرها عند التمرير فقط."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alati zaglavlja chata uvijek vidljivi ili samo pri prelasku mišem."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis værktøjerne i chatoverskriften hele tiden eller kun, når markøren er over."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Werkzeuge der Chat-Kopfzeile immer anzeigen oder nur beim Darüberfahren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra siempre las herramientas de la cabecera o solo al pasar el puntero."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gardez les outils de l’en-tête toujours visibles ou affichez-les au survol."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra sempre gli strumenti dell’intestazione o solo al passaggio del puntatore."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットのヘッダのツールを常に表示するか、ポインタを置いたときだけ表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញឧបករណ៍ក្បាលការជជែកជានិច្ច ឬតែពេលដាក់ព្រួញលើ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅 머리글 도구를 항상 표시하거나 가리킬 때만 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis verktøyene i chatoverskriften alltid, eller bare når pekeren er over."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narzędzia nagłówka zawsze widoczne albo tylko po najechaniu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantenha as ferramentas do cabeçalho sempre visíveis ou só ao passar o ponteiro."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Инструменты заголовка видны всегда или только при наведении."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงเครื่องมือส่วนหัวแชทตลอดเวลา หรือแสดงเมื่อวางเมาส์เท่านั้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sohbet başlığı araçlarını her zaman görünür tutun ya da yalnızca üzerine gelince gösterin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Інструменти заголовка видно завжди або лише під час наведення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Luôn hiện công cụ tiêu đề hoặc chỉ hiện khi di chuột."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "始终显示聊天标题栏工具，或仅在悬停时显示。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一律顯示聊天標題列工具，或僅在游標停留時顯示。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

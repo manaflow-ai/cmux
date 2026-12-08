@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card headline: what failed (cmux-cloud-start-core surface::What)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "You are at your Cloud machine limit"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وصلت إلى حد أجهزة Cloud"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dostigli ste ograničenje Cloud mašina"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du har nået grænsen for Cloud-maskiner"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast dein Limit an Cloud-Maschinen erreicht"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Alcanzaste el límite de máquinas de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Vous avez atteint votre limite de machines Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Hai raggiunto il limite di macchine Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Cloud マシンの上限に達しています"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "អ្នកដល់ដែនកំណត់ម៉ាស៊ីន Cloud ហើយ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Cloud 머신 한도에 도달했습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Du har nådd grensen for Cloud-maskiner"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Osiągnięto limit maszyn Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Você atingiu o limite de máquinas do Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Достигнут лимит машин Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "คุณใช้เครื่อง Cloud ครบขีดจำกัดแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Cloud makine sınırınıza ulaştınız"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Досягнуто ліміту машин Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "Bạn đã đạt giới hạn máy Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "你已达到 Cloud 机器上限"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are at your Cloud machine limit"
+            "state" : "translated",
+            "value" : "你已達到 Cloud 機器上限"
           }
         }
       }

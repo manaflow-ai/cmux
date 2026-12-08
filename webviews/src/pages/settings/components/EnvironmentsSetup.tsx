@@ -786,7 +786,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
               : {}),
           })
         : findMatchingProject(shown.name, shown.repo, projects);
-    const displayTitle = shown.is_default ? "No folder" : shown.name;
+    const displayTitle = shown.is_default ? t("settingsPage.cloudEnvironments.noFolder.title") : shown.name;
     const linkedRepo = shown.repo ?? matchedProject?.repo?.github ?? null;
     const subtitle = shown.is_default
       ? t("settingsPage.cloudEnvironments.intro")
@@ -877,7 +877,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             className="field search-input"
             data-environments="search"
             aria-label={t("settingsPage.search")}
-            placeholder="Search folders, repositories, or environments…"
+            placeholder={t("settingsPage.cloudEnvironments.search.placeholder")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -947,7 +947,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                 <Icon name="plus" className="project-setup-list-icon" />
               </span>
               <span className="project-setup-list-main">
-                <span className="project-setup-list-name">Add project…</span>
+                <span className="project-setup-list-name">{t("settingsPage.cloudEnvironments.addProject.button")}</span>
               </span>
             </button>
             <Popover
@@ -958,7 +958,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
               }}
               anchor={addPickerTriggerRef.current}
               align="start"
-              label="Add project"
+              label={t("settingsPage.cloudEnvironments.addProject.title")}
               className="project-setup-picker-popover"
               initialFocus={pickerSearchRef}
             >
@@ -971,7 +971,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                     className="project-setup-picker-search-input"
                     data-environments-picker="search"
                     aria-label={t("settingsPage.search")}
-                    placeholder="Search folders or GitHub repos…"
+                    placeholder={t("settingsPage.cloudEnvironments.picker.search.placeholder")}
                     value={pickerQuery}
                     onChange={(event) => setPickerQuery(event.target.value)}
                   />
@@ -987,7 +987,9 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                     <span className="project-setup-badge project-setup-badge--menu" aria-hidden="true">
                       <Icon name="plus" className="project-setup-menu-icon" />
                     </span>
-                    <span className="project-setup-menu-name">Add folder…</span>
+                    <span className="project-setup-menu-name">
+                      {t("settingsPage.cloudEnvironments.addFolder.button")}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1009,7 +1011,9 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                       <GitHubMark size={14} />
                     </span>
                     <span className="project-setup-menu-name">
-                      {gitHubConnected ? "Add GitHub repositories…" : "Connect GitHub repositories…"}
+                      {gitHubConnected
+                        ? t("settingsPage.cloudEnvironments.addRepos.button")
+                        : t("settingsPage.cloudEnvironments.connectRepos.button")}
                     </span>
                     {canConnectGitHub && <Icon name="arrow.up.right" className="project-setup-picker-ext" />}
                   </button>
@@ -1027,7 +1031,9 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                       }}
                     >
                       <SettingsProjectIcon fallback="folder" variant="menu" />
-                      <span className="project-setup-menu-name">No folder</span>
+                      <span className="project-setup-menu-name">
+                        {t("settingsPage.cloudEnvironments.noFolder.title")}
+                      </span>
                       <span className="project-setup-menu-detail">{t("settingsPage.cloudEnvironments.default")}</span>
                     </button>
                   )}
@@ -1144,7 +1150,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
           >
             <SettingsProjectIcon fallback="folder" variant="list" />
             <span className="project-setup-list-main">
-              <span className="project-setup-list-name">No folder</span>
+              <span className="project-setup-list-name">{t("settingsPage.cloudEnvironments.noFolder.title")}</span>
               <span className="project-setup-list-dot" aria-hidden="true">
                 ·
               </span>
@@ -1271,7 +1277,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                     </>
                   )}
                 </span>
-                <span className="project-setup-list-meta">Set up</span>
+                <span className="project-setup-list-meta">{t("settingsPage.cloudEnvironments.setUp.action")}</span>
                 <Icon name="chevron.forward" className="project-setup-list-chevron" />
               </button>
             );
@@ -1296,7 +1302,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                   </span>
                   <span className="project-setup-list-detail project-setup-mono">{repo.fullName}</span>
                 </span>
-                <span className="project-setup-list-meta">Set up</span>
+                <span className="project-setup-list-meta">{t("settingsPage.cloudEnvironments.setUp.action")}</span>
                 <Icon name="chevron.forward" className="project-setup-list-chevron" />
               </button>
             );
@@ -1326,7 +1332,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                   {project.repo?.github ?? parentFolderPath(project.path)}
                 </span>
               </span>
-              <span className="project-setup-list-meta">Set up</span>
+              <span className="project-setup-list-meta">{t("settingsPage.cloudEnvironments.setUp.action")}</span>
               <Icon name="chevron.forward" className="project-setup-list-chevron" />
             </button>
           ))}
@@ -1544,6 +1550,7 @@ function ProjectSetupScriptCard({
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
+          // l10n-exempt: a sample setup script, code
           placeholder={"#!/bin/bash\nbun install"}
           value={script}
           onChange={(event) => {
@@ -1578,18 +1585,18 @@ function ProjectNetworkCard({
     <SettingsCardPart
       name="network"
       title={t(L.envNetwork)}
-      help="Control outbound internet access for Cloud machines in this environment."
+      help={t("settingsPage.cloudEnvironments.network.description")}
     >
       <div className="row" data-project-setup-network-full="">
         <div className="row-main">
           <div className="row-label">
             <div className="row-title" id={fullId}>
-              Full internet access
+              {t("settingsPage.cloudEnvironments.network.full.title")}
             </div>
             <div className="row-help">
               {isFull
-                ? "Machines can reach any host on the internet."
-                : "Only allow package managers and domains listed below."}
+                ? t("settingsPage.cloudEnvironments.network.full.on.detail")
+                : t("settingsPage.cloudEnvironments.network.full.off.detail")}
             </div>
           </div>
           <div className="row-control">
@@ -1638,6 +1645,7 @@ function ProjectNetworkCard({
               aria-label={t(L.envDomains)}
               rows={3}
               spellCheck={false}
+              // l10n-exempt: sample domain names
               placeholder={"api.example.com\nregistry.npmjs.org"}
               value={network.domains.join("\n")}
               onChange={(event) => store.edit({ network: { ...network, domains: event.target.value.split("\n") } })}
@@ -2205,8 +2213,9 @@ function DirectoryEnvironmentValues({
                   focusRoute(node, "person", "add nested env folder");
                 }
               }}
+              // l10n-exempt: a sample folder path, the same in every language
               placeholder="apps/web"
-              aria-label="apps/web"
+              aria-label={t("settingsPage.cloudEnvironments.folderPath.label")}
               data-project-setup-dir-input=""
               value={dirInput}
               onKeyDown={(event) => {
@@ -2234,7 +2243,9 @@ function DirectoryEnvironmentValues({
               onClick={() => setAddingDir(true)}
             >
               <Icon name="plus" />
-              <span>{directories.length === 1 ? "Add folder" : t(L.envAdd)}</span>
+              <span>
+                {directories.length === 1 ? t("settingsPage.cloudEnvironments.addFolder.title") : t(L.envAdd)}
+              </span>
             </button>
           )}
         </div>
@@ -2299,6 +2310,7 @@ function DirectoryEnvironmentValues({
                     autoCapitalize="off"
                     autoCorrect="off"
                     spellCheck={false}
+                    // l10n-exempt: a sample variable value
                     placeholder="production"
                     aria-label={t(L.envValue)}
                     data-project-setup-nested-value={directory !== ROOT_DIRECTORY ? keyAttr : undefined}

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.workspaces.autoName.summary" : {
+      "comment" : "Settings > sidebar > Workspaces: the one-line description under the 'Name workspaces from tabs' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically update untitled workspace names from their active tab."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحدّث أسماء مساحات العمل غير المسماة تلقائيًا من علامة التبويب النشطة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatski ažurira nazive neimenovanih radnih prostora prema aktivnoj kartici."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opdaterer automatisk navne på unavngivne arbejdsområder efter den aktive fane."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiert Namen unbenannter Arbeitsbereiche automatisch nach dem aktiven Tab."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualiza automáticamente el nombre de los espacios sin título según la pestaña activa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Met à jour automatiquement le nom des espaces sans titre d’après l’onglet actif."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiorna automaticamente il nome delle aree senza titolo in base alla scheda attiva."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前のないワークスペースの名前を、アクティブなタブに合わせて自動で更新します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ធ្វើបច្ចុប្បន្នភាពឈ្មោះកន្លែងធ្វើការគ្មានចំណងជើងដោយស្វ័យប្រវត្តិ ពីផ្ទាំងសកម្ម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이름 없는 작업 공간의 이름을 활성 탭에 맞춰 자동으로 바꿉니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oppdaterer navn på arbeidsområder uten navn automatisk etter den aktive fanen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatycznie aktualizuje nazwy obszarów bez tytułu według aktywnej karty."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atualiza automaticamente o nome de espaços sem título conforme a aba ativa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматически обновляет имена безымянных пространств по активной вкладке."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อัปเดตชื่อเวิร์กสเปซที่ไม่มีชื่อตามแท็บที่ใช้งานอยู่โดยอัตโนมัติ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adsız çalışma alanlarının adlarını etkin sekmeye göre otomatik günceller."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматично оновлює назви безіменних просторів за активною вкладкою."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tự động cập nhật tên không gian làm việc chưa đặt tên theo thẻ đang mở."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "根据活跃标签页自动更新未命名工作区的名称。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "根據使用中分頁自動更新未命名工作區的名稱。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

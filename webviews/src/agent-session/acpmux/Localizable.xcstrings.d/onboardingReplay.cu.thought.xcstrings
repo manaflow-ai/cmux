@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.cu.thought" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opening `localhost:5173` in the built-in browser to toggle Dark mode, inspect color tokens, scroll down to interactive checks, and approve the build."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أفتح `localhost:5173` في المتصفح المدمج للتبديل إلى الوضع الداكن، وفحص رموز الألوان، والتمرير إلى الفحوص التفاعلية، واعتماد الإصدار."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvaram `localhost:5173` u ugrađenom pregledniku da uključim tamni način, pregledam tokene boja, skrolam do interaktivnih provjera i odobrim build."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åbner `localhost:5173` i den indbyggede browser for at slå mørk tilstand til, tjekke farvetokens, rulle ned til de interaktive tjek og godkende buildet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffne `localhost:5173` im integrierten Browser, um den Dunkelmodus einzuschalten, Farb-Tokens zu prüfen, zu den interaktiven Prüfungen zu scrollen und den Build freizugeben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abro `localhost:5173` en el navegador integrado para activar el modo oscuro, revisar los tokens de color, bajar a las comprobaciones interactivas y aprobar la compilación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "J’ouvre `localhost:5173` dans le navigateur intégré pour activer le mode sombre, inspecter les jetons de couleur, descendre jusqu’aux vérifications interactives et approuver le build."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apro `localhost:5173` nel browser integrato per attivare la modalità scura, controllare i token colore, scorrere fino ai controlli interattivi e approvare la build."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内蔵ブラウザで `localhost:5173` を開き、ダークモードに切り替えてカラートークンを確認し、インタラクティブなチェックまでスクロールしてビルドを承認します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំពុងបើក `localhost:5173` ក្នុងកម្មវិធីរុករកដែលមានស្រាប់ ដើម្បីបិទបើករបៀបងងឹត ពិនិត្យ token ពណ៌ រំកិលចុះទៅការពិនិត្យអន្តរកម្ម និងអនុម័ត build។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내장 브라우저에서 `localhost:5173`을 열어 다크 모드로 전환하고, 색상 토큰을 확인하고, 인터랙티브 검사까지 스크롤한 뒤 빌드를 승인합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpner `localhost:5173` i den innebygde nettleseren for å slå på mørk modus, sjekke fargetokener, rulle ned til de interaktive sjekkene og godkjenne bygget."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwieram `localhost:5173` we wbudowanej przeglądarce, aby włączyć tryb ciemny, sprawdzić tokeny kolorów, przewinąć do testów interaktywnych i zatwierdzić build."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrindo `localhost:5173` no navegador integrado para ativar o modo escuro, inspecionar os tokens de cor, rolar até as verificações interativas e aprovar o build."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открываю `localhost:5173` во встроенном браузере, чтобы включить тёмную тему, проверить цветовые токены, прокрутить к интерактивным проверкам и одобрить сборку."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กำลังเปิด `localhost:5173` ในเบราว์เซอร์ในตัวเพื่อสลับเป็นโหมดมืด ตรวจโทเค็นสี เลื่อนลงไปที่การตรวจแบบโต้ตอบ และอนุมัติบิลด์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karanlık moda geçmek, renk belirteçlerini incelemek, etkileşimli denetimlere kaydırmak ve derlemeyi onaylamak için `localhost:5173` adresini yerleşik tarayıcıda açıyorum."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкриваю `localhost:5173` у вбудованому браузері, щоб увімкнути темну тему, перевірити колірні токени, прокрутити до інтерактивних перевірок і схвалити збірку."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang mở `localhost:5173` trong trình duyệt tích hợp để bật chế độ tối, kiểm tra token màu, cuộn xuống phần kiểm tra tương tác và duyệt bản build."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在内置浏览器中打开 `localhost:5173`，切换到深色模式、检查颜色令牌、向下滚动到交互检查并批准构建。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在內建瀏覽器中打開 `localhost:5173`，切換到深色模式、檢查顏色權杖、向下捲動到互動檢查並核准建置。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

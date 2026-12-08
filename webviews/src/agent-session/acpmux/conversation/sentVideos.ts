@@ -55,7 +55,7 @@ export function sentVideosOf(
   ];
   const seen = new Set<string>();
   const framed = lines.flatMap((line): SentVideo[] => {
-    if (!line.startsWith("Frames from the video ")) return [];
+    if (!line.startsWith("Frames from the video ")) return []; // l10n-exempt: parses text sent to the agent
     const note = NOTE_HEAD.exec(line);
     const name = note?.[1];
     if (!note || !name || seen.has(name)) return [];

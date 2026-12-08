@@ -20,13 +20,13 @@
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "sRGB miješanje"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "sRGB-blanding"
           }
         },
         "de" : {
@@ -50,7 +50,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "Miscela sRGB"
           }
         },
         "ja" : {
@@ -62,7 +62,7 @@
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "ការលាយ sRGB"
           }
         },
         "ko" : {
@@ -74,49 +74,49 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "sRGB-blanding"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "Mieszanie sRGB"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "Mistura sRGB"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "Смешивание sRGB"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "การผสม sRGB"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "sRGB karışımı"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "Змішування sRGB"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sRGB"
+            "value" : "Trộn sRGB"
           }
         },
         "zh-Hans" : {

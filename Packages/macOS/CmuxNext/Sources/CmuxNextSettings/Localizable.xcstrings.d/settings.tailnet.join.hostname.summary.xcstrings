@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "تسمية أجهزة tailnet الجديدة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Imenovanje novih uređaja na tailnetu"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Navngiv nye tailnet-enheder"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Neue Tailnet-Geräte benennen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Nombrar los nuevos dispositivos del tailnet"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Nommer les nouveaux appareils du tailnet"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Assegna un nome ai nuovi dispositivi della tailnet"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "新しい tailnet デバイスの名前"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "ដាក់ឈ្មោះឧបករណ៍ tailnet ថ្មី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "새 tailnet 기기 이름 지정"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Gi navn til nye tailnet-enheter"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Nazywanie nowych urządzeń tailnetu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Nomear novos dispositivos da tailnet"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Имена новых устройств tailnet"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "ตั้งชื่ออุปกรณ์ tailnet ใหม่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Yeni tailnet cihazlarını adlandır"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Назви нових пристроїв tailnet"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "Đặt tên thiết bị tailnet mới"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "为新的 tailnet 设备命名"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Name new tailnet devices"
+            "state" : "translated",
+            "value" : "為新的 tailnet 裝置命名"
           }
         }
       }

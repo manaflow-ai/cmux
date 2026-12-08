@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery: the line when the chat's GitHub grant leaves an organization out because the cmux GitHub App is not installed there; {org} is the GitHub organization",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يشمل تصريح GitHub لهذه المحادثة {org}: تطبيق cmux GitHub App غير مثبّت على {org}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub dozvola ovog chata ne pokriva {org}: cmux GitHub App nije instaliran na {org}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne chats GitHub-tilladelse dækker ikke {org}: cmux GitHub App er ikke installeret på {org}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die GitHub-Berechtigung dieses Chats deckt {org} nicht ab: Die cmux GitHub App ist auf {org} nicht installiert"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "El permiso de GitHub de este chat no cubre {org}: la cmux GitHub App no está instalada en {org}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "L’autorisation GitHub de cette conversation ne couvre pas {org} : la cmux GitHub App n’est pas installée sur {org}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "L’autorizzazione GitHub di questa chat non copre {org}: la cmux GitHub App non è installata su {org}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "このチャットの GitHub 許可は {org} を対象にしていません。{org} に cmux GitHub App がインストールされていません"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "ការអនុញ្ញាត GitHub របស់ការជជែកនេះមិនគ្របដណ្តប់ {org} ទេ៖ cmux GitHub App មិនបានដំឡើងលើ {org}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "이 채팅의 GitHub 권한은 {org}를 포함하지 않습니다. {org}에 cmux GitHub App이 설치되지 않았습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "GitHub-tillatelsen for denne chatten dekker ikke {org}: cmux GitHub App er ikke installert på {org}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "Uprawnienie GitHub tego czatu nie obejmuje {org}: aplikacja cmux GitHub App nie jest zainstalowana w {org}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "A permissão do GitHub desta conversa não cobre {org}: o cmux GitHub App não está instalado em {org}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "Разрешение GitHub этого чата не охватывает {org}: cmux GitHub App не установлено в {org}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "สิทธิ์ GitHub ของแชทนี้ไม่ครอบคลุม {org}: ยังไม่ได้ติดตั้ง cmux GitHub App ใน {org}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "Bu sohbetin GitHub izni {org} kapsamında değil: cmux GitHub App {org} üzerinde yüklü değil"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "Дозвіл GitHub цього чату не охоплює {org}: cmux GitHub App не встановлено в {org}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "Quyền GitHub của cuộc trò chuyện này không bao gồm {org}: cmux GitHub App chưa được cài trên {org}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "此聊天的 GitHub 授权不包括 {org}：{org} 上未安装 cmux GitHub App"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover {org}: the cmux GitHub App isn't installed on {org}"
+            "state" : "translated",
+            "value" : "此聊天的 GitHub 授權不包括 {org}：{org} 上未安裝 cmux GitHub App"
           }
         }
       }

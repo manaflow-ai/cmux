@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "تفعيل Tailscale SSH"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Uključi Tailscale SSH"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Slå Tailscale SSH til"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Tailscale SSH aktivieren"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Activar Tailscale SSH"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Activer Tailscale SSH"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Attiva Tailscale SSH"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Tailscale SSH を有効にする"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "បើក Tailscale SSH"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Tailscale SSH 켜기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Slå på Tailscale SSH"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Włącz Tailscale SSH"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Ativar Tailscale SSH"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Включить Tailscale SSH"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "เปิด Tailscale SSH"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Tailscale SSH'yi etkinleştir"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Увімкнути Tailscale SSH"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Bật Tailscale SSH"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "启用 Tailscale SSH"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "啟用 Tailscale SSH"
           }
         }
       }

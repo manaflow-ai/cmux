@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Attaching repository…"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ إرفاق المستودع…"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prilaganje repozitorija…"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilknytter repository…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repository wird verknüpft …"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "Adjuntando repositorio…"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "Association du dépôt…"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "Collegamento del repository…"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "リポジトリを接続しています…"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "កំពុងភ្ជាប់ឃ្លាំង…"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "저장소 연결하는 중…"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "Knytter til repo …"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "Dołączanie repozytorium…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "Anexando repositório…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "Подключение репозитория…"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "กำลังแนบที่เก็บ…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "Depo ekleniyor…"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "Під’єднання репозиторію…"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "Đang gắn kho…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "正在关联仓库…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Attaching repository…"
+            "state" : "translated",
+            "value" : "正在連結儲存庫…"
           }
         }
       }

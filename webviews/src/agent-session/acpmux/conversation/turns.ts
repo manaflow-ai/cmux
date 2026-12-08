@@ -38,7 +38,7 @@ import {
 } from "./nextStepAsk";
 import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
-import type { Translate } from "../i18n";
+import type { PaneLanguage, Translate } from "../i18n";
 import { editedPaths, isBareShellName, toolLabel } from "../toolPaths";
 import { commandLine, commandSaid, scriptNoun } from "./commandActions";
 import { awaitsPermission, isDraftCall, isRunning, toolGroups, countsFailed } from "./toolGroups";
@@ -135,21 +135,30 @@ export const SUPERSEDED = "superseded";
 const FOLDED = ":fold";
 
 /// "1m 16s", "42s", "1h 3m"; zero units dropped, under a second is "0s".
-export function formatDuration(ms: number): string {
-  const total = Math.floor(ms / 1000);
-  if (total <= 0) return "0s";
+export function formatDuration(ms: number, language: PaneLanguage = currentLanguage()): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
-  return [h && `${h}h`, m && `${m}m`, s && `${s}s`].filter(Boolean).join(" ");
+  // One whole catalog shape per combination, so each language writes its own units and order
+  // ("42秒", "2분 3초", "1 ч 5 мин"); never English letters in a Japanese line, and never the
+  // engine's ICU, which differs (Chrome's Japanese narrow second is "s", Bun's is "秒").
+  const t = translatorFor(language);
+  if (h > 0) {
+    if (m > 0 && s > 0) return t("duration.hms", { h, m, s });
+    if (m > 0) return t("duration.hm", { h, m });
+    return s > 0 ? t("duration.hs", { h, s }) : t("duration.h", { h });
+  }
+  if (m > 0) return s > 0 ? t("duration.m", { m, s }) : t("duration.min", { m });
+  return t("duration.s", { n: s });
 }
 
 /// A turn's time on its "Worked for" / "Working for" line: `formatDuration`, so a turn under a second
 /// reads "0s" (Leo, 2026-11-27: "let's do not <1 but 0s and revert that situatoin", reverting
 /// #56185's "<1s"). The running line still reads "Working for 0s" from its first frame, so its words
 /// keep one shape from the prompt to "Worked for", and a quick turn keeps its fold.
-export function turnSpan(ms: number): string {
-  return formatDuration(ms);
+export function turnSpan(ms: number, language: PaneLanguage = currentLanguage()): string {
+  return formatDuration(ms, language);
 }
 
 /// A finished span's time: "856ms" under a second, else `formatDuration`; undefined when start and end were stamped together (measured nothing), so no row reads a floored "0s" (Leo, 2026-11-05: "it always only shows 0s?").

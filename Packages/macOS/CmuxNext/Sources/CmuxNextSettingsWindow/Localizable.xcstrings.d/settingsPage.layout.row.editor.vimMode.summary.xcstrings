@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.editor.vimMode.summary" : {
+      "comment" : "Settings > editor > Editing and Saving: the one-line description under the 'Vim keybindings' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable Normal, Insert, and Visual modes in the code editor."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يفعّل أوضاع Normal وInsert وVisual في محرر الشيفرة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uključuje režime Normal, Insert i Visual u uređivaču koda."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slår tilstandene Normal, Insert og Visual til i kodeeditoren."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Normal-, Einfüge- und Visual-Modus im Code-Editor aktivieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa los modos Normal, Inserción y Visual en el editor de código."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Active les modes Normal, Insertion et Visuel dans l’éditeur de code."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attiva le modalità Normale, Inserimento e Visuale nell’editor di codice."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードエディタでノーマル、挿入、ビジュアルの各モードを使えるようにします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បើករបៀប Normal, Insert និង Visual ក្នុងកម្មវិធីកែកូដ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드 편집기에서 일반, 삽입, 비주얼 모드를 사용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slår på modusene Normal, Insert og Visual i koderedigeringen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Włącza tryby Normal, Insert i Visual w edytorze kodu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ativa os modos Normal, Inserção e Visual no editor de código."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включает режимы Normal, Insert и Visual в редакторе кода."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดโหมด Normal, Insert และ Visual ในโปรแกรมแก้ไขโค้ด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kod düzenleyicide Normal, Ekleme ve Görsel modları etkinleştirir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вмикає режими Normal, Insert і Visual у редакторі коду."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật các chế độ Normal, Insert và Visual trong trình soạn mã."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在代码编辑器中启用普通、插入和可视模式。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在程式碼編輯器中啟用一般、插入和視覺模式。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.tabs.shellIconTheme.summary" : {
+      "comment" : "Settings > tabs > Tab Bar: the one-line description under the 'Shell tab icons' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show shell tabs with the icon of the machine or shell they run on."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض علامات تبويب الصدفة بأيقونة الجهاز أو الصدفة التي تعمل عليها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje kartice ljuske s ikonom mašine ili ljuske na kojoj rade."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser skalfaner med symbolet for den maskine eller skal, de kører på."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt Shell-Tabs mit dem Symbol des Rechners oder der Shell, auf der sie laufen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra las pestañas de shell con el icono de la máquina o el shell en que se ejecutan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche les onglets de shell avec l’icône de la machine ou du shell utilisé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra le schede shell con l’icona della macchina o della shell in cui girano."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シェルタブに、実行中のマシンやシェルのアイコンを表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញផ្ទាំង shell ជាមួយរូបតំណាងម៉ាស៊ីន ឬ shell ដែលវាដំណើរការ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "셸 탭에 실행 중인 머신이나 셸의 아이콘을 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser skallfaner med symbolet for maskinen eller skallet de kjører på."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karty powłoki z ikoną maszyny lub powłoki, na której działają."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra as abas de shell com o ícone da máquina ou do shell em que rodam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вкладки оболочки со значком машины или оболочки, где они работают."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงแท็บเชลล์ด้วยไอคอนของเครื่องหรือเชลล์ที่ทำงานอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kabuk sekmelerini çalıştıkları makinenin veya kabuğun simgesiyle gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вкладки оболонки з піктограмою машини чи оболонки, де вони працюють."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện thẻ shell với biểu tượng của máy hoặc shell đang chạy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用运行所在机器或 shell 的图标显示 shell 标签页。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用執行所在機器或 shell 的圖像顯示 shell 分頁。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

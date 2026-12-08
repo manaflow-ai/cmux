@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.textSize.sizeHelp" : {
+      "comment" : "Settings > Appearance > Text size: help (onboarding and embedded pickers)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies to sidebar, tabs, menus and chat. Terminals keep their own size."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينطبق على الشريط الجانبي وعلامات التبويب والقوائم والمحادثة. تحتفظ الطرفيات بحجمها الخاص."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primjenjuje se na bočnu traku, kartice, menije i razgovor. Terminali zadržavaju svoju veličinu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gælder sidepanelet, faner, menuer og chat. Terminaler beholder deres egen størrelse."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gilt für Seitenleiste, Tabs, Menüs und Chat. Terminals behalten ihre eigene Größe."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se aplica a la barra lateral, las pestañas, los menús y el chat. Los terminales mantienen su propio tamaño."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S’applique à la barre latérale, aux onglets, aux menus et aux conversations. Les terminaux gardent leur propre taille."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si applica a barra laterale, schede, menu e chat. I terminali mantengono la propria dimensione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サイドバー、タブ、メニュー、チャットに適用されます。ターミナルは独自のサイズのままです。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អនុវត្តចំពោះរបារចំហៀង ផ្ទាំង ម៉ឺនុយ និងការជជែក។ ទែមីណាល់រក្សាទំហំរបស់វាផ្ទាល់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사이드바, 탭, 메뉴, 채팅에 적용됩니다. 터미널은 자체 크기를 유지합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gjelder sidepanelet, faner, menyer og chat. Terminaler beholder sin egen størrelse."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dotyczy paska bocznego, kart, menu i czatu. Terminale zachowują własny rozmiar."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplica-se à barra lateral, às abas, aos menus e ao chat. Os terminais mantêm seu próprio tamanho."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Применяется к боковой панели, вкладкам, меню и чату. Терминалы сохраняют свой размер."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้กับแถบด้านข้าง แท็บ เมนู และแชท เทอร์มินัลจะใช้ขนาดของตัวเอง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kenar çubuğu, sekmeler, menüler ve sohbet için geçerlidir. Terminaller kendi boyutunu korur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Застосовується до бічної панелі, вкладок, меню та чату. Термінали зберігають власний розмір."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Áp dụng cho thanh bên, thẻ, menu và trò chuyện. Terminal giữ cỡ riêng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "适用于边栏、标签页、菜单和聊天。终端保留各自的大小。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "適用於側邊欄、分頁、選單和聊天。終端機保留各自的大小。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

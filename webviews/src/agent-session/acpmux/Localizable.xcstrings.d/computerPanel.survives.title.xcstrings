@@ -5,130 +5,130 @@
       "comment" : "Computer panel section: what is kept when the computer changes.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "What survives what"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما الذي يبقى بعد كل تغيير"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šta opstaje nakon čega"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvad overlever hvad"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Was wobei erhalten bleibt"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "Qué se conserva en cada caso"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "Ce qui est conservé dans chaque cas"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "Cosa resta in ogni caso"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "何が引き継がれるか"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "អ្វីនៅសល់ក្នុងករណីណាមួយ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "각 경우에 유지되는 항목"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "Hva som overlever hva"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "Co przetrwa w jakiej sytuacji"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "O que se mantém em cada caso"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "Что сохраняется в каждом случае"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "สิ่งที่คงอยู่ในแต่ละกรณี"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "Hangi durumda ne korunur"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "Що зберігається в кожному разі"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "Những gì được giữ lại trong từng trường hợp"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "各情况下保留什么"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What survives what"
+            "state" : "translated",
+            "value" : "各情況下保留什麼"
           }
         }
       }

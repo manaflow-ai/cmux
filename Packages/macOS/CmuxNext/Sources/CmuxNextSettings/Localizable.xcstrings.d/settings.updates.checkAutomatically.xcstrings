@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "التحقق من التحديثات تلقائيًا"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Automatski provjeravaj ažuriranja"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Søg automatisk efter opdateringer"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Automatisch nach Updates suchen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Buscar actualizaciones automáticamente"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Rechercher les mises à jour automatiquement"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Controlla automaticamente gli aggiornamenti"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "ពិនិត្យរកបច្ចុប្បន្នភាពដោយស្វ័យប្រវត្តិ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "자동으로 업데이트 확인"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Se etter oppdateringer automatisk"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Automatycznie sprawdzaj uaktualnienia"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Verificar atualizações automaticamente"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Проверять обновления автоматически"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "ตรวจหารายการอัปเดตโดยอัตโนมัติ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Güncellemeleri otomatik olarak denetle"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Автоматично перевіряти оновлення"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "Tự động kiểm tra bản cập nhật"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "自动检查更新"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check for Updates Automatically"
+            "state" : "translated",
+            "value" : "自動檢查更新"
           }
         }
       }

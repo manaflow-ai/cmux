@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "خادم تسجيل الدخول"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Server za prijavu"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Loginserver"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Anmeldeserver"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Servidor de inicio de sesión"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Serveur de connexion"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Server di accesso"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "ログインサーバ"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីនមេចូល"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "로그인 서버"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Påloggingsserver"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Serwer logowania"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Servidor de login"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Сервер входа"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "เซิร์ฟเวอร์ลงชื่อเข้าใช้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Oturum açma sunucusu"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Сервер входу"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "Máy chủ đăng nhập"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "登录服务器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Login Server"
+            "state" : "translated",
+            "value" : "登入伺服器"
           }
         }
       }

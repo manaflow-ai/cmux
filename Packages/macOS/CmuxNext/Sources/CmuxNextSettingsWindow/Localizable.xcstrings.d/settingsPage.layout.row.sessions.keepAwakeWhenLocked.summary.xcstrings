@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.sessions.keepAwakeWhenLocked.summary" : {
+      "comment" : "Settings > agents > Sessions and Reliability: the one-line description under the 'Keep running while locked' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep working agents awake even when the Mac is locked."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُبقي الوكلاء العاملين نشطين حتى عند قفل Mac."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drži agente koji rade budnim i kada je Mac zaključan."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Holder arbejdende agenter vågne, selv når Mac er låst."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hält arbeitende Agents wach, auch wenn der Mac gesperrt ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantiene activos los agentes que trabajan aunque el Mac esté bloqueado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garde les agents actifs même lorsque le Mac est verrouillé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantiene attivi gli agenti al lavoro anche con il Mac bloccato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac がロックされていても、作業中のエージェントを止めずに動かし続けます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រក្សាភ្នាក់ងារដែលកំពុងធ្វើការឱ្យភ្ញាក់ ទោះ Mac ត្រូវបានចាក់សោ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac이 잠겨 있어도 작업 중인 에이전트를 계속 실행합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Holder arbeidende agenter i gang selv når Macen er låst."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenci pracują dalej, nawet gdy Mac jest zablokowany."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantém agentes trabalhando mesmo com o Mac bloqueado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенты продолжают работу, даже если Mac заблокирован."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ให้เอเจนต์ที่ทำงานอยู่ทำงานต่อแม้ Mac จะล็อกอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac kilitliyken bile çalışan ajanları uyanık tutar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенти продовжують роботу, навіть якщо Mac заблоковано."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giữ tác tử đang làm việc hoạt động ngay cả khi Mac bị khóa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "即使 Mac 已锁定，也让工作中的智能体保持运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "即使 Mac 已鎖定，也讓工作中的代理保持執行。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

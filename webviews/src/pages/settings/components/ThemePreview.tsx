@@ -24,6 +24,7 @@ const PROMPT: Segment[] = [
   [7, 5, "main"],
   [12, 2, "❯"],
 ];
+// l10n-exempt: a sample terminal session (git and ls output) in the theme preview; terminals print it in English
 const LINES: Segment[][] = [
   [...PROMPT, [14, "fg", "git status"]],
   [[0, "fg", "On branch main"]],

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.splash.followUpReply" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verified `localhost:5173` — KPI contrast (**16.4:1 AAA**) and the 24h traffic chart pass."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم التحقق من `localhost:5173`: تباين KPI (**16.4:1 AAA**) ومخطط حركة المرور لآخر 24 ساعة سليمان."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provjeren `localhost:5173` — KPI kontrast (**16.4:1 AAA**) i grafikon prometa za 24 h prolaze."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekræftede `localhost:5173` — KPI-kontrast (**16.4:1 AAA**) og trafikgrafen for 24 t består."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`localhost:5173` geprüft – KPI-Kontrast (**16.4:1 AAA**) und das 24-h-Traffic-Diagramm bestehen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifiqué `localhost:5173`: el contraste de los KPI (**16.4:1 AAA**) y el gráfico de tráfico de 24 h pasan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`localhost:5173` vérifié — le contraste des KPI (**16.4:1 AAA**) et le graphique de trafic sur 24 h sont conformes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificato `localhost:5173`: contrasto dei KPI (**16.4:1 AAA**) e grafico del traffico 24h ok."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`localhost:5173` を確認しました。KPI のコントラスト（**16.4:1 AAA**）と 24 時間のトラフィックグラフは問題ありません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បានផ្ទៀងផ្ទាត់ `localhost:5173` — កម្រិតពណ៌ KPI (**16.4:1 AAA**) និងក្រាហ្វចរាចរណ៍ 24 ម៉ោងជាប់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`localhost:5173` 확인 완료 — KPI 대비(**16.4:1 AAA**)와 24시간 트래픽 차트 통과."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekreftet `localhost:5173` – KPI-kontrast (**16.4:1 AAA**) og trafikkdiagrammet for 24 t består."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprawdzono `localhost:5173` — kontrast KPI (**16.4:1 AAA**) i wykres ruchu z 24 h są w porządku."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifiquei `localhost:5173` — o contraste dos KPIs (**16.4:1 AAA**) e o gráfico de tráfego de 24h passam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверено `localhost:5173`: контраст KPI (**16.4:1 AAA**) и график трафика за 24 ч в порядке."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตรวจ `localhost:5173` แล้ว คอนทราสต์ KPI (**16.4:1 AAA**) และกราฟทราฟฟิก 24 ชม. ผ่าน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`localhost:5173` doğrulandı; KPI kontrastı (**16.4:1 AAA**) ve 24 saatlik trafik grafiği geçiyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перевірено `localhost:5173`: контраст KPI (**16.4:1 AAA**) і графік трафіку за 24 год у нормі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã xác minh `localhost:5173` — độ tương phản KPI (**16.4:1 AAA**) và biểu đồ lưu lượng 24 giờ đều đạt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已验证 `localhost:5173`：KPI 对比度（**16.4:1 AAA**）和 24 小时流量图均通过。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已驗證 `localhost:5173`：KPI 對比度（**16.4:1 AAA**）和 24 小時流量圖皆通過。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

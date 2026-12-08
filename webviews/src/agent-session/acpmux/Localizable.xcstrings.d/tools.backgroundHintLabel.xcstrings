@@ -5,130 +5,130 @@
       "comment" : "Agent pane: accessible name of the running command's \"⌃B to run in background\" button, which moves the command to the background as Ctrl-B does",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Run in background (Control-B)"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التشغيل في الخلفية (Control-B)"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokreni u pozadini (Control-B)"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kør i baggrunden (Control-B)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Hintergrund ausführen (Control-B)"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "Ejecutar en segundo plano (Control-B)"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "Exécuter en arrière-plan (Contrôle-B)"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "Esegui in background (Control-B)"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "バックグラウンドで実行 (Control-B)"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "ដំណើរការនៅផ្ទៃខាងក្រោយ (Control-B)"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "백그라운드에서 실행 (Control-B)"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "Kjør i bakgrunnen (Kontroll-B)"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "Uruchom w tle (Control-B)"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "Executar em segundo plano (Control-B)"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "Выполнить в фоне (Control-B)"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "เรียกใช้ในพื้นหลัง (Control-B)"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "Arka planda çalıştır (Control-B)"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "Виконати у фоні (Control-B)"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "Chạy trong nền (Control-B)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "在后台运行 (Control-B)"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run in background (Control-B)"
+            "state" : "translated",
+            "value" : "在背景執行 (Control-B)"
           }
         }
       }

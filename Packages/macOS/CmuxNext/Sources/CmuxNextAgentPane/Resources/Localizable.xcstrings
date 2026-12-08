@@ -5008,7 +5008,7 @@
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal"
+            "value": "Thiết bị đầu cuối"
           }
         },
         "zh-Hans": {
@@ -12941,51 +12941,51 @@
     "agentPane.otherInstall.message": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "This chat runs on another cmux install's agent service. Approve its requests in that app."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "This chat runs on another cmux install's agent service. Approve its requests in that app."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "This chat runs on another cmux install's agent service. Approve its requests in that app."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dieser Chat läuft auf dem Agentendienst einer anderen cmux-Installation. Gib seine Anfragen in jener App frei."
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "This chat runs on another cmux install's agent service. Approve its requests in that app."
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعمل هذه المحادثة على خدمة الوكيل في تثبيت cmux آخر. وافق على طلباتها في ذلك التطبيق."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj chat radi na agentovom servisu druge cmux instalacije. Odobrite njegove zahtjeve u toj aplikaciji."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne chat kører på en anden cmux-installations agenttjeneste. Godkend dens anmodninger i den app."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Chat läuft auf dem Agentendienst einer anderen cmux-Installation. Gib seine Anfragen in jener App frei."
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Este chat se ejecuta en el servicio de agentes de otra instalación de cmux. Aprueba sus solicitudes en esa app."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Ce chat s’exécute sur le service d’agents d’une autre installation de cmux. Approuvez ses demandes dans cette app."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Questa chat è eseguita dal servizio agenti di un’altra installazione di cmux. Approva le sue richieste in quell’app."
           }
         },
@@ -12997,73 +12997,73 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "This chat runs on another cmux install's agent service. Approve its requests in that app."
+            "state": "translated",
+            "value": "ការជជែកនេះដំណើរការលើសេវាភ្នាក់ងាររបស់ការដំឡើង cmux ផ្សេង។ សូមអនុម័តសំណើរបស់វានៅក្នុងកម្មវិធីនោះ។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "이 채팅은 다른 cmux 설치의 에이전트 서비스에서 실행됩니다. 요청은 그 앱에서 승인하세요."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "This chat runs on another cmux install's agent service. Approve its requests in that app."
+            "state": "translated",
+            "value": "Denne chatten kjører på agenttjenesten til en annen cmux-installasjon. Godkjenn forespørslene i den appen."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "This chat runs on another cmux install's agent service. Approve its requests in that app."
+            "state": "translated",
+            "value": "Ten czat działa w usłudze agentów innej instalacji cmux. Zatwierdzaj jego prośby w tamtej aplikacji."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Este chat roda no serviço de agentes de outra instalação do cmux. Aprove as solicitações nesse app."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Этот чат работает на службе агентов другой установки cmux. Подтверждайте его запросы в том приложении."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "This chat runs on another cmux install's agent service. Approve its requests in that app."
+            "state": "translated",
+            "value": "แชทนี้ทำงานบนบริการเอเจนต์ของ cmux ที่ติดตั้งอีกชุดหนึ่ง อนุมัติคำขอในแอปนั้น"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "This chat runs on another cmux install's agent service. Approve its requests in that app."
+            "state": "translated",
+            "value": "Bu sohbet başka bir cmux kurulumunun ajan hizmetinde çalışıyor. İsteklerini o uygulamada onaylayın."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "This chat runs on another cmux install's agent service. Approve its requests in that app."
+            "state": "translated",
+            "value": "Цей чат працює на службі агентів іншої інсталяції cmux. Підтверджуйте його запити в тому застосунку."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "This chat runs on another cmux install's agent service. Approve its requests in that app."
+            "state": "translated",
+            "value": "Cuộc trò chuyện này chạy trên dịch vụ tác tử của một bản cài cmux khác. Hãy phê duyệt yêu cầu của nó trong ứng dụng đó."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "此聊天运行在另一个 cmux 安装的代理服务上。请在那个应用中批准它的请求。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "此聊天執行於另一個 cmux 安裝的代理服務上。請在那個 App 中核准它的請求。"
           }
         }
@@ -34062,52 +34062,52 @@
     "agentPane.remoteApprovals.off.title": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Remote approvals are off on %@"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الموافقات عن بُعد متوقفة على %@"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udaljena odobrenja su isključena na %@"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjerngodkendelser er slået fra på %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fernfreigaben sind auf %@ aus"
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "Las aprobaciones remotas están desactivadas en %@"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "Les approbations à distance sont désactivées sur %@"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "Le approvazioni remote sono disattivate su %@"
           }
         },
         "ja": {
@@ -34118,74 +34118,74 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "ការអនុម័តពីចម្ងាយត្រូវបានបិទនៅលើ %@"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "%@에서 원격 승인이 꺼져 있습니다"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "Eksterne godkjenninger er av på %@"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "Zdalne zatwierdzanie jest wyłączone na %@"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "As aprovações remotas estão desativadas em %@"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "Удалённые подтверждения выключены на %@"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "การอนุมัติระยะไกลปิดอยู่บน %@"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "%@ üzerinde uzaktan onaylar kapalı"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "Віддалені підтвердження вимкнено на %@"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "Phê duyệt từ xa đang tắt trên %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "%@ 上的远程批准已关闭"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Remote approvals are off on %@"
+            "state": "translated",
+            "value": "%@ 上的遠端核准已關閉"
           }
         }
       }
@@ -34193,52 +34193,52 @@
     "agentPane.remoteApprovals.off.detail": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الموافقات من cmux متوقفة لخدمة الوكيل على %@. إعادة التشغيل تُفعّلها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odobrenja iz cmuxa su isključena za agentov servis na %@. Ponovno pokretanje ih uključuje."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Godkendelser fra cmux er slået fra for agentdæmonen på %@. En genstart slår dem til."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Freigaben aus cmux sind für den Agent-Daemon auf %@ aus. Ein Neustart schaltet sie ein."
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "Las aprobaciones desde cmux están desactivadas para el daemon de agentes en %@. Al reiniciarlo se activan."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "Les approbations depuis cmux sont désactivées pour le démon d’agents sur %@. Un redémarrage les active."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "Le approvazioni da cmux sono disattivate per il daemon degli agenti su %@. Il riavvio le attiva."
           }
         },
         "ja": {
@@ -34249,74 +34249,74 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "ការអនុម័តពី cmux ត្រូវបានបិទសម្រាប់ដេមិនភ្នាក់ងារនៅលើ %@។ ការចាប់ផ្ដើមឡើងវិញនឹងបើកវា។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "%@의 에이전트 데몬에서 cmux 승인이 꺼져 있습니다. 다시 시작하면 켜집니다."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "Godkjenninger fra cmux er av for agentdemonen på %@. En omstart slår dem på."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "Zatwierdzanie z cmux jest wyłączone dla demona agentów na %@. Ponowne uruchomienie je włączy."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "As aprovações pelo cmux estão desativadas para o daemon de agentes em %@. Reiniciar as ativa."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "Подтверждения из cmux выключены для демона агентов на %@. Перезапуск включит их."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "การอนุมัติจาก cmux ปิดอยู่สำหรับดีมอนเอเจนต์บน %@ การรีสตาร์ทจะเปิดใช้งาน"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "%@ üzerindeki ajan arka plan hizmeti için cmux onayları kapalı. Yeniden başlatmak bunları açar."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "Підтвердження з cmux вимкнено для демона агентів на %@. Перезапуск увімкне їх."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "Phê duyệt từ cmux đang tắt cho daemon tác tử trên %@. Khởi động lại sẽ bật lại."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "%@ 上的智能体守护进程已关闭来自 cmux 的批准。重新启动即可开启。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Approvals from cmux are off for the agent daemon on %@. Restart turns them on."
+            "state": "translated",
+            "value": "%@ 上的代理常駐程式已關閉來自 cmux 的核准。重新啟動即可開啟。"
           }
         }
       }
@@ -34324,52 +34324,52 @@
     "agentPane.remoteApprovals.restart": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Restart with approvals"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة التشغيل مع الموافقات"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ponovo pokreni s odobrenjima"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Genstart med godkendelser"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit Freigaben neu starten"
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "Reiniciar con aprobaciones"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "Redémarrer avec les approbations"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "Riavvia con le approvazioni"
           }
         },
         "ja": {
@@ -34380,74 +34380,74 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "ចាប់ផ្ដើមឡើងវិញជាមួយការអនុម័ត"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "승인을 켜고 다시 시작"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "Start på nytt med godkjenninger"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "Uruchom ponownie z zatwierdzaniem"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "Reiniciar com aprovações"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "Перезапустить с подтверждениями"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "รีสตาร์ทพร้อมการอนุมัติ"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "Onaylarla yeniden başlat"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "Перезапустити з підтвердженнями"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "Khởi động lại với phê duyệt"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "重新启动并开启批准"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Restart with approvals"
+            "state": "translated",
+            "value": "重新啟動並開啟核准"
           }
         }
       }
@@ -34455,52 +34455,52 @@
     "agentPane.remoteApprovals.restartFailed": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Could not restart the agent daemon on %@: %@"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّرت إعادة تشغيل خدمة الوكيل على %@: %@"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nije moguće ponovo pokrenuti agentov servis na %@: %@"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentdæmonen på %@ kunne ikke genstartes: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent-Daemon auf %@ konnte nicht neu gestartet werden: %@"
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "No se pudo reiniciar el daemon de agentes en %@: %@"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "Impossible de redémarrer le démon d’agents sur %@ : %@"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "Impossibile riavviare il daemon degli agenti su %@: %@"
           }
         },
         "ja": {
@@ -34511,74 +34511,74 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "មិនអាចចាប់ផ្ដើមដេមិនភ្នាក់ងារនៅលើ %@ ឡើងវិញបានទេ៖ %@"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "%@의 에이전트 데몬을 다시 시작할 수 없음: %@"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "Kunne ikke starte agentdemonen på %@ på nytt: %@"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "Nie udało się ponownie uruchomić demona agentów na %@: %@"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "Não foi possível reiniciar o daemon de agentes em %@: %@"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "Не удалось перезапустить демон агентов на %@: %@"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "รีสตาร์ทดีมอนเอเจนต์บน %@ ไม่ได้: %@"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "%@ üzerindeki ajan arka plan hizmeti yeniden başlatılamadı: %@"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "Не вдалося перезапустити демон агентів на %@: %@"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "Không thể khởi động lại daemon tác tử trên %@: %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "无法重新启动 %@ 上的智能体守护进程：%@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not restart the agent daemon on %@: %@"
+            "state": "translated",
+            "value": "無法重新啟動 %@ 上的代理常駐程式：%@"
           }
         }
       }
@@ -34586,52 +34586,52 @@
     "agentPane.remoteApprovals.thisMachine": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "the other machine"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الجهاز الآخر"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "drugoj mašini"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "den anden maskine"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "der anderen Maschine"
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "la otra máquina"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "l’autre machine"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "l’altra macchina"
           }
         },
         "ja": {
@@ -34642,74 +34642,74 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "ម៉ាស៊ីនផ្សេងទៀត"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "상대 머신"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "den andre maskinen"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "drugiej maszynie"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "a outra máquina"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "другой машине"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "เครื่องอีกเครื่อง"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "diğer makine"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "іншій машині"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "máy kia"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "另一台机器"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the other machine"
+            "state": "translated",
+            "value": "另一台機器"
           }
         }
       }
@@ -34717,52 +34717,52 @@
     "agentPane.remoteApprovals.failure.noRandomness": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "this Mac could not make a key"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على هذا الـ Mac إنشاء مفتاح"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ovaj Mac nije mogao napraviti ključ"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "denne Mac kunne ikke oprette en nøgle"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dieser Mac konnte keinen Schlüssel erzeugen"
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "este Mac no pudo crear una clave"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "ce Mac n’a pas pu créer de clé"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "questo Mac non è riuscito a creare una chiave"
           }
         },
         "ja": {
@@ -34773,74 +34773,74 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "Mac នេះមិនអាចបង្កើតសោបានទេ"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "이 Mac에서 키를 만들 수 없습니다"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "denne Macen kunne ikke lage en nøkkel"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "ten Mac nie mógł utworzyć klucza"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "este Mac não conseguiu criar uma chave"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "этот Mac не смог создать ключ"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "Mac เครื่องนี้สร้างคีย์ไม่ได้"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "bu Mac bir anahtar oluşturamadı"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "цей Mac не зміг створити ключ"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "máy Mac này không tạo được khóa"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "此 Mac 无法生成密钥"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "this Mac could not make a key"
+            "state": "translated",
+            "value": "此 Mac 無法產生金鑰"
           }
         }
       }
@@ -34848,52 +34848,52 @@
     "agentPane.remoteApprovals.failure.noKey": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "the new agent daemon did not take the key"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم تقبل خدمة الوكيل الجديدة المفتاح"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "novi agentov servis nije prihvatio ključ"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "den nye agentdæmon tog ikke imod nøglen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "der neue Agent-Daemon hat den Schlüssel nicht übernommen"
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "el nuevo daemon de agentes no aceptó la clave"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "le nouveau démon d’agents n’a pas accepté la clé"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "il nuovo daemon degli agenti non ha accettato la chiave"
           }
         },
         "ja": {
@@ -34904,74 +34904,74 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "ដេមិនភ្នាក់ងារថ្មីមិនបានទទួលសោទេ"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "새 에이전트 데몬이 키를 받지 않았습니다"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "den nye agentdemonen tok ikke imot nøkkelen"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "nowy demon agentów nie przyjął klucza"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "o novo daemon de agentes não aceitou a chave"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "новый демон агентов не принял ключ"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "ดีมอนเอเจนต์ใหม่ไม่รับคีย์"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "yeni ajan arka plan hizmeti anahtarı kabul etmedi"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "новий демон агентів не прийняв ключ"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "daemon tác tử mới không nhận khóa"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "新的智能体守护进程未接受密钥"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the new agent daemon did not take the key"
+            "state": "translated",
+            "value": "新的代理常駐程式未接受金鑰"
           }
         }
       }
@@ -34979,52 +34979,52 @@
     "agentPane.remoteApprovals.failure.notHeld": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "the agent daemon that answers does not hold this app's key"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "خدمة الوكيل التي ترد لا تحمل مفتاح هذا التطبيق"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "agentov servis koji odgovara nema ključ ove aplikacije"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "agentdæmonen, der svarer, har ikke denne apps nøgle"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "der antwortende Agent-Daemon hat den Schlüssel dieser App nicht"
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "el daemon de agentes que responde no tiene la clave de esta app"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "le démon d’agents qui répond ne détient pas la clé de cette app"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "il daemon degli agenti che risponde non ha la chiave di questa app"
           }
         },
         "ja": {
@@ -35035,74 +35035,74 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "ដេមិនភ្នាក់ងារដែលឆ្លើយតបមិនមានសោរបស់កម្មវិធីនេះទេ"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "응답한 에이전트 데몬에 이 앱의 키가 없습니다"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "agentdemonen som svarer, har ikke nøkkelen til denne appen"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "odpowiadający demon agentów nie ma klucza tej aplikacji"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "o daemon de agentes que responde não tem a chave deste app"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "отвечающий демон агентов не хранит ключ этого приложения"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "ดีมอนเอเจนต์ที่ตอบกลับไม่มีคีย์ของแอปนี้"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "yanıt veren ajan arka plan hizmeti bu uygulamanın anahtarına sahip değil"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "демон агентів, що відповідає, не має ключа цього застосунку"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "daemon tác tử đang trả lời không giữ khóa của ứng dụng này"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "应答的智能体守护进程没有此应用的密钥"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon that answers does not hold this app's key"
+            "state": "translated",
+            "value": "回應的代理常駐程式沒有此 App 的金鑰"
           }
         }
       }
@@ -35110,130 +35110,130 @@
     "agentPane.remoteApprovals.failure.notOwner": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "approvals from cmux work only on a Cloud machine that you alone own"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا تعمل الموافقات من cmux إلا على جهاز Cloud تملكه وحدك"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "odobrenja iz cmuxa rade samo na Cloud mašini koju samo vi posjedujete"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "godkendelser fra cmux virker kun på en Cloud-maskine, som kun du ejer"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Freigaben aus cmux funktionieren nur auf einer Cloud-Maschine, die nur dir gehört"
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "las aprobaciones desde cmux solo funcionan en una máquina de Cloud que solo tú posees"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "les approbations depuis cmux ne fonctionnent que sur une machine Cloud dont vous êtes le seul propriétaire"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "le approvazioni da cmux funzionano solo su una macchina Cloud di cui sei l’unico proprietario"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "cmux からの承認は、あなただけが所有する Cloud マシンでのみ機能します"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "ការអនុម័តពី cmux ដំណើរការតែលើម៉ាស៊ីន Cloud ដែលអ្នកជាម្ចាស់តែម្នាក់ប៉ុណ្ណោះ"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "cmux 승인은 본인만 소유한 Cloud 머신에서만 작동합니다"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "godkjenninger fra cmux fungerer bare på en Cloud-maskin som bare du eier"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "zatwierdzanie z cmux działa tylko na maszynie Cloud, której jesteś jedynym właścicielem"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "as aprovações pelo cmux só funcionam em uma máquina Cloud que só você possui"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "подтверждения из cmux работают только на машине Cloud, которой владеете только вы"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "การอนุมัติจาก cmux ใช้ได้เฉพาะกับเครื่อง Cloud ที่คุณเป็นเจ้าของคนเดียว"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "cmux onayları yalnızca tek sahibi sizin olduğunuz bir Cloud makinesinde çalışır"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "підтвердження з cmux працюють лише на машині Cloud, якою володієте тільки ви"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "phê duyệt từ cmux chỉ hoạt động trên máy Cloud do riêng bạn sở hữu"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "来自 cmux 的批准只适用于你独自拥有的 Cloud 机器"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "approvals from cmux work only on a Cloud machine that you alone own"
+            "state": "translated",
+            "value": "來自 cmux 的核准只適用於你獨自擁有的 Cloud 機器"
           }
         }
       }
@@ -35241,130 +35241,130 @@
     "agentPane.remoteApprovals.failure.notRunning": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "the machine is not running"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الجهاز لا يعمل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mašina nije pokrenuta"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "maskinen kører ikke"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "die Maschine läuft nicht"
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "la máquina no está en marcha"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "la machine n’est pas en marche"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "la macchina non è in esecuzione"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "マシンが起動していません"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "ម៉ាស៊ីនមិនកំពុងដំណើរការទេ"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "머신이 실행 중이 아닙니다"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "maskinen kjører ikke"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "maszyna nie działa"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "a máquina não está em execução"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "машина не запущена"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "เครื่องไม่ได้ทำงานอยู่"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "makine çalışmıyor"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "машину не запущено"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "máy không chạy"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "机器未在运行"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the machine is not running"
+            "state": "translated",
+            "value": "機器未在執行"
           }
         }
       }
@@ -35372,130 +35372,130 @@
     "agentPane.remoteApprovals.failure.tooOld": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "خدمة الوكيل هناك قديمة جدًا على الموافقات من cmux. حدّث الجهاز، ثم أعد المحاولة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "agentov servis tamo je prestar za odobrenja iz cmuxa. Ažurirajte mašinu pa pokušajte ponovo"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "agentdæmonen der er for gammel til godkendelser fra cmux. Opdater maskinen, og prøv igen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "der Agent-Daemon dort ist zu alt für Freigaben aus cmux. Aktualisiere die Maschine und versuche es erneut"
+          }
+        },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "el daemon de agentes de esa máquina es demasiado antiguo para las aprobaciones desde cmux. Actualiza la máquina y vuelve a intentarlo"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "le démon d’agents de cette machine est trop ancien pour les approbations depuis cmux. Mettez la machine à jour, puis réessayez"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "il daemon degli agenti su quella macchina è troppo vecchio per le approvazioni da cmux. Aggiorna la macchina e riprova"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "そのマシンのエージェントデーモンは古すぎて cmux からの承認に対応していません。マシンをアップデートしてから再試行してください"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "ដេមិនភ្នាក់ងារនៅទីនោះចាស់ពេកសម្រាប់ការអនុម័តពី cmux។ ធ្វើបច្ចុប្បន្នភាពម៉ាស៊ីន រួចព្យាយាមម្ដងទៀត"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "그 머신의 에이전트 데몬이 너무 오래되어 cmux 승인을 지원하지 않습니다. 머신을 업데이트한 후 다시 시도하세요"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "agentdemonen der er for gammel for godkjenninger fra cmux. Oppdater maskinen og prøv igjen"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "demon agentów na tej maszynie jest zbyt stary na zatwierdzanie z cmux. Uaktualnij maszynę i spróbuj ponownie"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "o daemon de agentes lá é antigo demais para aprovações pelo cmux. Atualize a máquina e tente novamente"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "демон агентов на той машине слишком старый для подтверждений из cmux. Обновите машину и повторите попытку"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "ดีมอนเอเจนต์บนเครื่องนั้นเก่าเกินไปสำหรับการอนุมัติจาก cmux อัปเดตเครื่องแล้วลองอีกครั้ง"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "oradaki ajan arka plan hizmeti cmux onayları için çok eski. Makineyi güncelleyip yeniden deneyin"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "демон агентів на тій машині застарий для підтверджень з cmux. Оновіть машину й повторіть спробу"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "daemon tác tử trên máy đó quá cũ để nhận phê duyệt từ cmux. Hãy cập nhật máy rồi thử lại"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "那台机器上的智能体守护进程版本过旧，不支持来自 cmux 的批准。请更新机器后重试"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "the agent daemon there is too old for approvals from cmux. Update the machine, then try again"
+            "state": "translated",
+            "value": "那台機器上的代理常駐程式版本過舊，不支援來自 cmux 的核准。請更新機器後再試一次"
           }
         }
       }
@@ -35646,6 +35646,12 @@
     "agentPane.peerApprovals.off.detail": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+          }
+        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -35654,26 +35660,20 @@
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "Ta mašina prihvata jednokratno Dozvoli s ovog Maca tek nakon što se ovaj Mac tamo registruje. Ključ nikad ne napušta ovaj Mac."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "Den maskine godtager kun denne Macs engangs-Tillad, når denne Mac er tilmeldt der. Nøglen forlader aldrig denne Mac."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Dieser Rechner akzeptiert einmalige Genehmigungen von diesem Mac erst, nachdem dieser Mac dort registriert wurde. Der Schlüssel verlässt diesen Mac nie."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
           }
         },
         "es": {
@@ -35690,8 +35690,8 @@
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "Quella macchina accetta il Consenti una tantum di questo Mac solo dopo che questo Mac vi è stato registrato. La chiave non lascia mai questo Mac."
           }
         },
         "ja": {
@@ -35702,8 +35702,8 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "ម៉ាស៊ីននោះទទួលស្គាល់ការអនុញ្ញាតម្ដងពី Mac នេះ តែបន្ទាប់ពី Mac នេះបានចុះឈ្មោះនៅទីនោះ។ សោមិនដែលចាកចេញពី Mac នេះទេ។"
           }
         },
         "ko": {
@@ -35714,50 +35714,50 @@
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "Den maskinen godtar denne Macens engangs-Tillat først etter at denne Macen er registrert der. Nøkkelen forlater aldri denne Macen."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "Tamta maszyna uznaje jednorazowe Zezwól z tego Maca dopiero po zarejestrowaniu tego Maca na niej. Klucz nigdy nie opuszcza tego Maca."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "Aquela máquina só aceita o Permitir único deste Mac depois que este Mac for registrado nela. A chave nunca sai deste Mac."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "Та машина учитывает одноразовое «Разрешить» с этого Mac только после регистрации этого Mac на ней. Ключ никогда не покидает этот Mac."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "เครื่องนั้นจะยอมรับการอนุญาตครั้งเดียวจาก Mac เครื่องนี้หลังจากลงทะเบียน Mac เครื่องนี้ที่นั่นแล้วเท่านั้น คีย์จะไม่ออกจาก Mac เครื่องนี้"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "O makine, bu Mac'in tek seferlik İzin Ver'ini ancak bu Mac orada kaydedildikten sonra kabul eder. Anahtar bu Mac'ten hiç çıkmaz."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "Та машина зараховує одноразове «Дозволити» з цього Mac лише після реєстрації цього Mac на ній. Ключ ніколи не залишає цей Mac."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "That machine counts this Mac's one-time Allow only after this Mac is enrolled there. The key never leaves this Mac."
+            "state": "translated",
+            "value": "Máy đó chỉ chấp nhận lần Cho phép một lần từ máy Mac này sau khi máy Mac này được đăng ký ở đó. Khóa không bao giờ rời khỏi máy Mac này."
           }
         },
         "zh-Hans": {
@@ -35777,6 +35777,12 @@
     "agentPane.peerApprovals.enroll": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enroll this Mac"
+          }
+        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -35785,26 +35791,20 @@
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "Registruj ovaj Mac"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "Tilmeld denne Mac"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Diesen Mac registrieren"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enroll this Mac"
           }
         },
         "es": {
@@ -35821,8 +35821,8 @@
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "Registra questo Mac"
           }
         },
         "ja": {
@@ -35833,8 +35833,8 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "ចុះឈ្មោះ Mac នេះ"
           }
         },
         "ko": {
@@ -35845,50 +35845,50 @@
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "Registrer denne Macen"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "Zarejestruj tego Maca"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "Registrar este Mac"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "Зарегистрировать этот Mac"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "ลงทะเบียน Mac เครื่องนี้"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "Bu Mac'i kaydet"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "Зареєструвати цей Mac"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enroll this Mac"
+            "state": "translated",
+            "value": "Đăng ký máy Mac này"
           }
         },
         "zh-Hans": {
@@ -35908,6 +35908,12 @@
     "agentPane.peerApprovals.enrollFailed": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not enroll this Mac on %@: %@"
+          }
+        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -35916,26 +35922,20 @@
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "Nije moguće registrovati ovaj Mac na %@: %@"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "Denne Mac kunne ikke tilmeldes på %@: %@"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Dieser Mac konnte nicht auf %@ registriert werden: %@"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not enroll this Mac on %@: %@"
           }
         },
         "es": {
@@ -35952,8 +35952,8 @@
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "Impossibile registrare questo Mac su %@: %@"
           }
         },
         "ja": {
@@ -35964,8 +35964,8 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "មិនអាចចុះឈ្មោះ Mac នេះនៅលើ %@ បានទេ៖ %@"
           }
         },
         "ko": {
@@ -35976,50 +35976,50 @@
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "Kunne ikke registrere denne Macen på %@: %@"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "Nie udało się zarejestrować tego Maca na %@: %@"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "Não foi possível registrar este Mac em %@: %@"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "Не удалось зарегистрировать этот Mac на %@: %@"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "ลงทะเบียน Mac เครื่องนี้บน %@ ไม่ได้: %@"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "Bu Mac, %@ üzerinde kaydedilemedi: %@"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "Не вдалося зареєструвати цей Mac на %@: %@"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Could not enroll this Mac on %@: %@"
+            "state": "translated",
+            "value": "Không thể đăng ký máy Mac này trên %@: %@"
           }
         },
         "zh-Hans": {
@@ -36039,6 +36039,12 @@
     "agentPane.peerApprovals.enrolling.detail": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your answer goes as soon as it's done."
+          }
+        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -36047,26 +36053,20 @@
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "Vaš odgovor se šalje čim se to završi."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "Dit svar sendes, så snart det er klaret."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Deine Antwort wird gesendet, sobald das erledigt ist."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your answer goes as soon as it's done."
           }
         },
         "es": {
@@ -36083,8 +36083,8 @@
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "La tua risposta parte non appena è fatto."
           }
         },
         "ja": {
@@ -36095,8 +36095,8 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "ចម្លើយរបស់អ្នកនឹងផ្ញើភ្លាមៗ នៅពេលរួចរាល់។"
           }
         },
         "ko": {
@@ -36107,50 +36107,50 @@
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "Svaret ditt sendes så snart det er gjort."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "Twoja odpowiedź zostanie wysłana, gdy tylko to się zakończy."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "Sua resposta será enviada assim que isso terminar."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "Ваш ответ будет отправлен, как только это завершится."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "คำตอบของคุณจะถูกส่งทันทีที่เสร็จ"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "Yanıtınız bu biter bitmez gönderilir."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "Вашу відповідь буде надіслано, щойно це завершиться."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Your answer goes as soon as it's done."
+            "state": "translated",
+            "value": "Câu trả lời của bạn sẽ được gửi ngay khi xong."
           }
         },
         "zh-Hans": {
@@ -36170,6 +36170,12 @@
     "agentPane.peerApprovals.enrolling.title": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enrolling this Mac on %@…"
+          }
+        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -36178,26 +36184,20 @@
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "Registracija ovog Maca na %@…"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "Tilmelder denne Mac på %@…"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Dieser Mac wird auf %@ registriert…"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enrolling this Mac on %@…"
           }
         },
         "es": {
@@ -36214,8 +36214,8 @@
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "Registrazione di questo Mac su %@…"
           }
         },
         "ja": {
@@ -36226,8 +36226,8 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "កំពុងចុះឈ្មោះ Mac នេះនៅលើ %@…"
           }
         },
         "ko": {
@@ -36238,50 +36238,50 @@
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "Registrerer denne Macen på %@ …"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "Rejestrowanie tego Maca na %@…"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "Registrando este Mac em %@…"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "Регистрация этого Mac на %@…"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "กำลังลงทะเบียน Mac เครื่องนี้บน %@…"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "Bu Mac, %@ üzerinde kaydediliyor…"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "Реєстрація цього Mac на %@…"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Enrolling this Mac on %@…"
+            "state": "translated",
+            "value": "Đang đăng ký máy Mac này trên %@…"
           }
         },
         "zh-Hans": {

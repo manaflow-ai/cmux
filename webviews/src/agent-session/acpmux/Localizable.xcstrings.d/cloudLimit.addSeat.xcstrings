@@ -5,52 +5,52 @@
       "comment" : "A button on a Cloud limit card, for a team already on the per-seat plan: opens billing to add a seat.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Add a seat"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة مقعد"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj mjesto"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilføj en plads"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Platz hinzufügen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "Añadir un puesto"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "Ajouter un siège"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "Aggiungi una postazione"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "បន្ថែមកៅអី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "좌석 추가"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "Legg til en plass"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "Dodaj stanowisko"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "Adicionar um assento"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "Добавить место"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "เพิ่มที่นั่ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "Koltuk ekle"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "Додати місце"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "Thêm một chỗ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "添加席位"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a seat"
+            "state" : "translated",
+            "value" : "加入席位"
           }
         }
       }

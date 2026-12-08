@@ -706,6 +706,7 @@ export const providerCatalog: readonly CatalogProvider[] = [
   endpoint({
     id: "endpoint",
     dialog: dialog("endpoint", "", "key", ["name", "url", "key", "models"], { title: "custom" }),
+    // l10n-exempt: never shown; providerName() draws this row as settingsWindow.models.endpoint.title
     name: "Custom endpoint",
     group: "local",
     mark: ENDPOINT_MARK,

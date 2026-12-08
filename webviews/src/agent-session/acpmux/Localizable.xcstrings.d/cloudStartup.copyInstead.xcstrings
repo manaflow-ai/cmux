@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "يجري نسخ المجلد بدلًا من ذلك"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Umjesto toga se kopira mapa"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Kopierer mappen i stedet"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Stattdessen wird der Ordner kopiert"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Se copiará la carpeta en su lugar"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Copie du dossier à la place"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Viene copiata la cartella"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "代わりにフォルダをコピーしています"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "កំពុងចម្លងថតជំនួសវិញ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "대신 폴더를 복사하는 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Kopierer mappen i stedet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Zamiast tego kopiowany jest folder"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Copiando a pasta em vez disso"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Вместо этого копируется папка"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "กำลังคัดลอกโฟลเดอร์แทน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Bunun yerine klasör kopyalanıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Натомість копіюється папка"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "Đang sao chép thư mục thay thế"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "改为复制文件夹"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copying the folder instead"
+            "state" : "translated",
+            "value" : "改為拷貝資料夾"
           }
         }
       }

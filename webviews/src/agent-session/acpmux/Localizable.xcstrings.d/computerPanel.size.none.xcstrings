@@ -5,130 +5,130 @@
       "comment" : "Computer panel size row when the agent has no cloud computer.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auto · no cloud computer yet"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تلقائي · لا يوجد كمبيوتر Cloud بعد"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatski · još nema Cloud računara"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk · ingen Cloud-computer endnu"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch · noch kein Cloud-Computer"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "Automático · aún no hay computadora de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "Automatique · pas encore d’ordinateur Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "Automatica · ancora nessun computer Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "自動 · Cloud コンピュータはまだありません"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "ស្វ័យប្រវត្តិ · មិនទាន់មានកុំព្យូទ័រ Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "자동 · 아직 Cloud 컴퓨터 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "Automatisk · ingen Cloud-datamaskin ennå"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "Automatycznie · brak jeszcze komputera Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "Automático · ainda sem computador do Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "Авто · компьютера Cloud пока нет"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "อัตโนมัติ · ยังไม่มีคอมพิวเตอร์ Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "Otomatik · henüz Cloud bilgisayarı yok"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "Авто · комп’ютера Cloud ще немає"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "Tự động · chưa có máy tính Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "自动 · 还没有 Cloud 计算机"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · no cloud computer yet"
+            "state" : "translated",
+            "value" : "自動 · 尚無 Cloud 電腦"
           }
         }
       }

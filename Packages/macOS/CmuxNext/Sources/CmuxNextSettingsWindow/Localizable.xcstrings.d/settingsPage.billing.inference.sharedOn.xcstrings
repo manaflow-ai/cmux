@@ -5,6 +5,12 @@
       "comment" : "Billing: the Zero data retention switch is off, so the model provider may keep prompts.",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
@@ -13,26 +19,20 @@
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "Nulto zadržavanje podataka je isključeno. Pružalac modela može sačuvati upite."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "Nul datalagring er slået fra. Modeludbyderen kan gemme prompts."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Null-Datenspeicherung ist aus. Der Modellanbieter kann Prompts speichern."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
           }
         },
         "es" : {
@@ -49,8 +49,8 @@
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "La conservazione zero dei dati è disattivata. Il fornitore del modello può conservare i prompt."
           }
         },
         "ja" : {
@@ -61,8 +61,8 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "ការមិនរក្សាទុកទិន្នន័យត្រូវបានបិទ។ អ្នកផ្ដល់ម៉ូដែលអាចរក្សាទុកសំណើ។"
           }
         },
         "ko" : {
@@ -73,50 +73,50 @@
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "Null datalagring er av. Modelleverandøren kan lagre prompter."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "Zerowe przechowywanie danych jest wyłączone. Dostawca modelu może przechowywać prompty."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "A retenção zero de dados está desativada. O provedor do modelo pode guardar os prompts."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "Нулевое хранение данных выключено. Поставщик модели может хранить запросы."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "ปิดการไม่เก็บข้อมูลอยู่ ผู้ให้บริการโมเดลอาจเก็บพรอมต์ไว้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "Sıfır veri saklama kapalı. Model sağlayıcısı istemleri saklayabilir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "Нульове зберігання даних вимкнено. Постачальник моделі може зберігати запити."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is off. Prompts may be kept by the model provider."
+            "state" : "translated",
+            "value" : "Không lưu giữ dữ liệu đang tắt. Nhà cung cấp mô hình có thể lưu lời nhắc."
           }
         },
         "zh-Hans" : {

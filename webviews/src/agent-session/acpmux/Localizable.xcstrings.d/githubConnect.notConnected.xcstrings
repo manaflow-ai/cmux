@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the Connect GitHub card under a turn whose GitHub call found no GitHub connection for this chat (conversation/GitHubConnectCard.tsx): the card's line",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "GitHub isn't connected for this chat"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub غير مربوط لهذه المحادثة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub nije povezan za ovaj chat"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub er ikke forbundet til denne chat"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub ist für diesen Chat nicht verbunden"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "GitHub no está conectado para este chat"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "GitHub n’est pas connecté pour cette conversation"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "GitHub non è collegato per questa chat"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "このチャットでは GitHub が接続されていません"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "GitHub មិនបានភ្ជាប់សម្រាប់ការជជែកនេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "이 채팅에는 GitHub가 연결되어 있지 않습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "GitHub er ikke tilkoblet for denne chatten"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "GitHub nie jest połączony z tym czatem"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "O GitHub não está conectado para esta conversa"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "GitHub не подключён для этого чата"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "ยังไม่ได้เชื่อมต่อ GitHub สำหรับแชทนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "Bu sohbet için GitHub bağlı değil"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "GitHub не під’єднано для цього чату"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "GitHub chưa được kết nối cho cuộc trò chuyện này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "此聊天未连接 GitHub"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub isn't connected for this chat"
+            "state" : "translated",
+            "value" : "此聊天未連接 GitHub"
           }
         }
       }

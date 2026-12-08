@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} من {total} ملف"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} od {total} datoteka"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} af {total} filer"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} von {total} Dateien"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} de {total} archivos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} fichiers sur {total}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} di {total} file"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{total} ファイル中 {done}"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} ក្នុងចំណោម {total} ឯកសារ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "파일 {total}개 중 {done}개"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} av {total} filer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} z {total} plików"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} de {total} arquivos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} из {total} файлов"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} จาก {total} ไฟล์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{total} dosyanın {done} tanesi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done} з {total} файлів"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done}/{total} tệp"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done}/{total} 个文件"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{done} of {total} files"
+            "state" : "translated",
+            "value" : "{done}/{total} 個檔案"
           }
         }
       }

@@ -5,130 +5,130 @@
       "comment" : "Survives table note.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن تصغير الكمبيوتر وهو قيد التشغيل، لذا يُنشأ كمبيوتر جديد وتتوقف البرامج."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Računar se ne može smanjiti u radu, pa se pravi novi i programi se zaustavljaju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En computer kan ikke krympe i drift, så der oprettes en ny, og programmer stopper."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Computer kann nicht im laufenden Betrieb schrumpfen. Es wird ein neuer erstellt, Programme stoppen."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "Una computadora no puede reducirse en marcha, así que se crea una nueva y los programas se detienen."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "Un ordinateur ne peut pas rétrécir à chaud : un nouveau est créé et les programmes s’arrêtent."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "Un computer non può ridursi mentre è in funzione, quindi ne viene creato uno nuovo e i programmi si fermano."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "稼働中のコンピュータは縮小できないため、新しいコンピュータが作成されプログラムは停止します。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "កុំព្យូទ័រមិនអាចបង្រួមពេលកំពុងដំណើរការ ដូច្នេះវាបង្កើតថ្មីមួយ ហើយកម្មវិធីឈប់។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "실행 중인 컴퓨터는 줄일 수 없어 새 컴퓨터를 만들며, 프로그램이 중지됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "En datamaskin kan ikke krympe mens den kjører, så det lages en ny og programmer stopper."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "Komputera nie da się zmniejszyć w trakcie pracy, więc powstaje nowy, a programy się zatrzymują."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "Um computador não encolhe em funcionamento, então um novo é criado e os programas param."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "Компьютер нельзя уменьшить на ходу, поэтому создаётся новый, а программы останавливаются."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "คอมพิวเตอร์ลดขนาดขณะทำงานไม่ได้ จึงสร้างเครื่องใหม่และโปรแกรมจะหยุด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "Bilgisayar çalışırken küçültülemez; yenisi oluşturulur ve programlar durur."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "Комп’ютер не можна зменшити на ходу, тож створюється новий, а програми зупиняються."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "Không thể thu nhỏ máy tính khi đang chạy, nên một máy mới được tạo và chương trình dừng lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "运行中的计算机无法缩小，因此会新建一台，程序会停止。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A computer cannot shrink in place, so this makes a new one and programs stop."
+            "state" : "translated",
+            "value" : "執行中的電腦無法縮小，因此會新建一台，程式會停止。"
           }
         }
       }

@@ -5,52 +5,52 @@
       "comment" : "A button on a Cloud limit card: opens the account billing page to buy cmux credits.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Buy credits"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شراء أرصدة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kupi kredite"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Køb kreditter"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guthaben kaufen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "Comprar créditos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "Acheter des crédits"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "Acquista crediti"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "ទិញក្រេឌីត"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "크레딧 구입"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "Kjøp kreditter"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "Kup kredyty"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "Comprar créditos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "Купить кредиты"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "ซื้อเครดิต"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "Kredi satın al"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "Купити кредити"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "Mua tín dụng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "购买点数"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy credits"
+            "state" : "translated",
+            "value" : "購買點數"
           }
         }
       }

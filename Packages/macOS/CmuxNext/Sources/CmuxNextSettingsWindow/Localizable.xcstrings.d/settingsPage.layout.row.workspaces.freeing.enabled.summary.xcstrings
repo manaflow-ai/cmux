@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.workspaces.freeing.enabled.summary" : {
+      "comment" : "Settings > general > Idle Workspaces: the one-line description under the 'Free idle terminals' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "End idle shells in long-unused workspaces and restart them in the same folder when reopened."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُنهي الأصداف الخاملة في مساحات العمل المهملة ويعيد تشغيلها في المجلد نفسه عند فتحها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatvara neaktivne ljuske u dugo nekorištenim prostorima i pokreće ih u istoj mapi pri otvaranju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lukker inaktive skaller i længe ubrugte arbejdsområder og genstarter dem i samme mappe ved åbning."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beendet inaktive Shells in lange ungenutzten Arbeitsbereichen und startet sie beim Öffnen neu."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cierra los shells inactivos de espacios sin usar y los reinicia en la misma carpeta al abrirlos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ferme les shells inactifs des espaces inutilisés et les relance dans le même dossier à l’ouverture."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiude le shell inattive nelle aree inutilizzate e le riavvia nella stessa cartella alla riapertura."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長く使っていないワークスペースのアイドル状態のシェルを終了し、再び開いたときに同じフォルダで起動し直します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បញ្ចប់ shell ទំនេរក្នុងកន្លែងធ្វើការដែលមិនបានប្រើយូរ ហើយចាប់ផ្តើមវាឡើងវិញក្នុងថតដដែលពេលបើកម្តងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오래 사용하지 않은 작업 공간의 유휴 셸을 종료하고, 다시 열면 같은 폴더에서 다시 시작합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avslutter inaktive skall i lenge ubrukte arbeidsområder og starter dem i samme mappe ved åpning."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kończy nieaktywne powłoki w dawno nieużywanych obszarach i wznawia je w tym samym folderze."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encerra shells ociosos em espaços sem uso há muito tempo e os reinicia na mesma pasta ao reabrir."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершает неактивные оболочки в давно не открытых пространствах и перезапускает их в той же папке."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ปิดเชลล์ที่ว่างในเวิร์กสเปซที่ไม่ได้ใช้นาน และเริ่มใหม่ในโฟลเดอร์เดิมเมื่อเปิดอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uzun süre kullanılmayan alanlardaki boş kabukları kapatır, açılınca aynı klasörde yeniden başlatır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершує неактивні оболонки в давно не відкритих просторах і перезапускає їх у тій самій папці."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đóng shell rảnh trong không gian làm việc lâu không dùng và chạy lại trong cùng thư mục khi mở."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "结束长期未用工作区中的闲置 shell，重新打开时在同一文件夹中重启。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結束長期未用工作區中的閒置 shell，重新打開時在同一資料夾中重新啟動。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -5,52 +5,52 @@
       "comment" : "A button on a Cloud limit card: opens Settings > Cloud to connect the person's own model login.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Switch to shared-data mode for {times}× more, free"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التبديل إلى وضع البيانات المشتركة للحصول على {times}× أكثر مجانًا"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pređi na način dijeljenih podataka za {times}× više, besplatno"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skift til tilstanden med delte data for {times}× mere, gratis"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für {times}× mehr kostenlos zum Modus „Geteilte Daten“ wechseln"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "Cambiar al modo de datos compartidos para tener {times}× más, gratis"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "Passer au mode données partagées pour {times}× plus, gratuitement"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "Passa alla modalità dati condivisi per avere {times}× in più, gratis"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "ប្តូរទៅរបៀបចែករំលែកទិន្នន័យ ដើម្បីបានច្រើនជាង {times}× ដោយឥតគិតថ្លៃ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "데이터 공유 모드로 전환해 {times}배 사용 (무료)"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "Bytt til modus for delte data for {times}× mer, gratis"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "Przełącz na tryb udostępniania danych, aby mieć {times}× więcej za darmo"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "Mudar para o modo de dados compartilhados e ter {times}× mais, grátis"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "Перейти в режим общих данных и получить в {times}× больше бесплатно"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "เปลี่ยนเป็นโหมดแชร์ข้อมูลเพื่อใช้ได้มากขึ้น {times} เท่าฟรี"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "{times}× daha fazlası için ücretsiz olarak paylaşılan veri moduna geç"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "Перейти в режим спільних даних і отримати в {times}× більше безкоштовно"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "Chuyển sang chế độ chia sẻ dữ liệu để được gấp {times}×, miễn phí"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "免费切换到数据共享模式，用量 {times} 倍"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "state" : "translated",
+            "value" : "免費切換到資料共享模式，用量 {times} 倍"
           }
         }
       }

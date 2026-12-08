@@ -5,130 +5,130 @@
       "comment" : "Under the title of a Cloud plan limit's dialog when only a larger plan is offered.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Upgrade your plan to keep going."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رقِّ خطتك للمتابعة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadogradite plan da nastavite."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opgrader dit abonnement for at fortsætte."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upgrade deinen Tarif, um weiterzumachen."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "Mejora tu plan para continuar."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "Passez à un forfait supérieur pour continuer."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "Passa a un piano superiore per continuare."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "続けるにはプランをアップグレードしてください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "ដំឡើងគម្រោង ដើម្បីបន្ត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "계속하려면 요금제를 업그레이드하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "Oppgrader abonnementet for å fortsette."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "Ulepsz plan, aby kontynuować."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "Faça upgrade do plano para continuar."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "Чтобы продолжить, повысьте тариф."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "อัปเกรดแพ็กเกจเพื่อดำเนินการต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "Devam etmek için planınızı yükseltin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "Щоб продовжити, підвищте тариф."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "Nâng cấp gói để tiếp tục."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "升级套餐以继续。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan to keep going."
+            "state" : "translated",
+            "value" : "升級方案以繼續。"
           }
         }
       }

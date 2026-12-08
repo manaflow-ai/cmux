@@ -13,7 +13,7 @@ export type ChiefEnvelope = {
 
 const OPEN = "<chat>";
 const CLOSE = "</chat>";
-const TASK = "Your task:";
+const TASK = "Your task:"; // l10n-exempt: sent to the agent
 
 /** The envelope of `text`, or undefined when it is not one: it starts with the view's `<chat>`
  * marker and `Your task:` follows its `</chat>` (only whitespace between). */

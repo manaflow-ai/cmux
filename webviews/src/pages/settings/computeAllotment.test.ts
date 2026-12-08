@@ -1,6 +1,7 @@
 // Settings > Team > Compute's view-model: the proposal sentence, each dial position's figure, the
 // member rows (order, detail, notes), the meter and the inbox's reason cards, from the backend's view.
 import { expect, test } from "bun:test";
+import "./testCatalog";
 import { commitFor, computeModel, money, proposalSentence } from "./computeAllotment";
 import { MOCK_AS_OF, mockAllotments, runMockAllotment } from "./mockAllotments";
 
@@ -20,9 +21,7 @@ test("each state's proposal is one plain sentence", () => {
     "3 of 7 members used nothing in 14 days: scaling down saves $40 a month.",
   );
   expect(proposalSentence(mockAllotments.hold, en)).toBe("Usage fits the allotment. Nothing to decide.");
-  expect(proposalSentence(mockAllotments.empty, en)).toBe(
-    "No one has used Cloud yet. 7 seats include $175 a month. Nothing to decide.",
-  );
+  expect(proposalSentence(mockAllotments.empty, en)).toBe("No Cloud use yet. 7 seats include $175 a month.");
   expect(proposalSentence(mockAllotments.autoOn, en)).toBe(
     "Agents: CI is using $9 an hour: Auto scales up, adding $40 a month.",
   );

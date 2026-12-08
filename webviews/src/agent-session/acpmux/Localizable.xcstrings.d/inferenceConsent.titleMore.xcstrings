@@ -5,130 +5,130 @@
       "comment" : "Agent pane",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Get {times}× more included usage?"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد استخدامًا مضمّنًا أكثر بـ {times}×؟"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Želite {times}× više uključene upotrebe?"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vil du have {times}× mere inkluderet forbrug?"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{times}× mehr inklusive Nutzung erhalten?"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "¿Quieres {times}× más uso incluido?"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "Obtenir {times}× plus d’utilisation incluse ?"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "Vuoi {times}× più utilizzo incluso?"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Get {times}× more included usage?"
+            "value" : "含まれる利用枠を {times} 倍にしますか?"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "ចង់បានការប្រើប្រាស់រួមបញ្ចូលច្រើន {times}× ទេ?"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "포함 사용량을 {times}배로 늘릴까요?"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "Vil du få {times}× mer inkludert forbruk?"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "Chcesz {times}× więcej wliczonego użycia?"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "Quer {times}× mais uso incluído?"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "Получить в {times}× больше включённого использования?"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "รับโควตาที่รวมไว้เพิ่มขึ้น {times}× ไหม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "{times}× daha fazla dahil kullanım ister misiniz?"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "Отримати в {times}× більше включеного використання?"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "Nhận thêm {times}× mức dùng đi kèm?"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "获得 {times} 倍的套餐内用量？"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "state" : "translated",
+            "value" : "獲得 {times} 倍的方案內用量？"
           }
         }
       }

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.mobile.siteDataHandoff.summary" : {
+      "comment" : "Settings > mobile > iPhone Connection: the one-line description under the 'Share Cookies and Site Data on iPhone' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your iPhone can bring this Mac's sign-in for a page it opens, after you allow it there."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعد السماح على iPhone، يمكنه نقل تسجيل دخول هذا Mac إلى الصفحة التي يفتحها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nakon dozvole na iPhoneu, može preuzeti prijavu ovog Maca za otvorenu stranicu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når du tillader det på iPhonen, kan den bruge denne Macs login til siden."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nach deiner Freigabe am iPhone kann es die Anmeldung dieses Macs für eine Seite übernehmen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tras permitirlo en el iPhone, puede usar la sesión de este Mac en la página que abre."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Après votre accord sur l’iPhone, il peut reprendre la connexion de ce Mac pour une page."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopo il consenso sull’iPhone, può usare l’accesso di questo Mac per la pagina aperta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone 側で許可すると、開いたページにこの Mac のサインイン情報を引き継げます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ក្រោយអនុញ្ញាតលើ iPhone វាអាចយកការចូលរបស់ Mac នេះទៅទំព័រដែលបើក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone에서 허용하면 여는 페이지에 이 Mac의 로그인을 가져올 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når du tillater det på iPhonen, kan den bruke denne Macens pålogging for siden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po zgodzie na iPhonie może użyć logowania z tego Maca na otwartej stronie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Após permitir no iPhone, ele pode usar o login deste Mac na página aberta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "После разрешения на iPhone он может взять вход этого Mac для открытой страницы."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เมื่ออนุญาตบน iPhone แล้ว จะใช้การลงชื่อเข้าของ Mac นี้กับหน้าที่เปิดได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone’da izin verdikten sonra açtığı sayfa için bu Mac’in oturumunu alabilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Після дозволу на iPhone він може взяти вхід цього Mac для відкритої сторінки."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sau khi cho phép trên iPhone, nó có thể dùng đăng nhập của Mac này cho trang đã mở."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 iPhone 上允许后，它可为打开的页面带上此 Mac 的登录状态。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 iPhone 上允許後，它可為開啟的頁面帶上此 Mac 的登入狀態。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

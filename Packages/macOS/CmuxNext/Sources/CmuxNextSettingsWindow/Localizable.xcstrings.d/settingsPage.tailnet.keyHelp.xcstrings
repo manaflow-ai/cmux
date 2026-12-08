@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "استخدم مفتاح مصادقة مؤقتًا ومعتمدًا مسبقًا ولمرة واحدة تنتهي صلاحيته قريبًا. يُستخدم مرة واحدة لهذا الانضمام، ويُرسل عبر stdin، ولا يُحفظ أبدًا."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Koristite privremeni, unaprijed odobreni ključ za jednokratnu upotrebu koji uskoro ističe. Koristi se jednom za ovo pridruživanje, šalje se kroz stdin i nikad se ne čuva."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Brug en midlertidig, forhåndsgodkendt engangsnøgle, der snart udløber. Den bruges én gang til denne tilslutning, sendes via stdin og gemmes aldrig."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Verwende einen kurzlebigen, vorab genehmigten Einmal-Auth-Schlüssel, der bald abläuft. Er wird einmal für diesen Beitritt verwendet, über stdin gesendet und nie gespeichert."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Usa una clave de autenticación efímera, preaprobada y de un solo uso que caduque pronto. Se usa una vez para esta unión, se envía por stdin y nunca se guarda."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Utilisez une clé d’authentification éphémère, préapprouvée, à usage unique et qui expire bientôt. Elle sert une seule fois pour cette connexion, passe par stdin et n’est jamais enregistrée."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Usa una chiave di autenticazione effimera, pre-approvata e monouso che scada presto. Viene usata una sola volta per questa adesione, inviata tramite stdin e mai salvata."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "有効期限が近い、事前承認済みの一時的な使い捨て認証キーを使用してください。キーはこの参加に 1 回だけ使われ、stdin 経由で送信され、保存されることはありません。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "ប្រើសោផ្ទៀងផ្ទាត់បណ្ដោះអាសន្ន ដែលបានអនុម័តជាមុន ប្រើតែម្ដង និងផុតកំណត់ឆាប់ៗ។ វាត្រូវបានប្រើម្ដងសម្រាប់ការចូលរួមនេះ ផ្ញើតាម stdin ហើយមិនដែលរក្សាទុកទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "곧 만료되는 사전 승인된 임시 일회용 인증 키를 사용하세요. 이번 참여에 한 번만 사용되고 stdin으로 전송되며 저장되지 않습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Bruk en kortvarig, forhåndsgodkjent engangsnøkkel som snart utløper. Den brukes én gang for denne tilkoblingen, sendes via stdin og lagres aldri."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Użyj tymczasowego, wstępnie zatwierdzonego, jednorazowego klucza uwierzytelniania, który wkrótce wygasa. Zostanie użyty raz do tego dołączenia, przesłany przez stdin i nigdy nie zapisany."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Use uma chave de autenticação efêmera, pré-aprovada e de uso único que expire em breve. Ela é usada uma vez para esta entrada, enviada pelo stdin e nunca é salva."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Используйте временный, предварительно одобренный одноразовый ключ аутентификации с коротким сроком действия. Он используется один раз для этого подключения, передаётся через stdin и никогда не сохраняется."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "ใช้คีย์ยืนยันตัวตนแบบชั่วคราว อนุมัติล่วงหน้า และใช้ครั้งเดียวที่จะหมดอายุในเร็วๆ นี้ คีย์จะถูกใช้ครั้งเดียวสำหรับการเข้าร่วมนี้ ส่งผ่าน stdin และไม่ถูกบันทึกไว้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Yakında süresi dolan, önceden onaylanmış, geçici ve tek kullanımlık bir kimlik doğrulama anahtarı kullanın. Bu katılım için bir kez kullanılır, stdin üzerinden gönderilir ve asla kaydedilmez."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Використовуйте тимчасовий, попередньо схвалений одноразовий ключ автентифікації з коротким терміном дії. Його буде використано один раз для цього приєднання, передано через stdin і ніколи не збережено."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "Hãy dùng khóa xác thực tạm thời, đã duyệt trước, dùng một lần và sắp hết hạn. Khóa chỉ được dùng một lần cho lần tham gia này, gửi qua stdin và không bao giờ được lưu."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "请使用即将过期、预先批准的临时一次性认证密钥。它只在本次加入时使用一次，通过 stdin 传送，绝不保存。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "請使用即將到期、預先核准的臨時一次性認證金鑰。它只在本次加入時使用一次，透過 stdin 傳送，絕不儲存。"
           }
         }
       }

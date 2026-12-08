@@ -5,52 +5,52 @@
       "comment" : "Billing: an estimate of how much a plan includes; %@ is a whole number.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "about %@ agent prompts a month"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نحو %@ طلبًا للوكيل شهريًا"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "oko %@ upita agentu mjesečno"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ca. %@ agentprompts om måneden"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "etwa %@ Agent-Prompts pro Monat"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "unos %@ prompts de agente al mes"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "environ %@ prompts d’agent par mois"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "circa %@ prompt dell’agente al mese"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "ប្រហែល %@ សំណើភ្នាក់ងារក្នុងមួយខែ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "월 약 %@회 에이전트 프롬프트"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "omtrent %@ agentforespørsler i måneden"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "około %@ promptów agenta miesięcznie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "cerca de %@ prompts de agente por mês"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "около %@ запросов к агенту в месяц"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "ประมาณ %@ พรอมต์เอเจนต์ต่อเดือน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "ayda yaklaşık %@ ajan istemi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "близько %@ запитів до агента на місяць"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "khoảng %@ lượt nhắc tác tử mỗi tháng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "每月约 %@ 次智能体提示"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "about %@ agent prompts a month"
+            "state" : "translated",
+            "value" : "每月約 %@ 次代理提示"
           }
         }
       }

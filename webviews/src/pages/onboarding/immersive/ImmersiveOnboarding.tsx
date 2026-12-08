@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { PageClient } from "../../shared/pageClient";
+import type { Strings } from "../../shared/i18n";
+import { intl } from "../../../ui/intl";
+import { ImmersiveStringsContext, useImmersiveStrings } from "./immersiveStrings";
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
 import realWorkflowAgentsImg from "./assets/real-workflow-agents.png";
@@ -7,8 +10,9 @@ import realWorkflowTerminalImg from "./assets/real-workflow-terminal.png";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { BrowserImportView } from "../BrowserImportView";
 import {
-  IMPORT_KIND_LABELS,
+  IMPORT_KIND_LABEL_KEYS,
   formatImmersiveCounts,
+  importKindLabel,
   isActualWebBrowserRow,
   useDarkTemplateIcons,
 } from "../browserImportModel";
@@ -211,46 +215,73 @@ export interface ImmersivePayload {
   handoffWait?: { reason: string; placement: string } | null;
 }
 
+/** Each hand-off's card: where it opened (the title's key) and what to do there (the step's key). */
 const HANDOFF_WAIT_STEPS: Record<string, { where: string; step: string }> = {
-  accessibility: { where: "System Settings", step: "Turn on cmux Computer Use under Accessibility." },
-  screenRecording: {
-    where: "System Settings",
-    step: "Turn on cmux Computer Use under Screen & System Audio Recording.",
+  accessibility: {
+    where: "onboarding.immersive.handoff.title.systemSettings",
+    step: "onboarding.immersive.handoff.step.accessibility",
   },
-  fullDiskAccess: { where: "System Settings", step: "Turn on cmux under Full Disk Access." },
-  folderAccess: { where: "the folder window", step: "Choose the browser’s folder, then Allow Access." },
-  importFiles: { where: "the file window", step: "Choose the files your browser exported." },
-  passwordCSV: { where: "your browser", step: "Export your passwords, then choose the file." },
-  passwordAuthorization: { where: "the password prompt", step: "Confirm with Touch ID or your Mac’s password." },
-  agentSignIn: { where: "the sign-in window", step: "Finish signing in, then come back here." },
-  externalLink: { where: "another app", step: "Come back here when you’re done." },
+  screenRecording: {
+    where: "onboarding.immersive.handoff.title.systemSettings",
+    step: "onboarding.immersive.handoff.step.screenRecording",
+  },
+  fullDiskAccess: {
+    where: "onboarding.immersive.handoff.title.systemSettings",
+    step: "onboarding.immersive.handoff.step.fullDiskAccess",
+  },
+  folderAccess: {
+    where: "onboarding.immersive.handoff.title.folderWindow",
+    step: "onboarding.immersive.handoff.step.folderAccess",
+  },
+  importFiles: {
+    where: "onboarding.immersive.handoff.title.fileWindow",
+    step: "onboarding.immersive.handoff.step.importFiles",
+  },
+  passwordCSV: {
+    where: "onboarding.immersive.handoff.title.browser",
+    step: "onboarding.immersive.handoff.step.passwordCSV",
+  },
+  passwordAuthorization: {
+    where: "onboarding.immersive.handoff.title.passwordPrompt",
+    step: "onboarding.immersive.handoff.step.passwordAuthorization",
+  },
+  agentSignIn: {
+    where: "onboarding.immersive.handoff.title.signInWindow",
+    step: "onboarding.immersive.handoff.step.agentSignIn",
+  },
+  externalLink: {
+    where: "onboarding.immersive.handoff.title.otherApp",
+    step: "onboarding.immersive.handoff.step.externalLink",
+  },
 };
 
 /** The card's line while the person is in another app, panel or prompt: what to do, where it opened, the way back. */
 function HandoffWaitNote({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   const wait = state.handoffWait;
   if (!wait) return null;
-  const copy = HANDOFF_WAIT_STEPS[wait.reason] ?? HANDOFF_WAIT_STEPS.externalLink;
+  const copy = HANDOFF_WAIT_STEPS[wait.reason] ?? HANDOFF_WAIT_STEPS.externalLink!;
   const where =
     wait.placement === "otherDisplay"
-      ? " It opened on your other display."
+      ? s.t("onboarding.immersive.handoff.otherDisplay")
       : wait.placement === "followed"
-        ? " This window moved to the display it opened on."
+        ? s.t("onboarding.immersive.handoff.followed")
         : "";
   return (
     <div className="imm-settings-wait" role="status" aria-live="polite" data-placement={wait.placement}>
-      <div className="imm-settings-wait-title">Waiting for you in {copy.where}</div>
+      <div className="imm-settings-wait-title">{s.t(copy.where)}</div>
       <div className="imm-settings-wait-detail">
-        {copy.step}
-        {where}
+        {s.t(copy.step)}
+        {where && ` ${where}`}
       </div>
       <button type="button" className="imm-quiet-link" onClick={() => send("handoffReturn")}>
-        I’m Done
+        {s.t("onboarding.immersive.handoff.done")}
       </button>
     </div>
   );
 }
 
+// l10n-exempt: English stage ids for the Dev bar; the step dots draw STAGE_LABEL_KEYS instead.
 const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }> = [
   { stageIndex: 0, label: "Splash" },
   { stageIndex: 1, label: "Live Tour" },
@@ -261,6 +292,21 @@ const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }
   { stageIndex: 6, label: "Card" },
 ];
 
+/** Each stage's name in the step dots, by stage index (the host's `activeStages` labels are English). */
+const STAGE_LABEL_KEYS: Record<number, string> = {
+  0: "onboarding.immersive.stage.splash",
+  1: "onboarding.immersive.stage.tour",
+  2: "onboarding.agents.title",
+  3: "onboarding.immersive.stage.permissions",
+  4: "onboarding.immersive.stage.import",
+  5: "onboarding.immersive.stage.makeYours",
+  6: "onboarding.immersive.stage.card",
+  7: "onboarding.immersive.stage.iphone",
+  8: "onboarding.immersive.stage.plans",
+  9: "onboarding.immersive.stage.cloud",
+};
+
+// l10n-exempt: English stage ids for the Dev bar; the step dots draw STAGE_LABEL_KEYS instead.
 function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageIndex: number; label: string }> {
   if (state.activeStages && state.activeStages.length > 0) return state.activeStages;
   if (!state.featureFlags) return DEFAULT_ACTIVE_STAGES;
@@ -280,13 +326,30 @@ function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageInde
 }
 
 const PRACTICE_SHORTCUTS = [
-  { id: "splitRight", keys: "⌘ D", label: "Split Right" },
-  { id: "openBrowser", keys: "⇧ ⌘ L", label: "Open Browser" },
-  { id: "splitDown", keys: "⇧ ⌘ D", label: "Split Down" },
-  { id: "newSurface", keys: "⌃ `", label: "Open Terminal" },
+  { id: "splitRight", keys: "⌘ D", label: "onboarding.immersive.shortcut.splitRight" },
+  { id: "openBrowser", keys: "⇧ ⌘ L", label: "onboarding.immersive.shortcut.openBrowser" },
+  { id: "splitDown", keys: "⇧ ⌘ D", label: "onboarding.immersive.shortcut.splitDown" },
+  { id: "newSurface", keys: "⌃ `", label: "onboarding.immersive.shortcut.openTerminal" },
 ] as const;
 
-export function ImmersiveOnboardingRoot({ client, initial }: { client: PageClient; initial: ImmersivePayload }) {
+/** The immersive onboarding, in the language of `strings` (main.tsx redraws it on a language change). */
+export function ImmersiveOnboardingRoot({
+  client,
+  initial,
+  strings,
+}: {
+  client: PageClient;
+  initial: ImmersivePayload;
+  strings: Strings;
+}) {
+  return (
+    <ImmersiveStringsContext.Provider value={strings}>
+      <ImmersiveOnboardingBody client={client} initial={initial} />
+    </ImmersiveStringsContext.Provider>
+  );
+}
+
+function ImmersiveOnboardingBody({ client, initial }: { client: PageClient; initial: ImmersivePayload }) {
   const [state, setState] = useState<ImmersivePayload>(initial);
   const [finaleLaunching, setFinaleLaunching] = useState(false);
   const [scrubHidesTopChrome, setScrubHidesTopChrome] = useState(false);
@@ -429,6 +492,7 @@ export function ImmersiveOnboardingRoot({ client, initial }: { client: PageClien
 type SendFn = (action: string, extra?: Record<string, unknown>) => void;
 
 function LeftChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   const canGoBack = state.stageIndex > 0;
   const classicImporting = state.classicImport?.phase === "importing";
   return (
@@ -437,7 +501,7 @@ function LeftChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) 
         <button
           type="button"
           className="imm-skip-btn imm-back-btn"
-          aria-label="Back"
+          aria-label={s.t("onboarding.button.back")}
           disabled={classicImporting}
           onClick={() => send("goBack")}
         >
@@ -454,7 +518,7 @@ function LeftChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) 
           >
             <path d="M10.25 3.5L5.75 8L10.25 12.5" />
           </svg>
-          <span>Back</span>
+          <span>{s.t("onboarding.button.back")}</span>
         </button>
       )}
       <DevBarSlot state={state} send={send} />
@@ -463,13 +527,14 @@ function LeftChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) 
 }
 
 function RightChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   return (
     <div className="imm-right-controls">
       <button
         type="button"
         className="imm-icon-btn"
         data-muted={state.isMuted}
-        aria-label={state.isMuted ? "Unmute sound" : "Mute sound"}
+        aria-label={s.t(state.isMuted ? "onboarding.immersive.unmute" : "onboarding.immersive.mute")}
         onClick={() => send("toggleMute")}
       >
         {state.isMuted ? (
@@ -513,13 +578,15 @@ function RightChrome({ state, send }: { state: ImmersivePayload; send: SendFn })
           disabled={state.classicImport?.phase === "importing"}
           onClick={() => send("finish", { completed: false })}
         >
-          Skip
+          {s.t("onboarding.button.skip")}
         </button>
       )}
     </div>
   );
 }
 
+// l10n-exempt: the Dev bar is a developer tool (its Dev button, or ⌘⌥D, opens it); its labels name
+// internal stages and actions and stay English.
 function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) {
   if (!state.showDevBar) {
     return (
@@ -620,17 +687,22 @@ function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) 
 }
 
 function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   const classicImporting = state.classicImport?.phase === "importing";
   const stages = resolveActiveStages(state);
   return (
-    <div className="imm-dots" role="navigation" aria-label="Onboarding steps">
+    <div className="imm-dots" role="navigation" aria-label={s.t("onboarding.immersive.steps")}>
       {stages.map((step, idx) => (
         <button
           key={step.stageIndex}
           type="button"
           className="imm-dot-btn"
           data-active={state.stageIndex === step.stageIndex}
-          aria-label={`Step ${idx + 1}: ${step.label}`}
+          aria-label={s.format(
+            "onboarding.immersive.step",
+            String(idx + 1),
+            STAGE_LABEL_KEYS[step.stageIndex] ? s.t(STAGE_LABEL_KEYS[step.stageIndex]!) : step.label,
+          )}
           aria-current={state.stageIndex === step.stageIndex ? "step" : undefined}
           disabled={classicImporting}
           onClick={() => send("goTo", { stageIndex: step.stageIndex })}
@@ -646,7 +718,20 @@ function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
  * Stage 2: Tour Top & Bottom HUDs (Gated Interactive Steps + Tactile Nudge)
  * ========================================================================= */
 
+/** Each tour beat's title and subtitle, by beat number (TourBeat in ImmersiveOnboardingState.swift). */
+const TOUR_BEAT_KEYS: Record<number, { title: string; subtitle: string }> = {
+  1: { title: "onboarding.immersive.tour.chat.title", subtitle: "onboarding.immersive.tour.chat.subtitle" },
+  2: { title: "onboarding.immersive.tour.shortcuts.title", subtitle: "onboarding.immersive.tour.shortcuts.subtitle" },
+  3: { title: "onboarding.immersive.tour.browser.title", subtitle: "onboarding.immersive.tour.browser.subtitle" },
+  4: { title: "onboarding.immersive.tour.jumpBack.title", subtitle: "onboarding.immersive.tour.jumpBack.subtitle" },
+};
+
 function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
+  // The host sends each beat's copy in English (TourBeat.title, .subtitle); the page draws its own translation.
+  const beatKeys = TOUR_BEAT_KEYS[state.beat];
+  const title = beatKeys ? s.t(beatKeys.title) : state.tourTitle;
+  const subtitle = beatKeys ? s.t(beatKeys.subtitle) : state.tourSubtitle;
   const [prevCopy, setPrevCopy] = useState<{
     key: number;
     counter: string;
@@ -656,8 +741,8 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
   const lastBeatRef = useRef({
     beat: state.beat,
     counter: state.tourCounter,
-    title: state.tourTitle,
-    subtitle: state.tourSubtitle,
+    title: title,
+    subtitle: subtitle,
   });
 
   useEffect(() => {
@@ -672,8 +757,8 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
       lastBeatRef.current = {
         beat: state.beat,
         counter: state.tourCounter,
-        title: state.tourTitle,
-        subtitle: state.tourSubtitle,
+        title: title,
+        subtitle: subtitle,
       };
       const t = window.setTimeout(() => setPrevCopy(null), 320);
       return () => window.clearTimeout(t);
@@ -681,10 +766,10 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
     lastBeatRef.current = {
       beat: state.beat,
       counter: state.tourCounter,
-      title: state.tourTitle,
-      subtitle: state.tourSubtitle,
+      title: title,
+      subtitle: subtitle,
     };
-  }, [state.beat, state.tourCounter, state.tourTitle, state.tourSubtitle]);
+  }, [state.beat, state.tourCounter, title, subtitle]);
 
   const readyToContinue =
     !state.isCurrentBeatGated &&
@@ -725,7 +810,7 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
           </h1>
         )}
         <h1 key={`in-${state.beat}`} className="imm-tour-title imm-glass-in">
-          {state.tourTitle}
+          {title}
         </h1>
       </div>
 
@@ -736,7 +821,7 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
           </p>
         )}
         <p key={`in-${state.beat}`} className="imm-tour-sub imm-glass-in imm-glass-sub">
-          {state.tourSubtitle}
+          {subtitle}
         </p>
       </div>
     </div>
@@ -790,7 +875,10 @@ function TourBottomHUD({
   const hideControls = state.beat === 1 || (state.beat === 3 && !state.tourInteractiveComplete);
   const readyToContinue = !hideControls && !isGated;
 
-  const primaryLabel = isNudged ? state.nudgeMessage : isFinalBeat ? "Next" : isGated ? "Continue" : "Continue";
+  const s = useImmersiveStrings();
+  const primaryLabel = isNudged
+    ? state.nudgeMessage
+    : s.t(isFinalBeat ? "onboarding.immersive.next" : "onboarding.button.continue");
 
   return (
     <div
@@ -828,7 +916,7 @@ function TourBottomHUD({
                   >
                     <span className="imm-step-num">{done ? "✓" : idx + 1}</span>
                     <span className="imm-kbd">{sc.keys}</span>
-                    <span>{sc.label}</span>
+                    <span>{s.t(sc.label)}</span>
                   </button>
                 );
               })}
@@ -870,7 +958,7 @@ function TourBottomHUD({
 
           {isGated && (
             <button type="button" className="imm-quiet-skip" onClick={() => send("advance", { force: true })}>
-              Skip step
+              {s.t("onboarding.immersive.skipStep")}
             </button>
           )}
         </div>
@@ -931,25 +1019,26 @@ function curateAgents(agents: ImmersivePayload["agents"]): ImmersivePayload["age
 }
 
 function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   const visibleAgents = curateAgents(state.agents);
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card">
         <div className="imm-card-header">
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          <h1 className="imm-card-title">Configure Your Agents</h1>
-          <p className="imm-card-sub">cmux automatically detected your coding agents and CLIs.</p>
+          <h1 className="imm-card-title">{s.t("onboarding.immersive.agents.title")}</h1>
+          <p className="imm-card-sub">{s.t("onboarding.immersive.agents.detected")}</p>
         </div>
 
         <div className="imm-row-list">
           {!state.agentsLoaded && visibleAgents.length === 0 ? (
             <div className="imm-row" style={{ justifyContent: "center", padding: "24px 14px" }}>
-              <span className="imm-row-detail">Checking installed coding agents…</span>
+              <span className="imm-row-detail">{s.t("onboarding.immersive.agents.checking")}</span>
             </div>
           ) : visibleAgents.length === 0 ? (
             <div className="imm-row" style={{ flexDirection: "column", padding: "20px 14px", textAlign: "center" }}>
-              <span className="imm-row-title">No local agent CLIs detected yet</span>
-              <span className="imm-row-detail">You can use Cloud agents or install Claude Code and Codex anytime.</span>
+              <span className="imm-row-title">{s.t("onboarding.immersive.agents.none")}</span>
+              <span className="imm-row-detail">{s.t("onboarding.immersive.agents.none.detail")}</span>
             </div>
           ) : (
             visibleAgents.map((agent) => (
@@ -969,38 +1058,40 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                   <div>
                     <div className="imm-row-title">{agent.name}</div>
                     <div className="imm-row-detail" data-ok={agent.signedIn}>
-                      {agent.installState === "installing"
-                        ? "Installing…"
-                        : agent.installState === "failed"
-                          ? "Install failed"
-                          : !agent.installed
-                            ? "Available to install"
-                            : agent.signedIn
-                              ? "Connected"
-                              : "Installed"}
+                      {s.t(
+                        agent.installState === "installing"
+                          ? "onboarding.agents.installing"
+                          : agent.installState === "failed"
+                            ? "onboarding.immersive.agents.installFailed"
+                            : !agent.installed
+                              ? "onboarding.immersive.agents.available"
+                              : agent.signedIn
+                                ? "onboarding.immersive.agents.connected"
+                                : "onboarding.immersive.agents.installed",
+                      )}
                     </div>
                   </div>
                 </div>
 
                 {agent.installState === "installing" ? (
-                  <span className="imm-row-detail">Installing…</span>
+                  <span className="imm-row-detail">{s.t("onboarding.agents.installing")}</span>
                 ) : !agent.installed ? (
                   <button
                     type="button"
                     className="imm-subtle-capsule"
                     onClick={() => send("agentInstall", { id: agent.id })}
                   >
-                    Install
+                    {s.t("onboarding.agents.install")}
                   </button>
                 ) : agent.signedIn ? (
-                  <span className="imm-status-ok">✓ Ready</span>
+                  <span className="imm-status-ok">✓ {s.t("onboarding.immersive.ready")}</span>
                 ) : (
                   <button
                     type="button"
                     className="imm-subtle-capsule"
                     onClick={() => send("agentSignIn", { id: agent.id })}
                   >
-                    Sign In
+                    {s.t("onboarding.agents.signIn")}
                   </button>
                 )}
               </div>
@@ -1010,8 +1101,8 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
 
         <div className="imm-row">
           <div>
-            <div className="imm-row-title">Launch at Login</div>
-            <div className="imm-row-detail">Keep your workspaces ready when macOS starts.</div>
+            <div className="imm-row-title">{s.t("onboarding.immersive.launchAtLogin")}</div>
+            <div className="imm-row-detail">{s.t("onboarding.immersive.launchAtLogin.detail")}</div>
           </div>
           <button
             type="button"
@@ -1033,7 +1124,7 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
           onMouseEnter={() => send("playCue", { cue: "hover" })}
           onClick={() => send("nextStage")}
         >
-          <span>Next</span>
+          <span>{s.t("onboarding.immersive.next")}</span>
           <span className="imm-enter-cap" aria-hidden="true">
             ↵
           </span>
@@ -1046,6 +1137,7 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
 }
 
 function PermissionsStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card imm-perms-card">
@@ -1053,8 +1145,8 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
           {(state.computerUseIcon || state.appIcon) && (
             <img className="imm-card-icon imm-perms-icon" src={state.computerUseIcon || state.appIcon || ""} alt="" />
           )}
-          <h1 className="imm-card-title">Enable Computer Use</h1>
-          <p className="imm-card-sub">Let agents see your screen, navigate windows, and click in your apps.</p>
+          <h1 className="imm-card-title">{s.t("onboarding.immersive.permissions.title")}</h1>
+          <p className="imm-card-sub">{s.t("onboarding.immersive.permissions.detail")}</p>
         </div>
 
         <div className="imm-perm-list">
@@ -1073,12 +1165,12 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
               </svg>
             </span>
             <div className="imm-perm-copy">
-              <div className="imm-perm-title">Accessibility</div>
-              <div className="imm-perm-detail">Lets agents click and type in your apps</div>
+              <div className="imm-perm-title">{s.t("onboarding.computerUse.accessibility")}</div>
+              <div className="imm-perm-detail">{s.t("onboarding.computerUse.accessibility.line")}</div>
             </div>
             {state.accessibilityGranted ? (
               <span className="imm-perm-done">
-                Done
+                {s.t("onboarding.computerUse.done")}
                 <svg
                   width="12"
                   height="12"
@@ -1099,7 +1191,7 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("allowPermission", { pane: "accessibility" })}
               >
-                Allow
+                {s.t("onboarding.computerUse.allow")}
               </button>
             )}
           </div>
@@ -1130,12 +1222,12 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
               </svg>
             </span>
             <div className="imm-perm-copy">
-              <div className="imm-perm-title">Screenshots</div>
-              <div className="imm-perm-detail">Lets agents see the window they work in</div>
+              <div className="imm-perm-title">{s.t("onboarding.computerUse.screenshots")}</div>
+              <div className="imm-perm-detail">{s.t("onboarding.computerUse.screenshots.line")}</div>
             </div>
             {state.screenRecordingGranted ? (
               <span className="imm-perm-done">
-                Done
+                {s.t("onboarding.computerUse.done")}
                 <svg
                   width="12"
                   height="12"
@@ -1156,7 +1248,7 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("allowPermission", { pane: "screenRecording" })}
               >
-                Allow
+                {s.t("onboarding.computerUse.allow")}
               </button>
             )}
           </div>
@@ -1172,7 +1264,7 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("nextStage")}
             >
-              <span>Continue</span>
+              <span>{s.t("onboarding.button.continue")}</span>
               <span className="imm-enter-cap" aria-hidden="true">
                 ↵
               </span>
@@ -1185,10 +1277,10 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("allowNextPermission")}
               >
-                Open Settings
+                {s.t("onboarding.immersive.openSystemSettings")}
               </button>
               <button type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
-                Not Now
+                {s.t("onboarding.computerUse.notNow")}
               </button>
             </>
           )}
@@ -1201,21 +1293,24 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
 }
 
 function MobileQRStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   const qrUrl = state.mobileQRURL || "https://cmux.com/ios";
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card">
         <div className="imm-card-header">
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          <h1 className="imm-card-title">cmux on iPhone</h1>
-          <p className="imm-card-sub">
-            Scan with your iPhone camera to join the cmux TestFlight beta and follow agents away from your desk.
-          </p>
+          <h1 className="imm-card-title">{s.t("onboarding.immersive.iphone.title")}</h1>
+          <p className="imm-card-sub">{s.t("onboarding.immersive.iphone.detail")}</p>
         </div>
 
         <div className="imm-row imm-qr-box">
           {state.mobileQRDataURI && (
-            <img className="imm-qr-img" src={state.mobileQRDataURI} alt={`QR code for ${qrUrl}`} />
+            <img
+              className="imm-qr-img"
+              src={state.mobileQRDataURI}
+              alt={s.format("onboarding.immersive.iphone.qr", qrUrl)}
+            />
           )}
           <span className="imm-row-detail">{qrUrl.replace(/^https?:\/\//, "")}</span>
         </div>
@@ -1227,13 +1322,13 @@ function MobileQRStage({ state, send }: { state: ImmersivePayload; send: SendFn 
             onMouseEnter={() => send("playCue", { cue: "hover" })}
             onClick={() => send("nextStage")}
           >
-            <span>Continue</span>
+            <span>{s.t("onboarding.button.continue")}</span>
             <span className="imm-enter-cap" aria-hidden="true">
               ↵
             </span>
           </button>
           <button type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
-            Not Now
+            {s.t("onboarding.immersive.notNow")}
           </button>
         </div>
       </div>
@@ -1253,15 +1348,14 @@ const VISIBLE_CLASSIC_PHASES = new Set<ImmersiveClassicImportPayload["phase"]>([
 ]);
 
 function ClassicImportCard({ classic, send }: { classic: ImmersiveClassicImportPayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   const { phase, progress, workspaces, settingsOnly, message } = classic;
   const pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
   const doneDetail = settingsOnly
-    ? "Classic settings imported"
+    ? s.t("onboarding.immersive.classic.settingsImported")
     : workspaces === 0
-      ? message || "Classic import complete"
-      : workspaces === 1
-        ? "Imported 1 workspace and settings"
-        : `Imported ${workspaces} workspaces and settings`;
+      ? message || s.t("onboarding.immersive.classic.complete")
+      : s.format("onboarding.immersive.classic.imported", String(workspaces));
   const hasCaveat =
     phase === "done" &&
     workspaces > 0 &&
@@ -1279,9 +1373,11 @@ function ClassicImportCard({ classic, send }: { classic: ImmersiveClassicImportP
           <div className="imm-import-row-copy">
             <div className="imm-row-title">cmux Classic</div>
             {phase === "available" && (
-              <div className="imm-row-detail">Workspaces, tabs, splits, groups, settings, and chats</div>
+              <div className="imm-row-detail">{s.t("onboarding.immersive.classic.detail")}</div>
             )}
-            {phase === "importing" && <div className="imm-row-detail">Importing workspaces and settings…</div>}
+            {phase === "importing" && (
+              <div className="imm-row-detail">{s.t("onboarding.immersive.classic.importing")}</div>
+            )}
             {phase === "done" && (
               <div className="imm-row-detail" data-ok="true">
                 {doneDetail}
@@ -1289,16 +1385,18 @@ function ClassicImportCard({ classic, send }: { classic: ImmersiveClassicImportP
             )}
             {phase === "alreadyImported" && (
               <div className="imm-row-detail" data-ok="true">
-                Workspaces and settings are already here
+                {s.t("onboarding.immersive.classic.already")}
               </div>
             )}
             {phase === "classicRunning" && (
               <div className="imm-row-detail imm-classic-warn">
-                {message || "Quit cmux Classic first so its latest session can be imported."}
+                {message || s.t("onboarding.immersive.classic.running")}
               </div>
             )}
             {phase === "failed" && (
-              <div className="imm-row-detail imm-classic-err">{message || "Couldn’t import from cmux Classic."}</div>
+              <div className="imm-row-detail imm-classic-err">
+                {message || s.t("onboarding.immersive.classic.failed")}
+              </div>
             )}
           </div>
         </div>
@@ -1309,24 +1407,28 @@ function ClassicImportCard({ classic, send }: { classic: ImmersiveClassicImportP
             className="imm-subtle-capsule imm-classic-import-btn"
             onClick={() => send("importClassic")}
           >
-            Import
+            {s.t("onboarding.button.import")}
           </button>
         ) : phase === "importing" ? (
-          <span className="imm-row-detail">{pct > 0 ? `${pct}%` : "Importing…"}</span>
+          <span className="imm-row-detail">
+            {pct > 0
+              ? intl.NumberFormat(s.language, { style: "percent" }).format(pct / 100)
+              : s.t("onboarding.immersive.importing")}
+          </span>
         ) : phase === "done" ? (
-          <span className="imm-status-ok">✓ Done</span>
+          <span className="imm-status-ok">✓ {s.t("onboarding.button.done")}</span>
         ) : phase === "alreadyImported" ? (
-          <span className="imm-status-ok">✓ Imported</span>
+          <span className="imm-status-ok">✓ {s.t("onboarding.immersive.imported")}</span>
         ) : (
           // retry-prompt-ok: importing cmux Classic opens saved pages, connects SSH hosts, and resumes chats only on explicit person click
           <button type="button" className="imm-subtle-capsule" onClick={() => send("importClassic")}>
-            Import
+            {s.t("onboarding.button.import")}
           </button>
         )}
       </div>
 
       {phase === "available" && (
-        <div className="imm-classic-consent">Opens saved pages, reconnects SSH hosts, and resumes chats.</div>
+        <div className="imm-classic-consent">{s.t("onboarding.immersive.classic.consent")}</div>
       )}
       {hasCaveat && <div className="imm-classic-consent">{message}</div>}
       {phase === "importing" && (
@@ -1339,6 +1441,7 @@ function ClassicImportCard({ classic, send }: { classic: ImmersiveClassicImportP
 }
 
 function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   const imp = state.importer;
   const classic = state.classicImport ?? null;
   const showClassic = classic != null && VISIBLE_CLASSIC_PHASES.has(classic.phase);
@@ -1352,7 +1455,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
   const isDetecting = phase === "detecting" || phase === "idle";
   const access = phase === "explainingAccess" ? (imp?.access ?? null) : null;
   const consent = phase === "confirmingPasswords" ? (imp?.consent ?? null) : null;
-  const summaryText = isFinished ? formatImmersiveCounts(imp?.summary?.counts) : "";
+  const summaryText = isFinished ? formatImmersiveCounts(s, imp?.summary?.counts) : "";
 
   const actions = (
     <>
@@ -1367,7 +1470,9 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("importStart")}
             >
-              <span>{access.requesting ? "Waiting for folder…" : "Continue"}</span>
+              <span>
+                {s.t(access.requesting ? "onboarding.immersive.access.waiting" : "onboarding.button.continue")}
+              </span>
               {!access.requesting && (
                 <span className="imm-enter-cap" aria-hidden="true">
                   ↵
@@ -1380,7 +1485,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               disabled={access.requesting}
               onClick={() => send("importBackFromExplainer")}
             >
-              Back to browsers
+              {s.t("onboarding.immersive.import.backToBrowsers")}
             </button>
           </>
         ) : consent ? (
@@ -1392,7 +1497,9 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("importStart")}
             >
-              <span>{consent.authorizing ? "Authorizing…" : "Begin Importing"}</span>
+              <span>
+                {s.t(consent.authorizing ? "onboarding.immersive.authorizing" : "onboarding.button.beginImporting")}
+              </span>
               {!consent.authorizing && (
                 <span className="imm-enter-cap" aria-hidden="true">
                   ↵
@@ -1405,7 +1512,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               disabled={consent.authorizing}
               onClick={() => send("importBackFromExplainer")}
             >
-              Back to browsers
+              {s.t("onboarding.immersive.import.backToBrowsers")}
             </button>
           </>
         ) : canStart && !isFinished ? (
@@ -1417,7 +1524,15 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("importStart")}
             >
-              <span>{classicImporting ? "Importing cmux Classic…" : isImporting ? "Importing…" : "Import Selected"}</span>
+              <span>
+                {s.t(
+                  classicImporting
+                    ? "onboarding.immersive.classic.importingButton"
+                    : isImporting
+                      ? "onboarding.immersive.importing"
+                      : "onboarding.immersive.import.selected",
+                )}
+              </span>
               {!isImporting && !classicImporting && (
                 <span className="imm-enter-cap" aria-hidden="true">
                   ↵
@@ -1431,7 +1546,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                 disabled={classicImporting}
                 onClick={() => send("importFromFiles")}
               >
-                Import from Files…
+                {s.t("onboarding.immersive.import.fromFiles")}
               </button>
               <span className="imm-import-link-sep" aria-hidden="true">
                 ·
@@ -1442,7 +1557,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                 disabled={classicImporting}
                 onClick={() => send("nextStage")}
               >
-                {classic?.phase === "done" ? "Continue" : "Skip for now"}
+                {s.t(classic?.phase === "done" ? "onboarding.button.continue" : "onboarding.immersive.skipForNow")}
               </button>
             </div>
           </>
@@ -1456,7 +1571,13 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               onClick={() => send("nextStage")}
             >
               <span>
-                {classicImporting ? "Importing cmux Classic…" : isDetecting ? "Checking Browsers…" : "Continue"}
+                {s.t(
+                  classicImporting
+                    ? "onboarding.immersive.classic.importingButton"
+                    : isDetecting
+                      ? "onboarding.immersive.import.checkingButton"
+                      : "onboarding.button.continue",
+                )}
               </span>
               {!isDetecting && !classicImporting && (
                 <span className="imm-enter-cap" aria-hidden="true">
@@ -1471,7 +1592,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                 disabled={classicImporting}
                 onClick={() => send("importFromFiles")}
               >
-                Import from Files…
+                {s.t("onboarding.immersive.import.fromFiles")}
               </button>
             )}
           </>
@@ -1493,57 +1614,73 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
           hideEmptyList={showClassic && rows.length === 0 && !isDetecting}
           actions={actions}
           labels={{
-            title: showClassic ? "Import Your Data" : "Import Browser Data",
-            subtitle: showClassic
-              ? "Bring your cmux Classic workspaces, settings, and browser data into cmux 2.0."
-              : "Bring your history, bookmarks, extensions, and sign-ins into cmux's built-in browser.",
-            notSearched: "Checking installed browsers…",
-            checking: "Checking installed browsers…",
-            emptyTitle: "No browser profiles detected",
-            emptyDetail: "You can import exported bookmarks or history files anytime.",
-            folderAccessNeeded: "Folder access needed",
-            allowAccess: "Allow Access…",
-            needsFullDiskAccess: "Needs Full Disk Access",
-            openSystemSettings: "Open Settings",
-            defaultProfile: "Default profile",
-            done: "Done",
-            importing: "Importing…",
-            waiting: "Waiting…",
-            failed: "Failed",
-            keepInSyncTitle: "Keep history in sync",
-            keepInSyncDetail: "Automatically mirror new browser history into cmux.",
-            accessTitle: (browserName) => `Allow access to ${browserName}`,
-            accessHow: (browserName) =>
-              `macOS asks you to grant folder access before cmux can read your ${browserName} profile. Click Continue, then choose this folder in the open panel:`,
-            accessNotGranted: () => "Folder access was not granted. Choose the folder above to continue.",
-            consentTitle: "Unlock Saved Passwords",
+            title: s.t(showClassic ? "onboarding.immersive.import.titleClassic" : "onboarding.immersive.import.title"),
+            subtitle: s.t(
+              showClassic ? "onboarding.immersive.import.detailClassic" : "onboarding.immersive.import.detail",
+            ),
+            notSearched: s.t("onboarding.immersive.import.checking"),
+            checking: s.t("onboarding.immersive.import.checking"),
+            emptyTitle: s.t("onboarding.immersive.import.none"),
+            emptyDetail: s.t("onboarding.immersive.import.none.detail"),
+            folderAccessNeeded: s.t("onboarding.immersive.import.folderNeeded"),
+            allowAccess: s.t("onboarding.access.allow"),
+            needsFullDiskAccess: s.t("onboarding.import.fda.subtitle"),
+            openSystemSettings: s.t("onboarding.immersive.openSystemSettings"),
+            defaultProfile: s.t("onboarding.immersive.import.defaultProfile"),
+            done: s.t("onboarding.button.done"),
+            importing: s.t("onboarding.immersive.importing"),
+            waiting: s.t("onboarding.immersive.waiting"),
+            failed: s.t("onboarding.immersive.failed"),
+            keepInSyncTitle: s.t("onboarding.import.keepInSync"),
+            keepInSyncDetail: s.t("onboarding.immersive.import.keepInSync.detail"),
+            accessTitle: (browserName) => s.format("onboarding.access.title", browserName),
+            accessHow: (browserName) => s.format("onboarding.immersive.access.explain", browserName),
+            accessNotGranted: () => s.t("onboarding.immersive.access.notGranted"),
+            consentTitle: s.t("onboarding.immersive.keychain.title"),
             consentLine: (keychainItems, includesFirefox) =>
-              `macOS Keychain will ask permission to read ${
-                keychainItems.length > 0 ? keychainItems.join(", ") : "your browser passwords"
-              }${includesFirefox ? " (and Firefox logins)" : ""}.`,
-            consentDenied: "Keychain authorization was canceled. You can retry or skip passwords.",
-            skipPasswords: "Import without passwords",
-            passwordsCSV: "Import Passwords CSV…",
-            kindLabel: (kind) => IMPORT_KIND_LABELS[kind] ?? kind,
+              keychainItems.length > 0
+                ? s.format(
+                    includesFirefox
+                      ? "onboarding.immersive.keychain.itemsFirefox"
+                      : "onboarding.immersive.keychain.items",
+                    intl.ListFormat(s.language, { type: "conjunction" }).format(keychainItems),
+                  )
+                : s.t(
+                    includesFirefox
+                      ? "onboarding.immersive.keychain.browserFirefox"
+                      : "onboarding.immersive.keychain.browser",
+                  ),
+            consentDenied: s.t("onboarding.immersive.keychain.denied"),
+            skipPasswords: s.t("onboarding.immersive.importWithoutPasswords"),
+            passwordsCSV: s.t("onboarding.immersive.importPasswordsCSV"),
+            kindLabel: (kind) => importKindLabel(s, kind),
             rowDetail: (row, needsFDA) => {
               const rowState = row.state?.kind ?? "idle";
+              const importingKey = IMPORT_KIND_LABEL_KEYS[row.state?.dataKind ?? ""];
               const text =
                 rowState === "done"
-                  ? formatImmersiveCounts(row.state?.counts) || "Imported"
+                  ? formatImmersiveCounts(s, row.state?.counts) || s.t("onboarding.immersive.imported")
                   : rowState === "importing"
-                    ? `Importing ${IMPORT_KIND_LABELS[row.state?.dataKind ?? ""] ?? "data"}…`
+                    ? importingKey
+                      ? s.format("onboarding.immersive.import.importingKind", s.t(importingKey))
+                      : s.t("onboarding.immersive.import.importingData")
                     : rowState === "waiting"
-                      ? "Waiting…"
+                      ? s.t("onboarding.immersive.waiting")
                       : rowState === "failed"
-                        ? row.state?.reason || "Could not import"
+                        ? row.state?.reason || s.t("onboarding.immersive.import.couldNotImport")
                         : needsFDA
-                          ? "Needs Full Disk Access"
-                          : row.profileName || "Default profile";
+                          ? s.t("onboarding.import.fda.subtitle")
+                          : row.profileName || s.t("onboarding.immersive.import.defaultProfile");
               return { text, tooltip: rowState === "failed" ? (row.state?.reason ?? null) : null };
             },
-            summaryLine: () => (summaryText ? `Imported ${summaryText}.` : "Browser import complete."),
-            importFromBrowserAria: (browserName) => `Import from ${browserName}`,
-            dataGroupAria: "Data to import",
+            summaryLine: () =>
+              summaryText
+                ? s.format("onboarding.immersive.import.summary", summaryText)
+                : s.t("onboarding.immersive.import.complete"),
+            targetLabel: s.t("onboarding.import.target.label"),
+            targetNew: s.t("onboarding.import.target.new"),
+            importFromBrowserAria: (browserName) => s.format("onboarding.immersive.import.from", browserName),
+            dataGroupAria: s.t("onboarding.immersive.import.kinds"),
           }}
           handlers={{
             onToggleProfile: (id) => send("importToggleProfile", { id }),
@@ -1578,9 +1715,20 @@ function TerminalFirstMiniUI() {
   );
 }
 
+/** The core density presets' names (a preset the page does not know keeps the host's name). */
+const DENSITY_NAME_KEYS: Record<string, string> = {
+  compact: "onboarding.immersive.density.compact",
+  cozy: "onboarding.immersive.density.cozy",
+  default: "onboarding.immersive.density.standard",
+  standard: "onboarding.immersive.density.standard",
+  comfortable: "onboarding.immersive.density.comfortable",
+};
+
 function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   const activeBackgroundName =
-    state.backgrounds.find((bg) => (bg.id ?? null) === (state.background ?? null))?.name ?? "None";
+    state.backgrounds.find((bg) => (bg.id ?? null) === (state.background ?? null))?.name ??
+    s.t("onboarding.makeItYours.background.none");
   // Prefer the clean 3-option segmented bar (`Compact`, `Default`/`Standard`, `Comfortable`) when those
   // presets exist, matching Settings and keeping the horizontal row balanced.
   const coreDensityIds = new Set(["compact", "cozy", "default", "standard", "comfortable"]);
@@ -1770,10 +1918,8 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
           role="button"
           tabIndex={0}
           aria-expanded={!panelHidden}
-          aria-label={panelHidden ? "Open Make cmux yours" : "Hide Make cmux yours"}
-          title={
-            panelHidden ? "Click to open Make cmux yours · Drag to move" : "Click to hide & preview cmux · Drag to move"
-          }
+          aria-label={s.t(panelHidden ? "onboarding.immersive.yours.open" : "onboarding.immersive.yours.hide")}
+          title={s.t(panelHidden ? "onboarding.immersive.yours.openHelp" : "onboarding.immersive.yours.hideHelp")}
           className="imm-yours-handle"
           data-dragging={isDragging}
           onPointerDown={(e) => beginDrag(e, true)}
@@ -1821,9 +1967,11 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
             <circle cx="10.5" cy="8" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
             <circle cx="7" cy="11.5" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
           </svg>
-          <span className="imm-yours-pill-label">Customize cmux</span>
+          <span className="imm-yours-pill-label">{s.t("onboarding.immersive.yours.customize")}</span>
           <span className="imm-yours-pill-badge">
-            <span>{panelHidden ? "Open" : "Hide"}</span>
+            <span>
+              {s.t(panelHidden ? "onboarding.immersive.yours.badgeOpen" : "onboarding.immersive.yours.badgeHide")}
+            </span>
             <svg
               className="imm-yours-pill-chev"
               width="11"
@@ -1857,15 +2005,15 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
           <div className="imm-yours-head">
             <div className="imm-yours-head-row">
               <div className="imm-yours-head-copy">
-                <h1 className="imm-yours-title">Make cmux yours</h1>
-                <p className="imm-yours-sub">You can change any of these later in Settings.</p>
+                <h1 className="imm-yours-title">{s.t("onboarding.immersive.yours.title")}</h1>
+                <p className="imm-yours-sub">{s.t("onboarding.immersive.yours.detail")}</p>
               </div>
               {isMovedFromCenter && (
                 <button
                   type="button"
                   className="imm-yours-center-btn"
-                  title="Recenter panel"
-                  aria-label="Recenter panel"
+                  title={s.t("onboarding.immersive.yours.recenter")}
+                  aria-label={s.t("onboarding.immersive.yours.recenter")}
                   onClick={() => {
                     setDragOffset({ x: 0, y: 0 });
                     setDropDir("down");
@@ -1889,7 +2037,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
           <div className="imm-yours-divider" />
 
           <div className="imm-yours-section">
-            <div className="imm-yours-label">Workflow</div>
+            <div className="imm-yours-label">{s.t("onboarding.immersive.yours.workflow")}</div>
             <div className="imm-wf-grid">
               <button
                 type="button"
@@ -1899,8 +2047,8 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
               >
                 <AgentsFirstMiniUI />
                 <div className="imm-wf-copy">
-                  <div className="imm-wf-name">Agents First</div>
-                  <div className="imm-wf-desc">⌘T starts a new chat</div>
+                  <div className="imm-wf-name">{s.t("onboarding.makeItYours.work.gui")}</div>
+                  <div className="imm-wf-desc">{s.t("onboarding.immersive.yours.agentsFirst.detail")}</div>
                 </div>
               </button>
               <button
@@ -1911,8 +2059,8 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
               >
                 <TerminalFirstMiniUI />
                 <div className="imm-wf-copy">
-                  <div className="imm-wf-name">Terminal First</div>
-                  <div className="imm-wf-desc">⌘T opens a terminal</div>
+                  <div className="imm-wf-name">{s.t("onboarding.makeItYours.work.terminal")}</div>
+                  <div className="imm-wf-desc">{s.t("onboarding.immersive.yours.terminalFirst.detail")}</div>
                 </div>
               </button>
             </div>
@@ -1922,8 +2070,12 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
             <>
               <div className="imm-yours-divider" />
               <div className="imm-yours-inline-row">
-                <div className="imm-yours-label">Density</div>
-                <div className="imm-seg-control" role="radiogroup" aria-label="Density">
+                <div className="imm-yours-label">{s.t("onboarding.makeItYours.density.label")}</div>
+                <div
+                  className="imm-seg-control"
+                  role="radiogroup"
+                  aria-label={s.t("onboarding.makeItYours.density.label")}
+                >
                   {visibleDensities.map((d) => (
                     <button
                       key={d.id}
@@ -1934,7 +2086,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                       data-active={state.density === d.id}
                       onClick={() => send("setDensity", { value: d.id })}
                     >
-                      {d.name === "Default" ? "Standard" : d.name}
+                      {DENSITY_NAME_KEYS[d.id.toLowerCase()] ? s.t(DENSITY_NAME_KEYS[d.id.toLowerCase()]!) : d.name}
                     </button>
                   ))}
                 </div>
@@ -1944,12 +2096,12 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
 
           <div className="imm-yours-divider" />
           <div className="imm-yours-inline-row">
-            <div className="imm-yours-label">Text size</div>
+            <div className="imm-yours-label">{s.t("onboarding.immersive.yours.textSize")}</div>
             <div className="imm-textsize-slider-wrap">
               <button
                 type="button"
                 className="imm-textsize-a imm-textsize-a--sm"
-                aria-label="Smaller text size"
+                aria-label={s.t("onboarding.immersive.yours.textSmaller")}
                 disabled={activeSizeIndex <= 0}
                 onClick={() => selectSizeByIndex(activeSizeIndex - 1)}
               >
@@ -1970,8 +2122,8 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                 <input
                   type="range"
                   className="imm-textsize-input"
-                  aria-label="Text size"
-                  aria-valuetext={`${displayPoints} pt`}
+                  aria-label={s.t("onboarding.immersive.yours.textSize")}
+                  aria-valuetext={s.format("onboarding.immersive.yours.points", String(displayPoints))}
                   min={0}
                   max={sizeChoices.length - 1}
                   step={1}
@@ -1982,13 +2134,15 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
               <button
                 type="button"
                 className="imm-textsize-a imm-textsize-a--lg"
-                aria-label="Larger text size"
+                aria-label={s.t("onboarding.immersive.yours.textLarger")}
                 disabled={activeSizeIndex >= sizeChoices.length - 1}
                 onClick={() => selectSizeByIndex(activeSizeIndex + 1)}
               >
                 A
               </button>
-              <span className="imm-textsize-pt">{displayPoints} pt</span>
+              <span className="imm-textsize-pt">
+                {s.format("onboarding.immersive.yours.points", String(displayPoints))}
+              </span>
             </div>
           </div>
 
@@ -1997,7 +2151,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
           <div className="imm-yours-section">
             <div className="imm-yours-bg-head">
               <div className="imm-yours-label" style={{ marginBottom: 0 }}>
-                Background
+                {s.t("onboarding.makeItYours.background.label")}
               </div>
               <div className="imm-yours-bg-current">{activeBackgroundName}</div>
             </div>
@@ -2017,7 +2171,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                       {bg.preview ? (
                         <img src={bg.preview} alt={bg.name} />
                       ) : (
-                        <span className="imm-bg-none-label">None</span>
+                        <span className="imm-bg-none-label">{s.t("onboarding.makeItYours.background.none")}</span>
                       )}
                     </span>
                     <span className="imm-bg-dot" />
@@ -2034,13 +2188,13 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("nextStage")}
             >
-              <span>Continue</span>
+              <span>{s.t("onboarding.button.continue")}</span>
               <span className="imm-enter-cap" aria-hidden="true">
                 ↵
               </span>
             </button>
             <button type="button" className="imm-quiet-link" onClick={() => send("resetMakeItYours")}>
-              Reset to Defaults
+              {s.t("onboarding.immersive.yours.reset")}
             </button>
           </div>
         </div>
@@ -2056,7 +2210,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
           onMouseEnter={() => send("playCue", { cue: "hover" })}
           onClick={() => send("nextStage")}
         >
-          <span>Continue</span>
+          <span>{s.t("onboarding.button.continue")}</span>
           <span className="imm-enter-cap" aria-hidden="true">
             ↵
           </span>
@@ -2067,22 +2221,23 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
   );
 }
 
+// Plan names are product names; prices are US dollars, formatted for the app's language.
 const ONBOARDING_PLANS = [
-  { id: "next_plus", name: "cmux NEXT Plus", price: "$20 / mo", detail: "4 vCPU, 16 GB Cloud machines" },
-  { id: "next_pro", name: "cmux NEXT Pro", price: "$50 / mo", detail: "8 vCPU, 32 GB Cloud machines" },
-  { id: "next_max", name: "cmux NEXT Max", price: "$200 / mo", detail: "32 vCPU, 64 GB Cloud machines" },
+  { id: "next_plus", name: "cmux NEXT Plus", dollars: 20, vcpu: 4, memoryGB: 16 },
+  { id: "next_pro", name: "cmux NEXT Pro", dollars: 50, vcpu: 8, memoryGB: 32 },
+  { id: "next_max", name: "cmux NEXT Max", dollars: 200, vcpu: 32, memoryGB: 64 },
 ] as const;
 
 function PricingWallStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
+  const dollars = intl.NumberFormat(s.language, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card">
         <div className="imm-card-header">
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          <h1 className="imm-card-title">Choose Your Plan</h1>
-          <p className="imm-card-sub">
-            Use local agents free on your Mac, or upgrade for Cloud machines and included models.
-          </p>
+          <h1 className="imm-card-title">{s.t("onboarding.immersive.plans.title")}</h1>
+          <p className="imm-card-sub">{s.t("onboarding.immersive.plans.detail")}</p>
         </div>
 
         <div className="imm-row-list">
@@ -2091,18 +2246,20 @@ function PricingWallStage({ state, send }: { state: ImmersivePayload; send: Send
               <div className="imm-row-left">
                 <div>
                   <div className="imm-row-title">
-                    {plan.name} · {plan.price}
+                    {plan.name} · {s.format("onboarding.immersive.plans.perMonth", dollars.format(plan.dollars))}
                   </div>
-                  <div className="imm-row-detail">{plan.detail}</div>
+                  <div className="imm-row-detail">
+                    {s.format("onboarding.immersive.plans.machines", String(plan.vcpu), String(plan.memoryGB))}
+                  </div>
                 </div>
               </div>
               <button
                 type="button"
                 className="imm-subtle-capsule"
-                aria-label={`Subscribe to ${plan.name}`}
+                aria-label={s.format("onboarding.immersive.plans.subscribeTo", plan.name)}
                 onClick={() => send("openBilling", { plan: plan.id })}
               >
-                Subscribe
+                {s.t("onboarding.immersive.plans.subscribe")}
               </button>
             </div>
           ))}
@@ -2115,7 +2272,7 @@ function PricingWallStage({ state, send }: { state: ImmersivePayload; send: Send
             onMouseEnter={() => send("playCue", { cue: "hover" })}
             onClick={() => send("nextStage")}
           >
-            <span>Continue with Free</span>
+            <span>{s.t("onboarding.immersive.plans.free")}</span>
             <span className="imm-enter-cap" aria-hidden="true">
               ↵
             </span>
@@ -2129,32 +2286,35 @@ function PricingWallStage({ state, send }: { state: ImmersivePayload; send: Send
 }
 
 function CloudStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card">
         <div className="imm-card-header">
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
           <h1 className="imm-card-title">cmux Cloud</h1>
-          <p className="imm-card-sub">
-            Run agents on remote Linux machines, sync sessions across devices, and keep work going while your Mac sleeps.
-          </p>
+          <p className="imm-card-sub">{s.t("onboarding.immersive.cloud.detail")}</p>
         </div>
 
         <div className="imm-row-list">
           <div className="imm-row">
             <div className="imm-row-left">
               <div>
-                <div className="imm-row-title">Cloud account</div>
+                <div className="imm-row-title">{s.t("onboarding.immersive.cloud.account")}</div>
                 <div className="imm-row-detail" data-ok={Boolean(state.isSignedInToCmux)}>
-                  {state.isSignedInToCmux ? "Signed in" : "Sign in to start Cloud machines"}
+                  {s.t(
+                    state.isSignedInToCmux
+                      ? "onboarding.agents.auth.signedIn"
+                      : "onboarding.immersive.cloud.signInDetail",
+                  )}
                 </div>
               </div>
             </div>
             {state.isSignedInToCmux ? (
-              <span className="imm-status-ok">✓ Ready</span>
+              <span className="imm-status-ok">✓ {s.t("onboarding.immersive.ready")}</span>
             ) : (
               <button type="button" className="imm-subtle-capsule" onClick={() => send("cmuxSignIn")}>
-                Sign In
+                {s.t("onboarding.agents.signIn")}
               </button>
             )}
           </div>
@@ -2168,7 +2328,7 @@ function CloudStage({ state, send }: { state: ImmersivePayload; send: SendFn }) 
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("nextStage")}
             >
-              <span>Continue</span>
+              <span>{s.t("onboarding.button.continue")}</span>
               <span className="imm-enter-cap" aria-hidden="true">
                 ↵
               </span>
@@ -2181,10 +2341,10 @@ function CloudStage({ state, send }: { state: ImmersivePayload; send: SendFn }) 
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("cmuxSignIn")}
               >
-                Sign In to cmux Cloud
+                {s.t("onboarding.immersive.cloud.signIn")}
               </button>
               <button type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
-                Not Now
+                {s.t("onboarding.immersive.notNow")}
               </button>
             </>
           )}
@@ -2212,6 +2372,7 @@ function WelcomeCardStage({
   const [caretPhase, setCaretPhase] = useState<"hidden" | "typing" | "idle">("hidden");
   const [caretX, setCaretX] = useState(0);
   const [captionRevealed, setCaptionRevealed] = useState(false);
+  const s = useImmersiveStrings();
   const [launching, setLaunching] = useState(false);
   const [lockupShiftX, setLockupShiftX] = useState<number | null>(null);
   const [glideReady, setGlideReady] = useState(false);
@@ -2514,8 +2675,8 @@ function WelcomeCardStage({
         </div>
 
         <div className="imm-finale-copy" data-revealed={captionRevealed}>
-          <h1 className="imm-finale-title">Welcome to cmux</h1>
-          <p className="imm-finale-sub">You&apos;re all set. Start your first agent session.</p>
+          <h1 className="imm-finale-title">{s.t("onboarding.immersive.welcome.title")}</h1>
+          <p className="imm-finale-sub">{s.t("onboarding.immersive.welcome.detail")}</p>
         </div>
       </div>
 

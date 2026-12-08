@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the last GitHub row of a new Cloud chat's folder menu when the app can reach only selected repositories; it opens GitHub to pick more",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose More Repositories…"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Choose more repositories…"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose More Repositories…"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite još repozitorija…"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg flere repositories…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weitere Repositorys auswählen …"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "Elegir más repositorios…"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "Choisir d’autres dépôts…"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "Scegli altri repository…"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "ほかのリポジトリを選択…"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "ជ្រើសឃ្លាំងបន្ថែម…"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "저장소 더 선택…"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "Velg flere repoer …"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "Wybierz więcej repozytoriów…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "Escolher mais repositórios…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "Выбрать другие репозитории…"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "เลือกที่เก็บเพิ่มเติม…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "Daha fazla depo seç…"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "Вибрати інші репозиторії…"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "Chọn thêm kho…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "选择更多仓库…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose more repositories…"
+            "state" : "translated",
+            "value" : "選擇更多儲存庫…"
           }
         }
       }

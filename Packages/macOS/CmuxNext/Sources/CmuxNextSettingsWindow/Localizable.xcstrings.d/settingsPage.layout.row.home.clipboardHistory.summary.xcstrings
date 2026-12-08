@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.home.clipboardHistory.summary" : {
+      "comment" : "Settings > privacy > Data on This Mac: the one-line description under the 'Clipboard history in + menu' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep recent text and images in memory for quick attachment, skipping passwords."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحتفظ بالنصوص والصور الحديثة في الذاكرة لإرفاقها بسرعة، باستثناء كلمات المرور."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čuva nedavni tekst i slike u memoriji za brzo prilaganje, bez lozinki."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Holder nylig tekst og billeder i hukommelsen til hurtig vedhæftning, uden adgangskoder."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hält aktuelle Texte und Bilder für schnelles Anhängen im Speicher, ohne Passwörter."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guarda en memoria textos e imágenes recientes para adjuntarlos rápido, sin contraseñas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garde en mémoire textes et images récents pour les joindre vite, sans les mots de passe."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiene in memoria testi e immagini recenti per allegarli subito, escluse le password."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近のテキストと画像をメモリに保持してすぐ添付できるようにします。パスワードは除きます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រក្សាអត្ថបទ និងរូបភាពថ្មីៗក្នុងអង្គចងចាំ ដើម្បីភ្ជាប់រហ័ស ដោយរំលងពាក្យសម្ងាត់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최근 텍스트와 이미지를 메모리에 보관해 빠르게 첨부합니다. 암호는 제외합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Holder nylig tekst og bilder i minnet for rask vedlegging, uten passord."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trzyma w pamięci ostatnie teksty i obrazy do szybkiego załączenia, bez haseł."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantém textos e imagens recentes na memória para anexar rápido, sem senhas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хранит недавний текст и изображения в памяти для быстрого вложения, кроме паролей."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เก็บข้อความและรูปภาพล่าสุดไว้ในหน่วยความจำเพื่อแนบได้เร็ว โดยข้ามรหัสผ่าน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Son metin ve görüntüleri hızlı ekleme için bellekte tutar, parolaları atlar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зберігає недавній текст і зображення в пам’яті для швидкого вкладення, крім паролів."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giữ văn bản và hình ảnh gần đây trong bộ nhớ để đính kèm nhanh, bỏ qua mật khẩu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在内存中保留最近的文本和图像以便快速附加，跳过密码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在記憶體中保留最近的文字和影像以便快速附加，略過密碼。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

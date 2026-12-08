@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.localStorage.wallpapersSummary" : {
+      "comment" : "Settings > General > Local storage: the row's description when custom wallpapers take space; %@ is a size like 120 MB",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ in custom wallpapers · Worktree cleanup and build caches."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ للخلفيات المخصصة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ u prilagođenim pozadinama · Čišćenje radnih stabala i keš buildova"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ i egne baggrundsbilleder · Oprydning af arbejdstræer og build-caches"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ für eigene Hintergrundbilder · Worktree-Bereinigung und Build-Caches"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ en fondos personalizados · Limpieza de árboles de trabajo y cachés de compilación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ de fonds d’écran personnalisés · Nettoyage des arbres de travail et caches de compilation"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ di sfondi personalizzati · Pulizia dei worktree e cache di build"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カスタム壁紙 %@ · ワークツリーのクリーンアップとビルドキャッシュ"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ នៅក្នុងរូបផ្ទៃខាងក្រោយផ្ទាល់ខ្លួន · ការសម្អាតមែកធាងការងារ និងឃ្លាំងសម្ងាត់នៃការស្ថាបនា"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 지정 배경화면 %@ · 작업 트리 정리 및 빌드 캐시"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ med egne bakgrunnsbilder · Opprydding av arbeidstrær og byggebuffere"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Własne tapety: %@ · Czyszczenie drzew roboczych i pamięć podręczna kompilacji"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ em papéis de parede personalizados · Limpeza de worktrees e caches de build"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Свои обои: %@ · Очистка рабочих деревьев и кэши сборки"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ภาพพื้นหลังที่กำหนดเอง %@ · การล้างเวิร์กทรีและแคชการบิลด์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Özel duvar kâğıtları: %@ · Çalışma ağacı temizliği ve derleme önbellekleri"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Власні шпалери: %@ · Очищення робочих дерев і кеші збирання"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ hình nền tùy chỉnh · Dọn dẹp worktree và bộ nhớ đệm bản dựng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义壁纸占用 %@ · 工作树清理和构建缓存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂桌布佔用 %@ · 工作樹清理和建置快取"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

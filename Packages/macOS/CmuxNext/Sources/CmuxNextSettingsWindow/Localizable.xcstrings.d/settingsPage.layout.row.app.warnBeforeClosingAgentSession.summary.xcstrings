@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.app.warnBeforeClosingAgentSession.summary" : {
+      "comment" : "Settings > agents > Sessions and Reliability: the one-line description under the 'Warn before closing working agent' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask for confirmation before closing a tab with a running agent."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اطلب التأكيد قبل إغلاق علامة تبويب بها وكيل يعمل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traži potvrdu prije zatvaranja kartice s agentom koji radi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bed om bekræftelse, før en fane med en kørende agent lukkes."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vor dem Schließen eines Tabs mit laufendem Agent nachfragen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pide confirmación antes de cerrar una pestaña con un agente en ejecución."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demande confirmation avant de fermer un onglet où un agent s’exécute."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiede conferma prima di chiudere una scheda con un agente in esecuzione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが動いているタブを閉じる前に確認します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "សុំការបញ្ជាក់មុនបិទផ្ទាំងដែលមានភ្នាក់ងារកំពុងដំណើរការ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 실행 중인 탭을 닫기 전에 확인을 요청합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Be om bekreftelse før en fane med en kjørende agent lukkes."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pytaj o potwierdzenie przed zamknięciem karty z działającym agentem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pede confirmação antes de fechar uma aba com um agente em execução."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запрашивать подтверждение перед закрытием вкладки с работающим агентом."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ขอการยืนยันก่อนปิดแท็บที่มีเอเจนต์ทำงานอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalışan bir ajan olan sekmeyi kapatmadan önce onay ister."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запитувати підтвердження перед закриттям вкладки з агентом, що працює."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hỏi xác nhận trước khi đóng thẻ có tác tử đang chạy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭有智能体正在运行的标签页前请求确认。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉有代理正在執行的分頁前要求確認。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

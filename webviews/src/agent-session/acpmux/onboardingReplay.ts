@@ -4,6 +4,7 @@
 // lines, inline diffs, and streaming Markdown response animate 1:1 with zero fabricated UI.
 import { MOTION_MS, MOTION_SETTLE } from "../../motion/scale.generated";
 import { SINCE_DIVIDER, type AcpmuxActivity, type AcpmuxRow } from "./model";
+import { translate } from "./i18n";
 import { noteUnreadCount, noteUnreadMounted, noteUnreadNews, noteUnreadSide } from "./conversation/unreadState";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
 
@@ -78,13 +79,8 @@ const HEADER_AFTER = `export function Header({ title, theme }: { title: string; 
 }
 `;
 
-const WEBAPP_SUMMARY = [
-  "Added dark mode support across the dashboard:\n\n",
-  "- Defined `--surface`, `--text-primary`, and `--border-subtle` tokens in `src/styles/theme.css`\n",
-  "- Wired `prefers-color-scheme: dark` and live theme switching in `src/components/Header.tsx`\n",
-  "- Verified **18/18 tests passing** via `bun test`\n\n",
-  "Ready to inspect contrast and interactive states in the live browser.",
-].join("");
+/// The demo's closing reply, in the pane's language when the tour starts.
+const webappSummary = (): string => translate("onboardingReplay.webapp.summary");
 
 const activeCancels = new Map<string, () => void>();
 let guardInstalled = false;
@@ -293,6 +289,7 @@ export function startOnboardingReplay(
   scenario: OnboardingReplayScenario = "webapp",
 ): { started: true; scenario: OnboardingReplayScenario } {
   installOnboardingInteractionGuard();
+  const WEBAPP_SUMMARY = webappSummary();
   const group = scenario === "api" ? "api" : "webapp";
   activeCancels.get(group)?.();
   const timers: ReturnType<typeof setTimeout>[] = [];
@@ -338,14 +335,14 @@ export function startOnboardingReplay(
       version: 1,
       at: at - 140_000,
       kind: "user",
-      text: "Audit the checkout-api webhook and tax handlers before release.",
+      text: translate("onboardingReplay.api.prevUser"),
     };
     const earlierReplyRow: AcpmuxRow = {
       id: "onb-api-prev-msg",
       version: 1,
       at: at - 120_000,
       kind: "assistant",
-      text: "Reviewed the Stripe webhook signature check and idempotency store — both pass. One issue found: tax calculation in `src/cart/totals.ts` truncates half-cents instead of rounding half-up.",
+      text: translate("onboardingReplay.api.prevReply"),
       streaming: false,
       textComplete: true,
     };
@@ -362,7 +359,7 @@ export function startOnboardingReplay(
       version: 1,
       at: at - 3200,
       kind: "user",
-      text: "Fix the tax rounding bug in checkout-api and add regression tests.",
+      text: translate("onboardingReplay.api.user"),
     };
     const apiSinceKey = "onb-api-since";
     const apiSinceRow: AcpmuxRow = {
@@ -372,8 +369,7 @@ export function startOnboardingReplay(
       kind: SINCE_DIVIDER,
       since: { key: apiSinceKey, seq: 1, turns: 1 },
     };
-    const apiAnswer =
-      "Fixed half-up tax rounding in `src/cart/totals.ts` using `Math.round` and verified **14/14 tests passing** via `cargo test --workspace`.\n\nThe local server is running on `127.0.0.1:8080` and ready to inspect below.";
+    const apiAnswer = translate("onboardingReplay.api.answer");
 
     // Already completed before the user clicks the notification: includes cmux's native "1 new message"
     // SinceDivider ribbon directly above "Worked for 1s >" and lands the scroll right on it.
@@ -500,43 +496,50 @@ export function startOnboardingReplay(
     version: 1,
     at,
     kind: "user",
-    text: "Add dark mode support across the dashboard and verify contrast in the live browser.",
+    text: translate("onboardingReplay.webapp.user"),
   };
 
   const thought1: AcpmuxActivity = {
     kind: "thought",
-    text: "Inspecting theme tokens in src/styles/theme.css and checking how Header.tsx reads the active color scheme.",
+    text: translate("onboardingReplay.webapp.thought1"),
   } as AcpmuxActivity;
 
   const thought2: AcpmuxActivity = {
     kind: "thought",
     text: [
-      "Inspecting `src/styles/theme.css` and `src/components/Header.tsx` to see how surface and text tokens propagate across the dashboard.",
+      translate("onboardingReplay.webapp.thought2.intro"),
       "",
-      "Plan:",
-      "1. Add `@media (prefers-color-scheme: dark)` overrides for `--surface` (`#0d0f14`), `--text-primary` (`#f4f6fa`, 16.4:1 contrast), and `--border-subtle` (`#242834`).", // colour-allow: approved immersive onboarding studio palette
-      "2. Pass `theme` into `Header.tsx`, attach `data-theme={theme}` on the root header, and render `<ThemeIndicator mode={theme} />`.",
-      "3. Run `bun test` to verify token bindings and WCAG AA contrast assertions.",
+      translate("onboardingReplay.webapp.thought2.plan"),
+      translate("onboardingReplay.webapp.thought2.step1", {
+        surface: "`#0d0f14`", // colour-allow: approved immersive onboarding studio palette
+        text: "`#f4f6fa`", // colour-allow: approved immersive onboarding studio palette
+        border: "`#242834`", // colour-allow: approved immersive onboarding studio palette
+      }),
+      translate("onboardingReplay.webapp.thought2.step2", {
+        attr: "`data-theme={theme}`", // l10n-exempt: code
+        indicator: "`<ThemeIndicator mode={theme} />`", // l10n-exempt: code
+      }),
+      translate("onboardingReplay.webapp.thought2.step3"),
     ].join("\n"),
   } as AcpmuxActivity;
 
   const thought3: AcpmuxActivity = {
     kind: "thought",
-    text: "Both `theme.css` and `Header.tsx` are updated cleanly. Running `bun test` to verify component rendering and dark-mode contrast ratios before summarizing.",
+    text: translate("onboardingReplay.webapp.thought3"),
   } as AcpmuxActivity;
 
   const readRunning = toolActivity({
     id: "onb-read",
-    title: "Read src/styles/theme.css",
-    description: "Inspect existing CSS custom properties",
+    title: "Read src/styles/theme.css", // l10n-exempt: a harness tool title; the row reads its description
+    description: translate("onboardingReplay.tool.read"),
     kind: "read",
     status: "in_progress",
     startedAt: at + 520,
   });
   const readDone = toolActivity({
     id: "onb-read",
-    title: "Read src/styles/theme.css",
-    description: "Inspect existing CSS custom properties",
+    title: "Read src/styles/theme.css", // l10n-exempt: a harness tool title; the row reads its description
+    description: translate("onboardingReplay.tool.read"),
     kind: "read",
     status: "completed",
     startedAt: at + 520,
@@ -546,16 +549,16 @@ export function startOnboardingReplay(
 
   const editThemeRunning = toolActivity({
     id: "onb-edit-theme",
-    title: "Edit src/styles/theme.css",
-    description: "Add dark mode color tokens",
+    title: "Edit src/styles/theme.css", // l10n-exempt: a harness tool title; the row reads its description
+    description: translate("onboardingReplay.tool.editTheme"),
     kind: "edit",
     status: "in_progress",
     startedAt: at + 1060,
   });
   const editThemeDone = toolActivity({
     id: "onb-edit-theme",
-    title: "Edit src/styles/theme.css",
-    description: "Add dark mode color tokens",
+    title: "Edit src/styles/theme.css", // l10n-exempt: a harness tool title; the row reads its description
+    description: translate("onboardingReplay.tool.editTheme"),
     kind: "edit",
     status: "completed",
     startedAt: at + 1060,
@@ -567,16 +570,16 @@ export function startOnboardingReplay(
 
   const editHeaderRunning = toolActivity({
     id: "onb-edit-header",
-    title: "Edit src/components/Header.tsx",
-    description: "Wire theme prop and indicator in Header",
+    title: "Edit src/components/Header.tsx", // l10n-exempt: a harness tool title; the row reads its description
+    description: translate("onboardingReplay.tool.editHeader"),
     kind: "edit",
     status: "in_progress",
     startedAt: at + 1660,
   });
   const editHeaderDone = toolActivity({
     id: "onb-edit-header",
-    title: "Edit src/components/Header.tsx",
-    description: "Wire theme prop and indicator in Header",
+    title: "Edit src/components/Header.tsx", // l10n-exempt: a harness tool title; the row reads its description
+    description: translate("onboardingReplay.tool.editHeader"),
     kind: "edit",
     status: "completed",
     startedAt: at + 1660,
@@ -589,7 +592,7 @@ export function startOnboardingReplay(
   const testRunning = toolActivity({
     id: "onb-test",
     title: "bun test",
-    description: "Run component and contrast tests",
+    description: translate("onboardingReplay.tool.test"),
     kind: "execute",
     status: "in_progress",
     startedAt: at + 2280,
@@ -598,7 +601,7 @@ export function startOnboardingReplay(
   const testDone = toolActivity({
     id: "onb-test",
     title: "bun test",
-    description: "Run component and contrast tests",
+    description: translate("onboardingReplay.tool.test"),
     kind: "execute",
     status: "completed",
     startedAt: at + 2280,
@@ -758,14 +761,14 @@ export function startOnboardingReplay(
       version: 1,
       at: at - 4800,
       kind: "user",
-      text: "Add dark mode tokens to the dashboard and run tests.",
+      text: translate("onboardingReplay.splash.user"),
     };
     const splashTurn1Reply: AcpmuxRow = {
       id: "onb-splash-reply-1",
       version: 1,
       at: at - 3600,
       kind: "assistant",
-      text: "Updated `theme.css` and `Header.tsx` — **18/18 tests** pass.",
+      text: translate("onboardingReplay.splash.reply"),
       streaming: false,
       textComplete: true,
     };
@@ -774,14 +777,14 @@ export function startOnboardingReplay(
       version: 1,
       at: at - 1200,
       kind: "user",
-      text: "@browser-use verify dark mode on localhost:5173",
+      text: translate("onboardingReplay.splash.followUpUser"),
     };
     const splashFollowUpReply: AcpmuxRow = {
       id: "onb-splash-cu-summary",
       version: 1,
       at: at - 500,
       kind: "assistant",
-      text: "Verified `localhost:5173` — KPI contrast (**16.4:1 AAA**) and the 24h traffic chart pass.",
+      text: translate("onboardingReplay.splash.followUpReply"),
       streaming: false,
       textComplete: true,
     };
@@ -804,6 +807,7 @@ export function startOnboardingReplay(
     return { started: true, scenario };
   }
 
+  // l10n-exempt: the Swift tour types this same English query key by key (ImmersiveOnboardingHost+TourBeats.swift)
   const cuQueryText = "verify dark mode and tokens on localhost:5173";
   const cuPromptText = `@browser-use ${cuQueryText}`;
   const cuUserRow: AcpmuxRow = {
@@ -815,12 +819,12 @@ export function startOnboardingReplay(
   };
   const cuThought: AcpmuxActivity = {
     kind: "thought",
-    text: "Opening `localhost:5173` in the built-in browser to toggle Dark mode, inspect color tokens, scroll down to interactive checks, and approve the build.",
+    text: translate("onboardingReplay.cu.thought"),
   } as AcpmuxActivity;
   const cuToolRunning = toolActivity({
     id: "onb-cu-browser",
     title: "Browser Use · localhost:5173",
-    description: "Verify dark mode toggle, tokens, contrast, and interactive states",
+    description: translate("onboardingReplay.cu.running"),
     kind: "execute",
     status: "in_progress",
     startedAt: at + 1700,
@@ -828,17 +832,16 @@ export function startOnboardingReplay(
   const cuToolDone = toolActivity({
     id: "onb-cu-browser",
     title: "Browser Use · localhost:5173",
-    description: "Verified dark mode toggle, tokens, contrast, and interactive states",
+    description: translate("onboardingReplay.cu.done"),
     kind: "execute",
     status: "completed",
     startedAt: at + 1700,
     endedAt: at + 7200,
-    output: "Dark theme toggled · 4 tokens checked · 16.4:1 AAA contrast · Build approved",
+    output: translate("onboardingReplay.cu.output"),
     exitCode: 0,
   });
 
-  const cuReply =
-    "Verified dark mode on `localhost:5173` with Browser Use: switched Light to Dark, checked token contrast (**16.4:1 AAA**), confirmed interactive checks, and approved the build.";
+  const cuReply = translate("onboardingReplay.cu.reply");
   const cuDoneAct: AcpmuxRow = {
     id: "onb-cu-act",
     version,
@@ -968,16 +971,17 @@ export function startOnboardingReplay(
     version: 1,
     at,
     kind: "user",
+    // l10n-exempt: the Swift tour types this same English query key by key (ImmersiveOnboardingHost+TourBeats.swift)
     text: "@computer-use calculate 1283 × 213 in Calculator",
   };
   const calcThought: AcpmuxActivity = {
     kind: "thought",
-    text: "Opening macOS Calculator and clicking `1,283 × 213 =` via Computer Use.",
+    text: translate("onboardingReplay.calc.thought"),
   } as AcpmuxActivity;
   const calcToolRunning = toolActivity({
     id: "onb-calc-tool",
     title: "Computer Use · Calculator",
-    description: "Click 1,283 × 213 = in macOS Calculator",
+    description: translate("onboardingReplay.calc.running"),
     kind: "execute",
     status: "in_progress",
     startedAt: at + 400,
@@ -985,7 +989,7 @@ export function startOnboardingReplay(
   const calcToolDone = toolActivity({
     id: "onb-calc-tool",
     title: "Computer Use · Calculator",
-    description: "Clicked 1,283 × 213 = in macOS Calculator",
+    description: translate("onboardingReplay.calc.done"),
     kind: "execute",
     status: "completed",
     startedAt: at + 400,
@@ -1094,7 +1098,7 @@ export function startOnboardingReplay(
           version,
           at,
           kind: "assistant",
-          text: "Calculated `1,283 × 213` in Calculator with Computer Use: result is **273,279**.",
+          text: translate("onboardingReplay.calc.reply"),
           streaming: false,
           textComplete: true,
         },

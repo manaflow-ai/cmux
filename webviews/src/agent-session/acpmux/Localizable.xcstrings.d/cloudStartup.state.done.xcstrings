@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "مكتمل"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Završeno"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Fuldført"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Abgeschlossen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Completado"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Terminé"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Completato"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "完了"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "បានបញ្ចប់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "완료"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Fullført"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Ukończono"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Concluído"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Готово"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "เสร็จสมบูรณ์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Tamamlandı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Готово"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "Hoàn tất"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "已完成"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Complete"
+            "state" : "translated",
+            "value" : "已完成"
           }
         }
       }

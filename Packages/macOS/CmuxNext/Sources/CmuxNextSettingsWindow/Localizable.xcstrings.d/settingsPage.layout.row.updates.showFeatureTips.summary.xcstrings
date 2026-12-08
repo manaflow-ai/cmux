@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.updates.showFeatureTips.summary" : {
+      "comment" : "Settings > updates > Application: the one-line description under the 'Show feature tips' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show short inline tips highlighting features you have not tried."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض تلميحات قصيرة تبرز الميزات التي لم تجرّبها بعد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje kratke savjete o funkcijama koje još niste isprobali."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser korte tip om funktioner, du ikke har prøvet endnu."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt kurze Hinweise zu Funktionen, die du noch nicht ausprobiert hast."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra consejos breves sobre funciones que aún no has probado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche de courtes astuces sur les fonctionnalités que vous n’avez pas encore essayées."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra brevi suggerimenti sulle funzioni che non hai ancora provato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "まだ使っていない機能を紹介する短いヒントをその場に表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញគន្លឹះខ្លីៗអំពីមុខងារដែលអ្នកមិនទាន់បានសាកល្បង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 사용해 보지 않은 기능을 알려 주는 짧은 팁을 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser korte tips om funksjoner du ikke har prøvd ennå."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Krótkie wskazówki o funkcjach, których jeszcze nie wypróbowano."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra dicas curtas sobre recursos que você ainda não experimentou."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Короткие подсказки о функциях, которые вы ещё не пробовали."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงเคล็ดลับสั้นๆ เกี่ยวกับฟีเจอร์ที่คุณยังไม่ได้ลอง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henüz denemediğiniz özellikleri öne çıkaran kısa ipuçları gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Короткі підказки про функції, які ви ще не пробували."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện mẹo ngắn giới thiệu các tính năng bạn chưa dùng thử."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在界面中显示简短提示，介绍你尚未尝试的功能。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在介面中顯示簡短提示，介紹你尚未嘗試的功能。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

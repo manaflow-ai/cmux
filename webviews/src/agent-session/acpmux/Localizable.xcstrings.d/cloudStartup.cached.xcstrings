@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "مخزّن مؤقتًا"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "keširano"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "cachelagret"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "zwischengespeichert"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "en caché"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "en cache"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "in cache"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "キャッシュ済み"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "បានរក្សាទុកក្នុងឃ្លាំងសម្ងាត់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "캐시됨"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "bufret"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "z pamięci podręcznej"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "em cache"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "из кеша"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "แคชไว้แล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "önbellekte"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "з кешу"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "đã lưu đệm"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "已缓存"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "cached"
+            "state" : "translated",
+            "value" : "已快取"
           }
         }
       }

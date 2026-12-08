@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.githubCloud.appDetail" : {
+      "comment" : "GitHub card's Cloud row detail when the cmux GitHub App is used.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستخدم Cloud تطبيق cmux GitHub App المحدود بالمستودعات."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud koristi cmux GitHub App ograničen na repozitorije."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud bruger cmux GitHub App begrænset til repos."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud nutzt die auf Repos beschränkte cmux GitHub App."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud uses the repo-scoped cmux GitHub App."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud usa la cmux GitHub App limitada a repositorios."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud utilise l’app cmux GitHub limitée aux dépôts choisis."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud usa la cmux GitHub App limitata ai repository."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud はリポジトリ単位の cmux GitHub App を使用します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud ប្រើ cmux GitHub App ដែលកំណត់តាមឃ្លាំង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud는 저장소 범위의 cmux GitHub App을 사용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud bruker cmux GitHub App avgrenset til repoer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud używa aplikacji cmux GitHub App ograniczonej do repozytoriów."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cloud usa o cmux GitHub App limitado aos repositórios."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud использует cmux GitHub App с доступом к выбранным репозиториям."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud ใช้ cmux GitHub App ที่จำกัดสิทธิ์ตามรีโพ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud, depo kapsamlı cmux GitHub App’i kullanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud використовує cmux GitHub App з доступом до вибраних репозиторіїв."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud dùng cmux GitHub App theo phạm vi kho."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 使用按仓库授权的 cmux GitHub App。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 使用依儲存庫授權的 cmux GitHub App。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

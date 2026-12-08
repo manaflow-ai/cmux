@@ -8,8 +8,9 @@ extension Bundle {
 
     /// This module's resource bundle, looked up once. Not SwiftPM's `Bundle.module`: Xcode 27 makes
     /// that main-actor isolated in a main-actor-by-default target, so the nonisolated read above
-    /// would not compile there (``Foundation/Bundle/cmuxNextModuleResources(anchor:)``).
-    private nonisolated static let moduleResources = cmuxNextModuleResources(anchor: LocalizedModuleAnchor.self)
+    /// would not compile there (``Foundation/Bundle/cmuxNextModuleResources(anchor:)``). Internal so
+    /// a test can give it a language and a language pack.
+    nonisolated static let moduleResources = cmuxNextModuleResources(anchor: LocalizedModuleAnchor.self)
 }
 
 /// A class compiled into this module, which names the module's resource bundle.

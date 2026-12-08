@@ -5,130 +5,130 @@
       "comment" : "AUTO's reason, one sentence.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your Mac was busy."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كان الـ Mac مشغولًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaš Mac je bio zauzet."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Din Mac havde travlt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Mac war ausgelastet."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Tu Mac estaba ocupado."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Votre Mac était occupé."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Il Mac era occupato."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Mac がビジー状態でした。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Mac របស់អ្នករវល់។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Mac이 사용 중이었습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Macen var opptatt."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Mac był zajęty."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Seu Mac estava ocupado."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Mac был занят."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Mac ไม่ว่าง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Mac’iniz meşguldü."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Mac був зайнятий."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "Máy Mac đang bận."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "你的 Mac 当时很忙。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was busy."
+            "state" : "translated",
+            "value" : "你的 Mac 當時很忙。"
           }
         }
       }

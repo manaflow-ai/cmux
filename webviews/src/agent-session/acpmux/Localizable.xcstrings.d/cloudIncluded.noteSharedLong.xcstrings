@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "مجاني أثناء تسجيل الدخول · وضع البيانات المشتركة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Besplatno dok ste prijavljeni · način dijeljenih podataka"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Gratis, når du er logget ind · delte data"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Kostenlos, solange du angemeldet bist · geteilte Daten"
           }
         },
         "en" : {
@@ -37,20 +37,20 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Gratis con la sesión iniciada · modo de datos compartidos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Gratuit une fois connecté · mode données partagées"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Gratis con l’accesso effettuato · modalità dati condivisi"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "ឥតគិតថ្លៃពេលចូលគណនី · របៀបចែករំលែកទិន្នន័យ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "로그인 중 무료 · 데이터 공유 모드"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Gratis når du er logget på · delte data"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Bezpłatnie po zalogowaniu · tryb danych udostępnianych"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Grátis com a sessão iniciada · modo de dados compartilhados"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Бесплатно после входа · режим общих данных"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "ฟรีขณะลงชื่อเข้าใช้ · โหมดแชร์ข้อมูล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Oturum açıkken ücretsiz · paylaşılan veri modu"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Безкоштовно після входу · режим спільних даних"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "Miễn phí khi đã đăng nhập · chế độ dữ liệu chia sẻ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "登录期间免费 · 共享数据模式"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free while signed in · shared-data mode"
+            "state" : "translated",
+            "value" : "登入期間免費 · 共享資料模式"
           }
         }
       }

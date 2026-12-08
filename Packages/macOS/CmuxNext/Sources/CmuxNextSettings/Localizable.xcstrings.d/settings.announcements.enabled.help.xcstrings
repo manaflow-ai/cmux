@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "بطاقات قصيرة من فريق cmux أعلى الإعدادات، تظهر عند مرور المؤشر فوق الشريط الجانبي."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Kratke kartice od tima cmux iznad postavki, prikazuju se kada je pokazivač iznad bočne trake."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Korte kort fra cmux-teamet over Indstillinger, som vises, når markøren er over indholdsoversigten."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Kurze Karten vom cmux-Team über den Einstellungen, sichtbar, wenn der Zeiger über der Seitenleiste ist."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Tarjetas breves del equipo de cmux sobre Ajustes, que aparecen al pasar el puntero por la barra lateral."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Courtes cartes de l’équipe cmux au-dessus des Réglages, affichées lorsque le pointeur survole la barre latérale."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Brevi schede del team di cmux sopra Impostazioni, mostrate quando il puntatore è sulla barra laterale."
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "កាតខ្លីៗពីក្រុម cmux នៅខាងលើការកំណត់ បង្ហាញនៅពេលទស្សន៍ទ្រនិចនៅលើរបារចំហៀង។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "포인터가 사이드바 위에 있을 때 설정 위에 표시되는 cmux 팀의 짧은 카드입니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Korte kort fra cmux-teamet over Innstillinger, som vises når pekeren er over sidepanelet."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Krótkie karty od zespołu cmux nad Ustawieniami, widoczne, gdy wskaźnik jest nad paskiem bocznym."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Cartões curtos da equipe do cmux acima de Ajustes, exibidos quando o ponteiro está sobre a barra lateral."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Короткие карточки от команды cmux над настройками; появляются, когда указатель над боковой панелью."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "การ์ดสั้นๆ จากทีม cmux เหนือการตั้งค่า จะแสดงเมื่อตัวชี้อยู่เหนือแถบด้านข้าง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Ayarlar'ın üstünde, işaretçi kenar çubuğunun üzerindeyken gösterilen, cmux ekibinden kısa kartlar."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Короткі картки від команди cmux над налаштуваннями; з’являються, коли вказівник над бічною панеллю."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Thẻ ngắn từ đội ngũ cmux phía trên Cài đặt, hiện khi con trỏ ở trên thanh bên."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "来自 cmux 团队的简短卡片，显示在设置上方，指针悬停在边栏上时出现。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Short cards from the cmux team above Settings, shown when the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "來自 cmux 團隊的簡短卡片，顯示在設定上方，指標停在側邊欄上時出現。"
           }
         }
       }

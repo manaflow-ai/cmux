@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.shortcuts.showModifierHoldHints.summary" : {
+      "comment" : "Settings > keyboard > Shortcuts and Layout: the one-line description under the 'Show modifier hold hints' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold ⌘ or ⌃ briefly to display shortcut labels on controls."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اضغط مطولًا على ⌘ أو ⌃ لعرض تسميات الاختصارات على عناصر التحكم."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kratko držite ⌘ ili ⌃ da vidite oznake prečica na kontrolama."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold ⌘ eller ⌃ nede et øjeblik for at vise genveje på knapper."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘ oder ⌃ kurz halten, um Kurzbefehle an Bedienelementen anzuzeigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantén ⌘ o ⌃ un momento para ver los atajos en los controles."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenez ⌘ ou ⌃ un instant pour afficher les raccourcis sur les commandes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tieni premuto ⌘ o ⌃ per un attimo per vedere le scorciatoie sui controlli."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘ か ⌃ を少し長押しすると、コントロールにショートカットのラベルを表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "សង្កត់ ⌘ ឬ ⌃ មួយភ្លែត ដើម្បីបង្ហាញស្លាកផ្លូវកាត់លើការគ្រប់គ្រង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘ 또는 ⌃를 잠시 누르고 있으면 컨트롤에 단축키 레이블을 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold inne ⌘ eller ⌃ et øyeblikk for å vise snarveier på kontroller."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przytrzymaj chwilę ⌘ lub ⌃, aby zobaczyć skróty na elementach."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segure ⌘ ou ⌃ por um instante para ver os atalhos nos controles."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удерживайте ⌘ или ⌃, чтобы увидеть сочетания клавиш на элементах."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กด ⌘ หรือ ⌃ ค้างไว้ครู่หนึ่งเพื่อแสดงป้ายทางลัดบนตัวควบคุม"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denetimlerde kısayol etiketlerini görmek için ⌘ veya ⌃ tuşunu kısaca basılı tutun."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Утримуйте ⌘ або ⌃, щоб побачити сполучення клавіш на елементах."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giữ ⌘ hoặc ⌃ một lúc để hiện nhãn phím tắt trên các điều khiển."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "短暂按住 ⌘ 或 ⌃，在控件上显示快捷键标签。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "短暫按住 ⌘ 或 ⌃，在控制項上顯示快速鍵標籤。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

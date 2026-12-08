@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.api.answer" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fixed tax rounding in `src/cart/totals.ts` with `Math.round`; **14/14 tests pass**. Preview it below on `127.0.0.1:8080`."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أصلحتُ تقريب الضريبة في `src/cart/totals.ts` باستخدام `Math.round`؛ **نجحت 14/14 من الاختبارات**. اعرضه أدناه على `127.0.0.1:8080`."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Popravio sam zaokruživanje poreza u `src/cart/totals.ts` pomoću `Math.round`; **14/14 testova prolazi**. Pregledajte ispod na `127.0.0.1:8080`."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rettede skatteafrundingen i `src/cart/totals.ts` med `Math.round`; **14/14 tests består**. Se den nedenfor på `127.0.0.1:8080`."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steuerrundung in `src/cart/totals.ts` mit `Math.round` korrigiert; **14/14 Tests bestanden**. Vorschau unten auf `127.0.0.1:8080`."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corregí el redondeo de impuestos en `src/cart/totals.ts` con `Math.round`; **14/14 pruebas superadas**. Previsualízalo abajo en `127.0.0.1:8080`."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrondi de la taxe corrigé dans `src/cart/totals.ts` avec `Math.round` ; **14/14 tests réussis**. Aperçu ci-dessous sur `127.0.0.1:8080`."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corretto l’arrotondamento delle imposte in `src/cart/totals.ts` con `Math.round`; **14/14 test superati**. Anteprima qui sotto su `127.0.0.1:8080`."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`src/cart/totals.ts` の税金の丸めを `Math.round` で修正しました。**14/14 テスト成功**。下の `127.0.0.1:8080` でプレビューできます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បានជួសជុលការបង្គត់ពន្ធក្នុង `src/cart/totals.ts` ដោយប្រើ `Math.round`; **តេស្ត 14/14 ជាប់**។ មើលជាមុនខាងក្រោមនៅ `127.0.0.1:8080`។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`src/cart/totals.ts`의 세금 반올림을 `Math.round`로 수정했습니다. **테스트 14/14 통과**. 아래 `127.0.0.1:8080`에서 미리 보세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rettet skatteavrundingen i `src/cart/totals.ts` med `Math.round`; **14/14 tester består**. Forhåndsvis nedenfor på `127.0.0.1:8080`."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poprawiłem zaokrąglanie podatku w `src/cart/totals.ts` za pomocą `Math.round`; **14/14 testów przechodzi**. Podgląd poniżej na `127.0.0.1:8080`."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrigi o arredondamento de impostos em `src/cart/totals.ts` com `Math.round`; **14/14 testes passando**. Veja a prévia abaixo em `127.0.0.1:8080`."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Исправил округление налога в `src/cart/totals.ts` с помощью `Math.round`; **14/14 тестов пройдено**. Предпросмотр ниже на `127.0.0.1:8080`."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แก้การปัดเศษภาษีใน `src/cart/totals.ts` ด้วย `Math.round` แล้ว **ผ่านการทดสอบ 14/14** ดูตัวอย่างด้านล่างที่ `127.0.0.1:8080`"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`src/cart/totals.ts` içindeki vergi yuvarlaması `Math.round` ile düzeltildi; **14/14 test geçti**. Aşağıda `127.0.0.1:8080` üzerinde önizleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виправив округлення податку в `src/cart/totals.ts` за допомогою `Math.round`; **14/14 тестів пройдено**. Попередній перегляд нижче на `127.0.0.1:8080`."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã sửa cách làm tròn thuế trong `src/cart/totals.ts` bằng `Math.round`; **14/14 bài kiểm thử đạt**. Xem trước bên dưới tại `127.0.0.1:8080`."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用 `Math.round` 修复 `src/cart/totals.ts` 中的税费舍入问题，**14/14 项测试通过**。可在下方 `127.0.0.1:8080` 预览。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用 `Math.round` 修正 `src/cart/totals.ts` 中的稅金四捨五入問題，**14/14 項測試通過**。可在下方 `127.0.0.1:8080` 預覽。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

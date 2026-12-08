@@ -90,8 +90,11 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
     # turned Fast static checks red on the base. Names and inputs are verify-local.py's CHECKS and CHECK_INPUTS.
     ("XCStrings structure",
      ["python3", "-I", "scripts/lint-xcstrings.py"], ("*.xcstrings", "scripts/lint-xcstrings.py")),
+    # --limit 0: the checker prints 40 diagnostics by default, a sample that moves when other catalogs' counts fall, so
+    # the base's 40 and the merge's 40 differed in lines neither added (cmux#77376: 32 "added" needs_review lines of a
+    # catalog it never touched, while it cut the findings from 36100 to 8919).
     ("Localization parity",
-     ["python3", "-I", "scripts/localization_catalog.py", "check", "--root", "{root}"],
+     ["python3", "-I", "scripts/localization_catalog.py", "check", "--root", "{root}", "--limit", "0"],
      ("*.xcstrings", "scripts/localization_catalog.py", "scripts/localization-allowed-omissions.json",
       "scripts/localization-plurals.json")),
     ("Workspace Swift package groups",

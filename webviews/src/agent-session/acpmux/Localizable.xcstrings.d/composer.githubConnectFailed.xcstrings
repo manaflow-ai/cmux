@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the install card's Install on GitHub could not open GitHub",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't open GitHub"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر فتح GitHub"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nije moguće otvoriti GitHub"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub kunne ikke åbnes"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub konnte nicht geöffnet werden"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "No se pudo abrir GitHub"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "Impossible d’ouvrir GitHub"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "Impossibile aprire GitHub"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "GitHub を開けませんでした"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "មិនអាចបើក GitHub បាន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "GitHub를 열 수 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "Kunne ikke åpne GitHub"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "Nie można otworzyć GitHuba"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "Não foi possível abrir o GitHub"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "Не удалось открыть GitHub"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "เปิด GitHub ไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "GitHub açılamadı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "Не вдалося відкрити GitHub"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "Không mở được GitHub"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "无法打开 GitHub"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open GitHub"
+            "state" : "translated",
+            "value" : "無法打開 GitHub"
           }
         }
       }

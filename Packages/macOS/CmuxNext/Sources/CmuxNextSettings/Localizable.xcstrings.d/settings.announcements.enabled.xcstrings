@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "إظهار الإعلانات"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Prikaži obavijesti"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Vis meddelelser"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Mitteilungen anzeigen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Mostrar avisos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Afficher les annonces"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Mostra annunci"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "ប្រកាសបង្ហាញ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "공지 표시"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Vis kunngjøringer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Pokazuj ogłoszenia"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Mostrar avisos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Показывать объявления"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "แสดงประกาศ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Duyuruları göster"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Показувати оголошення"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "Hiện thông báo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "显示公告"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show Announcements"
+            "state" : "translated",
+            "value" : "顯示公告"
           }
         }
       }

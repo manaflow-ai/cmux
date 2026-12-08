@@ -5,130 +5,130 @@
       "comment" : "Survives table note.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dev servers start again."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُشغَّل خوادم التطوير مجددًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Razvojni serveri se ponovo pokreću."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Udviklingsservere starter igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entwicklungsserver starten neu."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "Los servidores de desarrollo se reinician."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "Les serveurs de développement redémarrent."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "I server di sviluppo ripartono."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "開発サーバーは再起動します。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីនមេអភិវឌ្ឍន៍ចាប់ផ្តើមម្តងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "개발 서버가 다시 시작됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "Utviklingsservere starter på nytt."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "Serwery deweloperskie uruchamiają się ponownie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "Os servidores de desenvolvimento reiniciam."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "Серверы разработки запускаются заново."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "เซิร์ฟเวอร์พัฒนาจะเริ่มใหม่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "Geliştirme sunucuları yeniden başlar."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "Сервери розробки запускаються знову."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "Máy chủ phát triển khởi động lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "开发服务器会重新启动。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dev servers start again."
+            "state" : "translated",
+            "value" : "開發伺服器會重新啟動。"
           }
         }
       }

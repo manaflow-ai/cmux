@@ -5,130 +5,130 @@
       "comment" : "Computer panel sleep row, kept awake with no end.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Keep awake until you say"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يبقى نشطًا حتى تقرر غير ذلك"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ostaje budan dok ne kažete"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold vågen, indtil du siger til"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wach halten, bis du es änderst"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "Mantener activo hasta que digas"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "Rester actif jusqu’à nouvel ordre"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "Mantieni attivo finché non decidi tu"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "指示があるまでスリープしない"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "រក្សាឱ្យភ្ញាក់រហូតដល់អ្នកប្រាប់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "직접 끌 때까지 깨어 있음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "Hold våken til du sier fra"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "Nie usypiaj, dopóki nie zdecydujesz"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "Manter ativo até você mandar"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "Не засыпать, пока вы не скажете"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "ไม่พักเครื่องจนกว่าคุณจะสั่ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "Siz söyleyene kadar uyanık tut"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "Не засинати, доки ви не скажете"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "Giữ thức cho đến khi bạn tắt"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "保持唤醒，直到你取消"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until you say"
+            "state" : "translated",
+            "value" : "保持喚醒，直到你取消"
           }
         }
       }

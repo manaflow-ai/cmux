@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.editor.fontFamily.summary" : {
+      "comment" : "Settings > editor > Font and Formatting: the one-line description under the 'Editor font' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Typeface used in code panes; empty inherits the terminal font."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الخط المستخدم في أجزاء الشيفرة؛ تركه فارغًا يستخدم خط الطرفية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Font u oknima koda; prazno koristi font terminala."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skrift i koderuder; tom bruger terminalskriften."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schrift in Codebereichen; leer übernimmt die Terminalschrift."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tipo de letra de los paneles de código; vacío usa el del terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Police des volets de code ; vide, celle du terminal est utilisée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Font dei riquadri di codice; se vuoto usa quello del terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードのペインで使う書体。空欄のときはターミナルのフォントを使います。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ពុម្ពអក្សរក្នុងផ្ទាំងកូដ ទុកទទេនឹងប្រើពុម្ពអក្សរទែមីណាល់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드 패인에 쓰이는 서체로, 비워 두면 터미널 서체를 따릅니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skrift i koderuter; tom bruker terminalskriften."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Czcionka paneli kodu; puste pole oznacza czcionkę terminala."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fonte dos painéis de código; vazio usa a do terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Шрифт панелей кода; пусто — как в терминале."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แบบอักษรที่ใช้ในบานหน้าต่างโค้ด เว้นว่างไว้เพื่อใช้แบบอักษรเทอร์มินัล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kod bölmelerinde kullanılan yazı tipi; boşsa terminal yazı tipi kullanılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Шрифт панелей коду; порожньо — як у терміналі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phông chữ dùng trong ngăn mã; để trống sẽ dùng phông chữ terminal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代码窗格使用的字体；留空则沿用终端字体。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "程式碼窗格使用的字體；留空則沿用終端機字體。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

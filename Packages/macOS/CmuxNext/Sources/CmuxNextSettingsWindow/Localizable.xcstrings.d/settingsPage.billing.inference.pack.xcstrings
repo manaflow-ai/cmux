@@ -5,52 +5,52 @@
       "comment" : "Billing: a button that buys a credit pack; %1$@ is a price such as $10, %2$@ the credits it gives.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Buy %1$@ · %2$@ credits"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شراء %2$@ رصيد مقابل %1$@"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kupi %2$@ kredita za %1$@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Køb %2$@ kreditter for %1$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@ Credits für %1$@ kaufen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "Comprar %2$@ créditos por %1$@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "Acheter %2$@ crédits pour %1$@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "Acquista %2$@ crediti per %1$@"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "ទិញ %2$@ ក្រេឌីត ក្នុងតម្លៃ %1$@"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "%1$@에 %2$@크레딧 구매"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "Kjøp %2$@ kreditter for %1$@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "Kup %2$@ kredytów za %1$@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "Comprar %2$@ créditos por %1$@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "Купить %2$@ кредитов за %1$@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "ซื้อ %2$@ เครดิตในราคา %1$@"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "%1$@ karşılığında %2$@ kredi satın al"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "Купити %2$@ кредитів за %1$@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "Mua %2$@ tín dụng với giá %1$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "以 %1$@ 购买 %2$@ 点额度"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy %1$@ · %2$@ credits"
+            "state" : "translated",
+            "value" : "以 %1$@ 購買 %2$@ 點額度"
           }
         }
       }

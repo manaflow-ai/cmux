@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.githubCloud.appConnectDetail" : {
+      "comment" : "GitHub card's Cloud row detail when the GitHub App is chosen but not connected.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اربط تطبيق cmux GitHub App أعلاه لاستخدام المستودعات الخاصة في Cloud."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povežite cmux GitHub App iznad za privatne repozitorije u Cloudu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forbind cmux GitHub App ovenfor for private repos i Cloud."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbinde oben die cmux GitHub App für private Repos in Cloud."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect the cmux GitHub App above for private Cloud repos."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conecta la cmux GitHub App arriba para usar repositorios privados en Cloud."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connectez l’app cmux GitHub ci-dessus pour les dépôts privés dans Cloud."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collega la cmux GitHub App qui sopra per i repository privati in Cloud."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "非公開リポジトリを Cloud で使うには、上で cmux GitHub App を接続してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ភ្ជាប់ cmux GitHub App ខាងលើ សម្រាប់ឃ្លាំងឯកជនក្នុង Cloud។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud에서 비공개 저장소를 사용하려면 위에서 cmux GitHub App을 연결하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koble til cmux GitHub App ovenfor for private repoer i Cloud."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Połącz powyżej aplikację cmux GitHub App, aby używać prywatnych repozytoriów w Cloud."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conecte o cmux GitHub App acima para usar repositórios privados no Cloud."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключите cmux GitHub App выше, чтобы использовать частные репозитории в Cloud."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เชื่อมต่อ cmux GitHub App ด้านบนเพื่อใช้รีโพส่วนตัวใน Cloud"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud’da özel depolar için yukarıdan cmux GitHub App’i bağlayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підключіть cmux GitHub App вище, щоб використовувати приватні репозиторії в Cloud."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối cmux GitHub App ở trên để dùng kho riêng tư trên Cloud."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在上方连接 cmux GitHub App，以便在 Cloud 中使用私有仓库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在上方連接 cmux GitHub App，以便在 Cloud 中使用私人儲存庫。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

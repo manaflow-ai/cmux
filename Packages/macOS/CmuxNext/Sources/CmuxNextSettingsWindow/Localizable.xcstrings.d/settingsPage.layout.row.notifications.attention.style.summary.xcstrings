@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.notifications.attention.style.summary" : {
+      "comment" : "Settings > notifications > Attention and Clearing: the one-line description under the 'Attention ring' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Highlight panes that need your attention with an animated ring."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يبرز الأجزاء التي تحتاج انتباهك بحلقة متحركة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ističe okna kojima je potrebna vaša pažnja animiranim prstenom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fremhæver ruder, der kræver din opmærksomhed, med en animeret ring."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hebt Bereiche, die dich brauchen, mit einem animierten Ring hervor."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resalta con un anillo animado los paneles que requieren tu atención."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Met en évidence les volets qui demandent votre attention avec un anneau animé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Evidenzia con un anello animato i riquadri che richiedono attenzione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対応が必要なペインをアニメーションのリングで強調表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រំលេចផ្ទាំងដែលត្រូវការការយកចិត្តទុកដាក់ ដោយរង្វង់មានចលនា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인이 필요한 패인을 움직이는 링으로 강조합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fremhever ruter som trenger oppmerksomhet med en animert ring."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyróżnia panele wymagające uwagi animowanym pierścieniem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Destaca com um anel animado os painéis que precisam da sua atenção."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выделяет панели, требующие внимания, анимированным кольцом."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เน้นบานหน้าต่างที่ต้องการความสนใจด้วยวงแหวนเคลื่อนไหว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dikkatinizi gerektiren bölmeleri hareketli bir halkayla vurgular."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виділяє панелі, що потребують уваги, анімованим кільцем."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Làm nổi bật ngăn cần bạn chú ý bằng vòng động."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用动画光环突出显示需要你关注的窗格。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用動畫光環突顯需要你注意的窗格。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

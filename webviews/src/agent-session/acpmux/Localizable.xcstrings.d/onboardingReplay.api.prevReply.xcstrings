@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.api.prevReply" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe webhook signatures and idempotency both pass. One bug: `src/cart/totals.ts` truncates half-cents instead of rounding."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقيعات Stripe webhook والتكرار الآمن (idempotency) سليمان. خطأ واحد: `src/cart/totals.ts` يقتطع أنصاف السنتات بدلًا من تقريبها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Potpisi Stripe webhooka i idempotentnost su ispravni. Jedna greška: `src/cart/totals.ts` odsijeca pola centa umjesto da zaokružuje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe-webhooksignaturer og idempotens er begge i orden. Én fejl: `src/cart/totals.ts` afkorter halve cent i stedet for at afrunde."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe-Webhook-Signaturen und Idempotenz sind in Ordnung. Ein Fehler: `src/cart/totals.ts` schneidet halbe Cent ab, statt zu runden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las firmas del webhook de Stripe y la idempotencia están bien. Un error: `src/cart/totals.ts` trunca los medios céntimos en lugar de redondear."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signatures du webhook Stripe et idempotence : tout est bon. Un bug : `src/cart/totals.ts` tronque les demi-centimes au lieu d’arrondir."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Firme del webhook Stripe e idempotenza a posto. Un bug: `src/cart/totals.ts` tronca i mezzi centesimi invece di arrotondare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe webhook の署名と冪等性はどちらも問題ありません。不具合が 1 件: `src/cart/totals.ts` が半セントを丸めずに切り捨てています。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ហត្ថលេខា Stripe webhook និង idempotency ទាំងពីរល្អ។ កំហុសមួយ៖ `src/cart/totals.ts` កាត់ចោលកន្លះសេន ជំនួសឱ្យការបង្គត់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe webhook 서명과 멱등성 모두 문제없습니다. 버그 1건: `src/cart/totals.ts`가 반 센트를 반올림하지 않고 버립니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe-webhooksignaturer og idempotens er begge i orden. Én feil: `src/cart/totals.ts` kutter halve øre i stedet for å runde av."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podpisy webhooka Stripe i idempotencja są w porządku. Jeden błąd: `src/cart/totals.ts` obcina pół centa zamiast zaokrąglać."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As assinaturas do webhook do Stripe e a idempotência estão ok. Um bug: `src/cart/totals.ts` trunca meios centavos em vez de arredondar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подписи вебхука Stripe и идемпотентность в порядке. Одна ошибка: `src/cart/totals.ts` отбрасывает полцента вместо округления."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ลายเซ็น Stripe webhook และ idempotency ผ่านทั้งคู่ พบบั๊กหนึ่งจุด: `src/cart/totals.ts` ตัดเศษครึ่งเซ็นต์ทิ้งแทนที่จะปัดเศษ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe webhook imzaları ve idempotency sorunsuz. Bir hata: `src/cart/totals.ts` yarım sentleri yuvarlamak yerine kesiyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підписи вебхука Stripe та ідемпотентність у порядку. Одна помилка: `src/cart/totals.ts` відкидає пів цента замість округлення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chữ ký webhook Stripe và tính idempotent đều ổn. Một lỗi: `src/cart/totals.ts` cắt bỏ nửa xu thay vì làm tròn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe webhook 签名和幂等性均无问题。发现一个 bug：`src/cart/totals.ts` 直接截断半分，而不是四舍五入。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe webhook 簽章與冪等性皆無問題。發現一個錯誤：`src/cart/totals.ts` 直接截斷半分，而非四捨五入。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

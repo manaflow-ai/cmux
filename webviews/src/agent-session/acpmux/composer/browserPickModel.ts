@@ -9,7 +9,7 @@ import type { ChipLabelPart } from "./contentChipModel";
 import { pickSnippet } from "./uiPickModel";
 
 /// The card's first line (Swift BrowserDesignModeCards `agentText`).
-export const BROWSER_PICK_HEADER = "Design mode highlight from the cmux browser.";
+export const BROWSER_PICK_HEADER = "Design mode highlight from the cmux browser."; // l10n-exempt: sent to the agent
 /// The id prefix of a pick's attachment (Swift BrowserDesignModeCards: `design-<hash>`).
 const ID_PREFIX = "design-";
 

@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card: the next step (cmux-cloud-start-core surface::Next)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Wait a moment, then retry."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتظر لحظة، ثم أعد المحاولة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sačekajte trenutak, zatim pokušajte ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vent et øjeblik, og prøv så igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warte einen Moment und versuche es dann erneut."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "Espera un momento y vuelve a intentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "Patientez un instant, puis réessayez."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "Attendi un momento, poi riprova."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "少し待ってから再試行してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "រង់ចាំបន្តិច រួចព្យាយាមម្តងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "잠시 기다린 후 다시 시도하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "Vent litt, og prøv igjen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "Poczekaj chwilę, a potem ponów."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "Aguarde um momento e tente novamente."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "Подождите немного, затем повторите."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "รอสักครู่ แล้วลองอีกครั้ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "Biraz bekleyin, sonra yeniden deneyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "Зачекайте трохи, потім повторіть."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "Chờ một lát rồi thử lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "请稍候，然后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait a moment, then retry."
+            "state" : "translated",
+            "value" : "請稍候，然後重試。"
           }
         }
       }

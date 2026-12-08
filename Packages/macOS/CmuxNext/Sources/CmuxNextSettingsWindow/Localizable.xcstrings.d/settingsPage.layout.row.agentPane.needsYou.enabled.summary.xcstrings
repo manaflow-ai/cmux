@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.needsYou.enabled.summary" : {
+      "comment" : "Settings > chat > Activity and Alerts: the one-line description under the 'Needs You badge' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show a header badge counting items your agents are waiting on."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض شارة في الترويسة بعدد العناصر التي ينتظرك وكلاؤك فيها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje oznaku u zaglavlju s brojem stavki koje agenti čekaju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser et mærke i overskriften med antallet af ting, dine agenter venter på."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt in der Kopfzeile, wie viele Dinge deine Agents von dir brauchen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra en la cabecera cuántas cosas esperan tus agentes de ti."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche dans l’en-tête un badge comptant ce que vos agents attendent de vous."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra nell’intestazione quante cose i tuoi agenti aspettano da te."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントがあなたの対応を待っている項目の数を、ヘッダにバッジで表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញផ្លាកសញ្ញាលើក្បាល រាប់ធាតុដែលភ្នាក់ងាររបស់អ្នកកំពុងរង់ចាំ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 기다리는 항목 수를 머리글 배지로 보여 줍니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser et merke i overskriften med antall ting agentene venter på."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plakietka w nagłówku z liczbą spraw, na które czekają agenci."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra no cabeçalho quantos itens seus agentes aguardam de você."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Значок в заголовке с числом того, что ждут от вас агенты."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงป้ายที่ส่วนหัวนับรายการที่เอเจนต์รอคุณอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajanlarınızın beklediği öğe sayısını başlıkta bir rozetle gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Значок у заголовку з кількістю того, на що чекають агенти."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện huy hiệu trên tiêu đề đếm số mục tác tử đang chờ bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在标题栏显示标记，统计智能体等待你处理的事项数。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在標題列顯示標記，統計代理等待你處理的項目數。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

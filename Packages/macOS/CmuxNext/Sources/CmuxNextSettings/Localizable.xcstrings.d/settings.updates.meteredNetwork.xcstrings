@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "على الشبكات المحدودة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "Na mrežama s ograničenim prometom"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "På netværk med forbrugsafregning"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "In getakteten Netzwerken"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "En redes de uso medido"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "Sur les réseaux limités"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "Su reti a consumo"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "នៅលើបណ្ដាញដែលកំណត់ទិន្នន័យ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "데이터 제한 네트워크에서"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "På nettverk med databegrensning"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "W sieciach taryfowych"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "Em redes limitadas"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "В лимитных сетях"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "บนเครือข่ายแบบจำกัดปริมาณ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "Tarifeli ağlarda"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "У мережах з обмеженням трафіку"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "Trên mạng có giới hạn dữ liệu"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "在按流量计费的网络上"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On Metered Networks"
+            "state" : "translated",
+            "value" : "在按流量計費的網路上"
           }
         }
       }

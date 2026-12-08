@@ -50,7 +50,10 @@ export function TimedLabel({
   /// a tick never moves what follows it on the line.
   ticking?: boolean;
 }): ReactNode {
-  const shown = turnSpan(time);
+  // The language is an input, not a global read: the compiler keeps `shown` per (time, language), so a
+  // finished line's time switches with its words.
+  const language = usePaneLanguage();
+  const shown = turnSpan(time, language);
   const marker = "\u0000";
   const [before, after] = text(marker).split(marker);
   if (after === undefined) return text(shown);
@@ -65,7 +68,11 @@ export function TimedLabel({
           text={shown}
           className="cv-worked__label-time"
           // "0s" holds the seconds' box, so its first tick to "1s" moves nothing either.
-          size={after.trim() ? clockSizer(formatDuration(time)) : clockSizerAcrossUnits(formatDuration(time))}
+          size={
+            after.trim()
+              ? clockSizer(formatDuration(time, language))
+              : clockSizerAcrossUnits(formatDuration(time, language))
+          }
         />
       ) : (
         <span className="cv-worked__label-time">{shown}</span>

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.cloud.signedOut.machinesBody" : {
+      "comment" : "Settings > Cloud when not signed in: a feature row's description.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شغّل مساحات عمل Linux من 2 إلى 32 vCPU خلال ثوانٍ، مع لقطات وإيقاف مؤقت تلقائي عند الخمول."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokrenite Linux radne prostore od 2 do 32 vCPU za nekoliko sekundi, sa snimcima i automatskom pauzom u mirovanju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start Linux-arbejdsområder med 2 til 32 vCPU på få sekunder med snapshots og automatisk pause ved inaktivitet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starte Linux-Arbeitsbereiche mit 2 bis 32 vCPU in Sekunden, mit Snapshots und automatischer Pause bei Inaktivität."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spin up Linux workspaces in seconds from 2 to 32 vCPU with snapshots and automatic idle pause."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicia espacios de trabajo Linux de 2 a 32 vCPU en segundos, con instantáneas y pausa automática por inactividad."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lancez en quelques secondes des espaces Linux de 2 à 32 vCPU, avec instantanés et mise en pause automatique en cas d’inactivité."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avvia in pochi secondi spazi di lavoro Linux da 2 a 32 vCPU, con snapshot e pausa automatica in caso di inattività."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2〜32 vCPU の Linux ワークスペースを数秒で起動。スナップショットとアイドル時の自動一時停止付き。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បើកកន្លែងធ្វើការ Linux ពី 2 ដល់ 32 vCPU ក្នុងរយៈពេលប៉ុន្មានវិនាទី ជាមួយរូបថតស្ថានភាព និងការផ្អាកស្វ័យប្រវត្តិពេលទំនេរ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스냅샷과 유휴 시 자동 일시 정지를 갖춘 2~32 vCPU Linux 작업 공간을 몇 초 만에 시작하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start Linux-arbeidsområder med 2 til 32 vCPU på sekunder, med øyeblikksbilder og automatisk pause ved inaktivitet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uruchamiaj w kilka sekund obszary robocze Linux od 2 do 32 vCPU, ze snapshotami i automatycznym wstrzymaniem przy bezczynności."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicie espaços de trabalho Linux de 2 a 32 vCPU em segundos, com snapshots e pausa automática por inatividade."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запускайте рабочие Linux-среды от 2 до 32 vCPU за секунды, со снимками и автоматической приостановкой при простое."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เริ่มพื้นที่ทำงาน Linux ขนาด 2 ถึง 32 vCPU ได้ในไม่กี่วินาที พร้อมสแนปช็อตและหยุดชั่วคราวอัตโนมัติเมื่อไม่ได้ใช้งาน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saniyeler içinde 2 ile 32 vCPU arası Linux çalışma alanları başlatın; anlık görüntüler ve boşta otomatik duraklatma dahil."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запускайте робочі Linux-середовища від 2 до 32 vCPU за секунди, зі знімками та автоматичним призупиненням під час простою."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khởi chạy không gian làm việc Linux từ 2 đến 32 vCPU trong vài giây, có ảnh chụp nhanh và tự tạm dừng khi rảnh."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "几秒内启动 2 到 32 vCPU 的 Linux 工作区，支持快照和空闲自动暂停。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "幾秒內啟動 2 到 32 vCPU 的 Linux 工作區，支援快照與閒置自動暫停。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

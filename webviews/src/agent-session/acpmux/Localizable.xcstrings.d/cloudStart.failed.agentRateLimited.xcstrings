@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card headline: what failed (cmux-cloud-start-core surface::What)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The agent is rate limited"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بلغ الوكيل حد المعدّل"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent je ograničen brzinom zahtjeva"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenten er begrænset af hastighedsgrænsen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Agent hat das Ratenlimit erreicht"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "El agente alcanzó el límite de frecuencia"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "L’agent a atteint sa limite de débit"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "L’agente ha raggiunto il limite di frequenza"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "エージェントがレート制限に達しました"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "ភ្នាក់ងារត្រូវបានកំណត់អត្រា"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "에이전트가 속도 제한에 걸렸습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "Agenten har nådd frekvensgrensen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "Agent osiągnął limit częstotliwości"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "O agente atingiu o limite de taxa"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "Агент упёрся в ограничение частоты запросов"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "เอเจนต์ถูกจำกัดอัตรา"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "Ajan hız sınırına takıldı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "Агент досяг обмеження частоти запитів"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "Tác tử bị giới hạn tần suất"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "智能体已达到速率限制"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is rate limited"
+            "state" : "translated",
+            "value" : "代理已達到速率限制"
           }
         }
       }

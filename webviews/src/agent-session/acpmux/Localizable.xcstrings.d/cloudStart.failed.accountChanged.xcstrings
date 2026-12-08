@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card headline: what failed (cmux-cloud-start-core surface::What)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This app is signed in to another account"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا التطبيق مسجّل الدخول بحساب آخر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ova aplikacija je prijavljena na drugi račun"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appen er logget ind på en anden konto"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese App ist mit einem anderen Konto angemeldet"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "Esta app tiene la sesión iniciada en otra cuenta"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "Cette app est connectée à un autre compte"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "Questa app ha eseguito l’accesso con un altro account"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "このアプリは別のアカウントでサインインしています"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "កម្មវិធីនេះបានចូលក្នុងគណនីផ្សេង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "이 앱은 다른 계정으로 로그인되어 있습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "Denne appen er logget på en annen konto"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "Ta aplikacja jest zalogowana na inne konto"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "Este app está conectado a outra conta"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "Это приложение вошло в другой аккаунт"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "แอปนี้ลงชื่อเข้าใช้บัญชีอื่นอยู่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "Bu uygulamada başka bir hesapla oturum açılmış"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "Ця програма увійшла в інший обліковий запис"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "Ứng dụng này đang đăng nhập tài khoản khác"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "此 App 已登录另一个账户"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This app is signed in to another account"
+            "state" : "translated",
+            "value" : "此 App 已登入另一個帳號"
           }
         }
       }

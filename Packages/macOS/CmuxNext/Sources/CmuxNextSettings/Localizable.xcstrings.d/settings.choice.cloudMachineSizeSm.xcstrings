@@ -13,122 +13,122 @@
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "صغير (2 vCPU · 4 GB)"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Mala (2 vCPU · 4 GB)"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Lille (2 vCPU · 4 GB)"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Klein (2 vCPU · 4 GB)"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Pequeña (2 vCPU · 4 GB)"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Petite (2 vCPU · 4 Go)"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Piccola (2 vCPU · 4 GB)"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "小（2 vCPU · 4 GB）"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "តូច (2 vCPU · 4 GB)"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "소형(2 vCPU · 4GB)"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Liten (2 vCPU · 4 GB)"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Mała (2 vCPU · 4 GB)"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Pequena (2 vCPU · 4 GB)"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Малая (2 vCPU · 4 ГБ)"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "เล็ก (2 vCPU · 4 GB)"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Küçük (2 vCPU · 4 GB)"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Мала (2 vCPU · 4 ГБ)"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Nhỏ (2 vCPU · 4 GB)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "小（2 vCPU · 4 GB）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Small (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "小（2 vCPU · 4 GB）"
           }
         }
       }

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.mobile.terminalSizing.summary" : {
+      "comment" : "Settings > mobile > Remote Access: the one-line description under the 'Shared terminal sizing' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose how terminal columns resize while viewed on Mac and iPhone together."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر كيف تتغيّر أعمدة الطرفية عند عرضها على Mac وiPhone معًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite kako se kolone terminala prilagođavaju na Macu i iPhoneu istovremeno."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, hvordan terminalkolonner tilpasses, når de vises på Mac og iPhone samtidig."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege fest, wie sich Terminalspalten anpassen, wenn Mac und iPhone gleichzeitig zusehen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige cómo se ajustan las columnas del terminal al verlo en Mac e iPhone a la vez."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez comment les colonnes du terminal s’ajustent sur Mac et iPhone en même temps."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli come si adattano le colonne del terminale su Mac e iPhone insieme."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac と iPhone で同時に表示するとき、ターミナルの列数をどう合わせるかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសរបៀបប្តូរទំហំជួរឈរទែមីណាល់ ពេលមើលលើ Mac និង iPhone ព្រមគ្នា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac과 iPhone에서 함께 볼 때 터미널 열 크기를 조정하는 방식을 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg hvordan terminalkolonner tilpasses når de vises på Mac og iPhone samtidig."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, jak kolumny terminala dopasowują się przy oglądaniu na Macu i iPhonie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha como as colunas do terminal se ajustam no Mac e no iPhone ao mesmo tempo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Как подстраиваются колонки терминала при просмотре на Mac и iPhone одновременно."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกวิธีปรับคอลัมน์เทอร์มินัลเมื่อดูบน Mac และ iPhone พร้อมกัน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac ve iPhone’da birlikte görüntülenirken terminal sütunlarının nasıl boyutlanacağını seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Як підлаштовуються колонки термінала під час перегляду на Mac та iPhone одночасно."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn cách cột terminal đổi kích thước khi xem trên Mac và iPhone cùng lúc."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择在 Mac 和 iPhone 上同时查看时终端列宽如何调整。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇在 Mac 和 iPhone 上同時檢視時終端機欄寬如何調整。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

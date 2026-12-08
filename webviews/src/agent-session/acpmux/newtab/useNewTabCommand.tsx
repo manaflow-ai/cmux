@@ -133,7 +133,7 @@ export function useNewTabCommand(
       type="file"
       accept=".json,.jsonl,.txt,application/json,text/plain"
       tabIndex={-1}
-      aria-label="/import"
+      aria-label="/import" // l10n-exempt: slash command syntax
       hidden
       onChange={async (event) => {
         const file = event.currentTarget.files?.[0];

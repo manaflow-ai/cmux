@@ -14,13 +14,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Serif"
+            "value" : "ذو تذييل"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Serif"
+            "value" : "Serifni"
           }
         },
         "da" : {
@@ -98,13 +98,13 @@
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Serif"
+            "value" : "มีเชิง"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Serif"
+            "value" : "Serifli"
           }
         },
         "uk" : {

@@ -1,0 +1,480 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.localStorage.archivedWallpapersSummary" : {
+      "comment" : "Settings > General > Local storage: the row's description when workspaces are archived and custom wallpapers take space; %1$d is how many workspaces, %2$@ a size like 120 MB",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d archived workspace · %2$@ in custom wallpapers · Worktree cleanup and build caches."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d archived workspaces · %2$@ in custom wallpapers · Worktree cleanup and build caches."
+                }
+              }
+            }
+          }
+        },
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d مساحة عمل مؤرشفة · %2$@ للخلفيات المخصصة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d مساحة عمل مؤرشفة · %2$@ للخلفيات المخصصة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d مساحتا عمل مؤرشفتان · %2$@ للخلفيات المخصصة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d مساحات عمل مؤرشفة · %2$@ للخلفيات المخصصة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d مساحة عمل مؤرشفة · %2$@ للخلفيات المخصصة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d مساحة عمل مؤرشفة · %2$@ للخلفيات المخصصة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              }
+            }
+          }
+        },
+        "bs" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d arhivirani radni prostor · %2$@ u prilagođenim pozadinama · Čišćenje radnih stabala i keš buildova"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d arhivirana radna prostora · %2$@ u prilagođenim pozadinama · Čišćenje radnih stabala i keš buildova"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d arhiviranih radnih prostora · %2$@ u prilagođenim pozadinama · Čišćenje radnih stabala i keš buildova"
+                }
+              }
+            }
+          }
+        },
+        "da" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d arkiveret arbejdsområde · %2$@ i egne baggrundsbilleder · Oprydning af arbejdstræer og build-caches"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d arkiverede arbejdsområder · %2$@ i egne baggrundsbilleder · Oprydning af arbejdstræer og build-caches"
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d archivierter Arbeitsbereich · %2$@ für eigene Hintergrundbilder · Worktree-Bereinigung und Build-Caches"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d archivierte Arbeitsbereiche · %2$@ für eigene Hintergrundbilder · Worktree-Bereinigung und Build-Caches"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d espacio de trabajo archivado · %2$@ en fondos personalizados · Limpieza de árboles de trabajo y cachés de compilación"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d de espacios de trabajo archivados · %2$@ en fondos personalizados · Limpieza de árboles de trabajo y cachés de compilación"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d espacios de trabajo archivados · %2$@ en fondos personalizados · Limpieza de árboles de trabajo y cachés de compilación"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d espace de travail archivé · %2$@ de fonds d’écran personnalisés · Nettoyage des arbres de travail et caches de compilation"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d d’espaces de travail archivés · %2$@ de fonds d’écran personnalisés · Nettoyage des arbres de travail et caches de compilation"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d espaces de travail archivés · %2$@ de fonds d’écran personnalisés · Nettoyage des arbres de travail et caches de compilation"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d area di lavoro archiviata · %2$@ di sfondi personalizzati · Pulizia dei worktree e cache di build"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d di aree di lavoro archiviate · %2$@ di sfondi personalizzati · Pulizia dei worktree e cache di build"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d aree di lavoro archiviate · %2$@ di sfondi personalizzati · Pulizia dei worktree e cache di build"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "アーカイブ済みのワークスペース %1$d 個 · カスタム壁紙 %2$@ · ワークツリーのクリーンアップとビルドキャッシュ"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "アーカイブ済みのワークスペース %1$d 個 · カスタム壁紙 %2$@ · ワークツリーのクリーンアップとビルドキャッシュ"
+                }
+              }
+            }
+          }
+        },
+        "km" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "កន្លែងធ្វើការដែលបានទុកក្នុងបណ្ណសារ %1$d · %2$@ នៅក្នុងរូបផ្ទៃខាងក្រោយផ្ទាល់ខ្លួន · ការសម្អាតមែកធាងការងារ និងឃ្លាំងសម្ងាត់នៃការស្ថាបនា"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "កន្លែងធ្វើការដែលបានទុកក្នុងបណ្ណសារ %1$d · %2$@ នៅក្នុងរូបផ្ទៃខាងក្រោយផ្ទាល់ខ្លួន · ការសម្អាតមែកធាងការងារ និងឃ្លាំងសម្ងាត់នៃការស្ថាបនា"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "보관된 작업 공간 %1$d개 · 사용자 지정 배경화면 %2$@ · 작업 트리 정리 및 빌드 캐시"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "보관된 작업 공간 %1$d개 · 사용자 지정 배경화면 %2$@ · 작업 트리 정리 및 빌드 캐시"
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d arkivert arbeidsområde · %2$@ med egne bakgrunnsbilder · Opprydding av arbeidstrær og byggebuffere"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d arkiverte arbeidsområder · %2$@ med egne bakgrunnsbilder · Opprydding av arbeidstrær og byggebuffere"
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d zarchiwizowany obszar roboczy · Własne tapety: %2$@ · Czyszczenie drzew roboczych i pamięć podręczna kompilacji"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d zarchiwizowane obszary robocze · Własne tapety: %2$@ · Czyszczenie drzew roboczych i pamięć podręczna kompilacji"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d zarchiwizowanych obszarów roboczych · Własne tapety: %2$@ · Czyszczenie drzew roboczych i pamięć podręczna kompilacji"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d zarchiwizowanego obszaru roboczego · Własne tapety: %2$@ · Czyszczenie drzew roboczych i pamięć podręczna kompilacji"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d espaço de trabalho arquivado · %2$@ em papéis de parede personalizados · Limpeza de worktrees e caches de build"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d de espaços de trabalho arquivados · %2$@ em papéis de parede personalizados · Limpeza de worktrees e caches de build"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d espaços de trabalho arquivados · %2$@ em papéis de parede personalizados · Limpeza de worktrees e caches de build"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d архивное рабочее пространство · Свои обои: %2$@ · Очистка рабочих деревьев и кэши сборки"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d архивных рабочих пространства · Свои обои: %2$@ · Очистка рабочих деревьев и кэши сборки"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d архивных рабочих пространств · Свои обои: %2$@ · Очистка рабочих деревьев и кэши сборки"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d архивного рабочего пространства · Свои обои: %2$@ · Очистка рабочих деревьев и кэши сборки"
+                }
+              }
+            }
+          }
+        },
+        "th" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "เวิร์กสเปซที่เก็บถาวร %1$d รายการ · ภาพพื้นหลังที่กำหนดเอง %2$@ · การล้างเวิร์กทรีและแคชการบิลด์"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "เวิร์กสเปซที่เก็บถาวร %1$d รายการ · ภาพพื้นหลังที่กำหนดเอง %2$@ · การล้างเวิร์กทรีและแคชการบิลด์"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d arşivlenmiş çalışma alanı · Özel duvar kâğıtları: %2$@ · Çalışma ağacı temizliği ve derleme önbellekleri"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d arşivlenmiş çalışma alanı · Özel duvar kâğıtları: %2$@ · Çalışma ağacı temizliği ve derleme önbellekleri"
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d архівований робочий простір · Власні шпалери: %2$@ · Очищення робочих дерев і кеші збирання"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d архівовані робочі простори · Власні шпалери: %2$@ · Очищення робочих дерев і кеші збирання"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d архівованих робочих просторів · Власні шпалери: %2$@ · Очищення робочих дерев і кеші збирання"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d архівованого робочого простору · Власні шпалери: %2$@ · Очищення робочих дерев і кеші збирання"
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d không gian làm việc đã lưu trữ · %2$@ hình nền tùy chỉnh · Dọn dẹp worktree và bộ nhớ đệm bản dựng"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d không gian làm việc đã lưu trữ · %2$@ hình nền tùy chỉnh · Dọn dẹp worktree và bộ nhớ đệm bản dựng"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d 个已归档的工作区 · 自定义壁纸占用 %2$@ · 工作树清理和构建缓存"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d 个已归档的工作区 · 自定义壁纸占用 %2$@ · 工作树清理和构建缓存"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d 個已封存的工作區 · 自訂桌布佔用 %2$@ · 工作樹清理和建置快取"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$d 個已封存的工作區 · 自訂桌布佔用 %2$@ · 工作樹清理和建置快取"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

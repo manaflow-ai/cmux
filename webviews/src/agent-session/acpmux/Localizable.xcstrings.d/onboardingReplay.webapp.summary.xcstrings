@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.webapp.summary" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Added dark mode:\n\n- Tokens in `src/styles/theme.css`\n- Theme switching in `src/components/Header.tsx`\n- **18/18 tests pass**\n\nSee it in the browser."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أضفتُ الوضع الداكن:\n\n- رموز التصميم في `src/styles/theme.css`\n- تبديل السمة في `src/components/Header.tsx`\n- **نجحت 18/18 من الاختبارات**\n\nشاهده في المتصفح."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodan tamni način:\n\n- Tokeni u `src/styles/theme.css`\n- Promjena teme u `src/components/Header.tsx`\n- **18/18 testova prolazi**\n\nPogledajte ga u pregledniku."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilføjede mørk tilstand:\n\n- Tokens i `src/styles/theme.css`\n- Temaskift i `src/components/Header.tsx`\n- **18/18 tests består**\n\nSe det i browseren."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dunkelmodus hinzugefügt:\n\n- Tokens in `src/styles/theme.css`\n- Designwechsel in `src/components/Header.tsx`\n- **18/18 Tests bestanden**\n\nSieh es dir im Browser an."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadí el modo oscuro:\n\n- Tokens en `src/styles/theme.css`\n- Cambio de tema en `src/components/Header.tsx`\n- **18/18 pruebas superadas**\n\nMíralo en el navegador."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mode sombre ajouté :\n\n- Jetons dans `src/styles/theme.css`\n- Changement de thème dans `src/components/Header.tsx`\n- **18/18 tests réussis**\n\nVoyez-le dans le navigateur."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiunta la modalità scura:\n\n- Token in `src/styles/theme.css`\n- Cambio tema in `src/components/Header.tsx`\n- **18/18 test superati**\n\nGuardala nel browser."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダークモードを追加しました:\n\n- `src/styles/theme.css` にトークンを定義\n- `src/components/Header.tsx` でテーマを切り替え\n- **18/18 テスト成功**\n\nブラウザで確認できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បានបន្ថែមរបៀបងងឹត៖\n\n- Token ក្នុង `src/styles/theme.css`\n- ការប្ដូររចនាប័ទ្មក្នុង `src/components/Header.tsx`\n- **តេស្ត 18/18 ជាប់**\n\nមើលវានៅក្នុងកម្មវិធីរុករក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다크 모드를 추가했습니다:\n\n- `src/styles/theme.css`에 토큰 정의\n- `src/components/Header.tsx`에서 테마 전환\n- **테스트 18/18 통과**\n\n브라우저에서 확인하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La til mørk modus:\n\n- Tokens i `src/styles/theme.css`\n- Temabytte i `src/components/Header.tsx`\n- **18/18 tester består**\n\nSe det i nettleseren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodałem tryb ciemny:\n\n- Tokeny w `src/styles/theme.css`\n- Przełączanie motywu w `src/components/Header.tsx`\n- **18/18 testów przechodzi**\n\nZobacz go w przeglądarce."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionei o modo escuro:\n\n- Tokens em `src/styles/theme.css`\n- Troca de tema em `src/components/Header.tsx`\n- **18/18 testes passando**\n\nVeja no navegador."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавил тёмный режим:\n\n- Токены в `src/styles/theme.css`\n- Переключение темы в `src/components/Header.tsx`\n- **18/18 тестов пройдено**\n\nПосмотрите в браузере."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เพิ่มโหมดมืดแล้ว:\n\n- โทเค็นใน `src/styles/theme.css`\n- การสลับธีมใน `src/components/Header.tsx`\n- **ผ่านการทดสอบ 18/18**\n\nดูได้ในเบราว์เซอร์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koyu mod eklendi:\n\n- `src/styles/theme.css` içinde token'lar\n- `src/components/Header.tsx` içinde tema geçişi\n- **18/18 test geçti**\n\nTarayıcıda görün."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додав темний режим:\n\n- Токени в `src/styles/theme.css`\n- Перемикання теми в `src/components/Header.tsx`\n- **18/18 тестів пройдено**\n\nПерегляньте в браузері."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã thêm chế độ tối:\n\n- Token trong `src/styles/theme.css`\n- Chuyển chủ đề trong `src/components/Header.tsx`\n- **18/18 bài kiểm thử đạt**\n\nXem trong trình duyệt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已添加深色模式：\n\n- 在 `src/styles/theme.css` 中定义令牌\n- 在 `src/components/Header.tsx` 中切换主题\n- **18/18 项测试通过**\n\n在浏览器中查看。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已加入深色模式：\n\n- 在 `src/styles/theme.css` 中定義權杖\n- 在 `src/components/Header.tsx` 中切換主題\n- **18/18 項測試通過**\n\n在瀏覽器中查看。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

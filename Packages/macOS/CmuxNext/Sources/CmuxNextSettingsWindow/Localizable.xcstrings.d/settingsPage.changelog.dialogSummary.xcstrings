@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.changelog.dialogSummary" : {
+      "comment" : "Settings > Updates > Changelog dialog: the line under the dialog's title",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recent cmux builds, pull requests, and release notes across update channels."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أحدث إصدارات cmux وطلبات السحب وملاحظات الإصدار عبر قنوات التحديث."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nedavni cmux buildovi, pull requestovi i napomene o izdanju u svim kanalima ažuriranja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seneste cmux-builds, pull requests og udgivelsesnoter på tværs af opdateringskanaler."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuelle cmux-Builds, Pull-Requests und Versionshinweise aller Update-Kanäle."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compilaciones recientes de cmux, pull requests y notas de la versión de todos los canales de actualización."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Builds récents de cmux, pull requests et notes de version de tous les canaux de mise à jour."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Build recenti di cmux, pull request e note di rilascio di tutti i canali di aggiornamento."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのアップデートチャンネルの最近の cmux ビルド、プルリクエスト、リリースノート。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការស្ថាបនា cmux សំណើទាញ និងកំណត់ចំណាំការចេញផ្សាយថ្មីៗ នៅគ្រប់ឆានែលអាប់ដេត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 업데이트 채널의 최근 cmux 빌드, 풀 리퀘스트 및 릴리스 노트입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nylige cmux-bygg, pull requests og versjonsmerknader på tvers av oppdateringskanaler."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ostatnie kompilacje cmux, pull requesty i informacje o wydaniach ze wszystkich kanałów aktualizacji."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Builds recentes do cmux, pull requests e notas de versão de todos os canais de atualização."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Последние сборки cmux, пул-реквесты и примечания к выпускам во всех каналах обновлений."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บิลด์ cmux, พูลรีเควสต์ และบันทึกประจำรุ่นล่าสุดจากทุกช่องทางการอัปเดต"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tüm güncelleme kanallarındaki son cmux derlemeleri, pull request’ler ve sürüm notları."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Останні збірки cmux, пул-реквести й примітки до випусків у всіх каналах оновлень."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các bản dựng cmux, pull request và ghi chú phát hành gần đây trên mọi kênh cập nhật."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "各更新渠道中最近的 cmux 构建、拉取请求和发行说明。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "各更新頻道中最近的 cmux 建置、拉取請求和版本說明。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

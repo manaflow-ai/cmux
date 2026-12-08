@@ -38,21 +38,21 @@ test("formatCommandTitle strips trailing ellipses while keeping internal range e
 });
 
 test("shortcutCategory maps real cmux actions into the five V2 Settings groups", () => {
-  expect(shortcutCategory(makeBinding({ command: "commandPalette" }))).toBe("General & Palette");
-  expect(shortcutCategory(makeBinding({ command: "openSettings" }))).toBe("General & Palette");
-  expect(shortcutCategory(makeBinding({ command: "toggleSidebar" }))).toBe("General & Palette");
-  expect(shortcutCategory(makeBinding({ command: "newTab.default" }))).toBe("Tabs & Panes");
-  expect(shortcutCategory(makeBinding({ command: "splitRight", source: "ghostty" }))).toBe("Tabs & Panes");
-  expect(shortcutCategory(makeBinding({ command: "closeWorkspace" }))).toBe("Tabs & Panes");
-  expect(shortcutCategory(makeBinding({ command: "palette.newAgentChat" }))).toBe("Agent Chat & Chief");
-  expect(shortcutCategory(makeBinding({ command: "agentPane.searchChats" }))).toBe("Agent Chat & Chief");
-  expect(shortcutCategory(makeBinding({ command: "browserReload" }))).toBe("Browser & Terminal");
-  expect(shortcutCategory(makeBinding({ command: "openBrowser" }))).toBe("Browser & Terminal");
-  expect(shortcutCategory(makeBinding({ command: "toggleTerminalCopyMode" }))).toBe("Browser & Terminal");
+  expect(shortcutCategory(makeBinding({ command: "commandPalette" }))).toBe("general");
+  expect(shortcutCategory(makeBinding({ command: "openSettings" }))).toBe("general");
+  expect(shortcutCategory(makeBinding({ command: "toggleSidebar" }))).toBe("general");
+  expect(shortcutCategory(makeBinding({ command: "newTab.default" }))).toBe("tabs");
+  expect(shortcutCategory(makeBinding({ command: "splitRight", source: "ghostty" }))).toBe("tabs");
+  expect(shortcutCategory(makeBinding({ command: "closeWorkspace" }))).toBe("tabs");
+  expect(shortcutCategory(makeBinding({ command: "palette.newAgentChat" }))).toBe("agents");
+  expect(shortcutCategory(makeBinding({ command: "agentPane.searchChats" }))).toBe("agents");
+  expect(shortcutCategory(makeBinding({ command: "browserReload" }))).toBe("browser");
+  expect(shortcutCategory(makeBinding({ command: "openBrowser" }))).toBe("browser");
+  expect(shortcutCategory(makeBinding({ command: "toggleTerminalCopyMode" }))).toBe("browser");
   expect(shortcutCategory(makeBinding({ command: "palette.startAgentFromAnyApp", heldElsewhere: true }))).toBe(
-    "System-Wide",
+    "system",
   );
-  expect(shortcutCategory(makeBinding({ command: "palette.captureScreenshotToChat" }))).toBe("System-Wide");
+  expect(shortcutCategory(makeBinding({ command: "palette.captureScreenshotToChat" }))).toBe("system");
 });
 
 test("buildGroupedRows orders categories cleanly and marks first/last card rows", () => {
@@ -68,7 +68,7 @@ test("buildGroupedRows orders categories cleanly and marks first/last card rows"
   expect(meta[0]).toEqual({
     isFirstInGroup: true,
     isLastInGroup: false,
-    groupTitle: "General & Palette",
+    groupTitle: "general",
     groupCount: 2,
     isFirstGroup: true,
   });
@@ -76,14 +76,14 @@ test("buildGroupedRows orders categories cleanly and marks first/last card rows"
   expect(meta[2]).toEqual({
     isFirstInGroup: true,
     isLastInGroup: true,
-    groupTitle: "Tabs & Panes",
+    groupTitle: "tabs",
     groupCount: 1,
     isFirstGroup: false,
   });
   expect(meta[3]).toEqual({
     isFirstInGroup: true,
     isLastInGroup: true,
-    groupTitle: "Browser & Terminal",
+    groupTitle: "browser",
     groupCount: 1,
     isFirstGroup: false,
   });
@@ -97,7 +97,7 @@ test("textMatches still matches raw command IDs, when clauses, and categories un
   });
   expect(textMatches(binding, "palette.open")).toBe(true);
   expect(textMatches(binding, "codeEditorFocused")).toBe(true);
-  expect(textMatches(binding, "General & Palette")).toBe(true);
+  expect(textMatches(binding, "general")).toBe(true);
   expect(textMatches(binding, "nonexistent")).toBe(false);
 });
 

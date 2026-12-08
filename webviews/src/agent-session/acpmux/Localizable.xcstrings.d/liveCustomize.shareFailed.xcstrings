@@ -5,130 +5,130 @@
       "comment" : "Agent pane: status when Share could not copy, shown before the command so the person can copy it by hand",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Could not copy. The line to share:"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر النسخ. السطر المراد مشاركته:"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopiranje nije uspjelo. Red za dijeljenje:"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke kopiere. Linjen, der skal deles:"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopieren fehlgeschlagen. Die zu teilende Zeile:"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "No se pudo copiar. La línea para compartir:"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "Copie impossible. La ligne à partager :"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "Impossibile copiare. La riga da condividere:"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "コピーできませんでした。共有する行:"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "មិនអាចចម្លងបាន។ បន្ទាត់ដែលត្រូវចែករំលែក៖"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "복사하지 못했습니다. 공유할 줄:"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "Kunne ikke kopiere. Linjen som skal deles:"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "Nie można skopiować. Wiersz do udostępnienia:"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "Não foi possível copiar. A linha para compartilhar:"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "Не удалось скопировать. Строка для отправки:"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "คัดลอกไม่ได้ บรรทัดที่จะแชร์:"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "Kopyalanamadı. Paylaşılacak satır:"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "Не вдалося скопіювати. Рядок для поширення:"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "Không sao chép được. Dòng để chia sẻ:"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "无法拷贝。要共享的命令行："
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not copy. The line to share:"
+            "state" : "translated",
+            "value" : "無法拷貝。要分享的指令列："
           }
         }
       }

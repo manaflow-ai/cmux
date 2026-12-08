@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.app.captureScreenshotGlobalHotKey.summary" : {
+      "comment" : "Settings > general > Window: the one-line description under the 'Capture screenshot to chat from any app' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture a screen region straight into a chat with ⌃⌥⌘S."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التقط جزءًا من الشاشة مباشرةً إلى محادثة باستخدام ⌃⌥⌘S."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snimite dio ekrana direktno u chat pomoću ⌃⌥⌘S."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tag et område af skærmen direkte ind i en chat med ⌃⌥⌘S."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit ⌃⌥⌘S einen Bildschirmbereich direkt in einen Chat aufnehmen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Captura una zona de la pantalla directamente en un chat con ⌃⌥⌘S."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capturez une zone de l’écran directement dans une conversation avec ⌃⌥⌘S."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cattura un’area dello schermo direttamente in una chat con ⌃⌥⌘S."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌃⌥⌘S で画面の一部を撮影し、そのままチャットに追加します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ថតតំបន់អេក្រង់ចូលក្នុងការជជែកដោយផ្ទាល់ដោយ ⌃⌥⌘S។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌃⌥⌘S로 화면 영역을 캡처해 바로 채팅에 넣습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta et område av skjermen rett inn i en chat med ⌃⌥⌘S."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przechwyć fragment ekranu prosto do czatu skrótem ⌃⌥⌘S."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture uma área da tela direto para um chat com ⌃⌥⌘S."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снимите область экрана сразу в чат сочетанием ⌃⌥⌘S."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จับภาพบางส่วนของหน้าจอลงแชทโดยตรงด้วย ⌃⌥⌘S"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌃⌥⌘S ile ekranın bir bölgesini doğrudan sohbete yakalayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зніміть область екрана одразу в чат поєднанням ⌃⌥⌘S."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chụp một vùng màn hình thẳng vào cuộc trò chuyện bằng ⌃⌥⌘S."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按下 ⌃⌥⌘S 截取屏幕区域，并直接放入聊天。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按下 ⌃⌥⌘S 擷取螢幕區域，並直接放入聊天。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

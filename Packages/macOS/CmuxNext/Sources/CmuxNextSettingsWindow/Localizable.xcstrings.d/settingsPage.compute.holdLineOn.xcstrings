@@ -1,0 +1,480 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.compute.holdLineOn" : {
+      "comment" : "Settings > Cloud > Compute (Labs team compute allotment): what the keep-ready time does; %d is minutes (5, 15 or 30)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "A chat's machine stays ready %d minute after each reply."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "A chat's machine stays ready %d minutes after each reply."
+                }
+              }
+            }
+          }
+        },
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى جهاز المحادثة جاهزًا لمدة %d دقيقة بعد كل رد."
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى جهاز المحادثة جاهزًا لمدة %d دقيقة بعد كل رد."
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى جهاز المحادثة جاهزًا لمدة %d دقيقة بعد كل رد."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى جهاز المحادثة جاهزًا لمدة %d دقائق بعد كل رد."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى جهاز المحادثة جاهزًا لمدة %d دقيقة بعد كل رد."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى جهاز المحادثة جاهزًا لمدة %d دقيقة بعد كل رد."
+                }
+              }
+            }
+          }
+        },
+        "bs" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Mašina chata ostaje spremna %d minutu nakon svakog odgovora."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Mašina chata ostaje spremna %d minute nakon svakog odgovora."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Mašina chata ostaje spremna %d minuta nakon svakog odgovora."
+                }
+              }
+            }
+          }
+        },
+        "da" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En chats maskine holdes klar i %d minut efter hvert svar."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En chats maskine holdes klar i %d minutter efter hvert svar."
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Der Rechner eines Chats bleibt nach jeder Antwort %d Minute bereit."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Der Rechner eines Chats bleibt nach jeder Antwort %d Minuten bereit."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "La máquina de un chat sigue lista %d minuto después de cada respuesta."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "La máquina de un chat sigue lista %d minutos después de cada respuesta."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "La máquina de un chat sigue lista %d minutos después de cada respuesta."
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "La machine d’une conversation reste prête %d minute après chaque réponse."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "La machine d’une conversation reste prête %d minutes après chaque réponse."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "La machine d’une conversation reste prête %d minutes après chaque réponse."
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "La macchina di una chat resta pronta per %d minuto dopo ogni risposta."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "La macchina di una chat resta pronta per %d minuti dopo ogni risposta."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "La macchina di una chat resta pronta per %d minuti dopo ogni risposta."
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "チャットのマシンは、返信のたびに %d 分間待機します。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "チャットのマシンは、返信のたびに %d 分間待機します。"
+                }
+              }
+            }
+          }
+        },
+        "km" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ម៉ាស៊ីននៃការជជែកនៅរួចរាល់រយៈពេល %d នាទីក្រោយការឆ្លើយតបនីមួយៗ។"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ម៉ាស៊ីននៃការជជែកនៅរួចរាល់រយៈពេល %d នាទីក្រោយការឆ្លើយតបនីមួយៗ។"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "채팅 머신은 답변할 때마다 %d분 동안 대기 상태로 유지됩니다."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "채팅 머신은 답변할 때마다 %d분 동안 대기 상태로 유지됩니다."
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En chats maskin holdes klar i %d minutt etter hvert svar."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En chats maskin holdes klar i %d minutter etter hvert svar."
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Maszyna czatu pozostaje gotowa przez %d minutę po każdej odpowiedzi."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Maszyna czatu pozostaje gotowa przez %d minuty po każdej odpowiedzi."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Maszyna czatu pozostaje gotowa przez %d minut po każdej odpowiedzi."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Maszyna czatu pozostaje gotowa przez %d minuty po każdej odpowiedzi."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "A máquina de um chat fica pronta por %d minuto após cada resposta."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "A máquina de um chat fica pronta por %d minutos após cada resposta."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "A máquina de um chat fica pronta por %d minutos após cada resposta."
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина чата остаётся наготове %d минуту после каждого ответа."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина чата остаётся наготове %d минуты после каждого ответа."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина чата остаётся наготове %d минут после каждого ответа."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина чата остаётся наготове %d минуты после каждого ответа."
+                }
+              }
+            }
+          }
+        },
+        "th" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "เครื่องของแชทจะพร้อมใช้งานต่อ %d นาทีหลังการตอบกลับแต่ละครั้ง"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "เครื่องของแชทจะพร้อมใช้งานต่อ %d นาทีหลังการตอบกลับแต่ละครั้ง"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Bir sohbetin makinesi her yanıttan sonra %d dakika hazır kalır."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Bir sohbetin makinesi her yanıttan sonra %d dakika hazır kalır."
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина чату залишається напоготові %d хвилину після кожної відповіді."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина чату залишається напоготові %d хвилини після кожної відповіді."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина чату залишається напоготові %d хвилин після кожної відповіді."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина чату залишається напоготові %d хвилини після кожної відповіді."
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Máy của cuộc trò chuyện sẵn sàng %d phút sau mỗi câu trả lời."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Máy của cuộc trò chuyện sẵn sàng %d phút sau mỗi câu trả lời."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "聊天所用的机器会在每次回复后保持就绪 %d 分钟。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "聊天所用的机器会在每次回复后保持就绪 %d 分钟。"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "聊天所用的機器會在每次回覆後保持就緒 %d 分鐘。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "聊天所用的機器會在每次回覆後保持就緒 %d 分鐘。"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

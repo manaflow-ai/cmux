@@ -76,7 +76,7 @@ const enterStop: SlotTransition = {
   step: "standard",
   ease: "ease-out",
   reduced: "swap",
-  why: "Claude's look draws nothing at rest; the turn's Stop shows only once it has held (turnPresence.ts), so it grows in, the send's own Stop and a turn started elsewhere alike (Leo 2026-11-22: \"we ought to have a better fade in/fade out\")",
+  why: "Claude's look draws nothing at rest; the turn's Stop shows only once it has held (turnPresence.ts), so it grows in, the send's own Stop and a turn started elsewhere alike (Leo 2026-11-22: \"we ought to have a better fade in/fade out\")", // l10n-exempt: transition notes for tests and the gallery, never drawn
 };
 const unpop = (why: string): SlotTransition => ({
   morph: "unpop",
@@ -92,7 +92,7 @@ const MORPHS: SlotMorphSet["morphs"] = {
     none: same,
     return: { morph: "instant", why: "↵ appears in the frame the first letter lands, as typing does" },
     arrow: { morph: "instant", why: "Codex's ↑ is always drawn: it only appears on a first draw or a look switch" },
-    play: { morph: "instant", why: "Resume appears with the paused queue, in the frame it pauses" },
+    play: { morph: "instant", why: "Resume appears with the paused queue, in the frame it pauses" }, // l10n-exempt: transition notes for tests and the gallery, never drawn
     stop: enterStop,
     stopping: enterStop,
     pending: { morph: "instant", why: "the send's ring appears in the frame the draft empties" },
@@ -120,9 +120,9 @@ const MORPHS: SlotMorphSet["morphs"] = {
     return: fromResume,
     arrow: fromResume,
     play: same,
-    stop: crossfade("Resume runs the queue: its turn's Stop"),
-    stopping: crossfade("Resume runs the queue: its turn's Stop"),
-    pending: crossfade("Resume is held until the host takes it"),
+    stop: crossfade("Resume runs the queue: its turn's Stop"), // l10n-exempt: transition notes for tests and the gallery, never drawn
+    stopping: crossfade("Resume runs the queue: its turn's Stop"), // l10n-exempt: transition notes for tests and the gallery, never drawn
+    pending: crossfade("Resume is held until the host takes it"), // l10n-exempt: transition notes for tests and the gallery, never drawn
   },
   stop: {
     none: leaves,
@@ -130,7 +130,7 @@ const MORPHS: SlotMorphSet["morphs"] = {
     arrow: stopToSend,
     play: crossfade("the turn ends with the queue paused: Stop becomes Resume"),
     stop: same,
-    stopping: crossfade("Stop is pressed: the square becomes the stopping ring"),
+    stopping: crossfade("Stop is pressed: the square becomes the stopping ring"), // l10n-exempt: transition notes for tests and the gallery, never drawn
     pending: crossfade("a send held mid-turn"),
   },
   stopping: {
@@ -138,7 +138,7 @@ const MORPHS: SlotMorphSet["morphs"] = {
     return: stopToSend,
     arrow: stopToSend,
     play: crossfade("the stopped turn ends with the queue paused: Resume"),
-    stop: crossfade("Stop did not take: the square comes back"),
+    stop: crossfade("Stop did not take: the square comes back"), // l10n-exempt: transition notes for tests and the gallery, never drawn
     stopping: same,
     pending: crossfade("a send held while the turn stops"),
   },
@@ -163,7 +163,7 @@ const STATES: SlotMorphSet["states"] = {
     "send-ready": yes("the first letter, or an attachment"),
     sending: no("a send needs a draft"),
     stop: yes("a turn starts elsewhere, or a held prompt starts"),
-    stopping: no("Stop needs a running turn's Stop first"),
+    stopping: no("Stop needs a running turn's Stop first"), // l10n-exempt: transition notes for tests and the gallery, never drawn
     queued: yes("the queue pauses"),
     unsend: yes("a paused queue's prompt is pulled back", unpop("a queued prompt comes back into the composer")),
   },
@@ -171,7 +171,7 @@ const STATES: SlotMorphSet["states"] = {
     idle: yes("the draft is deleted"),
     "send-ready": yes("typing"),
     sending: yes("Return, with no turn running"),
-    stop: yes("Return mid-turn (steer or queue), or the draft deleted mid-turn"),
+    stop: yes("Return mid-turn (steer or queue), or the draft deleted mid-turn"), // l10n-exempt: transition notes for tests and the gallery, never drawn
     stopping: yes("the draft deleted while the turn stops"),
     queued: yes("the draft deleted while the queue is paused"),
     unsend: yes("a queued prompt is pulled back into a draft", unpop("a queued prompt comes back into the composer")),
@@ -181,7 +181,7 @@ const STATES: SlotMorphSet["states"] = {
     "send-ready": yes("the host refused it: the draft comes back"),
     sending: yes("a redraw"),
     stop: yes("the host took it: its turn starts"),
-    stopping: no("Stop needs a running turn's Stop first"),
+    stopping: no("Stop needs a running turn's Stop first"), // l10n-exempt: transition notes for tests and the gallery, never drawn
     queued: yes("the host took it into a paused queue"),
     unsend: no("a held send is not in the queue yet"),
   },
@@ -190,7 +190,7 @@ const STATES: SlotMorphSet["states"] = {
     "send-ready": yes("the first letter typed mid-turn"),
     sending: no("mid-turn a send goes from send-ready to stop"),
     stop: yes("a redraw, or the first Esc of the double press (ink only)"),
-    stopping: yes("Stop pressed, or the second Esc"),
+    stopping: yes("Stop pressed, or the second Esc"), // l10n-exempt: transition notes for tests and the gallery, never drawn
     queued: yes("the turn ends with the queue paused"),
     unsend: yes("a queued prompt pulled back mid-turn", unpop("a queued prompt comes back into the composer")),
   },
@@ -198,8 +198,8 @@ const STATES: SlotMorphSet["states"] = {
     idle: yes("the stopped turn ends"),
     "send-ready": yes("a letter typed while the turn stops"),
     sending: no("mid-turn a send goes from send-ready to stop"),
-    stop: yes("Stop did not take (the host's error)"),
-    stopping: yes("Stop pressed again: Stop is sent again"),
+    stop: yes("Stop did not take (the host's error)"), // l10n-exempt: transition notes for tests and the gallery, never drawn
+    stopping: yes("Stop pressed again: Stop is sent again"), // l10n-exempt: transition notes for tests and the gallery, never drawn
     queued: yes("the stopped turn ends with the queue paused"),
     unsend: yes(
       "a queued prompt pulled back while the turn stops",
@@ -209,9 +209,9 @@ const STATES: SlotMorphSet["states"] = {
   queued: {
     idle: yes("the queue is cleared"),
     "send-ready": yes("a letter typed"),
-    sending: no("Resume runs the queue; it does not send a draft"),
+    sending: no("Resume runs the queue; it does not send a draft"), // l10n-exempt: transition notes for tests and the gallery, never drawn
     stop: yes("Resume: the queue's turn starts"),
-    stopping: no("Stop needs a running turn's Stop first"),
+    stopping: no("Stop needs a running turn's Stop first"), // l10n-exempt: transition notes for tests and the gallery, never drawn
     queued: yes("a redraw"),
     unsend: yes("the paused prompt pulled back", unpop("a queued prompt comes back into the composer")),
   },

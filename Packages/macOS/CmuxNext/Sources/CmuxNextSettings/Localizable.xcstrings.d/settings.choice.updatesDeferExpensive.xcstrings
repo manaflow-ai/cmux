@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "الانتظار على الشبكة الخلوية ووضع البيانات المنخفضة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Čekaj na mobilnoj mreži i u režimu niske potrošnje podataka"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Vent på mobilnetværk og i Lavt dataforbrug"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Bei Mobilfunk und im Datensparmodus warten"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Esperar con datos móviles y en modo de datos reducidos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Attendre en cellulaire et en mode données réduites"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Attendi con rete cellulare e in modalità Dati ridotti"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "រង់ចាំពេលប្រើទិន្នន័យទូរសព្ទ និងរបៀបទិន្នន័យទាប"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "셀룰러 및 저데이터 모드에서는 대기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Vent på mobilnett og i Lav datamodus"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Czekaj w sieci komórkowej i w trybie niskiego zużycia danych"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Aguardar em rede celular e no Modo Pouco Uso de Dados"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Ждать в сотовой сети и в режиме экономии данных"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "รอเมื่อใช้เครือข่ายมือถือและโหมดข้อมูลน้อย"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Hücresel ağda ve Düşük Veri Modu'nda bekle"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Чекати в стільниковій мережі та в режимі економії даних"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "Chờ khi dùng mạng di động và Chế độ dữ liệu thấp"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "使用蜂窝网络和低数据模式时等待"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait on Cellular and Low Data"
+            "state" : "translated",
+            "value" : "使用行動網路和低數據模式時等待"
           }
         }
       }

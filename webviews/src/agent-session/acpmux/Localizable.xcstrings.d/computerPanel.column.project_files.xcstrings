@@ -5,130 +5,130 @@
       "comment" : "Survives table column.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Files in the project"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ملفات المشروع"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Datoteke u projektu"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filer i projektet"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dateien im Projekt"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "Archivos del proyecto"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "Fichiers du projet"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "File del progetto"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "プロジェクト内のファイル"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "ឯកសារក្នុងគម្រោង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "프로젝트의 파일"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "Filer i prosjektet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "Pliki w projekcie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "Arquivos do projeto"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "Файлы проекта"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "ไฟล์ในโปรเจกต์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "Projedeki dosyalar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "Файли проєкту"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "Tệp trong dự án"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "项目中的文件"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Files in the project"
+            "state" : "translated",
+            "value" : "專案中的檔案"
           }
         }
       }

@@ -393,7 +393,7 @@ export const NextStepCard = memo(function NextStepCard({
               ref={field}
               type="text"
               aria-label={t("question.other")}
-              aria-keyshortcuts={otherSelected && hasTyped ? "Enter Meta+Enter" : undefined}
+              aria-keyshortcuts={otherSelected && hasTyped ? "Enter Meta+Enter" : undefined} // l10n-exempt: key names for the shortcut handler
               placeholder={t("question.otherPlaceholder")}
               value={draft}
               disabled={sending !== undefined}

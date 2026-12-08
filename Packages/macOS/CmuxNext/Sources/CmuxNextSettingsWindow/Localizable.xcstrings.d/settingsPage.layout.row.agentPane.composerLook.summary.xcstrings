@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.composerLook.summary" : {
+      "comment" : "Settings > chat > Composer: the one-line description under the 'Composer layout' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Place mode, model, and effort controls inside or below the message box."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ضع عناصر التحكم في الوضع والنموذج والجهد داخل مربع الرسالة أو أسفله."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Postavite kontrole načina, modela i napora unutar ili ispod polja za poruku."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Placer knapperne til tilstand, model og indsats i eller under beskedfeltet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modus-, Modell- und Aufwandsregler im oder unter dem Eingabefeld platzieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coloca los controles de modo, modelo y esfuerzo dentro o debajo del cuadro de mensaje."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Placez les commandes de mode, de modèle et d’effort dans ou sous la zone de message."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Posiziona i controlli di modalità, modello e impegno dentro o sotto la casella."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モード、モデル、推論レベルのコントロールを入力欄の中か下に配置します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ដាក់ការគ្រប់គ្រងរបៀប ម៉ូដែល និងកម្រិតខិតខំ នៅក្នុង ឬក្រោមប្រអប់សារ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모드, 모델, 추론 수준 컨트롤을 메시지 상자 안이나 아래에 둡니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plasser kontrollene for modus, modell og innsats i eller under meldingsfeltet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umieść przełączniki trybu, modelu i wysiłku w polu wiadomości lub pod nim."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coloque os controles de modo, modelo e esforço dentro ou abaixo da caixa de mensagem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Элементы режима, модели и усилия внутри поля ввода или под ним."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วางตัวควบคุมโหมด โมเดล และระดับการคิด ไว้ในหรือใต้ช่องข้อความ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mod, model ve efor denetimlerini ileti kutusunun içine ya da altına yerleştirin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Елементи режиму, моделі й зусилля всередині поля введення або під ним."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đặt điều khiển chế độ, mô hình và mức suy luận bên trong hoặc dưới ô tin nhắn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将模式、模型和推理强度控件放在输入框内或下方。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將模式、模型和推理強度控制項放在輸入框內或下方。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

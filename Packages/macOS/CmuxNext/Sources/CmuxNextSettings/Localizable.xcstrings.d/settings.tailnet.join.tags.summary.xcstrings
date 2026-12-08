@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "وسوم ACL للأجهزة المنضمة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "ACL oznake za pridružene mašine"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "ACL-tags for tilsluttede maskiner"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "ACL-Tags für hinzugefügte Maschinen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "Etiquetas de ACL para las máquinas unidas"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "Tags ACL des machines connectées"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "Tag ACL per le macchine aggiunte"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "参加したマシンの ACL タグ"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "ស្លាក ACL សម្រាប់ម៉ាស៊ីនដែលបានចូលរួម"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "참여한 머신의 ACL 태그"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "ACL-tagger for tilkoblede maskiner"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "Tagi ACL dla dołączonych maszyn"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "Tags de ACL para máquinas adicionadas"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "Теги ACL для подключённых машин"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "แท็ก ACL สำหรับเครื่องที่เข้าร่วม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "Katılan makineler için ACL etiketleri"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "Теги ACL для приєднаних машин"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "Thẻ ACL cho các máy đã tham gia"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "已加入机器的 ACL 标签"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "已加入機器的 ACL 標籤"
           }
         }
       }

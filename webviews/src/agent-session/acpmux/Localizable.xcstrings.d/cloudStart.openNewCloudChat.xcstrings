@@ -5,130 +5,130 @@
       "comment" : "Agent pane: button beside the notice that a chat is already starting in this tab; opens a new Cloud chat with the prompt",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "New Cloud chat"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "محادثة Cloud جديدة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Novi Cloud chat"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ny Cloud-chat"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neuer Cloud-Chat"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "Nuevo chat de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "Nouvelle conversation Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "Nuova chat Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "新規 Cloud チャット"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "ការជជែក Cloud ថ្មី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "새로운 Cloud 채팅"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "Ny Cloud-chat"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "Nowy czat Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "Nova conversa do Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "Новый чат Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "แชท Cloud ใหม่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "Yeni Cloud sohbeti"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "Новий чат Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "Cuộc trò chuyện Cloud mới"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "新建 Cloud 聊天"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Cloud chat"
+            "state" : "translated",
+            "value" : "新增 Cloud 聊天"
           }
         }
       }

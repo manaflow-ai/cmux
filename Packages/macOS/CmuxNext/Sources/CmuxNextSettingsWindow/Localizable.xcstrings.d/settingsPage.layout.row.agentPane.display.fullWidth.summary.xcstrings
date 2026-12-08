@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.display.fullWidth.summary" : {
+      "comment" : "Settings > chat > Display and Layout: the one-line description under the 'Full-width chat' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Let the chat fill the whole pane instead of centering a reading column."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تملأ المحادثة الجزء بالكامل بدلًا من عمود قراءة في المنتصف."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chat ispunjava cijelo okno umjesto centrirane kolone za čitanje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chatten fylder hele ruden i stedet for en centreret læsekolonne."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Chat füllt den ganzen Bereich statt einer zentrierten Lesespalte."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El chat ocupa todo el panel en vez de una columna de lectura centrada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La conversation occupe tout le volet au lieu d’une colonne de lecture centrée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La chat riempie l’intero riquadro invece di una colonna di lettura centrata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットを中央の読みやすい列ではなく、ペインいっぱいに表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ឱ្យការជជែកពេញផ្ទាំងទាំងមូល ជំនួសឱ្យជួរអានកណ្តាល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅을 가운데 읽기 열 대신 패인 전체에 채웁니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chatten fyller hele ruten i stedet for en midtstilt lesekolonne."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Czat wypełnia cały panel zamiast wyśrodkowanej kolumny."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O chat ocupa todo o painel em vez de uma coluna de leitura centralizada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чат заполняет всю панель вместо колонки для чтения по центру."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ให้แชทเต็มบานหน้าต่างแทนคอลัมน์อ่านตรงกลาง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sohbet, ortalanmış bir okuma sütunu yerine bölmenin tamamını doldurur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чат заповнює всю панель замість колонки для читання по центру."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuộc trò chuyện lấp đầy cả ngăn thay vì cột đọc ở giữa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "让聊天填满整个窗格，而不是居中成阅读栏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讓聊天填滿整個窗格，而非置中成閱讀欄。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

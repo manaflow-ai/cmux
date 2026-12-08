@@ -431,7 +431,7 @@ const PAST: Record<string, string> = {
   move: "Moved",
   allow: "Allowed",
   enable: "Enabled",
-  support: "Added support for",
+  support: "Added support for", // l10n-exempt: rewrites English release-note text, which is content, not interface
   speed: "Sped",
 };
 

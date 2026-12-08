@@ -10,22 +10,28 @@
             "value" : "GitHub Inbox"
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "GitHub-Posteingang"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Boîte de réception GitHub"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "صندوق GitHub"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub prijemno sanduče"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub-indbakke"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub-Posteingang"
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Bandeja de entrada de GitHub"
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub 收件匣"
+            "value" : "Boîte de réception GitHub"
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub 收件箱"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "GitHub 받은 편지함"
+            "value" : "Posta in arrivo di GitHub"
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "GitHub インボックス"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
+            "state" : "translated",
+            "value" : "ប្រអប់ទទួល GitHub"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub 받은 편지함"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
+            "state" : "translated",
+            "value" : "GitHub-innboks"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
+            "state" : "translated",
+            "value" : "Skrzynka odbiorcza GitHub"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
+            "state" : "translated",
+            "value" : "Caixa de entrada do GitHub"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
+            "state" : "translated",
+            "value" : "Входящие GitHub"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
+            "state" : "translated",
+            "value" : "กล่องขาเข้า GitHub"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
+            "state" : "translated",
+            "value" : "GitHub Gelen Kutusu"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
+            "state" : "translated",
+            "value" : "Вхідні GitHub"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "GitHub Inbox"
+            "state" : "translated",
+            "value" : "Hộp thư đến GitHub"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub 收件箱"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub 收件匣"
           }
         }
       }

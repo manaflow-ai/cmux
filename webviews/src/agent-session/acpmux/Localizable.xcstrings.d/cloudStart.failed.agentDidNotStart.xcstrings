@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card headline: what failed (cmux-cloud-start-core surface::What)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The agent did not start on the Cloud machine"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يبدأ الوكيل على جهاز Cloud"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent se nije pokrenuo na Cloud mašini"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenten startede ikke på Cloud-maskinen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Agent ist auf der Cloud-Maschine nicht gestartet"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "El agente no se inició en la máquina de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "L’agent n’a pas démarré sur la machine Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "L’agente non si è avviato sulla macchina Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud マシンでエージェントが起動しませんでした"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "ភ្នាក់ងារមិនបានចាប់ផ្តើមលើម៉ាស៊ីន Cloud ទេ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud 머신에서 에이전트가 시작되지 않았습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "Agenten startet ikke på Cloud-maskinen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "Agent nie uruchomił się na maszynie Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "O agente não iniciou na máquina do Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "Агент не запустился на машине Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "เอเจนต์ไม่ได้เริ่มบนเครื่อง Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "Ajan Cloud makinesinde başlamadı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "Агент не запустився на машині Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "Tác tử chưa khởi động trên máy Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "智能体未在 Cloud 机器上启动"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent did not start on the Cloud machine"
+            "state" : "translated",
+            "value" : "代理未在 Cloud 機器上啟動"
           }
         }
       }

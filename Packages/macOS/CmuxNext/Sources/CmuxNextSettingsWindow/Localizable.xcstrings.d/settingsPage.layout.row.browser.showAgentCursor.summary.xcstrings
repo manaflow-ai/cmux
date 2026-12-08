@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.showAgentCursor.summary" : {
+      "comment" : "Settings > browser > Agents: the one-line description under the 'Show agent cursor' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Display live cursor movement, clicks, and typing when agents use the browser."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض حركة المؤشر والنقرات والكتابة مباشرةً عندما يستخدم الوكلاء المتصفح."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje uživo pomjeranje kursora, klikove i kucanje kada agenti koriste preglednik."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser markørbevægelser, klik og indtastning live, når agenter bruger browseren."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt Zeigerbewegungen, Klicks und Eingaben live, wenn Agents den Browser nutzen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra en directo el cursor, los clics y lo que escriben los agentes en el navegador."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche en direct les mouvements, clics et saisies lorsque des agents utilisent le navigateur."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra in tempo reale cursore, clic e digitazione quando gli agenti usano il browser."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントがブラウザを操作するとき、カーソルの動き、クリック、入力をリアルタイムで表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញចលនាទស្សន៍ទ្រនិច ការចុច និងការវាយផ្ទាល់ ពេលភ្នាក់ងារប្រើកម្មវិធីរុករក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 브라우저를 사용할 때 커서 이동, 클릭, 입력을 실시간으로 보여 줍니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser pekerbevegelser, klikk og skriving direkte når agenter bruker nettleseren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokazuje na żywo ruch kursora, kliknięcia i pisanie, gdy agenci używają przeglądarki."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra ao vivo o cursor, cliques e digitação quando agentes usam o navegador."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывает в реальном времени движение курсора, щелчки и ввод агентов в браузере."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงการเคลื่อนเคอร์เซอร์ การคลิก และการพิมพ์แบบสดเมื่อเอเจนต์ใช้เบราว์เซอร์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajanlar tarayıcıyı kullanırken imleç hareketini, tıklamaları ve yazmayı canlı gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показує в реальному часі рух курсора, клацання й введення агентів у браузері."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện trực tiếp chuyển động con trỏ, lần nhấp và gõ phím khi tác tử dùng trình duyệt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体使用浏览器时，实时显示光标移动、点按和输入。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理使用瀏覽器時，即時顯示游標移動、點按和輸入。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

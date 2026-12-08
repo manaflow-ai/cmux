@@ -5,52 +5,52 @@
       "comment" : "On a Cloud limit card: the weekly window of model usage was hit.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Weekly limit."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حد أسبوعي."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sedmično ograničenje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ugentlig grænse."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wöchentliches Limit."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "Límite semanal."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "Limite hebdomadaire."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "Limite settimanale."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "ដែនកំណត់ប្រចាំសប្តាហ៍។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "주간 한도."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "Ukentlig grense."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "Limit tygodniowy."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "Limite semanal."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "Недельный лимит."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "ขีดจำกัดรายสัปดาห์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "Haftalık sınır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "Тижневий ліміт."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "Giới hạn hằng tuần."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "每周限额。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Weekly limit."
+            "state" : "translated",
+            "value" : "每週限額。"
           }
         }
       }

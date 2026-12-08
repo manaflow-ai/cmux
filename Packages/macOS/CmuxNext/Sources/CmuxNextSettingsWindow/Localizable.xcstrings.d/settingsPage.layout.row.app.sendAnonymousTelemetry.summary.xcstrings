@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.app.sendAnonymousTelemetry.summary" : {
+      "comment" : "Settings > privacy > Network and Diagnostics: the one-line description under the 'Crash reports and analytics' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share anonymous crash reports and aggregate metrics; never prompts or files."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يشارك تقارير أعطال مجهولة ومقاييس مجمّعة؛ دون مطالبات أو ملفات أبدًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dijeli anonimne izvještaje o padovima i zbirne metrike; nikad upite ili datoteke."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deler anonyme nedbrudsrapporter og samlede målinger; aldrig prompter eller filer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teilt anonyme Absturzberichte und Gesamtwerte; niemals Prompts oder Dateien."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comparte informes de fallos anónimos y métricas agregadas; nunca prompts ni archivos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partage des rapports de plantage anonymes et des mesures agrégées, jamais de prompts ni de fichiers."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Condivide report anonimi sugli arresti e metriche aggregate; mai prompt o file."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匿名のクラッシュレポートと集計した指標を共有します。プロンプトやファイルは送りません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ចែករំលែករបាយការណ៍គាំងអនាមិក និងរង្វាស់សរុប; មិនដែលផ្ញើប្រអប់បញ្ចូល ឬឯកសារ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "익명 충돌 보고서와 집계 지표를 공유합니다. 프롬프트나 파일은 보내지 않습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deler anonyme krasjrapporter og samlede måltall; aldri ledetekster eller filer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Udostępnia anonimowe raporty awarii i zbiorcze metryki; nigdy promptów ani plików."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compartilha relatórios de falhas anônimos e métricas agregadas; nunca prompts ou arquivos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправляет анонимные отчёты о сбоях и сводные метрики; без промптов и файлов."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แชร์รายงานข้อขัดข้องแบบไม่ระบุตัวตนและเมตริกรวม ไม่ส่งพรอมต์หรือไฟล์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anonim çökme raporları ve toplu ölçümler paylaşır; istem veya dosya asla."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Надсилає анонімні звіти про збої та зведені метрики; без промптів і файлів."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chia sẻ báo cáo sự cố ẩn danh và số liệu tổng hợp; không bao giờ gửi lời nhắc hay tệp."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享匿名崩溃报告和汇总指标；绝不包含提示词或文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享匿名當機報告和彙總指標；絕不包含提示詞或檔案。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

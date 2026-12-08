@@ -1,7 +1,61 @@
-// l10n-allow-file: harness mode names and descriptions appear exactly as each harness's own app shows them (like model names), never reworded by cmux. Menu headings and the Recommended badge are pane strings (Localizable.xcstrings).
+// Mode names and descriptions are interface labels, translated like every other menu row: the rows keep each harness's
+// own English wording, order and ids, and `modeText` shows that wording in the pane's language (harnessMode.* keys).
+// A label a harness reports that is not in `MODE_TEXT_KEYS` (a new harness's own mode) shows as reported.
 // The mode menu lists the harness's OWN modes, labels, descriptions and order (Leo 2026-10-21: "WHY ARE YOU HALLUCINATING THINGS?"). acpmux and the Codex bridge report mode ids; unlisted harnesses show what they report.
 
-import type { StringKey } from "./i18n";
+import { translate, type StringKey } from "./i18n";
+
+/** The pane's key for each mode label and description the harnesses use (exact English). */
+const MODE_TEXT_KEYS: Readonly<Record<string, StringKey>> = {
+  Auto: "harnessMode.name.auto",
+  Manual: "harnessMode.name.manual",
+  "Accept edits": "harnessMode.name.acceptEdits",
+  Plan: "harnessMode.name.plan",
+  "Bypass permissions": "harnessMode.name.bypassPermissions",
+  "Ask for approval": "harnessMode.name.askForApproval",
+  "Approve for me": "harnessMode.name.approveForMe",
+  "Full access": "harnessMode.name.fullAccess",
+  Ask: "harnessMode.name.ask",
+  Default: "harnessMode.name.default",
+  "Read Only": "harnessMode.name.readOnly",
+  "Read-only": "harnessMode.name.readOnly",
+  Agent: "harnessMode.name.agent",
+  "Agent (full access)": "harnessMode.name.agentFullAccess",
+  "Claude handles permission decisions": "harnessMode.description.claudeAuto",
+  "Always ask before making changes": "harnessMode.description.alwaysAsk",
+  "Automatically accept all file edits": "harnessMode.description.acceptEdits",
+  "Create a plan before making changes": "harnessMode.description.planFirst",
+  "Accepts all permissions": "harnessMode.description.acceptsAll",
+  "Always ask to edit external files and use the internet": "harnessMode.description.codexAsk",
+  "Only ask for actions detected as potentially unsafe": "harnessMode.description.codexAutoReview",
+  "Unrestricted access to the internet and any file on your computer": "harnessMode.description.codexFullAccess",
+  "Run actions without asking.": "harnessMode.description.runWithoutAsking",
+  "Edits and runs anything without asking": "harnessMode.description.editsAnything",
+};
+
+/** A mode label or description in the pane's language: its translation when it is one the harnesses use, else as written. */
+export function modeText(english: string, t: (key: StringKey) => string = (key) => translate(key)): string {
+  const key = MODE_TEXT_KEYS[english];
+  return key ? t(key) : english;
+}
+
+/** A menu row whose name and description read in the pane's language each time they are read. */
+const MODE_ENGLISH = new WeakMap<HarnessModeRow, { name: string; description: string }>();
+
+function row(id: string, name: string, description: string, extra: Partial<HarnessModeRow> = {}): HarnessModeRow {
+  const made: HarnessModeRow = {
+    id,
+    get name() {
+      return modeText(name);
+    },
+    get description() {
+      return modeText(description);
+    },
+    ...extra,
+  };
+  MODE_ENGLISH.set(made, { name, description });
+  return made;
+}
 
 export type ModeIconName = "hand" | "terminal-shield" | "shield-alert";
 
@@ -34,14 +88,15 @@ export type HarnessModeMenu = {
 };
 
 /** Claude Code's Mode menu: five permission modes (`--permission-mode` ids), in its order. */
+// l10n-exempt: the rows' names and descriptions are English sources; modeText() shows them in the pane's language.
 const CLAUDE: HarnessModeMenu = {
   numbered: true,
   rows: [
-    { id: "auto", name: "Auto", description: "Claude handles permission decisions", recommended: true },
-    { id: "default", name: "Manual", description: "Always ask before making changes" },
-    { id: "acceptEdits", name: "Accept edits", description: "Automatically accept all file edits" },
-    { id: "plan", name: "Plan", description: "Create a plan before making changes" },
-    { id: "bypassPermissions", name: "Bypass permissions", description: "Accepts all permissions" },
+    row("auto", "Auto", "Claude handles permission decisions", { recommended: true }),
+    row("default", "Manual", "Always ask before making changes"),
+    row("acceptEdits", "Accept edits", "Automatically accept all file edits"),
+    row("plan", "Plan", "Create a plan before making changes"),
+    row("bypassPermissions", "Bypass permissions", "Accepts all permissions"),
   ],
   hidden: [],
   highest: "bypassPermissions",
@@ -52,28 +107,19 @@ const CLAUDE: HarnessModeMenu = {
 };
 
 /** Codex's approval menu. Bridge (cmux-codex-acp `config.rs` `MODES`) runs Codex's default as `agent`, full access as `agent-full-access`; Approve for me shows once reported as `auto-review`. Bridge `ask` and `read-only` are acpmux policy modes, not Codex's menu. */
+// l10n-exempt: the rows' names and descriptions are English sources; modeText() shows them in the pane's language.
 const CODEX: HarnessModeMenu = {
   heading: "picker.codexApprovalHeading",
   numbered: false,
   rows: [
-    {
-      id: "agent",
-      name: "Ask for approval",
-      description: "Always ask to edit external files and use the internet",
-      icon: "hand",
-    },
-    {
-      id: "auto-review",
-      name: "Approve for me",
-      description: "Only ask for actions detected as potentially unsafe",
+    row("agent", "Ask for approval", "Always ask to edit external files and use the internet", { icon: "hand" }),
+    row("auto-review", "Approve for me", "Only ask for actions detected as potentially unsafe", {
       icon: "terminal-shield",
-    },
-    {
-      id: "agent-full-access",
-      name: "Full access",
-      description: "Unrestricted access to the internet and any file on your computer",
+    }),
+
+    row("agent-full-access", "Full access", "Unrestricted access to the internet and any file on your computer", {
       icon: "shield-alert",
-    },
+    }),
   ],
   hidden: ["ask", "read-only"],
   highest: "agent-full-access",
@@ -105,7 +151,7 @@ export function remoteStartMode(
   const menu = familyMenu(family, harness);
   if (!menu) return undefined;
   const { id, name } = menu.remoteStart;
-  return { id, name: menu.rows.find((row) => row.id === id)?.name ?? name ?? id };
+  return { id, name: menu.rows.find((row) => row.id === id)?.name ?? (name ? modeText(name) : id) };
 }
 
 /** acpmux's full-access mode ids (`FULL_ACCESS_MODES`, hub/start_mode.rs): a start-mode answer in one means new chats start in full access. */
@@ -181,9 +227,8 @@ export function harnessFamilyMenu(
 export function harnessModeName(family: string | undefined, harness: string | undefined, modeId: string): string {
   const row = familyMenu(family, harness)?.rows.find((candidate) => candidate.id === modeId);
   if (row) return row.name;
-  if (modeId === "bypassPermissions") return "Bypass permissions";
-  if (modeId === "agent-full-access") return "Full access";
-  return "Full access";
+  if (modeId === "bypassPermissions") return modeText("Bypass permissions");
+  return modeText("Full access");
 }
 
 function familyMenu(family: string | undefined, harness: string | undefined): HarnessModeMenu | undefined {
@@ -204,15 +249,23 @@ export function shownModes(
   menu: HarnessModeMenu | undefined,
   reported: readonly ReportedMode[],
   current?: string,
+  t?: (key: StringKey) => string,
 ): ShownMode[] {
-  if (!menu) return [...reported];
+  // A reported label the harnesses share (Full access, Plan) reads in the pane's language; a harness's own new
+  // label shows as reported. `t` is the render's translator, so a language change shows the new labels at once.
+  const localized = (mode: ReportedMode): ReportedMode => ({
+    ...mode,
+    name: modeText(mode.name, t),
+    ...(mode.description ? { description: modeText(mode.description, t) } : {}),
+  });
+  if (!menu) return reported.map(localized);
   const ids = new Set(reported.map((mode) => mode.id));
   const own: ShownMode[] = menu.rows
     .filter((row) => ids.has(row.id))
     .map((row) => ({
       id: row.id,
-      name: row.name,
-      description: row.description,
+      name: t ? modeText(MODE_ENGLISH.get(row)?.name ?? row.name, t) : row.name,
+      description: t ? modeText(MODE_ENGLISH.get(row)?.description ?? row.description, t) : row.description,
       ...(row.recommended ? { recommended: true } : {}),
       ...(row.icon ? { icon: row.icon } : {}),
     }));
@@ -220,7 +273,7 @@ export function shownModes(
   const rest = reported.filter(
     (mode) => !known.has(mode.id) && (!menu.hidden.includes(mode.id) || mode.id === current),
   );
-  return [...own, ...rest];
+  return [...own, ...rest.map(localized)];
 }
 
 /** Badge on the mode the harness recommends, as Claude Code's menu labels Auto. */

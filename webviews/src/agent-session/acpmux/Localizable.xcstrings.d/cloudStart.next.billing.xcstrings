@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card: the next step (cmux-cloud-start-core surface::Next)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Raise the spending cap in billing, or run on This Mac."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ارفع حد الإنفاق من الفوترة، أو شغّل على هذا الـ Mac."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povećajte ograničenje potrošnje u naplati ili pokrenite na ovom Macu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hæv forbrugsloftet under betaling, eller kør på denne Mac."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erhöhe das Ausgabenlimit in der Abrechnung oder führe es auf diesem Mac aus."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "Sube el límite de gasto en la facturación o ejecútalo en este Mac."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "Augmentez le plafond de dépenses dans la facturation, ou exécutez sur ce Mac."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "Aumenta il limite di spesa nella fatturazione o esegui su questo Mac."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "請求設定で支出上限を引き上げるか、この Mac で実行してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "បង្កើនដែនកំណត់ចំណាយក្នុងការបង់ប្រាក់ ឬដំណើរការលើ Mac នេះ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "결제에서 지출 한도를 올리거나 이 Mac에서 실행하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "Øk utgiftsgrensen under fakturering, eller kjør på denne Macen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "Podnieś limit wydatków w płatnościach lub uruchom na tym Macu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "Aumente o limite de gastos na cobrança ou execute neste Mac."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "Повысьте лимит расходов в разделе оплаты или запустите на этом Mac."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "เพิ่มขีดจำกัดการใช้จ่ายในการเรียกเก็บเงิน หรือเรียกใช้บน Mac เครื่องนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "Faturalandırmada harcama sınırını yükseltin veya bu Mac’te çalıştırın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "Підвищте ліміт витрат у розділі оплати або запустіть на цьому Mac."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "Nâng hạn mức chi tiêu trong phần thanh toán, hoặc chạy trên máy Mac này."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "在账单中提高支出上限，或在这台 Mac 上运行。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raise the spending cap in billing, or run on This Mac."
+            "state" : "translated",
+            "value" : "在帳單中提高支出上限，或在這台 Mac 上執行。"
           }
         }
       }

@@ -56,7 +56,7 @@ export const ROW_METRIC_VARIANTS = {
     glyph: 16,
     ruleAbove: 2,
     ruleBelow: 6,
-    note: "The pick: one point under the prose, a desktop chat agent's activity list.",
+    note: "The pick: one point under the prose, a desktop chat agent's activity list.", // l10n-exempt: design notes for the gallery, never drawn
   },
   dense: {
     height: ROW - 2,
@@ -65,7 +65,7 @@ export const ROW_METRIC_VARIANTS = {
     glyph: 14,
     ruleAbove: 2,
     ruleBelow: 4,
-    note: "The tightest: a chip nearly fills its line and the words read as captions.",
+    note: "The tightest: a chip nearly fills its line and the words read as captions.", // l10n-exempt: design notes for the gallery, never drawn
   },
 } as const satisfies Record<string, RowMetric>;
 

@@ -5,130 +5,130 @@
       "comment" : "Settings > Sessions row title: a locked Mac stays awake for a working agent.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Keep Agents Running While Locked"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إبقاء الوكلاء قيد العمل أثناء القفل"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neka agenti rade dok je Mac zaključan"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold agenter kørende, mens Mac er låst"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenten bei Sperre weiterlaufen lassen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "Mantener los agentes en marcha con la pantalla bloqueada"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "Garder les agents actifs pendant le verrouillage"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "Mantieni attivi gli agenti con il Mac bloccato"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "ロック中もエージェントの実行を継続"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "បន្តដំណើរការភ្នាក់ងារ ពេលចាក់សោ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "잠긴 동안 에이전트 계속 실행"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "Hold agenter i gang mens Mac er låst"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "Utrzymuj działanie agentów po zablokowaniu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "Manter agentes em execução com o Mac bloqueado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "Не останавливать агентов при блокировке"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "ให้เอเจนต์ทำงานต่อขณะล็อก"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "Kilitliyken ajanları çalışır tut"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "Не зупиняти агентів під час блокування"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "Giữ tác tử chạy khi máy đang khóa"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "锁定时保持智能体运行"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Agents Running While Locked"
+            "state" : "translated",
+            "value" : "鎖定時保持代理執行"
           }
         }
       }

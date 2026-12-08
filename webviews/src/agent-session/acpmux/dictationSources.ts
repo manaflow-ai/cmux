@@ -21,7 +21,7 @@ const APP_NAMES: Partial<Record<DictationSource, string>> = {
   chatgpt: "ChatGPT",
   claude: "Claude",
   gemini: "Gemini",
-  wisprFlow: "Wispr Flow",
+  wisprFlow: "Wispr Flow", // l10n-exempt: app brand name
   superwhisper: "Superwhisper",
 };
 

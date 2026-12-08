@@ -5,130 +5,130 @@
       "comment" : "Computer panel sleep row.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auto · sleeps while it waits on the model or you"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تلقائي · يسكن أثناء انتظار النموذج أو انتظارك"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatski · spava dok čeka model ili vas"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk · går i dvale, mens den venter på modellen eller dig"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch · ruht, während er auf das Modell oder dich wartet"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "Automático · reposa mientras espera al modelo o a ti"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "Automatique · se met en veille en attendant le modèle ou vous"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "Automatico · va in stop mentre attende il modello o te"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "自動 · モデルやあなたを待つ間はスリープ"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "ស្វ័យប្រវត្តិ · ដេកពេលរង់ចាំម៉ូដែល ឬអ្នក"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "자동 · 모델이나 사용자를 기다리는 동안 잠자기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "Automatisk · går i dvale mens den venter på modellen eller deg"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "Automatycznie · usypia, gdy czeka na model lub na Ciebie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "Automático · repousa enquanto espera o modelo ou você"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "Авто · спит, пока ждёт модель или вас"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "อัตโนมัติ · พักเครื่องขณะรอโมเดลหรือคุณ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "Otomatik · modeli veya sizi beklerken uyur"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "Авто · спить, поки чекає на модель або на вас"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "Tự động · ngủ khi chờ mô hình hoặc bạn"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "自动 · 等待模型或你时进入睡眠"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · sleeps while it waits on the model or you"
+            "state" : "translated",
+            "value" : "自動 · 等待模型或你時進入睡眠"
           }
         }
       }

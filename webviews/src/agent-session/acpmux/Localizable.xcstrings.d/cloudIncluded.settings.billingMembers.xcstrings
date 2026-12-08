@@ -5,52 +5,52 @@
       "comment" : "Settings > Accounts > Billing: a team admin's list of each member's own model usage this month.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Each member's model usage this month"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدام كل عضو للنماذج هذا الشهر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upotreba modela po članu ovog mjeseca"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvert medlems modelforbrug denne måned"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellnutzung pro Mitglied in diesem Monat"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "Uso de modelos de cada miembro este mes"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "Utilisation des modèles par membre ce mois-ci"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "Utilizzo dei modelli di ogni membro questo mese"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "ការប្រើម៉ូដែលរបស់សមាជិកនីមួយៗក្នុងខែនេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "이번 달 멤버별 모델 사용량"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "Hvert medlems modellbruk denne måneden"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "Użycie modeli przez członków w tym miesiącu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "Uso de modelos de cada membro neste mês"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "Использование моделей участниками в этом месяце"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "การใช้โมเดลของสมาชิกแต่ละคนในเดือนนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "Bu ay her üyenin model kullanımı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "Використання моделей учасниками цього місяця"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "Mức dùng mô hình của từng thành viên tháng này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "本月每位成员的模型用量"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member's model usage this month"
+            "state" : "translated",
+            "value" : "本月每位成員的模型用量"
           }
         }
       }

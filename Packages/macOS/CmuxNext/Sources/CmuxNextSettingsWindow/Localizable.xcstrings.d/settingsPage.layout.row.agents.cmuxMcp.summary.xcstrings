@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agents.cmuxMcp.summary" : {
+      "comment" : "Settings > agents > cmux Tools: the one-line description under the 'Give agents cmux tools' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expose cmux's built-in MCP tools to agents started inside cmux."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتيح أدوات MCP المضمّنة في cmux للوكلاء الذين يبدأون داخل cmux."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daje agentima pokrenutim u cmux ugrađene cmux MCP alate."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gør cmux’ indbyggede MCP-værktøjer tilgængelige for agenter, der startes i cmux."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellt Agents, die in cmux starten, die integrierten MCP-Werkzeuge von cmux bereit."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expone las herramientas MCP integradas de cmux a los agentes iniciados en cmux."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expose les outils MCP intégrés de cmux aux agents lancés dans cmux."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Espone gli strumenti MCP integrati di cmux agli agenti avviati in cmux."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 内で起動したエージェントに、cmux 内蔵の MCP ツールを公開します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បើកឧបករណ៍ MCP ដែលមានស្រាប់របស់ cmux ដល់ភ្នាក់ងារដែលចាប់ផ្តើមក្នុង cmux។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 안에서 시작한 에이전트에 cmux 내장 MCP 도구를 제공합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gjør cmux’ innebygde MCP-verktøy tilgjengelige for agenter som startes i cmux."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Udostępnia wbudowane narzędzia MCP cmux agentom uruchomionym w cmux."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expõe as ferramentas MCP integradas do cmux aos agentes iniciados no cmux."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открывает встроенные MCP-инструменты cmux агентам, запущенным в cmux."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดเครื่องมือ MCP ในตัวของ cmux ให้เอเจนต์ที่เริ่มใน cmux"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux’un yerleşik MCP araçlarını cmux içinde başlatılan ajanlara sunar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкриває вбудовані MCP-інструменти cmux агентам, запущеним у cmux."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cung cấp công cụ MCP tích hợp của cmux cho tác tử chạy trong cmux."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向在 cmux 中启动的智能体开放 cmux 内置的 MCP 工具。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向在 cmux 中啟動的代理開放 cmux 內建的 MCP 工具。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

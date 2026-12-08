@@ -5,52 +5,52 @@
       "comment" : "A button on the zero data retention hint: opens the sheet that explains shared-data mode.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "See how"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اعرف الطريقة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pogledajte kako"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se hvordan"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "So geht’s"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "Ver cómo"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "Voir comment"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "Scopri come"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "មើលរបៀប"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "방법 보기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "Se hvordan"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "Zobacz jak"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "Veja como"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "Как это сделать"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "ดูวิธีการ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "Nasıl yapılır"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "Як це зробити"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "Xem cách làm"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "查看方法"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See how"
+            "state" : "translated",
+            "value" : "查看方法"
           }
         }
       }

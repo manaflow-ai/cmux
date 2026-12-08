@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.calc.thought" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opening macOS Calculator and clicking `1,283 × 213 =` via Computer Use."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أفتح الآلة الحاسبة في macOS وأنقر `1,283 × 213 =` عبر Computer Use."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvaram Kalkulator na macOS-u i klikam `1,283 × 213 =` putem Computer Use."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åbner Lommeregner i macOS og klikker på `1,283 × 213 =` med Computer Use."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffne den Rechner von macOS und klicke `1,283 × 213 =` mit Computer Use."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abro la Calculadora de macOS y pulso `1,283 × 213 =` con Computer Use."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "J’ouvre la Calculette de macOS et je clique sur `1,283 × 213 =` avec Computer Use."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apro la Calcolatrice di macOS e clicco `1,283 × 213 =` con Computer Use."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS の計算機を開いて、Computer Use で `1,283 × 213 =` をクリックします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំពុងបើកម៉ាស៊ីនគិតលេខ macOS ហើយចុច `1,283 × 213 =` តាម Computer Use។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 계산기를 열고 Computer Use로 `1,283 × 213 =`을 클릭합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpner Kalkulator i macOS og klikker `1,283 × 213 =` med Computer Use."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwieram Kalkulator w macOS i klikam `1,283 × 213 =` przez Computer Use."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrindo a Calculadora do macOS e clicando em `1,283 × 213 =` com o Computer Use."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открываю Калькулятор macOS и нажимаю `1,283 × 213 =` через Computer Use."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กำลังเปิดเครื่องคิดเลขของ macOS และคลิก `1,283 × 213 =` ผ่าน Computer Use"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS Hesap Makinesi’ni açıp Computer Use ile `1,283 × 213 =` tıklıyorum."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкриваю Калькулятор macOS і натискаю `1,283 × 213 =` через Computer Use."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang mở Máy tính của macOS và bấm `1,283 × 213 =` bằng Computer Use."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在打开 macOS 计算器，并通过 Computer Use 点击 `1,283 × 213 =`。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在打開 macOS 計算機，並透過 Computer Use 點按 `1,283 × 213 =`。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card: the next step (cmux-cloud-start-core surface::Next)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sign the agent in, then retry."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سجّل دخول الوكيل، ثم أعد المحاولة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prijavite agenta, zatim pokušajte ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Log agenten ind, og prøv så igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Melde den Agenten an und versuche es dann erneut."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "Inicia sesión en el agente y vuelve a intentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "Connectez l’agent, puis réessayez."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "Esegui l’accesso con l’agente, poi riprova."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "エージェントをサインインしてから再試行してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "ចូលភ្នាក់ងារ រួចព្យាយាមម្តងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "에이전트에 로그인한 후 다시 시도하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "Logg på agenten, og prøv igjen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "Zaloguj agenta, a potem ponów."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "Conecte o agente e tente novamente."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "Выполните вход в агенте, затем повторите."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "ลงชื่อเข้าใช้เอเจนต์ แล้วลองอีกครั้ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "Ajanda oturum açın, sonra yeniden deneyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "Увійдіть в агенті, потім повторіть."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "Đăng nhập tác tử rồi thử lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "先登录智能体，然后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign the agent in, then retry."
+            "state" : "translated",
+            "value" : "先登入代理，然後重試。"
           }
         }
       }

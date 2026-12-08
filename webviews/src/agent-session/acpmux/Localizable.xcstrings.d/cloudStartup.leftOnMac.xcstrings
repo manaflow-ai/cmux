@@ -28,38 +28,38 @@
             "plural" : {
               "zero" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "بقي {count} ملف على هذا الـ Mac"
                 }
               },
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "بقي {count} ملف على هذا الـ Mac"
                 }
               },
               "two" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "بقي {count} ملفان على هذا الـ Mac"
                 }
               },
               "few" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "بقيت {count} ملفات على هذا الـ Mac"
                 }
               },
               "many" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "بقي {count} ملفًا على هذا الـ Mac"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "بقي {count} ملف على هذا الـ Mac"
                 }
               }
             }
@@ -70,20 +70,20 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} datoteka je ostala na ovom Macu"
                 }
               },
               "few" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} datoteke su ostale na ovom Macu"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} datoteka je ostalo na ovom Macu"
                 }
               }
             }
@@ -94,14 +94,14 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} fil blev på denne Mac"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} filer blev på denne Mac"
                 }
               }
             }
@@ -112,14 +112,14 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} Datei ist auf diesem Mac geblieben"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} Dateien sind auf diesem Mac geblieben"
                 }
               }
             }
@@ -130,20 +130,20 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} archivo se quedó en este Mac"
                 }
               },
               "many" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} archivos se quedaron en este Mac"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} archivos se quedaron en este Mac"
                 }
               }
             }
@@ -154,20 +154,20 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} fichier est resté sur ce Mac"
                 }
               },
               "many" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} fichiers sont restés sur ce Mac"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} fichiers sont restés sur ce Mac"
                 }
               }
             }
@@ -178,20 +178,20 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} file è rimasto su questo Mac"
                 }
               },
               "many" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} file sono rimasti su questo Mac"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} file sono rimasti su questo Mac"
                 }
               }
             }
@@ -202,8 +202,8 @@
             "plural" : {
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} 個のファイルはこの Mac に残りました"
                 }
               }
             }
@@ -214,8 +214,8 @@
             "plural" : {
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "ឯកសារ {count} នៅលើ Mac នេះ"
                 }
               }
             }
@@ -226,8 +226,8 @@
             "plural" : {
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "파일 {count}개가 이 Mac에 남았습니다"
                 }
               }
             }
@@ -238,14 +238,14 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} fil ble på denne Macen"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} filer ble på denne Macen"
                 }
               }
             }
@@ -256,26 +256,26 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} plik został na tym Macu"
                 }
               },
               "few" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} pliki zostały na tym Macu"
                 }
               },
               "many" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} plików zostało na tym Macu"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} pliku zostało na tym Macu"
                 }
               }
             }
@@ -286,20 +286,20 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} arquivo ficou neste Mac"
                 }
               },
               "many" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} arquivos ficaram neste Mac"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} arquivos ficaram neste Mac"
                 }
               }
             }
@@ -310,26 +310,26 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} файл остался на этом Mac"
                 }
               },
               "few" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} файла остались на этом Mac"
                 }
               },
               "many" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} файлов осталось на этом Mac"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} файла осталось на этом Mac"
                 }
               }
             }
@@ -340,8 +340,8 @@
             "plural" : {
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "ไฟล์ {count} ไฟล์ยังอยู่บน Mac เครื่องนี้"
                 }
               }
             }
@@ -352,14 +352,14 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} dosya bu Mac’te kaldı"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} dosya bu Mac’te kaldı"
                 }
               }
             }
@@ -370,26 +370,26 @@
             "plural" : {
               "one" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} file stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} файл залишився на цьому Mac"
                 }
               },
               "few" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} файли залишилися на цьому Mac"
                 }
               },
               "many" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} файлів залишилося на цьому Mac"
                 }
               },
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} файлу залишилося на цьому Mac"
                 }
               }
             }
@@ -400,8 +400,8 @@
             "plural" : {
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} tệp vẫn ở trên máy Mac này"
                 }
               }
             }
@@ -412,8 +412,8 @@
             "plural" : {
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} 个文件留在了这台 Mac 上"
                 }
               }
             }
@@ -424,8 +424,8 @@
             "plural" : {
               "other" : {
                 "stringUnit" : {
-                  "state" : "needs_review",
-                  "value" : "{count} files stayed on this Mac"
+                  "state" : "translated",
+                  "value" : "{count} 個檔案留在了這台 Mac 上"
                 }
               }
             }

@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "ثبّت cmux GitHub App لاستنساخه في المرة القادمة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Instalirajte cmux GitHub App da ga sljedeći put klonirate"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Installer cmux GitHub App for at klone det næste gang"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Installiere die cmux GitHub App, um es nächstes Mal zu klonen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Instala la cmux GitHub App para clonarlo la próxima vez"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Installez la cmux GitHub App pour le cloner la prochaine fois"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Installa la cmux GitHub App per clonarlo la prossima volta"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "次回クローンできるよう cmux GitHub App をインストール"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "ដំឡើង cmux GitHub App ដើម្បី clone វាលើកក្រោយ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "다음에 복제하려면 cmux GitHub App을 설치하세요"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Installer cmux GitHub App for å klone det neste gang"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Zainstaluj cmux GitHub App, aby następnym razem sklonować"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Instale o cmux GitHub App para cloná-lo da próxima vez"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Установите cmux GitHub App, чтобы в следующий раз клонировать"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "ติดตั้ง cmux GitHub App เพื่อโคลนในครั้งถัดไป"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Bir dahaki sefere klonlamak için cmux GitHub App’i yükleyin"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Установіть cmux GitHub App, щоб наступного разу клонувати"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "Cài cmux GitHub App để lần sau clone được"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "安装 cmux GitHub App，下次即可克隆"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install the cmux GitHub App to clone it next time"
+            "state" : "translated",
+            "value" : "安裝 cmux GitHub App，下次即可複製"
           }
         }
       }

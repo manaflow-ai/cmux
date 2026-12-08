@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the live line while the model API cannot be connected to (refused, timed out, unreachable). {host} is the host",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Can't reach {host}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر الوصول إلى {host}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{host} nije dostupan"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan ikke nå {host}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{host} nicht erreichbar"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "No se puede acceder a {host}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "Impossible de joindre {host}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "Impossibile raggiungere {host}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "{host} に接続できません"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "មិនអាចភ្ជាប់ {host} បាន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "{host}에 연결할 수 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "Får ikke kontakt med {host}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "Nie można połączyć się z {host}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "Não foi possível acessar {host}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "Нет связи с {host}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "เชื่อมต่อ {host} ไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "{host} adresine ulaşılamıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "Немає зв’язку з {host}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "Không kết nối được {host}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "无法连接 {host}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can't reach {host}"
+            "state" : "translated",
+            "value" : "無法連線 {host}"
           }
         }
       }

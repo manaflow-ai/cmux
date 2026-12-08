@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.layout.centerFocusedColumn.summary" : {
+      "comment" : "Settings > tabs > Panes and Splits: the one-line description under the 'Center focused column' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scroll columns horizontally to keep the active column centered."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمرّر الأعمدة أفقيًا لإبقاء العمود النشط في المنتصف."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pomjera kolone vodoravno da aktivna ostane u sredini."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruller kolonner vandret, så den aktive kolonne holdes i midten."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spalten horizontal scrollen, damit die aktive Spalte mittig bleibt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desplaza las columnas en horizontal para mantener centrada la activa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fait défiler les colonnes pour garder la colonne active au centre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scorre le colonne in orizzontale per tenere al centro quella attiva."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列を横にスクロールして、アクティブな列を常に中央に保ちます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រំកិលជួរឈរផ្ដេកដើម្បីរក្សាជួរឈរសកម្មនៅកណ្តាល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "열을 가로로 스크롤해 활성 열을 가운데에 유지합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruller kolonner vannrett så den aktive kolonnen holdes i midten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przewija kolumny w poziomie, aby aktywna była na środku."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rola as colunas na horizontal para manter a ativa no centro."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прокручивает колонки по горизонтали, удерживая активную в центре."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลื่อนคอลัมน์ในแนวนอนเพื่อให้คอลัมน์ที่ใช้งานอยู่ตรงกลาง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Etkin sütunu ortada tutmak için sütunları yatay kaydırır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прокручує колонки горизонтально, утримуючи активну в центрі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuộn ngang các cột để giữ cột đang dùng ở giữa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "水平滚动各列，使当前列始终居中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "水平捲動各欄，使目前欄始終置中。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

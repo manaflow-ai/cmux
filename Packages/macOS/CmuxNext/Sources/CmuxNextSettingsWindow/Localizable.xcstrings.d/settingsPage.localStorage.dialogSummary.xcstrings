@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.localStorage.dialogSummary" : {
+      "comment" : "Settings > General > Local storage dialog: the line under the dialog's title",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage archived workspaces, worktree cleanup, and cached wallpaper files."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إدارة مساحات العمل المؤرشفة وتنظيف شجرات العمل وملفات الخلفيات المخزنة مؤقتًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upravljajte arhiviranim radnim prostorima, čišćenjem radnih stabala i keširanim pozadinama."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrer arkiverede arbejdsområder, oprydning af arbejdstræer og cachelagrede baggrundsbilleder."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archivierte Arbeitsbereiche, Worktree-Bereinigung und zwischengespeicherte Hintergrundbilder verwalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestiona los espacios de trabajo archivados, la limpieza de árboles de trabajo y los fondos de pantalla en caché."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gérez les espaces de travail archivés, le nettoyage des arbres de travail et les fonds d’écran en cache."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestisci le aree di lavoro archiviate, la pulizia dei worktree e gli sfondi memorizzati nella cache."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アーカイブ済みのワークスペース、ワークツリーのクリーンアップ、キャッシュされた壁紙ファイルを管理します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "គ្រប់គ្រងកន្លែងធ្វើការដែលបានទុកក្នុងបណ្ណសារ ការសម្អាតមែកធាងការងារ និងឯកសាររូបផ្ទៃខាងក្រោយដែលបានរក្សាទុក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보관된 작업 공간, 작업 트리 정리 및 캐시된 배경화면 파일을 관리합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrer arkiverte arbeidsområder, opprydding av arbeidstrær og bufrede bakgrunnsbilder."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zarządzaj zarchiwizowanymi obszarami roboczymi, czyszczeniem drzew roboczych i zapisanymi tapetami."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerencie espaços de trabalho arquivados, a limpeza de worktrees e os papéis de parede em cache."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Управление архивными рабочими пространствами, очисткой рабочих деревьев и кэшированными обоями."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จัดการเวิร์กสเปซที่เก็บถาวร การล้างเวิร์กทรี และไฟล์ภาพพื้นหลังที่แคชไว้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arşivlenmiş çalışma alanlarını, çalışma ağacı temizliğini ve önbelleğe alınmış duvar kâğıtlarını yönetin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Керування архівованими робочими просторами, очищенням робочих дерев і кешованими шпалерами."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quản lý không gian làm việc đã lưu trữ, dọn dẹp worktree và các tệp hình nền đã lưu đệm."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理已归档的工作区、工作树清理和缓存的壁纸文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理已封存的工作區、工作樹清理和快取的桌布檔案。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

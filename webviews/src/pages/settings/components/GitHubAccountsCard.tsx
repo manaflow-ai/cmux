@@ -92,36 +92,34 @@ function cloudGitHubSummary({
   cliAccount: string | undefined;
 }): { badge: string; detail: string; active: boolean } {
   if (mode === "none") {
-    return { badge: "Off", detail: "Public repos only on Cloud machines.", active: false };
+    return { badge: t("settingsPage.githubCloud.off"), detail: t("settingsPage.githubCloud.offDetail"), active: false };
   }
   if (mode === "local" || (!appConnected && useMyLogin)) {
     return {
-      badge: "Mac gh proxy",
+      badge: t("settingsPage.githubCloud.macBadge"),
       detail: cliAccount
-        ? `Cloud proxies repos via this Mac's gh login (${cliAccount}).`
-        : "Cloud uses this Mac's gh login once signed in above.",
+        ? t("settingsPage.githubCloud.macDetailAccount", cliAccount)
+        : t("settingsPage.githubCloud.macDetail"),
       active: Boolean(cliAccount),
     };
   }
   if (appConnected) {
     return {
-      badge: useMyLogin ? "App + Mac gh" : "GitHub App",
-      detail: useMyLogin
-        ? "Cloud uses the cmux GitHub App with Mac gh proxy fallback."
-        : "Cloud uses the repo-scoped cmux GitHub App.",
+      badge: useMyLogin ? t("settingsPage.githubCloud.appMacBadge") : "GitHub App",
+      detail: useMyLogin ? t("settingsPage.githubCloud.appMacDetail") : t("settingsPage.githubCloud.appDetail"),
       active: true,
     };
   }
   if (mode === "app") {
     return {
       badge: "GitHub App",
-      detail: "Connect the cmux GitHub App above for private Cloud repos.",
+      detail: t("settingsPage.githubCloud.appConnectDetail"),
       active: false,
     };
   }
   return {
-    badge: "Not set",
-    detail: "Choose GitHub App or Mac gh proxy in Settings > Cloud.",
+    badge: t("settingsPage.githubCloud.notSet"),
+    detail: t("settingsPage.githubCloud.notSetDetail"),
     active: false,
   };
 }
@@ -345,7 +343,7 @@ export function GitHubAccountsCard({
                       </span>
                     ) : useMyLogin ? (
                       <span className="accounts-status" data-status="success">
-                        Cloud proxy
+                        {t("settingsPage.githubCloud.cloudProxy")}
                       </span>
                     ) : null}
                     {githubCliRows.length > 1 && row.default && row.signedIn && (
@@ -420,7 +418,7 @@ export function GitHubAccountsCard({
               <div className="row-main">
                 <div className="row-label">
                   {githubCliRows.length > 0 ? (
-                    <div className="row-help">Add another GitHub CLI account</div>
+                    <div className="row-help">{t("settingsPage.githubCloud.addAnotherCli")}</div>
                   ) : (
                     <>
                       <div className="row-title">GitHub CLI</div>
@@ -453,7 +451,7 @@ export function GitHubAccountsCard({
               <div className="row-main">
                 <div className="row-label">
                   <div className="accounts-title-line">
-                    <span className="row-title">Cloud</span>
+                    <span className="row-title">{t("settingsPage.githubCloud.cloud")}</span>
                     <span
                       className="accounts-status"
                       data-status={cloudSummary.active ? "success" : undefined}
@@ -472,7 +470,7 @@ export function GitHubAccountsCard({
                     data-github-action="cloud-settings"
                     onClick={() => void router.history.push(`/settings/cloud?focus=${CLOUD_USE_MY_GITHUB_LOGIN_KEY}`)}
                   >
-                    Cloud settings
+                    {t("settingsPage.githubCloud.cloudSettings")}
                   </Button>
                 </div>
               </div>

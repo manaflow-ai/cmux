@@ -5,6 +5,12 @@
       "comment" : "Settings > Customize: button and panel title; every PR, repo and recipe as one line to present at the team's standup.",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standup"
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
@@ -29,12 +35,6 @@
             "value" : "Stand-up"
           }
         },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Standup"
-          }
-        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -50,7 +50,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Standup"
+            "value" : "Riunione giornaliera"
           }
         },
         "ja" : {

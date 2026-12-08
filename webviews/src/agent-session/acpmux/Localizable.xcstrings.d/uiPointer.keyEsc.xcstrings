@@ -5,6 +5,12 @@
       "comment" : "Agent pane: the UI inspector's hint, the Escape key's cap as printed on a Mac keyboard",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "esc"
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
@@ -29,12 +35,6 @@
             "value" : "esc"
           }
         },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "esc"
-          }
-        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -44,7 +44,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "esc"
+            "value" : "échap"
           }
         },
         "it" : {

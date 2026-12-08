@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.sessions.resumeAgents.summary" : {
+      "comment" : "Settings > agents > Sessions and Reliability: the one-line description under the 'Resume agents after restart' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically reopen terminal agent sessions after a crash or restart."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعيد فتح جلسات الوكلاء في الطرفية تلقائيًا بعد تعطّل أو إعادة تشغيل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatski ponovo otvara sesije agenata u terminalu nakon pada ili ponovnog pokretanja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Genåbner automatisk agentsessioner i terminalen efter et nedbrud eller en genstart."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffnet Agent-Sitzungen im Terminal nach Absturz oder Neustart automatisch wieder."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a abrir automáticamente las sesiones de agentes del terminal tras un fallo o reinicio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rouvre automatiquement les sessions d’agent du terminal après un plantage ou un redémarrage."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riapre automaticamente le sessioni degli agenti nel terminale dopo un arresto o un riavvio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クラッシュや再起動のあと、ターミナルのエージェントセッションを自動で開き直します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បើកសម័យភ្នាក់ងារក្នុងទែមីណាល់ឡើងវិញដោយស្វ័យប្រវត្តិ បន្ទាប់ពីគាំង ឬចាប់ផ្តើមឡើងវិញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "충돌이나 재시작 후 터미널 에이전트 세션을 자동으로 다시 엽니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpner agentøkter i terminalen automatisk igjen etter krasj eller omstart."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatycznie otwiera sesje agentów w terminalu po awarii lub restarcie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reabre automaticamente sessões de agentes no terminal após falha ou reinício."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматически открывает сеансы агентов в терминале после сбоя или перезапуска."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดเซสชันเอเจนต์ในเทอร์มินัลอีกครั้งโดยอัตโนมัติหลังการขัดข้องหรือเริ่มใหม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çökme veya yeniden başlatmadan sonra terminal ajan oturumlarını otomatik yeniden açar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматично відкриває сеанси агентів у терміналі після збою або перезапуску."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tự mở lại phiên tác tử trong terminal sau sự cố hoặc khởi động lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "崩溃或重新启动后自动重新打开终端智能体会话。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當機或重新啟動後自動重新打開終端機代理工作階段。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

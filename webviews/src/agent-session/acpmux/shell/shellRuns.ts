@@ -260,7 +260,7 @@ export function shellContextAttachments(
     const text = [
       `The user ran this command${run.cwd ? ` in ${run.cwd}` : ""}: ${run.command}`,
       `Result: ${state}${run.error ? ` (${run.error})` : ""}`,
-      cut ? "Output (its end):" : "Output:",
+      cut ? "Output (its end):" : "Output:", // l10n-exempt: sent to the agent
       output.replace(/\n$/, ""),
     ].join("\n");
     return { ...attachment, name: `$ ${run.command} (${state})`, text, size: text.length };

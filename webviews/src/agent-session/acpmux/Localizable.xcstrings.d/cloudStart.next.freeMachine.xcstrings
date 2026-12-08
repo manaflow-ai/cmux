@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card: the next step (cmux-cloud-start-core surface::Next)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete a Cloud machine you no longer use, then retry."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "احذف جهاز Cloud لم تعد تستخدمه، ثم أعد المحاولة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izbrišite Cloud mašinu koju više ne koristite, zatim pokušajte ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slet en Cloud-maskine, du ikke længere bruger, og prøv så igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lösche eine Cloud-Maschine, die du nicht mehr nutzt, und versuche es dann erneut."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "Elimina una máquina de Cloud que ya no uses y vuelve a intentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "Supprimez une machine Cloud que vous n’utilisez plus, puis réessayez."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "Elimina una macchina Cloud che non usi più, poi riprova."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "使わなくなった Cloud マシンを削除してから再試行してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "លុបម៉ាស៊ីន Cloud ដែលអ្នកលែងប្រើ រួចព្យាយាមម្តងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "더 이상 사용하지 않는 Cloud 머신을 삭제한 후 다시 시도하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "Slett en Cloud-maskin du ikke bruker lenger, og prøv igjen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "Usuń nieużywaną maszynę Cloud, a potem ponów."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "Exclua uma máquina do Cloud que você não usa mais e tente novamente."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "Удалите ненужную машину Cloud, затем повторите."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "ลบเครื่อง Cloud ที่ไม่ได้ใช้แล้ว แล้วลองอีกครั้ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "Artık kullanmadığınız bir Cloud makinesini silin, sonra yeniden deneyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "Видаліть непотрібну машину Cloud, потім повторіть."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "Xóa một máy Cloud không còn dùng rồi thử lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "删除一台不再使用的 Cloud 机器，然后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete a Cloud machine you no longer use, then retry."
+            "state" : "translated",
+            "value" : "刪除一台不再使用的 Cloud 機器，然後重試。"
           }
         }
       }

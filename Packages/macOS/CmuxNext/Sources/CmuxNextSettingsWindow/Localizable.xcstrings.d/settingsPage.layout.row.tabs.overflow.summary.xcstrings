@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.tabs.overflow.summary" : {
+      "comment" : "Settings > tabs > Tab Bar: the one-line description under the 'Tab overflow' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shrink tabs to fit before scrolling, or keep them wide and scrollable."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "صغّر علامات التبويب لتتسع قبل التمرير، أو أبقِها عريضة وقابلة للتمرير."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smanjite kartice prije pomjeranja ili ih ostavite širokim i pomičnim."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formindsk faner, før der rulles, eller behold dem brede og rulbare."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabs erst verkleinern und dann scrollen oder breit lassen und scrollen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encoge las pestañas antes de desplazar o mantenlas anchas y desplazables."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réduisez les onglets avant de faire défiler, ou gardez-les larges et défilants."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restringi le schede prima di scorrere o mantienile larghe e scorrevoli."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "収まるようにタブを縮めてからスクロールするか、幅を保ったままスクロールするかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្រួមផ្ទាំងឱ្យសមមុនរំកិល ឬរក្សាវាឱ្យធំ ហើយអាចរំកិលបាន។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "탭을 줄여 맞춘 뒤 스크롤하거나, 넓은 상태로 스크롤합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Krymp faner før rulling, eller behold dem brede og rullbare."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zmniejszaj karty przed przewijaniem albo zostaw je szerokie i przewijaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reduza as abas antes de rolar ou mantenha-as largas e roláveis."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сжимать вкладки перед прокруткой или оставлять широкими и прокручивать."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ย่อแท็บให้พอดีก่อนเลื่อน หรือคงความกว้างไว้แล้วเลื่อน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaydırmadan önce sekmeleri sığacak şekilde daraltın ya da geniş tutup kaydırın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Стискати вкладки перед прокручуванням або залишати широкими й прокручувати."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thu nhỏ thẻ cho vừa trước khi cuộn, hoặc giữ rộng và cuộn được."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先缩小标签页以适应宽度再滚动，或保持宽度直接滚动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先縮小分頁以符合寬度再捲動，或保持寬度直接捲動。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

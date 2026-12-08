@@ -5,130 +5,130 @@
       "comment" : "Computer panel: how long the cloud computer was awake today.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{duration} awake today"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نشط اليوم لمدة {duration}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Danas aktivan {duration}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vågen i {duration} i dag"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heute {duration} aktiv"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "Activo {duration} hoy"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "Actif {duration} aujourd’hui"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "Attivo per {duration} oggi"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "今日の稼働時間 {duration}"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "ភ្ញាក់ {duration} ថ្ងៃនេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "오늘 {duration} 동안 활성"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "Våken i {duration} i dag"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "Aktywny dziś przez {duration}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "Ativo por {duration} hoje"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "Сегодня активен {duration}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "ทำงานวันนี้ {duration}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "Bugün {duration} etkin"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "Сьогодні активний {duration}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "Hoạt động {duration} hôm nay"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "今天运行了 {duration}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{duration} awake today"
+            "state" : "translated",
+            "value" : "今天運行了 {duration}"
           }
         }
       }

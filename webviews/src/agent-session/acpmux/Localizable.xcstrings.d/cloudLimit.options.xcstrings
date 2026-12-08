@@ -5,130 +5,130 @@
       "comment" : "A button on the chat's line for a Cloud plan limit: opens the sheet with the ways past it (upgrade, credits, the person's own account).",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "See options"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عرض الخيارات"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pogledaj opcije"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se muligheder"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optionen anzeigen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "Ver opciones"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "Voir les options"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "Vedi opzioni"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "オプションを見る"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "មើលជម្រើស"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "옵션 보기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "Se alternativer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "Zobacz opcje"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "Ver opções"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "Посмотреть варианты"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "ดูตัวเลือก"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "Seçenekleri gör"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "Переглянути варіанти"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "Xem tùy chọn"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "查看选项"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "See options"
+            "state" : "translated",
+            "value" : "查看選項"
           }
         }
       }

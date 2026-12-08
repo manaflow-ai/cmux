@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "أسطر السياسة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Redovi pravila"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Politiklinjer"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Richtlinienzeilen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Líneas de política"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Lignes de stratégie"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Righe della policy"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "ポリシーの行"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "បន្ទាត់គោលការណ៍"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "정책 줄"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Policylinjer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Wiersze zasad"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Linhas da política"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Строки политики"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "บรรทัดนโยบาย"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Politika satırları"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Рядки політики"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "Dòng chính sách"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "策略规则"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "原則規則"
           }
         }
       }

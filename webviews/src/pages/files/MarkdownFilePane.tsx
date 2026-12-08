@@ -5,6 +5,7 @@ import type { MarkdownEditor, EditorLabel } from "../markdown/editor";
 import type { HeadingTarget } from "../markdown/links";
 import "../markdown/styles.css";
 import type { ActiveFileState } from "./store";
+import { useFilesStrings } from "./filesStrings";
 
 export interface ReadingPrefs {
   font: "sans" | "serif" | "mono";
@@ -14,17 +15,18 @@ export interface ReadingPrefs {
 
 type OutlineOpen = "hover" | "pinned" | null;
 
-const DEFAULT_LABELS: Record<EditorLabel, string> = {
-  frontmatter: "Frontmatter",
-  html: "HTML",
-  definition: "Definition",
-  source: "Source",
-  plainText: "Plain text",
-  document: "Markdown document",
-  remoteImageBlocked: "Remote image hidden",
-  remoteImageLoad: "Load image",
-  comment: "Comment",
-  deleteComment: "Delete comment",
+/** The editor's labels: the markdown page's own keys (gen-strings.mjs adds them to this page's table). */
+const LABEL_KEYS: Record<EditorLabel, string> = {
+  frontmatter: "block.frontmatter",
+  html: "block.html",
+  definition: "block.definition",
+  source: "block.source",
+  plainText: "code.plainText",
+  document: "page.title",
+  remoteImageBlocked: "remoteImage.blocked",
+  remoteImageLoad: "remoteImage.load",
+  comment: "comment.marker",
+  deleteComment: "comment.delete",
 };
 
 const DASH_WIDTHS = [12, 8, 5] as const;
@@ -60,6 +62,7 @@ const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
   measureKey: string;
   onJump(index: number): void;
 }) {
+  const strings = useFilesStrings();
   const railRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
   const [open, setOpen] = useState<OutlineOpen>(null);
@@ -139,7 +142,7 @@ const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
     <div className="fv-outline-host" data-pinned={open === "pinned" ? "true" : undefined}>
       <nav
         className="fv-outline"
-        aria-label="Document outline"
+        aria-label={strings.t("files.outline.label")}
         data-open={open ?? undefined}
         onPointerLeave={() => setOpen((cur) => (cur === "hover" ? null : cur))}
       >
@@ -147,7 +150,7 @@ const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
           ref={railRef}
           type="button"
           className="fv-outline-rail"
-          aria-label="Show outline"
+          aria-label={strings.t("files.outline.show")}
           aria-expanded={open !== null}
           data-fade-top={railFade.top ? "true" : undefined}
           data-fade-bottom={railFade.bottom ? "true" : undefined}
@@ -225,6 +228,12 @@ export function MarkdownFilePane({
   onChange(text: string): void;
   onSave(): void;
 }) {
+  const strings = useFilesStrings();
+  // The editor asks for a label long after it mounts: it reads the current table.
+  const stringsRef = useRef(strings);
+  useEffect(() => {
+    stringsRef.current = strings;
+  }, [strings]);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -259,7 +268,7 @@ export function MarkdownFilePane({
           host: {
             openLink: () => undefined,
             imageURL: () => "",
-            label: (key) => DEFAULT_LABELS[key],
+            label: (key) => stringsRef.current.t(LABEL_KEYS[key]),
           },
           onUserEdit: () => {
             queueMicrotask(() => {

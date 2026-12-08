@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.workspaces.freeing.agents.summary" : {
+      "comment" : "Settings > general > Idle Workspaces: the one-line description under the 'Free idle agents' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also stop idle Claude Code and Codex processes; opening the tab resumes them."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يوقف أيضًا عمليات Claude Code وCodex الخاملة؛ وتُستأنف عند فتح علامة التبويب."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zaustavlja i neaktivne Claude Code i Codex procese; otvaranjem kartice nastavljaju rad."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stopper også inaktive Claude Code- og Codex-processer; de genoptages, når du åbner fanen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stoppt auch inaktive Claude Code- und Codex-Prozesse; beim Öffnen des Tabs laufen sie weiter."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También detiene los procesos inactivos de Claude Code y Codex; al abrir la pestaña se reanudan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrête aussi les processus Claude Code et Codex inactifs ; ouvrir l’onglet les reprend."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interrompe anche i processi inattivi di Claude Code e Codex; aprendo la scheda riprendono."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アイドル状態の Claude Code と Codex のプロセスも停止します。タブを開くと再開します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បញ្ឈប់ដំណើរការ Claude Code និង Codex ដែលទំនេរផងដែរ ការបើកផ្ទាំងនឹងបន្តពួកវាឡើងវិញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "유휴 Claude Code 및 Codex 프로세스도 중지하며, 탭을 열면 다시 시작합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stopper også inaktive Claude Code- og Codex-prosesser; de fortsetter når du åpner fanen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatrzymuje też nieaktywne procesy Claude Code i Codex; otwarcie karty je wznawia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Também interrompe processos ociosos do Claude Code e do Codex; abrir a aba os retoma."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Также останавливает неактивные Claude Code и Codex; при открытии вкладки они продолжат работу."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "หยุดกระบวนการ Claude Code และ Codex ที่ว่างด้วย เมื่อเปิดแท็บจะทำงานต่อ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boştaki Claude Code ve Codex süreçlerini de durdurur; sekmeyi açmak onları sürdürür."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Також зупиняє неактивні процеси Claude Code і Codex; після відкриття вкладки вони продовжать роботу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đồng thời dừng các tiến trình Claude Code và Codex rảnh; mở thẻ sẽ tiếp tục chúng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同时停止闲置的 Claude Code 和 Codex 进程；打开标签页时会继续运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時停止閒置的 Claude Code 和 Codex 程序；打開分頁時會繼續執行。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

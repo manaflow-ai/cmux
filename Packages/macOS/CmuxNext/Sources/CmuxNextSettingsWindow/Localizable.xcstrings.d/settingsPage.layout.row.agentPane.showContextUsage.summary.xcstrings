@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.showContextUsage.summary" : {
+      "comment" : "Settings > chat > Composer: the one-line description under the 'Show context usage' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show the ring beside the model as the chat fills its context window."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض حلقة بجانب النموذج مع امتلاء نافذة سياق المحادثة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje prsten pored modela dok chat puni kontekstni prozor."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser en ring ved modellen, efterhånden som chatten fylder kontekstvinduet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt neben dem Modell einen Ring, während der Chat sein Kontextfenster füllt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra un anillo junto al modelo a medida que el chat llena su ventana de contexto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche un anneau à côté du modèle à mesure que la conversation remplit son contexte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra un anello accanto al modello man mano che la chat riempie il contesto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットがコンテキストウインドウを使うにつれ、モデルの横にリングを表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញរង្វង់ក្បែរម៉ូដែល ពេលការជជែកបំពេញបង្អួចបរិបទ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅이 컨텍스트 창을 채워 감에 따라 모델 옆에 링을 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser en ring ved modellen etter hvert som chatten fyller kontekstvinduet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pierścień obok modelu pokazuje, jak czat zapełnia okno kontekstu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra um anel ao lado do modelo conforme o chat enche a janela de contexto."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кольцо рядом с моделью показывает, насколько заполнено окно контекста."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงวงแหวนข้างโมเดลเมื่อแชทใช้หน้าต่างบริบทเพิ่มขึ้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sohbet bağlam penceresini doldurdukça modelin yanında bir halka gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кільце поруч із моделлю показує, наскільки заповнене вікно контексту."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện vòng tròn cạnh mô hình khi cuộc trò chuyện lấp dần cửa sổ ngữ cảnh."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "随着聊天占满上下文窗口，在模型旁显示圆环。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隨著聊天佔滿上下文視窗，在模型旁顯示圓環。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

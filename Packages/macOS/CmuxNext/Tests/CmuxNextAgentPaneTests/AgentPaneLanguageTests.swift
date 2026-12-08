@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextPages
 import Foundation
@@ -39,6 +40,47 @@ struct AgentPaneLanguageTests {
         DesignSettings.shared.appLanguage = nil
         try await Self.until { scripts.last == PageWebView.languageScript(nil) }
         #expect(scripts.last == PageWebView.languageScript(nil))
+    }
+
+    /// A NIGHTLY's language pack activates after launch, when restored chats already loaded their
+    /// English table: the old host's document asks for its locale table again (refresh), as the
+    /// registered pages do. Before, chats stayed English in a Japanese or Chinese app while Settings
+    /// switched.
+    @Test(.timeLimit(.minutes(1)))
+    func aLanguagePackActivationRefreshesTheOldHostsDocument() async throws {
+        _ = NSApplication.shared
+        let before = DesignSettings.shared.appLanguage
+        defer { DesignSettings.shared.appLanguage = before }
+        DesignSettings.shared.appLanguage = "zh-Hans"
+        // This module's bundle in Chinese, as the app's AppLanguageApplier adopts it, and a pack that
+        // holds the module's zh-Hans table (a NIGHTLY's download).
+        let module = Bundle.moduleResources
+        let root = FileManager.default.temporaryDirectory.appending(path: "pane-pack-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lproj = root.appending(path: module.bundleURL.lastPathComponent, directoryHint: .isDirectory)
+            .appending(path: "zh-Hans.lproj", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: lproj, withIntermediateDirectories: true)
+        try Data("\"agentPane.acpmuxDaemon.title\" = \"cmux 守护进程\";".utf8).write(to: lproj.appending(path: "Localizable.strings"))
+        // As the app wires it: adoptResourceBundles() makes a pack activation reach this AppLanguage
+        // (Bundle.observeLanguagePacks), so the test drives the public path, not an internal hook.
+        let language = AppLanguage()
+        language.adoptResourceBundles()
+        language.adopt(module)
+        language.set("zh-Hans")
+        defer {
+            Bundle.deactivateLanguagePack()
+            language.set(nil)
+        }
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(URL(filePath: "/dev/null"))))
+        defer { view.close() }
+        var scripts: [String] = []
+        view.evaluateScript = { scripts.append($0) }
+        let refreshed = PageWebView.languageScript("zh-Hans", refresh: true)
+        #expect(!scripts.contains(refreshed))
+
+        Bundle.activateLanguagePack(root: root)
+        try await Self.until { scripts.contains(refreshed) }
+        #expect(scripts.contains(refreshed))
     }
 
     @Test func aLoadAndAHandshakeHandTheDocumentTheLanguage() throws {

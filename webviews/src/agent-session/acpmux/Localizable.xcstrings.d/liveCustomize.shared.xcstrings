@@ -5,130 +5,130 @@
       "comment" : "Agent pane: status after Share copied the one-line install command, shown before the command",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copied. Whoever pastes this tries it on:"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم النسخ. من يلصق هذا يجرّبه:"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopirano. Ko ovo zalijepi, isprobat će ga:"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopieret. Den, der indsætter dette, prøver det:"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopiert. Wer das einfügt, probiert es aus:"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "Copiado. Quien lo pegue lo probará:"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "Copié. Quiconque colle ceci l’essaie :"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "Copiato. Chi lo incolla lo prova:"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "コピーしました。これを貼り付けた人が試せます:"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "បានចម្លង។ អ្នកណាបិទភ្ជាប់វានឹងសាកល្បងវា៖"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "복사했습니다. 이 줄을 붙여 넣으면 적용해 볼 수 있습니다:"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "Kopiert. Den som limer inn dette, prøver det:"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "Skopiowano. Kto to wklei, wypróbuje:"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "Copiado. Quem colar isto vai experimentar:"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "Скопировано. Тот, кто вставит это, сможет примерить:"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "คัดลอกแล้ว ใครวางบรรทัดนี้จะได้ลองใช้:"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "Kopyalandı. Bunu yapıştıran kişi deneyebilir:"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "Скопійовано. Той, хто вставить це, зможе приміряти:"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "Đã sao chép. Ai dán dòng này sẽ dùng thử:"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "已拷贝。粘贴此命令即可试用："
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied. Whoever pastes this tries it on:"
+            "state" : "translated",
+            "value" : "已拷貝。貼上此指令即可試用："
           }
         }
       }

@@ -479,6 +479,7 @@ export function ComposerPickers({
       ...(mode.description ? { description: mode.description } : {}),
     })),
     summary?.modes?.currentModeId,
+    t,
   );
   // Plan is its own toggle unless the harness's menu lists it as a mode (Claude Code's does).
   const plan = modeMenu?.rows.some((row) => isPlan(row.id)) ? undefined : allModes.find((choice) => isPlan(choice.id));
@@ -1588,6 +1589,7 @@ export function ComposerPickers({
           ...(choice.description ? { description: choice.description } : {}),
         })),
       namedStart?.modeId,
+      t,
     );
     const missing = (id: string) => !known.some((choice) => choice.id === id);
     // A Cloud start can always be picked into its asking mode, even when the harness menu hides it

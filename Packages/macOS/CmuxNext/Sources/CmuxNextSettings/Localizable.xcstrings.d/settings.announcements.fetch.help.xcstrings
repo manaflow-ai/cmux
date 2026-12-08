@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "عند الإيقاف: لا يطلب cmux الإعلانات من الشبكة أبدًا. لا يحمل الطلب أي معرّفات."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Isključeno: cmux nikad ne traži obavijesti s mreže. Zahtjev ne sadrži identifikatore."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Fra: cmux beder aldrig netværket om meddelelser. Forespørgslen indeholder ingen identifikatorer."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Aus: cmux fragt nie im Netzwerk nach Mitteilungen. Die Anfrage enthält keine Kennungen."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Desactivado: cmux nunca pide avisos a la red. La solicitud no incluye identificadores."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Désactivé : cmux ne demande jamais d’annonces au réseau. La requête ne contient aucun identifiant."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Disattivato: cmux non chiede mai annunci alla rete. La richiesta non contiene identificatori."
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "បិទ៖ cmux មិនដែលសុំប្រកាសពីបណ្ដាញទេ។ សំណើមិនមានអត្តសញ្ញាណណាមួយទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "끄면 cmux가 네트워크에 공지를 요청하지 않습니다. 요청에는 식별자가 포함되지 않습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Av: cmux spør aldri nettverket etter kunngjøringer. Forespørselen inneholder ingen identifikatorer."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Wyłączone: cmux nigdy nie pobiera ogłoszeń z sieci. Żądanie nie zawiera identyfikatorów."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Desativado: o cmux nunca busca avisos na rede. A solicitação não leva identificadores."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Выключено: cmux никогда не запрашивает объявления из сети. Запрос не содержит идентификаторов."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "ปิด: cmux จะไม่ขอประกาศจากเครือข่าย คำขอไม่มีตัวระบุใดๆ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Kapalı: cmux ağdan hiçbir zaman duyuru istemez. İstek hiçbir tanımlayıcı içermez."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Вимкнено: cmux ніколи не запитує оголошення з мережі. Запит не містить ідентифікаторів."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "Tắt: cmux không bao giờ hỏi mạng về thông báo. Yêu cầu không mang mã định danh nào."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "关闭后：cmux 绝不会从网络请求公告。请求不含任何标识符。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off: cmux never asks the network for announcements. The request carries no identifiers."
+            "state" : "translated",
+            "value" : "關閉後：cmux 絕不會從網路要求公告。要求不含任何識別碼。"
           }
         }
       }

@@ -656,6 +656,7 @@ export class BookmarksStore {
       // The rows on screen are not this profile's yet: nothing is sent; the re-list brings them.
       const notListed: Notice = {
         kind: "failed",
+        // l10n-exempt: unreachable fallback; main.tsx always passes the localized page.notListed
         message: this.options.notListedMessage ?? "Bookmarks are still loading.",
       };
       if (report) this.set({ notice: notListed });

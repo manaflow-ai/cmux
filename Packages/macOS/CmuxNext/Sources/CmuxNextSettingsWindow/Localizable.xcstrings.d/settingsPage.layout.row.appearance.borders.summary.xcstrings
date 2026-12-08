@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.appearance.borders.summary" : {
+      "comment" : "Settings > appearance > Text and Density: the one-line description under the 'Borders' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Control whether cards, panes and chrome draw subtle hairline borders."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحكّم في رسم حدود رفيعة حول البطاقات والأجزاء وإطار النافذة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odredite da li kartice, okna i okviri imaju tanke ivice."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, om kort, ruder og rammer skal have tynde kantlinjer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Festlegen, ob Karten, Bereiche und Rahmen feine Haarlinien zeigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controla si las tarjetas, los paneles y el marco muestran bordes finos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indiquez si les cartes, volets et contours affichent de fines bordures."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stabilisci se schede, riquadri e cornici mostrano bordi sottili."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カード、ペイン、ウインドウの枠に細い境界線を描くかどうかを設定します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "គ្រប់គ្រងថាតើកាត ផ្ទាំង និងស៊ុមគូរបន្ទាត់ស្តើងឬអត់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "카드, 패인 및 인터페이스 테두리에 가는 선을 그릴지 정합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg om kort, ruter og rammer skal ha tynne kantlinjer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Określ, czy karty, panele i elementy okna mają cienkie obramowania."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controle se cartões, painéis e molduras exibem bordas finas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывать ли тонкие рамки у карточек, панелей и элементов окна."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ควบคุมว่าการ์ด บานหน้าต่าง และกรอบจะแสดงเส้นขอบบางหรือไม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kartların, bölmelerin ve çerçevelerin ince kenarlık çizip çizmeyeceğini belirleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чи показувати тонкі рамки в карток, панелей і елементів вікна."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn có vẽ viền mảnh quanh thẻ, ngăn và khung giao diện hay không."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制卡片、窗格和界面边框是否绘制细线。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制卡片、窗格和介面邊框是否繪製細線。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

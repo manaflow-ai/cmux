@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.githubCloud.appMacDetail" : {
+      "comment" : "GitHub card's Cloud row detail when both the app and the Mac's gh are used.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستخدم Cloud تطبيق cmux GitHub App مع وكيل gh على Mac كبديل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud koristi cmux GitHub App uz Mac gh proxy kao rezervu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud bruger cmux GitHub App med Mac gh-proxy som reserve."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud nutzt die cmux GitHub App, mit Mac-gh-Weiterleitung als Rückfall."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud uses the cmux GitHub App with Mac gh proxy fallback."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud usa la cmux GitHub App con el proxy de gh del Mac como respaldo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud utilise l’app cmux GitHub, avec le relais gh du Mac en secours."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud usa la cmux GitHub App con il proxy gh del Mac come riserva."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud は cmux GitHub App を使用し、必要に応じて Mac の gh を中継します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud ប្រើ cmux GitHub App ជាមួយប្រូកស៊ី gh របស់ Mac ជាជម្រើសបម្រុង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud는 cmux GitHub App을 사용하고 Mac gh 프록시로 대체합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud bruker cmux GitHub App med Mac gh-proxy som reserve."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud używa aplikacji cmux GitHub App, a awaryjnie proxy gh Maca."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cloud usa o cmux GitHub App com o proxy do gh do Mac como alternativa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud использует cmux GitHub App, а при необходимости — прокси gh Mac."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud ใช้ cmux GitHub App โดยมีพร็อกซี gh ของ Mac เป็นทางสำรอง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud, cmux GitHub App’i kullanır; gerekirse Mac gh aktarımına geçer."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud використовує cmux GitHub App, а за потреби — проксі gh Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud dùng cmux GitHub App, dự phòng bằng proxy gh của Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 使用 cmux GitHub App，并以 Mac gh 代理作为后备。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 使用 cmux GitHub App，並以 Mac gh 代理作為備援。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

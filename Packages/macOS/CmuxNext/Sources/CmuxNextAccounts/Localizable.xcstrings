@@ -2,12 +2,133 @@
   "sourceLanguage": "en",
   "strings": {
     "cloudStart.envDeliveryFailed": {
+      "comment": "Starting a Cloud machine: the user's environment variables could not be sent to it. Cloud is the product name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Cloud couldn't deliver your environment variables to the machine. Retry, or start without them."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على Cloud إرسال متغيرات البيئة إلى الجهاز. أعد المحاولة، أو ابدأ بدونها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud nije mogao poslati vaše varijable okruženja na mašinu. Pokušajte ponovo ili pokrenite bez njih."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud kunne ikke levere dine miljøvariabler til maskinen. Prøv igen, eller start uden dem."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud konnte deine Umgebungsvariablen nicht an die Maschine übertragen. Versuche es erneut oder starte ohne sie."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud no pudo enviar tus variables de entorno a la máquina. Vuelve a intentarlo o empieza sin ellas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud n’a pas pu transmettre vos variables d’environnement à la machine. Réessayez ou démarrez sans elles."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud non è riuscito a inviare le variabili d’ambiente alla macchina. Riprova o avvia senza."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud が環境変数をマシンに送信できませんでした。再試行するか、環境変数なしで起動してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud មិនអាចបញ្ជូនអថេរបរិស្ថានរបស់អ្នកទៅម៉ាស៊ីនបានទេ។ សូមព្យាយាមម្ដងទៀត ឬចាប់ផ្ដើមដោយគ្មានវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud가 환경 변수를 머신에 전달하지 못했습니다. 다시 시도하거나 환경 변수 없이 시작하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud kunne ikke levere miljøvariablene dine til maskinen. Prøv igjen, eller start uten dem."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud nie może przekazać zmiennych środowiskowych do maszyny. Spróbuj ponownie lub uruchom bez nich."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Cloud não conseguiu enviar suas variáveis de ambiente para a máquina. Tente novamente ou inicie sem elas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud не удалось передать переменные среды на машину. Повторите попытку или запустите без них."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud ส่งตัวแปรสภาพแวดล้อมของคุณไปยังเครื่องไม่สำเร็จ ลองอีกครั้ง หรือเริ่มโดยไม่ใช้ตัวแปรเหล่านี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud, ortam değişkenlerinizi makineye iletemedi. Yeniden deneyin veya onlarsız başlatın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud не вдалося передати змінні середовища на машину. Повторіть спробу або запустіть без них."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud không thể gửi biến môi trường của bạn đến máy. Hãy thử lại hoặc khởi động mà không có chúng."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud 无法将你的环境变量传送到机器。请重试，或不带环境变量启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud 無法將你的環境變數傳送到機器。請重試，或不帶環境變數啟動。"
           }
         }
       }

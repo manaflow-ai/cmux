@@ -1,4 +1,5 @@
 import type { CloudStartAnswer } from "./cloudRun";
+import { translate } from "./i18n";
 
 /// A Cloud start's inline sign-in. The page owns it: the card's waiting state, the wait's deadline
 /// and its cancel live here. The app only signs the account in on the card's click and keeps that
@@ -11,8 +12,13 @@ export const CLOUD_SIGN_IN_LIMIT_MS = 300_000;
 
 /// The card's answers for a sign-in that did not sign in; `not_signed_in` offers Sign in again.
 export const CLOUD_SIGN_IN_ANSWERS = {
-  notSignedIn: { ok: false, code: "not_signed_in", message: "Sign in to continue" },
-  expired: { ok: false, code: "not_signed_in", message: "Sign-in timed out. Sign in again to continue." },
+  // Read when the answer is made, in the pane's language then.
+  get notSignedIn() {
+    return { ok: false, code: "not_signed_in", message: translate("cloudStart.signInToContinue") } as const;
+  },
+  get expired() {
+    return { ok: false, code: "not_signed_in", message: translate("cloudSignIn.expired") } as const;
+  },
   withdrawn: { ok: false, code: "cloud_sign_in_cancelled" },
 } as const satisfies Record<string, CloudStartAnswer>;
 

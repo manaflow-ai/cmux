@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "جهاز cmux ثابت واحد على tailnet الخاصة بك، مع Tailscale SSH. تحفظه خزنتك، فينتقل مع عملك من جهاز إلى آخر."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Jedan stalni cmux uređaj na vašem tailnetu, s Tailscale SSH. Čuva ga vaš trezor, pa prelazi s vašim radom s mašine na mašinu."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Én fast cmux-enhed på dit tailnet med Tailscale SSH. Din boks gemmer den, så den følger dit arbejde fra maskine til maskine."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Ein dauerhaftes cmux-Gerät in deinem Tailnet, mit Tailscale SSH. Dein Tresor bewahrt es auf, sodass es mit deiner Arbeit von Maschine zu Maschine wandert."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Un dispositivo de cmux estable en tu tailnet, con Tailscale SSH. Tu bóveda lo guarda, así que se mueve con tu trabajo de una máquina a otra."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Un appareil cmux stable sur votre tailnet, avec Tailscale SSH. Votre coffre le conserve, il suit donc votre travail d’une machine à l’autre."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Un dispositivo cmux stabile nella tua tailnet, con Tailscale SSH. Il tuo vault lo conserva, così si sposta con il tuo lavoro da una macchina all’altra."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Tailscale SSH を備えた、tailnet 上の固定の cmux デバイス 1 台。保管庫に保存されるため、作業とともにマシン間を移動します。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "ឧបករណ៍ cmux ថេរមួយនៅលើ tailnet របស់អ្នក ជាមួយ Tailscale SSH។ ឃ្លាំងសម្ងាត់របស់អ្នករក្សាវាទុក ដូច្នេះវាផ្លាស់ទីតាមការងាររបស់អ្នកពីម៉ាស៊ីនមួយទៅម៉ាស៊ីនមួយ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Tailscale SSH가 포함된, tailnet의 고정 cmux 기기 하나입니다. 보관함에 저장되므로 작업과 함께 머신 간에 이동합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Én fast cmux-enhet på tailnettet ditt, med Tailscale SSH. Hvelvet ditt tar vare på den, så den følger arbeidet ditt fra maskin til maskin."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Jedno stałe urządzenie cmux w Twoim tailnecie, z Tailscale SSH. Przechowuje je Twój sejf, więc przenosi się z Twoją pracą między maszynami."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Um dispositivo cmux fixo na sua tailnet, com Tailscale SSH. Seu cofre o guarda, então ele acompanha seu trabalho de máquina em máquina."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Одно постоянное устройство cmux в вашем tailnet с Tailscale SSH. Его хранит ваше хранилище, поэтому оно переходит вместе с работой с машины на машину."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "อุปกรณ์ cmux แบบถาวรหนึ่งเครื่องบน tailnet ของคุณ พร้อม Tailscale SSH คลังของคุณเก็บไว้ จึงย้ายตามงานของคุณจากเครื่องหนึ่งไปอีกเครื่องหนึ่ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Tailnet'inizde Tailscale SSH'li tek, kalıcı bir cmux cihazı. Kasanız onu saklar; böylece işinizle birlikte makineden makineye taşınır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Один постійний пристрій cmux у вашому tailnet з Tailscale SSH. Його зберігає ваше сховище, тож він переходить разом із роботою з машини на машину."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "Một thiết bị cmux cố định trên tailnet của bạn, có Tailscale SSH. Kho bảo mật của bạn giữ nó, nên nó đi theo công việc của bạn từ máy này sang máy khác."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "在你的 tailnet 上保留一台固定的 cmux 设备，并启用 Tailscale SSH。它保存在你的保险库中，会随你的工作在机器之间迁移。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "One stable cmux device on your tailnet, with Tailscale SSH. Your vault keeps it, so it moves with your work from machine to machine."
+            "state" : "translated",
+            "value" : "在你的 tailnet 上保留一台固定的 cmux 裝置，並啟用 Tailscale SSH。它儲存在你的保險庫中，會隨你的工作在機器之間移動。"
           }
         }
       }

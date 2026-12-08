@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the Cloud chat opened on its machine but its first frame never reached this tab within a minute; Retry reloads the tab to attach it again",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بدأت محادثة Cloud لكنها لم تُفتح في علامة التبويب هذه. أعد المحاولة لفتحها مجددًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud chat je pokrenut, ali se nije otvorio u ovoj kartici. Pokušajte ponovo da ga otvorite."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-chatten startede, men blev ikke åbnet i denne fane. Prøv igen for at åbne den."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Cloud-Chat wurde gestartet, aber nicht in diesem Tab geöffnet. Versuche es erneut, um ihn zu öffnen."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "El chat de Cloud se inició, pero no se abrió en esta pestaña. Reintenta para abrirlo de nuevo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "La conversation Cloud a démarré mais ne s’est pas ouverte dans cet onglet. Réessayez pour l’ouvrir."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "La chat Cloud è stata avviata ma non si è aperta in questa scheda. Riprova per aprirla di nuovo."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "Cloud チャットは開始しましたが、このタブで開きませんでした。再試行してもう一度開いてください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "ការជជែក Cloud បានចាប់ផ្តើម ប៉ុន្តែមិនបានបើកក្នុងផ្ទាំងនេះ។ ព្យាយាមម្តងទៀតដើម្បីបើកវា។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "Cloud 채팅이 시작되었지만 이 탭에서 열리지 않았습니다. 다시 시도해 여세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "Cloud-chatten startet, men åpnet seg ikke i denne fanen. Prøv igjen for å åpne den."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "Czat Cloud został uruchomiony, ale nie otworzył się w tej karcie. Ponów, aby otworzyć go ponownie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "A conversa do Cloud começou, mas não abriu nesta aba. Tente novamente para abri-la."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "Чат Cloud запущен, но не открылся в этой вкладке. Повторите, чтобы открыть его снова."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "แชท Cloud เริ่มแล้วแต่ไม่ได้เปิดในแท็บนี้ ลองอีกครั้งเพื่อเปิด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "Cloud sohbeti başladı ama bu sekmede açılmadı. Yeniden açmak için tekrar deneyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "Чат Cloud запущено, але він не відкрився в цій вкладці. Повторіть, щоб відкрити його знову."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "Cuộc trò chuyện Cloud đã bắt đầu nhưng không mở trong thẻ này. Thử lại để mở lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "Cloud 聊天已开始，但未在此标签页中打开。请重试以再次打开。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud chat started but didn't open in this tab. Retry to open it again."
+            "state" : "translated",
+            "value" : "Cloud 聊天已開始，但未在此分頁中打開。請重試以再次打開。"
           }
         }
       }

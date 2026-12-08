@@ -5,130 +5,130 @@
       "comment" : "Under the title of a Cloud plan limit's dialog when both a larger plan and usage credits are offered.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Upgrade your plan or buy usage credits to keep going."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رقِّ خطتك أو اشترِ أرصدة استخدام للمتابعة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadogradite plan ili kupite kredite za upotrebu da nastavite."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opgrader dit abonnement, eller køb forbrugskreditter for at fortsætte."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upgrade deinen Tarif oder kaufe Nutzungsguthaben, um weiterzumachen."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Mejora tu plan o compra créditos de uso para continuar."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Passez à un forfait supérieur ou achetez des crédits d’utilisation pour continuer."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Passa a un piano superiore o acquista crediti di utilizzo per continuare."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "続けるにはプランをアップグレードするか、利用クレジットを購入してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "ដំឡើងគម្រោង ឬទិញក្រេឌីតប្រើប្រាស់ ដើម្បីបន្ត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "계속하려면 요금제를 업그레이드하거나 사용량 크레딧을 구입하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Oppgrader abonnementet eller kjøp brukskreditter for å fortsette."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Ulepsz plan lub kup kredyty na użycie, aby kontynuować."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Faça upgrade do plano ou compre créditos de uso para continuar."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Чтобы продолжить, повысьте тариф или купите кредиты использования."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "อัปเกรดแพ็กเกจหรือซื้อเครดิตการใช้งานเพื่อดำเนินการต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Devam etmek için planınızı yükseltin veya kullanım kredisi satın alın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Щоб продовжити, підвищте тариф або купіть кредити використання."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Nâng cấp gói hoặc mua tín dụng sử dụng để tiếp tục."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "升级套餐或购买用量点数以继续。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade your plan or buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "升級方案或購買用量點數以繼續。"
           }
         }
       }

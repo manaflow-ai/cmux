@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "تشغيل سكربت الإعداد"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Pokreni skriptu za podešavanje"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Kør opsætningsscript"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Setup-Skript ausführen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Ejecutar script de configuración"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Exécuter le script de configuration"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Esegui script di configurazione"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "セットアップスクリプトを実行"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "ដំណើរការស្គ្រីបរៀបចំ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "설정 스크립트 실행"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Kjør oppsettskript"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Uruchom skrypt konfiguracji"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Executar script de configuração"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Запустить скрипт настройки"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "เรียกใช้สคริปต์ตั้งค่า"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Kurulum betiğini çalıştır"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Запустити скрипт налаштування"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "Chạy tập lệnh thiết lập"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "运行设置脚本"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Run setup script"
+            "state" : "translated",
+            "value" : "執行設定指令碼"
           }
         }
       }

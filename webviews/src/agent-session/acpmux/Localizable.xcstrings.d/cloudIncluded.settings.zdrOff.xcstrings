@@ -5,52 +5,52 @@
       "comment" : "Settings > Cloud > Included models: under the Zero data retention switch while it is off ({provider} is a company name).",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متوقف. قد يحتفظ {provider} بالمطالبات والمخرجات وملفات المحادثات على نماذجه ويستخدمها. تفعيله مجددًا يسري من رسالتك التالية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isključeno. {provider} može čuvati i koristiti upite, izlaze i datoteke chatova na svojim modelima. Ponovno uključivanje važi od vaše sljedeće poruke."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fra. {provider} kan gemme og bruge prompts, svar og filer fra chats på sine modeller. Slår du det til igen, gælder det fra din næste besked."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus. {provider} darf Prompts, Ausgaben und Dateien von Chats mit seinen Modellen speichern und nutzen. Wenn du es wieder einschaltest, gilt das ab deiner nächsten Nachricht."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Desactivado. {provider} puede conservar y usar los prompts, resultados y archivos de los chats en sus modelos. Si lo vuelves a activar, se aplica desde tu próximo mensaje."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Désactivé. {provider} peut conserver et utiliser les prompts, réponses et fichiers des conversations sur ses modèles. Le réactiver s’applique à partir de votre prochain message."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Disattivato. {provider} può conservare e usare prompt, output e file delle chat sui suoi modelli. Se lo riattivi, vale dal tuo prossimo messaggio."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "បិទ។ {provider} អាចរក្សាទុក និងប្រើសំណើ លទ្ធផល និងឯកសារនៃការជជែកលើម៉ូដែលរបស់ខ្លួន។ ការបើកវាវិញនឹងអនុវត្តចាប់ពីសាររបស់អ្នកបន្ទាប់។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "꺼짐. {provider}에서 자사 모델의 채팅 프롬프트, 출력, 파일을 보관하고 사용할 수 있습니다. 다시 켜면 다음 메시지부터 적용됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Av. {provider} kan beholde og bruke prompter, svar og filer fra chatter på modellene sine. Slår du det på igjen, gjelder det fra neste melding."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Wyłączone. {provider} może przechowywać i wykorzystywać prompty, odpowiedzi i pliki czatów na swoich modelach. Ponowne włączenie obowiązuje od następnej wiadomości."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Desativado. {provider} pode reter e usar prompts, respostas e arquivos de conversas em seus modelos. Reativar vale a partir da sua próxima mensagem."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Выключено. {provider} может хранить и использовать запросы, ответы и файлы чатов на своих моделях. Если снова включить, это будет действовать с вашего следующего сообщения."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "ปิด {provider} อาจเก็บและใช้พรอมต์ เอาต์พุต และไฟล์ของแชทบนโมเดลของตน การเปิดอีกครั้งจะมีผลตั้งแต่ข้อความถัดไป"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Kapalı. {provider}, modellerindeki sohbetlerin istemlerini, çıktılarını ve dosyalarını saklayabilir ve kullanabilir. Yeniden açmak bir sonraki mesajınızdan itibaren geçerli olur."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Вимкнено. {provider} може зберігати й використовувати запити, відповіді та файли чатів на своїх моделях. Якщо знову ввімкнути, це діятиме з вашого наступного повідомлення."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Tắt. {provider} có thể giữ và dùng lời nhắc, đầu ra và tệp của các cuộc trò chuyện trên mô hình của họ. Bật lại sẽ áp dụng từ tin nhắn tiếp theo."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "关闭。{provider} 可能会保留并使用其模型上聊天的提示词、输出和文件。重新开启后将从你的下一条消息开始生效。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "關閉。{provider} 可能會保留並使用其模型上聊天的提示詞、輸出和檔案。重新開啟後將從你的下一則訊息開始生效。"
           }
         }
       }

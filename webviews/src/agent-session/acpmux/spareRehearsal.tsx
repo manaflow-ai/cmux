@@ -65,13 +65,17 @@ export function rehearsalEvents(turns = 3): EventRecord[] {
     steps.push([
       "in",
       "agent_thought_chunk",
+      // l10n-exempt: sample chat drawn offscreen once to warm code, never shown
       update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Reading the module first." } }),
       clock,
     ]);
+    // l10n-exempt: sample chat drawn offscreen once to warm code, never shown
     steps.push(["in", "agent_message_chunk", text("Reading the module first."), (clock += 200)]);
     for (const [id, kind, title, status, extra] of [
+      // l10n-exempt: sample chat drawn offscreen once to warm code, never shown
       [`read-${turn}`, "read", "Read src/sample.ts", "completed", { locations: [{ path: "/sample/src/sample.ts" }] }],
       [`run-${turn}`, "execute", "bun test sample", "completed", { rawInput: { command: "bun test sample" } }],
+      // l10n-exempt: sample chat drawn offscreen once to warm code, never shown
       [`edit-${turn}`, "edit", "Edit src/sample.ts", "completed", { locations: [{ path: "/sample/src/sample.ts" }] }],
     ] as const) {
       steps.push([

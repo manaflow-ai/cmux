@@ -12,7 +12,7 @@ import { cmuxTitle } from "./conversation/cmuxExec";
 import { computerUseTitle } from "./conversation/computerUseCalls";
 import { mcpCall, mcpDescription, mcpPlainLine, mcpUsing } from "./conversation/mcpCalls";
 import { harnessToolLabel } from "./harnessToolLabels";
-import { currentLanguage, translatorFor } from "./i18n";
+import { currentLanguage, translate, translatorFor, type StringKey } from "./i18n";
 import { commandLine, commandLook, commandSaid } from "./conversation/commandActions";
 import { CANONICAL_VERB, canonicalCall, toolForName, type CanonicalCall } from "./toolNames";
 import type { AcpmuxActivity } from "./model";
@@ -146,6 +146,14 @@ function canonicalLabel(
   const head = firstWord(title);
   const own = OWN_VERBS.has(head);
   const verb = own ? head : CANONICAL_VERB[call.tool];
+  // In any language but English the row is rebuilt from the call as one whole sentence ("{target} を
+  // 読み込み"), never the harness's English verb glued to a path.
+  const lang = currentLanguage();
+  if (lang !== "en") {
+    const target = canonicalTarget(call, paths, cwd);
+    const key = CANONICAL_ROW_KEY[call.tool];
+    return target && key ? translate(key, { target }, lang) : undefined;
+  }
   switch (call.tool) {
     case "read":
     case "list":
@@ -156,7 +164,7 @@ function canonicalLabel(
       return own && title.includes(path) ? title : `${verb} ${fromFolder(path, cwd)}`;
     }
     case "search":
-      // l10n-allow: English until translated: the harness's own search row verb
+      // l10n-exempt: English rows only; other languages read toolRow.search above
       return call.input.pattern ? `Search for ${call.input.pattern}` : undefined;
     case "glob":
       return call.input.pattern ? `${verb} ${call.input.pattern}` : undefined;
@@ -164,6 +172,40 @@ function canonicalLabel(
       return call.input.url ? `${verb} ${call.input.url}` : undefined;
     case "websearch":
       return call.input.query ? `${verb} ${call.input.query}` : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/// The whole-sentence key a canonical row reads by outside English, with its subject as {target}.
+const CANONICAL_ROW_KEY: Partial<Record<CanonicalCall["tool"], StringKey>> = {
+  read: "toolRow.read",
+  list: "toolRow.list",
+  edit: "toolRow.edit",
+  write: "toolRow.write",
+  search: "toolRow.search",
+  glob: "toolRow.glob",
+  fetch: "toolRow.fetch",
+  websearch: "toolRow.websearch",
+};
+
+/// A canonical call's subject: its file, pattern, page or words, as the English row names it.
+function canonicalTarget(call: CanonicalCall, paths: readonly string[], cwd?: string): string | undefined {
+  switch (call.tool) {
+    case "read":
+    case "list":
+    case "edit":
+    case "write": {
+      const path = paths[0] ?? call.input.path;
+      return path ? fromFolder(path, cwd) : undefined;
+    }
+    case "search":
+    case "glob":
+      return call.input.pattern || undefined;
+    case "fetch":
+      return call.input.url || undefined;
+    case "websearch":
+      return call.input.query || undefined;
     default:
       return undefined;
   }

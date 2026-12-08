@@ -5,52 +5,52 @@
       "comment" : "A button on a Cloud limit card: opens billing to move to the per-seat team plan.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Move to cmux NEXT Team"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الانتقال إلى cmux NEXT Team"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pređi na cmux NEXT Team"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skift til cmux NEXT Team"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu cmux NEXT Team wechseln"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "Pasar a cmux NEXT Team"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "Passer à cmux NEXT Team"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "Passa a cmux NEXT Team"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "ផ្លាស់ទៅ cmux NEXT Team"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "cmux NEXT Team으로 이동"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "Bytt til cmux NEXT Team"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "Przejdź na cmux NEXT Team"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "Mudar para o cmux NEXT Team"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "Перейти на cmux NEXT Team"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "ย้ายไปยัง cmux NEXT Team"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "cmux NEXT Team’e geç"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "Перейти на cmux NEXT Team"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "Chuyển sang cmux NEXT Team"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "改用 cmux NEXT Team"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move to cmux NEXT Team"
+            "state" : "translated",
+            "value" : "改用 cmux NEXT Team"
           }
         }
       }

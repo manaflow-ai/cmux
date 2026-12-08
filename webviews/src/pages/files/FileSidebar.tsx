@@ -8,6 +8,7 @@ import { focusRoute } from "../../ui/focusRoute";
 import { ChevronIcon, FilePlusIcon, FolderIcon, FolderPlusIcon, RefreshIcon } from "./FilesIcons";
 import { parentPath, type FolderState, type Row } from "./store";
 import type { RecentFolderItem, RootInfo } from "./types";
+import { useFilesStrings } from "./filesStrings";
 
 const ROW_HEIGHT = 29;
 const OVERSCAN = 14;
@@ -52,6 +53,7 @@ const FileTreeRow = memo(function FileTreeRow({
   onStartCreate(folder: string, kind: "file" | "folder"): void;
   onStartDrag(path: string): void;
 }) {
+  const strings = useFilesStrings();
   const isDir = row.kind === "directory";
   const suppressClickRef = useRef(false);
   const dragCleanupRef = useRef<(() => void) | null>(null);
@@ -129,8 +131,8 @@ const FileTreeRow = memo(function FileTreeRow({
           <button
             type="button"
             className="fv-sb-btn"
-            aria-label={`New file in ${row.name}`}
-            title="New File"
+            aria-label={strings.format("files.row.newFileIn", row.name)}
+            title={strings.t("files.action.newFile")}
             onClick={(event) => {
               event.stopPropagation();
               onStartCreate(row.path, "file");
@@ -142,8 +144,8 @@ const FileTreeRow = memo(function FileTreeRow({
             <button
               type="button"
               className="fv-sb-btn"
-              aria-label={`New folder in ${row.name}`}
-              title="New Folder"
+              aria-label={strings.format("files.row.newFolderIn", row.name)}
+              title={strings.t("files.action.newFolder")}
               onClick={(event) => {
                 event.stopPropagation();
                 onStartCreate(row.path, "folder");
@@ -318,6 +320,7 @@ const SidebarHeader = memo(function SidebarHeader({
   onOpenFolder(path: string): void;
   onStartDrag(path: string): void;
 }) {
+  const strings = useFilesStrings();
   const headRef = useRef<HTMLDivElement | null>(null);
   const rootDragCleanupRef = useRef<(() => void) | null>(null);
   const rootSuppressClickRef = useRef(false);
@@ -404,14 +407,20 @@ const SidebarHeader = memo(function SidebarHeader({
         </button>
       )}
       <div className="fv-sb-actions">
-        <button type="button" className="fv-sb-btn" aria-label="Refresh files" title="Refresh" onClick={onRefresh}>
+        <button
+          type="button"
+          className="fv-sb-btn"
+          aria-label={strings.t("files.sidebar.refreshLabel")}
+          title={strings.t("files.menu.refresh")}
+          onClick={onRefresh}
+        >
           <RefreshIcon />
         </button>
         <button
           type="button"
           className="fv-sb-btn"
-          aria-label="New file"
-          title="New File"
+          aria-label={strings.t("files.sidebar.newFileLabel")}
+          title={strings.t("files.action.newFile")}
           onClick={() => onStartCreate("", "file")}
         >
           <FilePlusIcon size={14} />
@@ -420,8 +429,8 @@ const SidebarHeader = memo(function SidebarHeader({
           <button
             type="button"
             className="fv-sb-btn"
-            aria-label="New folder"
-            title="New Folder"
+            aria-label={strings.t("files.sidebar.newFolderLabel")}
+            title={strings.t("files.action.newFolder")}
             onClick={() => onStartCreate("", "folder")}
           >
             <FolderPlusIcon size={14} />
@@ -430,7 +439,11 @@ const SidebarHeader = memo(function SidebarHeader({
       </div>
 
       {folderMenuOpen && !root.remote ? (
-        <div className="ui-glass ui-popup fv-menu fv-folder-menu" role="region" aria-label="Switch folder">
+        <div
+          className="ui-glass ui-popup fv-menu fv-folder-menu"
+          role="region"
+          aria-label={strings.t("files.sidebar.switchFolder")}
+        >
           <button
             type="button"
             className="fv-menu-item"
@@ -439,12 +452,12 @@ const SidebarHeader = memo(function SidebarHeader({
               onChooseFolder();
             }}
           >
-            <span>Choose Folder…</span>
+            <span>{strings.t("files.action.chooseFolder")}</span>
           </button>
           {otherRecentFolders.length > 0 ? (
             <>
               <div className="fv-menu-sep" />
-              <div className="fv-folder-menu-label">Recent Folders</div>
+              <div className="fv-folder-menu-label">{strings.t("files.recentFolders")}</div>
               {otherRecentFolders.map((item) => (
                 <button
                   key={item.path}
@@ -517,6 +530,7 @@ export const FileSidebar = memo(function FileSidebar({
   onOpenFolder(path: string): void;
   onStartDrag(path: string): void;
 }) {
+  const strings = useFilesStrings();
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const items = useMemo<TreeDisplayItem[]>(() => {
@@ -592,7 +606,7 @@ export const FileSidebar = memo(function FileSidebar({
   const virtualRows = virtualizer.getVirtualItems();
 
   return (
-    <aside className="fv-sidebar" style={{ width: `${width}px` }} aria-label="File explorer">
+    <aside className="fv-sidebar" style={{ width: `${width}px` }} aria-label={strings.t("files.sidebar.label")}>
       <div className="fv-sb-resize" onPointerDown={startResize} aria-hidden="true" />
       <SidebarHeader
         root={root}
@@ -623,11 +637,11 @@ export const FileSidebar = memo(function FileSidebar({
         }
       >
         {rootState?.loading && items.length === 0 ? (
-          <div className="fv-tree-note">Loading…</div>
+          <div className="fv-tree-note">{strings.t("files.page.loading")}</div>
         ) : rootState?.failed ? (
           <div className="fv-tree-note">{rootState.failed}</div>
         ) : items.length === 0 ? (
-          <div className="fv-tree-note">Empty folder</div>
+          <div className="fv-tree-note">{strings.t("files.sidebar.emptyFolder")}</div>
         ) : (
           <div className="fv-tree-virtual" style={{ height: `${virtualizer.getTotalSize()}px` }}>
             {virtualRows.map((vRow) => {

@@ -5,130 +5,130 @@
       "comment" : "AUTO's reason, one sentence.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "It needed more memory."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "احتاج إلى ذاكرة أكبر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trebalo je više memorije."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den havde brug for mere hukommelse."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es wurde mehr Arbeitsspeicher gebraucht."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "Necesitaba más memoria."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "Il fallait plus de mémoire."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "Serviva più memoria."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "さらにメモリが必要でした。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "វាត្រូវការអង្គចងចាំបន្ថែម។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "메모리가 더 필요했습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "Den trengte mer minne."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "Potrzebna była większa pamięć."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "Precisava de mais memória."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "Требовалось больше памяти."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "ต้องการหน่วยความจำมากขึ้น"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "Daha fazla bellek gerekiyordu."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "Потрібно було більше пам’яті."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "Cần thêm bộ nhớ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "需要更多内存。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It needed more memory."
+            "state" : "translated",
+            "value" : "需要更多記憶體。"
           }
         }
       }

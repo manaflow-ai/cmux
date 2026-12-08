@@ -5,52 +5,52 @@
       "comment" : "Settings > Cloud > Included models: under the team admin's switch.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Each member still agrees for themselves."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يوافق كل عضو بنفسه مع ذلك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Svaki član i dalje pristaje sam za sebe."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvert medlem skal stadig selv give samtykke."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jedes Mitglied stimmt trotzdem selbst zu."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "Cada miembro sigue aceptando por sí mismo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "Chaque membre doit toujours donner son accord."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "Ogni membro deve comunque accettare per sé."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "សមាជិកម្នាក់ៗនៅតែយល់ព្រមដោយខ្លួនឯង។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "각 멤버는 여전히 본인이 직접 동의해야 합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "Hvert medlem må fortsatt samtykke selv."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "Każdy członek nadal wyraża zgodę samodzielnie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "Cada membro ainda concorda por si mesmo."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "Каждый участник всё равно соглашается сам."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "สมาชิกแต่ละคนยังต้องยินยอมด้วยตนเอง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "Her üye yine de kendi adına onay verir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "Кожен учасник однаково погоджується сам."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "Mỗi thành viên vẫn tự đồng ý cho mình."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "每位成员仍需自行同意。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Each member still agrees for themselves."
+            "state" : "translated",
+            "value" : "每位成員仍需自行同意。"
           }
         }
       }

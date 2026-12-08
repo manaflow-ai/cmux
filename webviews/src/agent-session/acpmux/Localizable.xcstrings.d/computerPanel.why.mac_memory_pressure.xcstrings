@@ -5,130 +5,130 @@
       "comment" : "AUTO's reason, one sentence.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your Mac was under memory pressure."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كانت ذاكرة الـ Mac تحت ضغط."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaš Mac je bio pod pritiskom memorije."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Din Mac var under hukommelsespres."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Arbeitsspeicher deines Mac war knapp."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "Tu Mac tenía poca memoria disponible."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "La mémoire de votre Mac était saturée."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "La memoria del Mac era sotto pressione."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "Mac のメモリが逼迫していました。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "Mac របស់អ្នកខ្វះអង្គចងចាំ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "Mac 메모리가 부족했습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "Macen hadde lite ledig minne."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "Na Macu brakowało pamięci."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "A memória do seu Mac estava sob pressão."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "На Mac не хватало памяти."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "หน่วยความจำของ Mac ตึงตัว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "Mac’inizde bellek baskısı vardı."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "На Mac бракувало пам’яті."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "Máy Mac thiếu bộ nhớ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "你的 Mac 内存紧张。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your Mac was under memory pressure."
+            "state" : "translated",
+            "value" : "你的 Mac 記憶體吃緊。"
           }
         }
       }

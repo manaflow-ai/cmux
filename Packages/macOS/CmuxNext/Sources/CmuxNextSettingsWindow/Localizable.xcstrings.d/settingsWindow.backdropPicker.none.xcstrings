@@ -10,22 +10,28 @@
             "value" : "No wallpaper"
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kein Hintergrundbild"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aucun fond d’écran"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "بلا خلفية"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bez pozadinske slike"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen skrivebordsbaggrund"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Hintergrundbild"
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Sin fondo"
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "沒有桌布"
+            "value" : "Aucun fond d’écran"
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无墙纸"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "배경화면 없음"
+            "value" : "Nessuno sfondo"
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "壁紙なし"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
+            "state" : "translated",
+            "value" : "គ្មានផ្ទាំងរូបភាព"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배경화면 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
+            "state" : "translated",
+            "value" : "Ingen bakgrunnsbilde"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
+            "state" : "translated",
+            "value" : "Brak tapety"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
+            "state" : "translated",
+            "value" : "Sem papel de parede"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
+            "state" : "translated",
+            "value" : "Без обоев"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
+            "state" : "translated",
+            "value" : "ไม่มีภาพพื้นหลัง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
+            "state" : "translated",
+            "value" : "Duvar kâğıdı yok"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
+            "state" : "translated",
+            "value" : "Без шпалер"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No wallpaper"
+            "state" : "translated",
+            "value" : "Không có hình nền"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无墙纸"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有桌布"
           }
         }
       }

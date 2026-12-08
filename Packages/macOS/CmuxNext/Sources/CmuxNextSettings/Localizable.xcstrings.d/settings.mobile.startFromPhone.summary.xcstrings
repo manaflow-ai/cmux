@@ -31,19 +31,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gekoppelte Telefone können cmux starten, wenn es nicht geöffnet ist"
+            "value" : "Gekoppelte Telefone können cmux starten, wenn es zu ist"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los teléfonos vinculados pueden abrir cmux cuando no está abierto"
+            "value" : "Los teléfonos vinculados pueden abrir cmux si está cerrado"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les téléphones jumelés peuvent lancer cmux quand il n'est pas ouvert"
+            "value" : "Les téléphones jumelés peuvent lancer cmux s’il est fermé"
           }
         },
         "it" : {
@@ -85,13 +85,13 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Celulares pareados podem abrir o cmux quando ele não está aberto"
+            "value" : "Celulares pareados podem abrir o cmux quando está fechado"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сопряжённые телефоны могут запустить cmux, когда он не открыт"
+            "value" : "Сопряжённые телефоны могут запустить закрытый cmux"
           }
         },
         "th" : {
@@ -109,7 +109,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сполучені телефони можуть запустити cmux, коли його не відкрито"
+            "value" : "Сполучені телефони можуть запустити закритий cmux"
           }
         },
         "vi" : {

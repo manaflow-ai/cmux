@@ -11,124 +11,124 @@
             "value" : "Subagent Workspaces"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مساحات عمل الوكلاء الفرعيين"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Radni prostori podagenata"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Underagenters arbejdsområder"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arbeitsbereiche für Subagenten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Espacios de trabajo de subagentes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Espaces de travail des sous-agents"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aree di lavoro dei subagenti"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "サブエージェントのワークスペース"
           }
         },
-        "ar" : {
+        "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
+            "state" : "translated",
+            "value" : "កន្លែងធ្វើការរបស់ភ្នាក់ងាររង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
-          }
-        },
-        "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
+            "state" : "translated",
+            "value" : "하위 에이전트 작업 공간"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
+            "state" : "translated",
+            "value" : "Underagenters arbeidsområder"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
+            "state" : "translated",
+            "value" : "Obszary robocze podagentów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
+            "state" : "translated",
+            "value" : "Espaços de trabalho de subagentes"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
+            "state" : "translated",
+            "value" : "Рабочие пространства субагентов"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
+            "state" : "translated",
+            "value" : "เวิร์กสเปซของเอเจนต์ย่อย"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
+            "state" : "translated",
+            "value" : "Alt ajan çalışma alanları"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
+            "state" : "translated",
+            "value" : "Робочі простори субагентів"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subagent Workspaces"
+            "state" : "translated",
+            "value" : "Không gian làm việc của tác tử phụ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "子智能体工作区"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "子代理工作區"
           }
         }
       }

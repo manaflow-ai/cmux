@@ -5,52 +5,52 @@
       "comment" : "Agent pane: the card over a Cloud chat that could not start because no model account was connected, after the person connected one. {name} is the model's brand, such as 'Claude' or 'ChatGPT'. Retry is the card's button.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{name} is connected. Retry to start this chat in Cloud."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم ربط {name}. أعد المحاولة لبدء هذه المحادثة في Cloud."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{name} je povezan. Pokušajte ponovo da pokrenete ovaj chat u Cloudu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{name} er forbundet. Prøv igen for at starte denne chat i Cloud."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{name} ist verbunden. Versuche es erneut, um diesen Chat in Cloud zu starten."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "{name} está conectado. Reintenta para iniciar este chat en Cloud."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "{name} est connecté. Réessayez pour démarrer cette conversation dans Cloud."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "{name} è collegato. Riprova per avviare questa chat in Cloud."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "{name} បានភ្ជាប់ហើយ។ ព្យាយាមម្តងទៀតដើម្បីចាប់ផ្តើមការជជែកនេះក្នុង Cloud។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "{name}이(가) 연결되었습니다. 다시 시도해 이 채팅을 Cloud에서 시작하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "{name} er koblet til. Prøv igjen for å starte denne chatten i Cloud."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "Połączono {name}. Ponów, aby uruchomić ten czat w Cloud."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "{name} está conectado. Tente novamente para iniciar esta conversa no Cloud."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "{name} подключён. Повторите, чтобы запустить этот чат в Cloud."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "เชื่อมต่อ {name} แล้ว ลองอีกครั้งเพื่อเริ่มแชทนี้ใน Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "{name} bağlandı. Bu sohbeti Cloud’da başlatmak için yeniden deneyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "{name} під’єднано. Повторіть, щоб запустити цей чат у Cloud."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "Đã kết nối {name}. Thử lại để bắt đầu cuộc trò chuyện này trên Cloud."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "已连接 {name}。请重试以在 Cloud 中开始此聊天。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{name} is connected. Retry to start this chat in Cloud."
+            "state" : "translated",
+            "value" : "已連接 {name}。請重試以在 Cloud 中開始此聊天。"
           }
         }
       }

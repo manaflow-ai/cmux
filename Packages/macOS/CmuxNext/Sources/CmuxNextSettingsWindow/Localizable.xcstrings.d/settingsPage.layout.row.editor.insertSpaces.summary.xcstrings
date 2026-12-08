@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.editor.insertSpaces.summary" : {
+      "comment" : "Settings > editor > Font and Formatting: the one-line description under the 'Insert spaces' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insert spaces instead of a literal tab character when pressing Tab."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُدرج مسافات بدلًا من حرف جدولة عند الضغط على Tab."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umeće razmake umjesto znaka tabulatora pri pritisku na Tab."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indsætter mellemrum i stedet for et tabulatortegn, når du trykker på Tab."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fügt beim Drücken der Tabulatortaste Leerzeichen statt eines Tabulators ein."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inserta espacios en lugar de un tabulador al pulsar Tab."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insère des espaces plutôt qu’une tabulation lorsque vous appuyez sur Tab."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inserisce spazi invece di un carattere di tabulazione premendo Tab."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tab キーを押したときに、タブ文字ではなくスペースを挿入します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បញ្ចូលដកឃ្លាជំនួសតួអក្សរ Tab ពេលចុច Tab។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tab 키를 누르면 탭 문자 대신 공백을 넣습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setter inn mellomrom i stedet for et tabulatortegn når du trykker Tab."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po naciśnięciu Tab wstawia spacje zamiast znaku tabulacji."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insere espaços em vez de um caractere de tabulação ao pressionar Tab."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При нажатии Tab вставляются пробелы вместо символа табуляции."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แทรกช่องว่างแทนอักขระแท็บเมื่อกด Tab"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tab tuşuna basınca sekme karakteri yerine boşluk ekler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Під час натискання Tab вставляються пробіли замість символу табуляції."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chèn dấu cách thay vì ký tự tab khi nhấn Tab."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 Tab 键时插入空格，而不是制表符。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 Tab 鍵時插入空格，而非定位字元。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

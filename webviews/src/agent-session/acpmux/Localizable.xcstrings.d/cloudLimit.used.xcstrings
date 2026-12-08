@@ -5,52 +5,52 @@
       "comment" : "How much of a plan limit is used, e.g. \"$4.55 of $4.55 used.\"",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{used} of {limit} used."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استُخدم {used} من {limit}."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iskorišteno {used} od {limit}."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{used} af {limit} brugt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{used} von {limit} verbraucht."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "{used} de {limit} usados."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "{used} sur {limit} utilisés."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "{used} di {limit} usati."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "បានប្រើ {used} ក្នុងចំណោម {limit}។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "{limit} 중 {used} 사용."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "{used} av {limit} brukt."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "Wykorzystano {used} z {limit}."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "{used} de {limit} usados."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "Использовано {used} из {limit}."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "ใช้ไปแล้ว {used} จาก {limit}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "{limit} içinden {used} kullanıldı."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "Використано {used} з {limit}."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "Đã dùng {used}/{limit}."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "已使用 {used}/{limit}。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} used."
+            "state" : "translated",
+            "value" : "已使用 {used}/{limit}。"
           }
         }
       }

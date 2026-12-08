@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.sidebar.side.summary" : {
+      "comment" : "Settings > sidebar > Layout and Style: the one-line description under the 'Sidebar side' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Place the workspace sidebar on the left or right edge of the window."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ضع الشريط الجانبي لمساحات العمل على الحافة اليسرى أو اليمنى للنافذة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Postavite bočnu traku radnih prostora uz lijevu ili desnu ivicu prozora."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Placer indholdsoversigten med arbejdsområder i venstre eller højre side af vinduet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Seitenleiste der Arbeitsbereiche links oder rechts im Fenster platzieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coloca la barra lateral de espacios a la izquierda o a la derecha de la ventana."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Placez la barre latérale des espaces de travail à gauche ou à droite de la fenêtre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Posiziona la barra laterale delle aree di lavoro a sinistra o a destra della finestra."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ワークスペースのサイドバーをウインドウの左端か右端に配置します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ដាក់របារចំហៀងកន្លែងធ្វើការនៅគែមឆ្វេង ឬស្តាំនៃបង្អួច។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업 공간 사이드바를 윈도우의 왼쪽 또는 오른쪽에 둡니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plasser sidepanelet for arbeidsområder til venstre eller høyre i vinduet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umieść pasek boczny obszarów roboczych przy lewej lub prawej krawędzi okna."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coloque a barra lateral de espaços à esquerda ou à direita da janela."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Расположить боковую панель рабочих пространств слева или справа."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วางแถบด้านข้างของเวิร์กสเปซไว้ที่ขอบซ้ายหรือขวาของหน้าต่าง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalışma alanı kenar çubuğunu pencerenin sol veya sağ kenarına yerleştirin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Розмістити бічну панель робочих просторів ліворуч або праворуч."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đặt thanh bên không gian làm việc ở mép trái hoặc phải của cửa sổ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将工作区边栏放在窗口左侧或右侧。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將工作區側邊欄放在視窗左側或右側。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,32 +1,34 @@
 import { Term } from "./Term";
 import { formatMs, formatPct, topTools, turnLabel } from "./model";
+import { useStrings } from "./strings";
 import type { TurnRow } from "./types";
 
 /** One row per traced turn; a click opens that turn's prompt. */
 export function TimelineView({ turns, onPick }: { turns: TurnRow[]; onPick: (key: string) => void }) {
-  if (turns.length === 0) return <p className="muted">No turns in the trace yet (the last 14 days are read).</p>;
+  const s = useStrings();
+  if (turns.length === 0) return <p className="muted">{s.t("timeline.empty")}</p>;
   const longest = Math.max(1, ...turns.map((t) => t.ms ?? 0));
   return (
-    <section className="timeline" aria-label="Timeline">
+    <section className="timeline" aria-label={s.t("tab.timeline")}>
       <table>
         <thead>
           <tr>
             <th>
-              <Term id="turn">Turn</Term>
+              <Term id="turn">{s.t("term.turn")}</Term>
             </th>
-            <th>Took</th>
+            <th>{s.t("timeline.took")}</th>
             <th>
-              <Term id="settle">Settle wait</Term>
+              <Term id="settle">{s.t("term.settleWait")}</Term>
             </th>
             <th>
-              <Term id="cache">Cache hit</Term>
+              <Term id="cache">{s.t("term.cacheHit")}</Term>
             </th>
-            <th>Tools</th>
-            <th>Harness · model</th>
+            <th>{s.t("timeline.tools")}</th>
+            <th>{s.t("timeline.harnessModel")}</th>
             <th>
-              <Term id="compactor">Nodes built</Term>
+              <Term id="compactor">{s.t("nodesBuilt")}</Term>
             </th>
-            <th>Status</th>
+            <th>{s.t("timeline.status")}</th>
           </tr>
         </thead>
         <tbody>
@@ -34,7 +36,7 @@ export function TimelineView({ turns, onPick }: { turns: TurnRow[]; onPick: (key
             <tr key={t.turn} onClick={() => onPick(t.turn)}>
               <td>
                 <button className="link" onClick={() => onPick(t.turn)}>
-                  {turnLabel(t)}
+                  {turnLabel(t, s.language)}
                 </button>
               </td>
               <td>
@@ -49,11 +51,11 @@ export function TimelineView({ turns, onPick }: { turns: TurnRow[]; onPick: (key
                 {t.harness ?? "–"}
                 {t.model ? ` · ${t.model}` : ""}
               </td>
-              <td title="before the turn (its settle) / during it">
+              <td title={s.t("timeline.nodesTitle")}>
                 {t.nodes_before ?? 0} / {t.nodes_during ?? 0}
               </td>
               <td className={t.status === "ok" ? "" : "warn"}>
-                {t.status ?? "running"}
+                {t.status ?? s.t("turnStatus.running")}
                 {t.error ? `: ${t.error}` : ""}
               </td>
             </tr>

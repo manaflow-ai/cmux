@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "اجعل Tailscale أو Headscale متاحًا عند الانضمام إلى جهاز Cloud."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Učini Tailscale ili Headscale dostupnim kada se pridružite Cloud mašini."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Gør Tailscale eller Headscale tilgængelig, når du tilslutter en Cloud-maskine."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Stellt Tailscale oder Headscale bereit, wenn du eine Cloud-Maschine hinzufügst."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Hace que Tailscale o Headscale estén disponibles al unir una máquina de Cloud."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Rend Tailscale ou Headscale disponible lorsque vous connectez une machine Cloud."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Rende disponibile Tailscale o Headscale quando aggiungi una macchina Cloud."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Cloud マシンを参加させるときに Tailscale または Headscale を使えるようにします。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "ធ្វើឱ្យ Tailscale ឬ Headscale អាចប្រើបាន ពេលអ្នកចូលរួមម៉ាស៊ីន Cloud។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Cloud 머신을 참여시킬 때 Tailscale 또는 Headscale을 사용할 수 있게 합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Gjør Tailscale eller Headscale tilgjengelig når du kobler til en Cloud-maskin."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Udostępnia Tailscale lub Headscale przy dołączaniu maszyny Cloud."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Disponibiliza Tailscale ou Headscale quando você adiciona uma máquina Cloud."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Делает Tailscale или Headscale доступным при подключении машины Cloud."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "ทำให้ใช้ Tailscale หรือ Headscale ได้เมื่อคุณให้เครื่อง Cloud เข้าร่วม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Bir Cloud makinesini kattığınızda Tailscale veya Headscale'i kullanılabilir yapar."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Робить Tailscale або Headscale доступним під час приєднання машини Cloud."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Cho phép dùng Tailscale hoặc Headscale khi bạn cho máy Cloud tham gia."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "加入 Cloud 机器时可使用 Tailscale 或 Headscale。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "加入 Cloud 機器時可使用 Tailscale 或 Headscale。"
           }
         }
       }

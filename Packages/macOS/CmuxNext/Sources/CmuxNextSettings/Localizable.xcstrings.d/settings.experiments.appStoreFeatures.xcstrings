@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "ميزات App Store"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "Funkcije u App Storeu"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "Funktioner i App Store"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "App Store-Funktionen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "Funciones de la App Store"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "Fonctionnalités de l’App Store"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "Funzioni dell’App Store"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "App Store の機能"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "មុខងារ App Store"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "App Store 기능"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "Funksjoner i App Store"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "Funkcje App Store"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "Recursos da App Store"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "Функции App Store"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "ฟีเจอร์ใน App Store"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "App Store Özellikleri"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "Функції App Store"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "Tính năng App Store"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "App Store 功能"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "App Store Features"
+            "state" : "translated",
+            "value" : "App Store 功能"
           }
         }
       }

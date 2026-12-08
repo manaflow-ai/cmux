@@ -10,22 +10,28 @@
             "value" : "Live Appearance Tuner"
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Live-Erscheinungsbild-Tuner"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Réglage d’apparence en direct"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "ضابط المظهر المباشر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podešavanje izgleda uživo"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Live-justering af udseende"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Live-Erscheinungsbild-Tuner"
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Ajustador de apariencia en vivo"
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "即時外觀調整器"
+            "value" : "Réglage d’apparence en direct"
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "实时外观调节器"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "실시간 모양 조절기"
+            "value" : "Regolazione dell’aspetto dal vivo"
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "ライブ外観チューナー"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
+            "state" : "translated",
+            "value" : "ការកែរូបរាងផ្ទាល់"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실시간 모양 조절기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
+            "state" : "translated",
+            "value" : "Direkte justering av utseende"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
+            "state" : "translated",
+            "value" : "Dostrajanie wyglądu na żywo"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
+            "state" : "translated",
+            "value" : "Ajuste de aparência ao vivo"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
+            "state" : "translated",
+            "value" : "Настройка оформления в реальном времени"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
+            "state" : "translated",
+            "value" : "ปรับลักษณะที่ปรากฏแบบสด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
+            "state" : "translated",
+            "value" : "Canlı Görünüm Ayarı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
+            "state" : "translated",
+            "value" : "Налаштування вигляду наживо"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Live Appearance Tuner"
+            "state" : "translated",
+            "value" : "Tinh chỉnh giao diện trực tiếp"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实时外观调节器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "即時外觀調整器"
           }
         }
       }

@@ -5,52 +5,52 @@
       "comment" : "Settings > Accounts > Billing: how many of the team's credits this member has drawn of the limit the team set ({used} and {limit} are whole numbers).",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "You have used {used} of the {limit} credits your team lets you draw."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدمت {used} من أصل {limit} رصيدًا يسمح لك فريقك باستخدامها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iskoristili ste {used} od {limit} kredita koje vam tim dozvoljava."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du har brugt {used} af de {limit} kreditter, dit team lader dig bruge."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast {used} von {limit} Guthaben verbraucht, die dein Team dir zugesteht."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "Has usado {used} de los {limit} créditos que tu equipo te permite usar."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "Vous avez utilisé {used} des {limit} crédits que votre équipe vous accorde."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "Hai usato {used} dei {limit} crediti che il team ti consente."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "អ្នកបានប្រើ {used} ក្នុងចំណោម {limit} ក្រេឌីតដែលក្រុមអនុញ្ញាត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "팀이 허용한 {limit} 크레딧 중 {used}을(를) 사용했습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "Du har brukt {used} av de {limit} kredittene teamet lar deg bruke."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "Wykorzystano {used} z {limit} kredytów przyznanych przez zespół."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "Você usou {used} dos {limit} créditos que sua equipe permite."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "Использовано {used} из {limit} кредитов, доступных вам в команде."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "คุณใช้ไปแล้ว {used} จาก {limit} เครดิตที่ทีมอนุญาต"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "Ekibinizin size tanıdığı {limit} kredinin {used} kadarını kullandınız."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "Використано {used} з {limit} кредитів, доступних вам у команді."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "Bạn đã dùng {used} trên {limit} tín dụng nhóm cho phép."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "你已使用团队允许的 {limit} 点中的 {used} 点。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You have used {used} of the {limit} credits your team lets you draw."
+            "state" : "translated",
+            "value" : "你已使用團隊允許的 {limit} 點中的 {used} 點。"
           }
         }
       }

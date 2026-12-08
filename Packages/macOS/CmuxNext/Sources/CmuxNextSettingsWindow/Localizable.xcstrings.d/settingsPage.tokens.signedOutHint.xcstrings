@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.tokens.signedOutHint" : {
+      "comment" : "Settings > Developer > API tokens: hint under the signed-out message",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create personal or team tokens to call cmux from scripts and CI."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أنشئ رموزًا شخصية أو للفريق لاستدعاء cmux من البرامج النصية وCI."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Napravite lične ili timske tokene za pozivanje cmuxa iz skripti i CI-ja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opret personlige tokens eller team-tokens for at kalde cmux fra scripts og CI."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erstelle persönliche oder Team-Tokens, um cmux aus Skripten und CI aufzurufen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crea tokens personales o de equipo para llamar a cmux desde scripts y CI."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Créez des jetons personnels ou d’équipe pour appeler cmux depuis des scripts et la CI."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crea token personali o del gruppo per usare cmux da script e CI."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "個人用またはチーム用のトークンを作成すると、スクリプトや CI から cmux を呼び出せます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្កើតថូខឹនផ្ទាល់ខ្លួន ឬសម្រាប់ក្រុម ដើម្បីហៅ cmux ពីស្គ្រីប និង CI។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인 또는 팀 토큰을 생성하여 스크립트와 CI에서 cmux를 호출하십시오."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opprett personlige tokener eller team-tokener for å kalle cmux fra skript og CI."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utwórz tokeny osobiste lub zespołowe, aby wywoływać cmux ze skryptów i CI."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crie tokens pessoais ou da equipe para chamar o cmux de scripts e CI."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Создайте личные или командные токены, чтобы вызывать cmux из скриптов и CI."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สร้างโทเค็นส่วนตัวหรือของทีมเพื่อเรียก cmux จากสคริปต์และ CI"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux'u betiklerden ve CI'dan çağırmak için kişisel veya ekip belirteçleri oluşturun."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Створіть особисті або командні токени, щоб викликати cmux зі скриптів і CI."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tạo token cá nhân hoặc của nhóm để gọi cmux từ script và CI."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建个人或团队令牌，即可从脚本和 CI 调用 cmux。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建立個人或團隊權杖，即可從指令碼和 CI 呼叫 cmux。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

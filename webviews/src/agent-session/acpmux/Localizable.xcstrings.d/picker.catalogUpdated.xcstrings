@@ -5,52 +5,52 @@
       "comment" : "Agent pane model picker refresh",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Models updated {date}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حُدّثت النماذج {date}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modeli ažurirani {date}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modeller opdateret {date}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modelle aktualisiert: {date}"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "Modelos actualizados el {date}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "Modèles mis à jour {date}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "Modelli aggiornati il {date}"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "បានធ្វើបច្ចុប្បន្នភាពម៉ូដែល {date}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "모델 업데이트: {date}"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "Modeller oppdatert {date}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "Modele zaktualizowano {date}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "Modelos atualizados em {date}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "Модели обновлены {date}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "อัปเดตโมเดลเมื่อ {date}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "Modeller güncellendi: {date}"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "Моделі оновлено {date}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "Đã cập nhật mô hình {date}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "模型更新于 {date}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models updated {date}"
+            "state" : "translated",
+            "value" : "模型更新於 {date}"
           }
         }
       }

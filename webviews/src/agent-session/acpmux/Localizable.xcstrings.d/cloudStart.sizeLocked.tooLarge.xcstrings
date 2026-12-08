@@ -5,52 +5,52 @@
       "comment" : "Agent pane: a Cloud start refused because the folder needs a larger machine than any plan includes. {size} is a machine size such as '32 vCPU and 64 GB memory'",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This folder is too large for Cloud. It needs {size}."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا المجلد كبير جدًا على Cloud. يحتاج إلى {size}."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ova mapa je prevelika za Cloud. Treba joj {size}."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne mappe er for stor til Cloud. Den kræver {size}."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Ordner ist zu groß für Cloud. Er braucht {size}."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "Esta carpeta es demasiado grande para Cloud. Necesita {size}."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "Ce dossier est trop volumineux pour Cloud. Il nécessite {size}."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "Questa cartella è troppo grande per Cloud. Richiede {size}."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "ថតនេះធំពេកសម្រាប់ Cloud។ វាត្រូវការ {size}។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "이 폴더는 Cloud에 비해 너무 큽니다. {size}이(가) 필요합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "Denne mappen er for stor for Cloud. Den trenger {size}."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "Ten folder jest za duży dla Cloud. Wymaga {size}."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "Esta pasta é grande demais para o Cloud. Ela precisa de {size}."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "Эта папка слишком велика для Cloud. Ей нужно {size}."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "โฟลเดอร์นี้ใหญ่เกินไปสำหรับ Cloud ต้องใช้ {size}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "Bu klasör Cloud için çok büyük. {size} gerekiyor."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "Ця папка завелика для Cloud. Їй потрібно {size}."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "Thư mục này quá lớn cho Cloud. Cần {size}."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "此文件夹对 Cloud 来说太大，需要 {size}。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder is too large for Cloud. It needs {size}."
+            "state" : "translated",
+            "value" : "此資料夾對 Cloud 來說太大，需要 {size}。"
           }
         }
       }

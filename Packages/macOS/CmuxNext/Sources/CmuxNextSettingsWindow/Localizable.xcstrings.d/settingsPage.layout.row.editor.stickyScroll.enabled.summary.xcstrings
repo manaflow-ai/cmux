@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.editor.stickyScroll.enabled.summary" : {
+      "comment" : "Settings > editor > Display: the one-line description under the 'Sticky scroll' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin enclosing function and class headers at the top while scrolling."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يثبّت عناوين الدوال والفئات المحيطة في الأعلى أثناء التمرير."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pribija zaglavlja obuhvatnih funkcija i klasa na vrh tokom pomjeranja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fastgør overskrifterne for omsluttende funktioner og klasser øverst under rulning."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hält beim Scrollen die Kopfzeilen umgebender Funktionen und Klassen oben fest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fija arriba los encabezados de la función y la clase contenedoras al desplazarte."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Épingle en haut les en-têtes de la fonction et de la classe englobantes pendant le défilement."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fissa in alto le intestazioni di funzione e classe contenitrici durante lo scorrimento."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクロール中も、外側の関数やクラスの見出しを上部に固定します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ខ្ទាស់ក្បាលអនុគមន៍ និងថ្នាក់ដែលព័ទ្ធជុំវិញនៅខាងលើ ពេលរំកិល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크롤하는 동안 바깥 함수와 클래스 머리글을 위쪽에 고정합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fester overskriftene til omsluttende funksjoner og klasser øverst mens du ruller."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przypina u góry nagłówki otaczających funkcji i klas podczas przewijania."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fixa no topo os cabeçalhos da função e da classe envolventes durante a rolagem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрепляет заголовки охватывающих функций и классов вверху при прокрутке."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตรึงส่วนหัวของฟังก์ชันและคลาสที่ครอบอยู่ไว้ด้านบนขณะเลื่อน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaydırırken kapsayan işlev ve sınıf başlıklarını üstte sabitler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закріплює заголовки охопних функцій і класів угорі під час прокручування."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ghim tiêu đề hàm và lớp bao quanh ở trên khi cuộn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "滚动时将外层函数和类的标题固定在顶部。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "捲動時將外層函式和類別的標題固定在頂部。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -5,52 +5,52 @@
       "comment" : "Billing: auto top-up state; %1$@ spent of the monthly cap %2$@.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة الشحن التلقائية مفعّلة: استُخدم %1$@ من %2$@ هذا الشهر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatska dopuna je uključena: ovog mjeseca iskorišteno %1$@ od %2$@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk optankning er slået til: %1$@ af %2$@ brugt denne måned"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisches Aufladen ist an: %1$@ von %2$@ diesen Monat genutzt"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "La recarga automática está activada: %1$@ de %2$@ usados este mes"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "Le rechargement automatique est activé : %1$@ sur %2$@ utilisés ce mois-ci"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "La ricarica automatica è attiva: usati %1$@ su %2$@ questo mese"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "ការបញ្ចូលទឹកប្រាក់ស្វ័យប្រវត្តិត្រូវបានបើក៖ បានប្រើ %1$@ ក្នុងចំណោម %2$@ ខែនេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "자동 충전 켜짐: 이번 달 %2$@ 중 %1$@ 사용"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "Automatisk påfylling er på: %1$@ av %2$@ brukt denne måneden"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "Automatyczne doładowanie jest włączone: w tym miesiącu wykorzystano %1$@ z %2$@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "A recarga automática está ativada: %1$@ de %2$@ usados este mês"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "Автопополнение включено: в этом месяце использовано %1$@ из %2$@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "การเติมเงินอัตโนมัติเปิดอยู่: ใช้ไป %1$@ จาก %2$@ ในเดือนนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "Otomatik yükleme açık: bu ay %2$@ tutarın %1$@ kadarı kullanıldı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "Автопоповнення ввімкнено: цього місяця використано %1$@ з %2$@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "Tự động nạp đang bật: đã dùng %1$@ trên %2$@ trong tháng này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "自动充值已开启：本月已用 %1$@，上限 %2$@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is on: %1$@ of %2$@ used this month"
+            "state" : "translated",
+            "value" : "自動儲值已開啟：本月已用 %1$@，上限 %2$@"
           }
         }
       }

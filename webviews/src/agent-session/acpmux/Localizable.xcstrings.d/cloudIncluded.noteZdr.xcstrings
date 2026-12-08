@@ -5,52 +5,52 @@
       "comment" : "Beside the plan's included model in the Cloud model picker: the plan covers it and prompts are not kept by the provider.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Included · ZDR"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مضمّن · ZDR"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uključeno · ZDR"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inkluderet · ZDR"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inklusive · ZDR"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "Incluido · ZDR"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "Inclus · ZDR"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "Incluso · ZDR"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "រួមបញ្ចូល · ZDR"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "포함 · ZDR"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "Inkludert · ZDR"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "W planie · ZDR"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "Incluído · ZDR"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "Включено · ZDR"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "รวมอยู่ · ZDR"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "Dahil · ZDR"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "Включено · ZDR"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "Đã bao gồm · ZDR"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "已包含 · ZDR"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "state" : "translated",
+            "value" : "已包含 · ZDR"
           }
         }
       }

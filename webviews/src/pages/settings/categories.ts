@@ -4,7 +4,7 @@
 // page and the GPUI client render it from there (layer-ownership.md L5). Routes still accept the schema's section
 // ids (`app settings <section>`, `#/settings/rooms`): each category lists them as `aliases`.
 import { rowsByKey, schema, type LocalizedText, type SchemaRow } from "./schema";
-import { PHASE1_LAYOUT } from "./phase1Overhaul";
+import { PHASE1_LAYOUT, phase1SidebarKey } from "./phase1Overhaul";
 
 /** The non-schema parts this page knows how to draw (Swift `SettingsPageLayout.Card`). */
 export const CATEGORY_CARDS = [
@@ -136,7 +136,7 @@ export function shownSidebarSections(devBuild: boolean): Array<{ section: Sideba
       result.push({
         section: {
           id: group.id,
-          title: { text: group.label, key: null },
+          title: { text: group.label, key: phase1SidebarKey(group.id) },
           categories: members.map((c) => c.id),
         },
         categories: members,

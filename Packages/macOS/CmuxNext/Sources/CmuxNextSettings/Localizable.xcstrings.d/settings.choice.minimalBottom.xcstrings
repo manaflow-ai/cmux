@@ -10,124 +10,124 @@
             "value" : "Settings and Account Row"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "صف الإعدادات والحساب"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Red postavki i računa"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rækken Indstillinger og konto"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeile „Einstellungen und Account“"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fila de ajustes y cuenta"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ligne Réglages et compte"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riga Impostazioni e account"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "設定とアカウントの行"
           }
         },
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "ជួរការកំណត់ និងគណនី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "설정 및 계정 행"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Raden Innstillinger og konto"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Wiersz ustawień i konta"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Linha de ajustes e conta"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Строка настроек и аккаунта"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "แถวการตั้งค่าและบัญชี"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Ayarlar ve hesap satırı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Рядок налаштувань і облікового запису"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Hàng Cài đặt và tài khoản"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "设置和账户行"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "設定和帳號列"
           }
         }
       }

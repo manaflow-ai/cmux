@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.appearance.wallpaperLighting.summary" : {
+      "comment" : "Settings > appearance > Background: the one-line description under the 'Wallpaper Lighting' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Treats the wallpaper as a light source so glass edges and chrome catch its hue."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعامل الخلفية كمصدر ضوء فتلتقط حواف الزجاج والإطار لونها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozadinu koristi kao izvor svjetla, pa ivice stakla i okviri poprimaju njenu nijansu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruger baggrundsbilledet som lyskilde, så glaskanter og rammer får dets farvetone."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nutzt das Hintergrundbild als Lichtquelle, sodass Glaskanten und Rahmen seinen Farbton aufnehmen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa el fondo como fuente de luz para que los bordes de cristal y el marco tomen su tono."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traite le fond d’écran comme une source de lumière dont la teinte se reflète sur les bords vitrés."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa lo sfondo come fonte di luce, così bordi di vetro e cornici ne riflettono la tinta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "壁紙を光源として扱い、ガラスの縁やウインドウの枠にその色合いを映します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ចាត់ទុកផ្ទាំងរូបភាពជាប្រភពពន្លឺ ដើម្បីឱ្យគែមកញ្ចក់ និងស៊ុមទទួលពណ៌របស់វា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배경화면을 광원으로 삼아 유리 가장자리와 테두리에 그 색조가 비치게 합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruker bakgrunnsbildet som lyskilde, så glasskanter og rammer får fargetonen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tapeta działa jak źródło światła, a krawędzie szkła i ramki przejmują jej barwę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trata o papel de parede como fonte de luz para que bordas de vidro e molduras reflitam seu tom."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обои становятся источником света: края стекла и рамки окна принимают их оттенок."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้ภาพพื้นหลังเป็นแหล่งแสง ให้ขอบกระจกและกรอบรับสีของภาพ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duvar kâğıdını ışık kaynağı gibi kullanır; cam kenarları ve çerçeve onun tonunu alır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Шпалери стають джерелом світла: краї скла й рамки вікна набувають їхнього відтінку."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xem hình nền như nguồn sáng để viền kính và khung mang sắc màu của nó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将壁纸视为光源，让玻璃边缘和界面框架映出它的色调。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將背景圖片視為光源，讓玻璃邊緣和介面框架映出它的色調。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

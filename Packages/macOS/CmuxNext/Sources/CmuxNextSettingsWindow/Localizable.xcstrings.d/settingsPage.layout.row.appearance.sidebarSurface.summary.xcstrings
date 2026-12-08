@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.appearance.sidebarSurface.summary" : {
+      "comment" : "Settings > sidebar > Layout and Style: the one-line description under the 'Sidebar background' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Match the main pane surface or use a separate rail background."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مطابقة سطح الجزء الرئيسي أو استخدام خلفية منفصلة للشريط الجانبي."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ista površina kao glavno okno ili zasebna pozadina bočne trake."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samme flade som hovedruden eller en separat baggrund til indholdsoversigten."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie die Hauptfläche oder mit eigenem Hintergrund für die Seitenleiste."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Igual que el panel principal o con un fondo propio para la barra lateral."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Identique au volet principal ou avec un fond distinct pour la barre latérale."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uguale al riquadro principale o con uno sfondo separato per la barra laterale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メインのペインと同じ面にするか、サイドバー専用の背景を使います。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ដូចផ្ទៃផ្ទាំងមេ ឬប្រើផ្ទៃខាងក្រោយដាច់ដោយឡែកសម្រាប់របារចំហៀង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메인 패인과 같은 표면을 쓰거나 별도의 사이드바 배경을 사용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samme flate som hovedruten eller en egen bakgrunn for sidepanelet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taki jak główny panel albo osobne tło paska bocznego."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Igual ao painel principal ou com um fundo separado para a barra lateral."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Как у основной панели или отдельный фон боковой панели."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ให้เหมือนพื้นผิวบานหน้าต่างหลัก หรือใช้พื้นหลังแยกสำหรับแถบด้านข้าง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ana bölme yüzeyiyle aynı ya da ayrı bir kenar çubuğu arka planı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Як в основної панелі або окреме тло бічної панелі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giống bề mặt ngăn chính hoặc dùng nền riêng cho thanh bên."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与主窗格表面一致，或使用单独的边栏背景。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "與主窗格表面一致，或使用獨立的側邊欄背景。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

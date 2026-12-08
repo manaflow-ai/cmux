@@ -20,11 +20,13 @@ const UNAVAILABLE_QUIET_MS = 10_000;
 export function retryParts(t: Translate, retry: AcpmuxTurnRetry): { label: string; detail?: string } {
   const label = t(retryBusy(retry) ? "capacity.live" : "turn.live.retry.unavailable");
   // A connection failure acpmux classified (hub/outage.rs) names what it could not reach.
-  const outage = retry.cause
-    ? t(retry.cause === "dns" ? "turn.live.retry.outage.dns" : "turn.live.retry.outage.host", {
-        host: retry.host ?? t("turn.live.retry.outage.theApi"),
-      })
-    : undefined;
+  // Whole sentences per case, so each language orders its own words (never "the API" put into {host}).
+  const dns = retry.cause === "dns";
+  const outage = !retry.cause
+    ? undefined
+    : retry.host === undefined
+      ? t(dns ? "turn.live.retry.outage.apiDns" : "turn.live.retry.outage.api")
+      : t(dns ? "turn.live.retry.outage.dns" : "turn.live.retry.outage.host", { host: retry.host });
   const count =
     retry.attempt === undefined
       ? undefined

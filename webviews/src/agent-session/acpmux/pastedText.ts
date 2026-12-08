@@ -31,7 +31,7 @@ export const PASTE_FILE_CHARS = 1024 * 1024;
 /// one UTF-8 encode on the main thread: 4M characters took 11 ms in Chromium (48 ms with 4x CPU
 /// throttle, the CI runner's typing p95 of 42-77 ms on a 100 MB paste), 1M takes 1 ms (4 ms).
 const FILE_SLICE_CHARS = 1024 * 1024;
-export const PASTED_TEXT_NAME = "Pasted text.txt";
+export const PASTED_TEXT_NAME = "Pasted text.txt"; // l10n-exempt: file name sent to the agent
 
 /// A paste past PASTE_FILE_CHARS as the file it goes as (its copy is saved where the agent reads
 /// it), made a slice per task so a 100 MB paste never holds the page while its bytes are made.

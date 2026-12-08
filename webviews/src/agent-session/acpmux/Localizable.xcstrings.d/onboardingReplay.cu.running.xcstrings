@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.cu.running" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verify dark mode toggle, tokens, contrast, and interactive states"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التحقق من مفتاح الوضع الداكن والرموز والتباين والحالات التفاعلية"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provjeri prekidač tamnog načina, tokene, kontrast i interaktivna stanja"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tjek knap til mørk tilstand, tokens, kontrast og interaktive tilstande"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dunkelmodus-Schalter, Tokens, Kontrast und interaktive Zustände prüfen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificar el interruptor de modo oscuro, los tokens, el contraste y los estados interactivos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifier le bouton du mode sombre, les jetons, le contraste et les états interactifs"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifica interruttore della modalità scura, token, contrasto e stati interattivi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダークモードの切り替え、トークン、コントラスト、インタラクティブな状態を確認"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្ទៀងផ្ទាត់ប៊ូតុងរបៀបងងឹត token កម្រិតពណ៌ និងស្ថានភាពអន្តរកម្ម"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다크 모드 전환, 토큰, 대비, 인터랙티브 상태 확인"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sjekk bryter for mørk modus, tokener, kontrast og interaktive tilstander"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprawdź przełącznik trybu ciemnego, tokeny, kontrast i stany interaktywne"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificar a alternância do modo escuro, tokens, contraste e estados interativos"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверить переключатель тёмной темы, токены, контраст и интерактивные состояния"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตรวจปุ่มสลับโหมดมืด โทเค็น คอนทราสต์ และสถานะแบบโต้ตอบ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karanlık mod anahtarını, belirteçleri, kontrastı ve etkileşimli durumları doğrula"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перевірити перемикач темної теми, токени, контраст та інтерактивні стани"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kiểm tra nút bật chế độ tối, token, độ tương phản và trạng thái tương tác"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "验证深色模式切换、令牌、对比度和交互状态"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證深色模式切換、權杖、對比度和互動狀態"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

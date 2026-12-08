@@ -3,7 +3,7 @@
 export function watchedApp(family: string): string {
   // l10n-allow: product names (Codex, Claude Code, Antigravity), never translated.
   if (family === "antigravity") return "Antigravity";
-  return family === "codex" ? "Codex" : family === "claude" ? "Claude Code" : family;
+  return family === "codex" ? "Codex" : family === "claude" ? "Claude Code" : family; // l10n-exempt: harness brand name
 }
 
 /// Whether a terminal holds this chat's conversation (acpmux `hub/terminal_owner.rs` tags it `held: terminal`):

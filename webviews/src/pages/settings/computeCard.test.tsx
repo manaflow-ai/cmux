@@ -51,7 +51,7 @@ test("one click applies: Scale up sends one set and draws the answer", async () 
 test("the empty team holds with the dial disabled", async () => {
   const page = await render(mockAllotments.empty);
   expect(card(page).querySelector("[data-compute-sentence]")?.textContent).toBe(
-    "No one has used Cloud yet. 7 seats include $175 a month. Nothing to decide.",
+    "No Cloud use yet. 7 seats include $175 a month.",
   );
   for (const position of ["down", "hold", "up"]) expect(option(page, position).disabled).toBe(true);
   expect(card(page).querySelector("[data-compute-table]")).toBeNull();

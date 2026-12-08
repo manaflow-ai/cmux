@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.display.layout.composer.summary" : {
+      "comment" : "Settings > chat > Display and Layout: the one-line description under the 'Message box shape' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose rounded, pill, or docked square styling for the composer."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر نمطًا مستديرًا أو كبسوليًا أو مربعًا مثبتًا لمربع الكتابة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite zaobljeni, oblik pilule ili usidreni kvadratni stil polja za poruku."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg afrundet, pilleformet eller fastgjort firkantet stil til beskedfeltet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abgerundet, Pillenform oder angedockt eckig für das Eingabefeld."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige un estilo redondeado, de píldora o cuadrado acoplado para el cuadro de mensaje."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez un style arrondi, en pilule ou carré ancré pour la zone de saisie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli uno stile arrotondato, a pillola o quadrato ancorato per la casella di scrittura."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入力欄のスタイルを、角丸、ピル型、下部に固定した四角形から選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសរចនាប័ទ្មជ្រុងមូល រាងគ្រាប់ថ្នាំ ឬការ៉េភ្ជាប់សម្រាប់ប្រអប់សរសេរ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지 입력란을 둥근 모서리, 알약형, 하단 고정 사각형 중에서 고릅니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg avrundet, pille eller forankret firkantet stil for meldingsfeltet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz zaokrąglony, pigułkowy lub zadokowany kwadratowy styl pola wiadomości."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha estilo arredondado, em pílula ou quadrado fixo para a caixa de mensagem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скруглённая, капсульная или прикреплённая квадратная форма поля ввода."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกรูปแบบโค้งมน แคปซูล หรือสี่เหลี่ยมติดขอบสำหรับช่องพิมพ์ข้อความ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İleti kutusu için yuvarlak, hap veya sabitlenmiş kare stilini seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Заокруглена, капсульна або прикріплена квадратна форма поля введення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn kiểu bo tròn, viên thuốc hoặc vuông gắn đáy cho ô soạn tin."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为输入框选择圆角、胶囊或贴底方形样式。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為輸入框選擇圓角、膠囊或貼底方形樣式。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

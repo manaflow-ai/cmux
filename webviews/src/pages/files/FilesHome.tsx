@@ -4,6 +4,7 @@ import { FileIcon } from "../../file-icons";
 import { DrivenList, DrivenRow } from "../../ui/DrivenList";
 import { FileOutlineIcon, FilePlusIcon, FolderIcon, SearchIcon } from "./FilesIcons";
 import { parentPath, type SearchHit } from "./store";
+import { useFilesStrings } from "./filesStrings";
 
 /** A search match in a list its search field drives (ui/DrivenList): the field keeps the keyboard and
  *  its arrows move `active`; a press or Return on the row picks it. */
@@ -66,6 +67,7 @@ export const FilesHome = memo(function FilesHome({
   onChooseFolder(): void;
   onOpenRecent(path: string): void;
 }) {
+  const strings = useFilesStrings();
   const trimmed = searchQuery.trim();
 
   return (
@@ -79,7 +81,7 @@ export const FilesHome = memo(function FilesHome({
             ref={searchInputRef}
             type="text"
             className="fv-search-input"
-            placeholder="Search for files, folders..."
+            placeholder={strings.t("files.search.placeholder")}
             value={searchQuery}
             onFocus={onSearchFocus}
             onChange={(event) => onSearchChange(event.target.value)}
@@ -88,9 +90,9 @@ export const FilesHome = memo(function FilesHome({
         </label>
 
         {trimmed ? (
-          <DrivenList kind="listbox" label="Matching files and folders" className="fv-search-results">
+          <DrivenList kind="listbox" label={strings.t("files.search.resultsLabel")} className="fv-search-results">
             {searchHits.length === 0 ? (
-              <div className="fv-search-empty">No matching files or folders</div>
+              <div className="fv-search-empty">{strings.t("files.search.noResults")}</div>
             ) : (
               searchHits.map((hit, idx) => (
                 <SearchHitRow key={hit.path} hit={hit} active={idx === searchIndex} onPick={onPickHit} />
@@ -105,28 +107,28 @@ export const FilesHome = memo(function FilesHome({
                   <span className="fv-home-ico">
                     <FileOutlineIcon />
                   </span>
-                  <span className="fv-home-row-label">Browse Files</span>
+                  <span className="fv-home-row-label">{strings.t("files.home.browse")}</span>
                 </button>
               ) : null}
               <button type="button" className="fv-home-row" onClick={onNewFile}>
                 <span className="fv-home-ico">
                   <FilePlusIcon size={16} />
                 </span>
-                <span className="fv-home-row-label">New File</span>
+                <span className="fv-home-row-label">{strings.t("files.action.newFile")}</span>
               </button>
               {!isRemote ? (
                 <button type="button" className="fv-home-row" onClick={onChooseFolder}>
                   <span className="fv-home-ico">
                     <FolderIcon open={false} />
                   </span>
-                  <span className="fv-home-row-label">Open Folder…</span>
+                  <span className="fv-home-row-label">{strings.t("files.action.openFolder")}</span>
                 </button>
               ) : null}
             </div>
 
             {recents.length > 0 ? (
               <div className="fv-home-recents">
-                <div className="fv-home-section">Recents</div>
+                <div className="fv-home-section">{strings.t("files.home.recents")}</div>
                 {recents.map((path) => {
                   const name = path.slice(path.lastIndexOf("/") + 1);
                   const dir = parentPath(path);

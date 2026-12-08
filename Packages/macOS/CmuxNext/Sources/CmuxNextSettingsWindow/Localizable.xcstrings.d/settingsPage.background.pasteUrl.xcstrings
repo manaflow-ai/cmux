@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.background.pasteUrl" : {
+      "comment" : "Settings > Appearance > Window background: link pane's description",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paste an image or video URL to use as your window background."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الصق عنوان URL لصورة أو فيديو لاستخدامه خلفيةً للنافذة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zalijepite URL slike ili videa da ga koristite kao pozadinu prozora."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indsæt en URL til et billede eller en video for at bruge det som vinduesbaggrund."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Füge die URL eines Bilds oder Videos ein, um es als Fensterhintergrund zu verwenden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pega la URL de una imagen o un vídeo para usarlo como fondo de la ventana."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collez l’URL d’une image ou d’une vidéo pour l’utiliser comme fond de fenêtre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incolla l’URL di un’immagine o di un video da usare come sfondo della finestra."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "イメージまたはビデオの URL をペーストすると、ウインドウの背景として使用できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បិទភ្ជាប់ URL រូបភាព ឬវីដេអូ ដើម្បីប្រើជាផ្ទៃខាងក្រោយបង្អួចរបស់អ្នក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 또는 비디오 URL을 붙여넣어 윈도우 배경으로 사용하십시오."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lim inn URL-en til et bilde eller en video for å bruke det som vindusbakgrunn."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wklej adres URL obrazu lub wideo, aby użyć go jako tła okna."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cole a URL de uma imagem ou de um vídeo para usar como fundo da janela."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставьте URL изображения или видео, чтобы сделать его фоном окна."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วาง URL ของภาพหรือวิดีโอเพื่อใช้เป็นพื้นหลังหน้าต่าง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pencere arka planı olarak kullanmak için bir görüntü veya video URL'si yapıştırın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставте URL зображення або відео, щоб зробити його тлом вікна."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dán URL ảnh hoặc video để dùng làm nền cửa sổ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "粘贴图像或视频的 URL，将其用作窗口背景。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "貼上影像或影片的 URL，將其用作視窗背景。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

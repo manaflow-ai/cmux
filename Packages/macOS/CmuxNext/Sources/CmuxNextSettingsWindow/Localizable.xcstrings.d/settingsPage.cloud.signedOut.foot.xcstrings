@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.cloud.signedOut.foot" : {
+      "comment" : "Settings > Cloud when not signed in: the note below the card.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سجّل الدخول بحساب cmux.com لربط نماذج Cloud وتشغيل الأجهزة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prijavite se računom cmux.com da povežete Cloud modele i pokrenete mašine."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Log ind med din cmux.com-konto for at forbinde Cloud-modeller og starte maskiner."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Melde dich mit deinem cmux.com-Konto an, um Cloud-Modelle zu verbinden und Rechner zu starten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in with your cmux.com account to connect Cloud models and launch machines."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicia sesión con tu cuenta de cmux.com para conectar modelos de Cloud e iniciar máquinas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connectez-vous avec votre compte cmux.com pour connecter les modèles Cloud et lancer des machines."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accedi con il tuo account cmux.com per collegare i modelli Cloud e avviare macchine."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux.com アカウントでサインインすると、Cloud モデルの接続とマシンの起動ができます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ចូលដោយគណនី cmux.com របស់អ្នក ដើម្បីភ្ជាប់ម៉ូដែល Cloud និងបើកម៉ាស៊ីន។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux.com 계정으로 로그인하여 Cloud 모델을 연결하고 머신을 시작하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logg på med cmux.com-kontoen din for å koble til Cloud-modeller og starte maskiner."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zaloguj się kontem cmux.com, aby połączyć modele Cloud i uruchamiać maszyny."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre com sua conta cmux.com para conectar modelos do Cloud e iniciar máquinas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Войдите с учётной записью cmux.com, чтобы подключить облачные модели и запускать машины."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ลงชื่อเข้าใช้ด้วยบัญชี cmux.com เพื่อเชื่อมต่อโมเดล Cloud และเปิดเครื่อง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud modellerini bağlamak ve makine başlatmak için cmux.com hesabınızla oturum açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увійдіть з обліковим записом cmux.com, щоб підключити хмарні моделі й запускати машини."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đăng nhập bằng tài khoản cmux.com để kết nối mô hình Cloud và khởi chạy máy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 cmux.com 账户登录以连接云端模型并启动机器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 cmux.com 帳號登入以連接雲端模型並啟動機器。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

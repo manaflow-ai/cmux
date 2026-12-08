@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.appearance.mode.summary" : {
+      "comment" : "Settings > appearance > Theme: the one-line description under the 'Interface theme' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Follow macOS appearance or lock cmux to Light or Dark."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اتبع مظهر macOS أو ثبّت cmux على الفاتح أو الداكن."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pratite izgled macOS-a ili zaključajte cmux na svijetlo ili tamno."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Følg udseendet i macOS, eller lås cmux til lyst eller mørkt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dem macOS-Erscheinungsbild folgen oder cmux auf Hell oder Dunkel festlegen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sigue el aspecto de macOS o fija cmux en claro u oscuro."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suivez l’apparence de macOS ou forcez cmux en mode clair ou sombre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segui l’aspetto di macOS o blocca cmux su Chiaro o Scuro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS の外観に合わせるか、cmux をライトまたはダークに固定します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ធ្វើតាមរូបរាង macOS ឬចាក់សោ cmux ជាភ្លឺ ឬងងឹត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 모양을 따르거나 cmux를 밝게 또는 어둡게 고정합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Følg utseendet i macOS, eller lås cmux til lyst eller mørkt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopasuj do wyglądu macOS albo ustaw cmux na stałe jako jasny lub ciemny."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siga a aparência do macOS ou fixe o cmux em Claro ou Escuro."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Следовать оформлению macOS или закрепить светлую или тёмную тему."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้ตามลักษณะของ macOS หรือล็อก cmux เป็นสว่างหรือมืด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS görünümünü izleyin ya da cmux’u Açık veya Koyu olarak sabitleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слідувати вигляду macOS або закріпити світлу чи темну тему."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Theo giao diện macOS hoặc cố định cmux ở Sáng hay Tối."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随 macOS 外观，或将 cmux 固定为浅色或深色。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟隨 macOS 外觀，或將 cmux 固定為淺色或深色。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

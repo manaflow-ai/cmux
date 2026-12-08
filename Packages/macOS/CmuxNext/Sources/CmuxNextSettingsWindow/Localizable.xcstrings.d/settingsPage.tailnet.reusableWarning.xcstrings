@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "يبدو هذا بيانات اعتماد قابلة لإعادة الاستخدام يمكنها ضم أكثر من جهاز. يُفضّل مفتاح مصادقة مؤقت لمرة واحدة بمدة صلاحية قصيرة."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Ovo izgleda kao vjerodajnica za višekratnu upotrebu koja može pridružiti više mašina. Radije koristite privremeni jednokratni ključ s kratkim rokom važenja."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Det ligner en genbrugelig nøgle, der kan tilslutte mere end én maskine. Brug hellere en midlertidig engangsnøgle med kort udløbstid."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Das sieht nach einem wiederverwendbaren Zugang aus, mit dem mehr als eine Maschine beitreten kann. Verwende lieber einen kurzlebigen Einmal-Auth-Schlüssel mit kurzer Laufzeit."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Parece una credencial reutilizable que puede unir más de una máquina. Es preferible una clave de autenticación efímera, de un solo uso y con caducidad corta."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Cela ressemble à un identifiant réutilisable qui peut connecter plusieurs machines. Préférez une clé d’authentification éphémère à usage unique, avec une courte durée de validité."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Sembra una credenziale riutilizzabile che può far aderire più macchine. Meglio una chiave di autenticazione effimera e monouso con scadenza breve."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "複数のマシンを参加させられる再利用可能な認証情報のようです。有効期限が短い、一時的な使い捨て認証キーをおすすめします。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "នេះមើលទៅដូចជាព័ត៌មានសម្គាល់ដែលប្រើឡើងវិញបាន ហើយអាចឱ្យម៉ាស៊ីនច្រើនជាងមួយចូលរួម។ គួរប្រើសោផ្ទៀងផ្ទាត់បណ្ដោះអាសន្ន ប្រើតែម្ដង និងមានរយៈពេលខ្លី។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "여러 머신을 참여시킬 수 있는 재사용 가능한 자격 증명으로 보입니다. 만료 기간이 짧은 임시 일회용 인증 키를 사용하는 것이 좋습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Dette ser ut som en gjenbrukbar legitimasjon som kan koble til mer enn én maskin. Bruk heller en kortvarig engangsnøkkel med kort utløpstid."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "To wygląda na dane uwierzytelniające wielokrotnego użytku, które mogą dołączyć więcej niż jedną maszynę. Lepiej użyj tymczasowego, jednorazowego klucza z krótkim terminem ważności."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Parece uma credencial reutilizável que pode adicionar mais de uma máquina. Prefira uma chave de autenticação efêmera, de uso único e com validade curta."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Похоже, это многоразовые учётные данные, с которыми можно подключить больше одной машины. Лучше используйте временный одноразовый ключ аутентификации с коротким сроком действия."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "ดูเหมือนข้อมูลประจำตัวแบบใช้ซ้ำได้ซึ่งให้เครื่องเข้าร่วมได้มากกว่าหนึ่งเครื่อง ควรใช้คีย์ยืนยันตัวตนแบบชั่วคราวที่ใช้ครั้งเดียวและหมดอายุเร็ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Bu, birden fazla makineyi katabilen yeniden kullanılabilir bir kimlik bilgisine benziyor. Kısa süreli, geçici ve tek kullanımlık bir kimlik doğrulama anahtarı tercih edin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Схоже, це багаторазові облікові дані, з якими можна приєднати більше однієї машини. Краще використайте тимчасовий одноразовий ключ автентифікації з коротким терміном дії."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "Đây có vẻ là thông tin xác thực dùng lại được, có thể cho nhiều máy tham gia. Nên dùng khóa xác thực tạm thời, dùng một lần và có hạn ngắn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "这看起来是可重复使用的凭据，可以让多台机器加入。建议使用有效期短的临时一次性认证密钥。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "這看起來是可重複使用的憑證，可以讓多台機器加入。建議使用有效期限短的臨時一次性認證金鑰。"
           }
         }
       }

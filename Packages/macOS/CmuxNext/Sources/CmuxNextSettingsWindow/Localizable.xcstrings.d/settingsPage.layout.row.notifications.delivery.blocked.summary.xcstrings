@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.notifications.delivery.blocked.summary" : {
+      "comment" : "Settings > notifications > Delivery by Event: the one-line description under the 'Agent blocked' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How cmux alerts you when an agent stops and waits for input."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كيف ينبّهك cmux عندما يتوقف وكيل وينتظر إدخالًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kako vas cmux upozorava kada agent stane i čeka unos."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvordan cmux giver besked, når en agent stopper og venter på input."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie cmux dich benachrichtigt, wenn ein Agent anhält und auf Eingabe wartet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cómo te avisa cmux cuando un agente se detiene y espera una respuesta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comment cmux vous alerte quand un agent s’arrête et attend une saisie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come cmux ti avvisa quando un agente si ferma e attende un input."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが停止して入力を待っているときに、cmux がどう知らせるかを設定します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "របៀបដែល cmux ជូនដំណឹងពេលភ្នាក់ងារឈប់ ហើយរង់ចាំការបញ្ចូល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 멈추고 입력을 기다릴 때 cmux가 알리는 방식입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvordan cmux varsler deg når en agent stopper og venter på svar."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jak cmux powiadamia, gdy agent się zatrzymuje i czeka na dane."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Como o cmux avisa quando um agente para e espera uma resposta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Как cmux оповещает, когда агент останавливается и ждёт ввода."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วิธีที่ cmux แจ้งเตือนเมื่อเอเจนต์หยุดและรอข้อมูลจากคุณ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir ajan durup girdi beklediğinde cmux’un sizi nasıl uyaracağı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Як cmux сповіщає, коли агент зупиняється й чекає на введення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cách cmux báo khi tác tử dừng lại và chờ nhập liệu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体停下等待输入时 cmux 如何提醒你。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理停下等待輸入時 cmux 如何提醒你。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

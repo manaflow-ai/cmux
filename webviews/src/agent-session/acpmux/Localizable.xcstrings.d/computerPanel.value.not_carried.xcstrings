@@ -5,130 +5,130 @@
       "comment" : "Survives table value.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Not carried today"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يُنقل حاليًا"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Za sada se ne prenosi"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Følger ikke med i dag"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird derzeit nicht übernommen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "Por ahora no se traslada"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "Pas encore transféré"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "Per ora non viene trasferito"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "現在は引き継がれない"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "បច្ចុប្បន្នមិនយកតាម"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "현재 옮겨지지 않음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "Følger ikke med i dag"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "Obecnie nie jest przenoszone"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "Hoje não é transferido"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "Пока не переносится"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "ตอนนี้ยังไม่ย้ายตาม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "Şu an taşınmaz"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "Наразі не переноситься"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "Hiện chưa được chuyển theo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "目前不会带过去"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not carried today"
+            "state" : "translated",
+            "value" : "目前不會帶過去"
           }
         }
       }

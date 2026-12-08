@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.sidebar.cards.tips.summary" : {
+      "comment" : "Settings > sidebar > Layout and Style: the one-line description under the 'Show tips' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show a daily tip about a cmux feature you have not used yet."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض كل يوم تلميحًا عن ميزة في cmux لم تستخدمها بعد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje dnevni savjet o cmux funkciji koju još niste koristili."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser et dagligt tip om en cmux-funktion, du ikke har brugt endnu."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt täglich einen Tipp zu einer cmux-Funktion, die du noch nicht genutzt hast."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra cada día un consejo sobre una función de cmux que aún no has usado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche chaque jour une astuce sur une fonctionnalité de cmux que vous n’avez pas encore utilisée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra ogni giorno un suggerimento su una funzione di cmux che non hai ancora usato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "まだ使っていない cmux の機能について、毎日ひとつヒントを表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញគន្លឹះប្រចាំថ្ងៃអំពីមុខងារ cmux ដែលអ្នកមិនទាន់បានប្រើ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 사용하지 않은 cmux 기능에 대한 팁을 매일 하나씩 보여 줍니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser et daglig tips om en cmux-funksjon du ikke har brukt ennå."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codziennie porada o funkcji cmux, której jeszcze nie używano."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra diariamente uma dica sobre um recurso do cmux que você ainda não usou."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Каждый день совет о функции cmux, которой вы ещё не пользовались."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงเคล็ดลับประจำวันเกี่ยวกับฟีเจอร์ cmux ที่คุณยังไม่ได้ใช้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henüz kullanmadığınız bir cmux özelliği hakkında her gün bir ipucu gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Щодня порада про функцію cmux, якою ви ще не користувалися."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mỗi ngày hiện một mẹo về tính năng cmux bạn chưa dùng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每天显示一条你尚未使用的 cmux 功能提示。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每天顯示一則你尚未使用的 cmux 功能提示。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

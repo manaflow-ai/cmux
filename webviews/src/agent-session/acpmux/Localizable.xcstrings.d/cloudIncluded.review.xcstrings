@@ -5,52 +5,52 @@
       "comment" : "A button on a Cloud start that waits for the shared-data agreement: opens the consent sheet.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Review shared-data mode"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مراجعة وضع البيانات المشتركة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pregledaj način dijeljenih podataka"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gennemse tilstanden med delte data"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modus „Geteilte Daten“ prüfen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "Revisar el modo de datos compartidos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "Vérifier le mode données partagées"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "Rivedi la modalità dati condivisi"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "ពិនិត្យរបៀបចែករំលែកទិន្នន័យ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "데이터 공유 모드 검토"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "Se gjennom modus for delte data"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "Przejrzyj tryb udostępniania danych"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "Revisar o modo de dados compartilhados"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "Проверить режим общих данных"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "ตรวจสอบโหมดแชร์ข้อมูล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "Paylaşılan veri modunu incele"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "Переглянути режим спільних даних"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "Xem lại chế độ chia sẻ dữ liệu"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "查看数据共享模式"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Review shared-data mode"
+            "state" : "translated",
+            "value" : "檢視資料共享模式"
           }
         }
       }

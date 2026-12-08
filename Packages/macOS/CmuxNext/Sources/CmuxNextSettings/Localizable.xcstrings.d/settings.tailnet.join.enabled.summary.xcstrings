@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "يمكن لأجهزة Cloud الانضمام إلى tailnet الخاصة بك"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Cloud mašine se mogu pridružiti vašem tailnetu"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Cloud-maskiner kan tilslutte sig dit tailnet"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Cloud-Maschinen können deinem Tailnet beitreten"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Las máquinas de Cloud pueden unirse a tu tailnet"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Les machines Cloud peuvent rejoindre votre tailnet"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Le macchine Cloud possono unirsi alla tua tailnet"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Cloud マシンを tailnet に参加させられます"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីន Cloud អាចចូលរួម tailnet របស់អ្នក"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Cloud 머신이 tailnet에 참여할 수 있음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Cloud-maskiner kan koble seg til tailnettet ditt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Maszyny Cloud mogą dołączać do Twojego tailnetu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Máquinas Cloud podem entrar na sua tailnet"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Машины Cloud могут подключаться к вашему tailnet"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "เครื่อง Cloud เข้าร่วม tailnet ของคุณได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Cloud makineleri tailnet'inize katılabilir"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Машини Cloud можуть приєднуватися до вашого tailnet"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Máy Cloud có thể tham gia tailnet của bạn"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Cloud 机器可以加入你的 tailnet"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Cloud 機器可以加入你的 tailnet"
           }
         }
       }

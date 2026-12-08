@@ -5,52 +5,52 @@
       "comment" : "Billing: when the oldest bought credits expire; %@ is a date.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Oldest credits expire %@"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنتهي صلاحية أقدم رصيد في %@"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Najstariji krediti ističu %@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De ældste kreditter udløber %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die ältesten Credits verfallen am %@"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "Los créditos más antiguos caducan el %@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "Les crédits les plus anciens expirent le %@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "I crediti più vecchi scadono il %@"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "ក្រេឌីតចាស់បំផុតផុតកំណត់ %@"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "가장 오래된 크레딧 만료: %@"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "De eldste kredittene utløper %@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "Najstarsze kredyty wygasają %@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "Os créditos mais antigos expiram em %@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "Самые старые кредиты сгорят %@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "เครดิตเก่าสุดหมดอายุ %@"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "En eski krediler %@ tarihinde sona eriyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "Найстаріші кредити згорять %@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "Tín dụng cũ nhất hết hạn %@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "最早的额度将于 %@ 过期"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oldest credits expire %@"
+            "state" : "translated",
+            "value" : "最早的額度將於 %@ 到期"
           }
         }
       }

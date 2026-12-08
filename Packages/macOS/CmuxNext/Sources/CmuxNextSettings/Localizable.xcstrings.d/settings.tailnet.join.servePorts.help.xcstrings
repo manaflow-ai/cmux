@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "منافذ اختيارية للنشر عبر Tailscale Serve، مثل 3000 أو 8080:8443."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Opcionalni portovi za objavu kroz Tailscale Serve, npr. 3000 ili 8080:8443."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Valgfrie porte, der udgives via Tailscale Serve, f.eks. 3000 eller 8080:8443."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Optionale Ports, die über Tailscale Serve veröffentlicht werden, etwa 3000 oder 8080:8443."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Puertos opcionales para publicar a través de Tailscale Serve, como 3000 o 8080:8443."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Ports facultatifs à publier via Tailscale Serve, comme 3000 ou 8080:8443."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Porte facoltative da pubblicare tramite Tailscale Serve, come 3000 o 8080:8443."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Tailscale Serve で公開するポート（オプション）。例: 3000、8080:8443。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "ច្រកស្រេចចិត្តសម្រាប់ផ្សាយតាម Tailscale Serve ដូចជា 3000 ឬ 8080:8443។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Tailscale Serve로 공개할 포트(선택 사항)입니다. 예: 3000 또는 8080:8443."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Valgfrie porter som publiseres via Tailscale Serve, for eksempel 3000 eller 8080:8443."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Opcjonalne porty publikowane przez Tailscale Serve, np. 3000 lub 8080:8443."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Portas opcionais para publicar pelo Tailscale Serve, como 3000 ou 8080:8443."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Необязательные порты для публикации через Tailscale Serve, например 3000 или 8080:8443."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "พอร์ตที่จะเผยแพร่ผ่าน Tailscale Serve (ไม่บังคับ) เช่น 3000 หรือ 8080:8443"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Tailscale Serve üzerinden yayımlanacak isteğe bağlı bağlantı noktaları; örneğin 3000 veya 8080:8443."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Необов’язкові порти для публікації через Tailscale Serve, наприклад 3000 або 8080:8443."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Các cổng tùy chọn để công khai qua Tailscale Serve, ví dụ 3000 hoặc 8080:8443."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "可选，通过 Tailscale Serve 发布的端口，例如 3000 或 8080:8443。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "選填，透過 Tailscale Serve 發布的連接埠，例如 3000 或 8080:8443。"
           }
         }
       }

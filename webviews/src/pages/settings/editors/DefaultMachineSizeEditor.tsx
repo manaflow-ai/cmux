@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../context";
+import { t } from "../strings";
 import type { CloudPlanLimits } from "../ops";
 import { Select } from "./Select";
 import { DEFAULT_MACHINE_SIZE_AUTO, DEFAULT_MACHINE_SIZE_KEY, defaultMachineSizeOptions } from "./defaultMachineSize";
@@ -35,7 +36,9 @@ export function DefaultMachineSizeEditor({ row, value, disabled, labelId }: Edit
 
   const { selected, options, selectedLockedPlan, cloudLocked } = defaultMachineSizeOptions(value, plan);
   // No Cloud plan: Cloud itself is locked (every size needs at least cmux NEXT Plus); else the picked size's plan.
-  const lockNote = cloudLocked ? "Cloud needs cmux NEXT Plus" : selectedLockedPlan && `Requires ${selectedLockedPlan}`;
+  const lockNote = cloudLocked
+    ? t("settingsPage.cloud.needsPlus")
+    : selectedLockedPlan && t("settingsPage.cloud.requiresPlan", selectedLockedPlan);
   return (
     <span className="inline-flex items-center gap-2">
       {lockNote && (

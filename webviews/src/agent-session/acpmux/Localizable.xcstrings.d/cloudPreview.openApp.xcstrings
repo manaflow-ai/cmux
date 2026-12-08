@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "فتح التطبيق"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Otvori aplikaciju"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Åbn app"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "App öffnen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Abrir app"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Ouvrir l’app"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Apri app"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "アプリを開く"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "បើកកម្មវិធី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "앱 열기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Åpne app"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Otwórz aplikację"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Abrir app"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Открыть приложение"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "เปิดแอป"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Uygulamayı aç"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Відкрити програму"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "Mở ứng dụng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "打开 App"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open app"
+            "state" : "translated",
+            "value" : "打開 App"
           }
         }
       }

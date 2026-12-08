@@ -64,8 +64,8 @@ export interface BrowserImportLabels {
     tooltip: string | null;
   };
   summaryLine: () => string;
-  targetLabel?: string;
-  targetNew?: string;
+  targetLabel: string;
+  targetNew: string;
   importFromBrowserAria: (browserName: string, profileName?: string | null) => string;
   dataGroupAria: string;
 }
@@ -443,12 +443,12 @@ export function BrowserImportView({
                         {showsTarget && row.id && (
                           <span className="bi-row-target onb-import-target" data-shown="">
                             <Select
-                              label={labels.targetLabel ?? "Import Into"}
+                              label={labels.targetLabel}
                               value={row.target ?? NEW_PROFILE}
                               closeOnPick
                               align="end"
                               options={[
-                                { value: NEW_PROFILE, label: labels.targetNew ?? "New Profile" },
+                                { value: NEW_PROFILE, label: labels.targetNew },
                                 ...(importer?.targetChoices ?? []).map((choice) => ({
                                   value: choice.id,
                                   label: choice.name,

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.freezeHiddenTabs.summary" : {
+      "comment" : "Settings > browser > Memory: the one-line description under the 'Freeze hidden tabs' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause background Chromium tabs to reduce CPU and battery usage."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يوقف علامات تبويب Chromium في الخلفية مؤقتًا لتقليل استهلاك المعالج والبطارية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauzira Chromium kartice u pozadini radi manje potrošnje CPU-a i baterije."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sætter Chromium-faner i baggrunden på pause for at spare CPU og batteri."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausiert Chromium-Tabs im Hintergrund, um CPU und Akku zu schonen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausa las pestañas de Chromium en segundo plano para ahorrar CPU y batería."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Met en pause les onglets Chromium en arrière-plan pour économiser processeur et batterie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mette in pausa le schede Chromium in background per ridurre CPU e batteria."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドの Chromium タブを一時停止して、CPU とバッテリーの消費を抑えます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្អាកផ្ទាំង Chromium ក្នុងផ្ទៃខាងក្រោយ ដើម្បីកាត់បន្ថយការប្រើ CPU និងថ្ម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 Chromium 탭을 일시 정지해 CPU와 배터리 사용량을 줄입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setter Chromium-faner i bakgrunnen på pause for å spare CPU og batteri."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wstrzymuje karty Chromium w tle, aby zmniejszyć zużycie CPU i baterii."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausa abas do Chromium em segundo plano para reduzir uso de CPU e bateria."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приостанавливает фоновые вкладки Chromium, снижая нагрузку на ЦП и батарею."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "หยุดแท็บ Chromium เบื้องหลังชั่วคราวเพื่อลดการใช้ CPU และแบตเตอรี่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU ve pil kullanımını azaltmak için arka plandaki Chromium sekmelerini duraklatır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Призупиняє фонові вкладки Chromium, зменшуючи навантаження на ЦП і батарею."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tạm dừng thẻ Chromium chạy nền để giảm dùng CPU và pin."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂停后台 Chromium 标签页，以降低 CPU 和电池消耗。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫停背景 Chromium 分頁，以降低 CPU 和電池耗用。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -5,130 +5,130 @@
       "comment" : "Agent pane: a Cloud send waits while the app says whether this tab already holds a run; it starts by itself once the app answers",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Checking this tab, then starting in Cloud…"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ فحص علامة التبويب هذه، ثم البدء في Cloud…"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provjerava se ova kartica, zatim pokretanje u Cloudu…"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tjekker denne fane og starter derefter i Cloud…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Tab wird geprüft, dann wird in Cloud gestartet …"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "Comprobando esta pestaña y después iniciando en Cloud…"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "Vérification de cet onglet, puis démarrage dans Cloud…"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "Controllo di questa scheda, poi avvio in Cloud…"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "このタブを確認してから Cloud で開始します…"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "កំពុងពិនិត្យផ្ទាំងនេះ បន្ទាប់មកចាប់ផ្តើមក្នុង Cloud…"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "이 탭을 확인한 후 Cloud에서 시작하는 중…"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "Sjekker denne fanen, så starter i Cloud …"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "Sprawdzanie tej karty, a potem uruchamianie w Cloud…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "Verificando esta aba e depois iniciando no Cloud…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "Проверяем эту вкладку, затем запускаем в Cloud…"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "กำลังตรวจแท็บนี้ แล้วจะเริ่มใน Cloud…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "Bu sekme denetleniyor, ardından Cloud’da başlatılıyor…"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "Перевіряємо цю вкладку, потім запускаємо в Cloud…"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "Đang kiểm tra thẻ này rồi bắt đầu trên Cloud…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "正在检查此标签页，然后在 Cloud 中开始…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking this tab, then starting in Cloud…"
+            "state" : "translated",
+            "value" : "正在檢查此分頁，然後在 Cloud 中開始…"
           }
         }
       }

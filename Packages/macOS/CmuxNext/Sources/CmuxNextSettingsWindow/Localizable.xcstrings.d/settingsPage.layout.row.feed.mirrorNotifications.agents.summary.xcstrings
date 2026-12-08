@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.feed.mirrorNotifications.agents.summary" : {
+      "comment" : "Settings > notifications > Feed and Inbox: the one-line description under the 'Mirror agent alerts to Feed' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send agent notifications to your cmux Feed and connected iPhone."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يرسل إشعارات الوكلاء إلى موجز cmux وiPhone المتصل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šalje obavještenja agenata u vaš cmux feed i povezani iPhone."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender agentnotifikationer til dit cmux-feed og den tilsluttede iPhone."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sendet Agent-Mitteilungen an deinen cmux-Feed und das verbundene iPhone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envía las notificaciones de agentes a tu feed de cmux y al iPhone conectado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoie les notifications des agents à votre fil cmux et à l’iPhone connecté."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invia le notifiche degli agenti al feed di cmux e all’iPhone collegato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントの通知を cmux のフィードと接続中の iPhone に送ります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្ញើការជូនដំណឹងភ្នាក់ងារទៅព័ត៌មាន cmux និង iPhone ដែលបានភ្ជាប់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 알림을 cmux 피드와 연결된 iPhone으로 보냅니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender agentvarsler til cmux-feeden og tilkoblet iPhone."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wysyła powiadomienia agentów do kanału cmux i na połączony iPhone."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envia notificações de agentes ao seu Feed do cmux e ao iPhone conectado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправляет уведомления агентов в ленту cmux и на подключённый iPhone."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ส่งการแจ้งเตือนเอเจนต์ไปยังฟีด cmux และ iPhone ที่เชื่อมต่อ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajan bildirimlerini cmux Akışınıza ve bağlı iPhone’a gönderir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Надсилає сповіщення агентів у стрічку cmux і на під’єднаний iPhone."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gửi thông báo của tác tử tới Bảng tin cmux và iPhone đã kết nối."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将智能体通知发送到你的 cmux 动态和已连接的 iPhone。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將代理通知傳送到你的 cmux 動態和已連接的 iPhone。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

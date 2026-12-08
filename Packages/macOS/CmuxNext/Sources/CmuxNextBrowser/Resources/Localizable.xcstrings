@@ -6176,12 +6176,6 @@
             "value": "OK"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OK"
-          }
-        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -6191,7 +6185,7 @@
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "OK"
+            "value": "U redu"
           }
         },
         "da": {
@@ -6203,7 +6197,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bestätigen"
+            "value": "OK"
           }
         },
         "es": {
@@ -6215,10 +6209,16 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "D'ACCORD"
+            "value": "OK"
           }
         },
         "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        },
+        "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "OK"
@@ -6263,7 +6263,7 @@
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "OK"
+            "value": "ตกลง"
           }
         },
         "tr": {
@@ -6280,7 +6280,7 @@
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "OK"
           }
         },

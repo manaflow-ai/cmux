@@ -61,7 +61,7 @@ export function NewTabWidgets(props: NewTabWidgetsProps) {
     <AttachmentPreviewBoundary
       attachment={GRID}
       fallback={null}
-      failure="New Tab widget grid failed to draw; the page goes on without it"
+      failure="New Tab widget grid failed to draw; the page goes on without it" // l10n-exempt: error for the log
     >
       <WidgetGrid {...props} />
     </AttachmentPreviewBoundary>

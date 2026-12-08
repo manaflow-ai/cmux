@@ -6,6 +6,7 @@
 import type { LocalizedText } from "./schema";
 import { appLanguages } from "../shared/appLanguage";
 import { resolveLanguage } from "../shared/i18n";
+import { intl } from "../../ui/intl";
 
 type Catalog = Record<string, Record<string, string>>;
 
@@ -73,12 +74,31 @@ export function stringsTable(): object {
   return current;
 }
 
-/** A page string by key; `%@` placeholders take `args` in order. */
+/** `key`'s text in `table` for `args`: a plural string (`key#<category>` in the table, gen-strings.mjs)
+ * takes the form `locale`'s plural rules pick for the first argument. */
+function lookup(
+  table: Record<string, string> | undefined,
+  key: string,
+  args: ReadonlyArray<string | number>,
+  tag: string,
+) {
+  if (!table) return undefined;
+  if (`${key}#other` in table) {
+    const category = intl.PluralRules(tag).select(Number(args[0] ?? 0));
+    return table[`${key}#${category}`] ?? table[`${key}#other`];
+  }
+  return table[key];
+}
+
+/** A page string by key; `%@` and `%d` placeholders (or positional `%1$@`, `%1$d`) take `args` in
+ * order. A plural string (a catalog entry with plural variations) picks its form by the first. */
 export function t(key: string, ...args: Array<string | number>): string {
-  let text = current[key] ?? catalogNow().en?.[key] ?? key;
-  // Positional `%1$@` first (a translation may reorder them), then plain `%@` in order.
-  text = text.replace(/%(\d+)\$@/g, (whole, n) => (Number(n) <= args.length ? String(args[Number(n) - 1]) : whole));
-  for (const arg of args) text = text.replace("%@", String(arg));
+  let text = lookup(current, key, args, currentLocale) ?? lookup(catalogNow().en, key, args, "en") ?? key;
+  // Positional `%1$@` first (a translation may reorder them), then plain `%@` / `%d` in order.
+  text = text.replace(/%(\d+)\$(?:@|l?d)/g, (whole, n) =>
+    Number(n) <= args.length ? String(args[Number(n) - 1]) : whole,
+  );
+  for (const arg of args) text = text.replace(/%(?:@|l?d)/, String(arg));
   return text;
 }
 

@@ -18,30 +18,33 @@ export interface BindingQuery {
   filter?: BindingFilter;
 }
 
-export const SHORTCUT_CATEGORIES = [
-  "General & Palette",
-  "Tabs & Panes",
-  "Agent Chat & Chief",
-  "Browser & Terminal",
-  "System-Wide",
-] as const;
+/// Group ids, not titles: the page draws each as `keybindings.category.<id>` in the page's language
+/// (before, the English titles here were drawn as is, so a Japanese page showed "Tabs & Panes").
+export const SHORTCUT_CATEGORIES = ["general", "tabs", "agents", "browser", "system"] as const;
 
-export const OTHER_CATEGORY = "Other";
+export const OTHER_CATEGORY = "other";
+
+/** The catalog key of a group's title; a provider's own unknown category has none and shows as given. */
+export function categoryTitleKey(category: string): string | undefined {
+  return (SHORTCUT_CATEGORIES as readonly string[]).includes(category) || category === OTHER_CATEGORY
+    ? `keybindings.category.${category}`
+    : undefined;
+}
 
 const RAW_CATEGORY_MAP: Record<string, string> = {
-  window: "General & Palette",
-  settings: "General & Palette",
-  sidebar: "General & Palette",
-  remote: "General & Palette",
-  tab: "Tabs & Panes",
-  pane: "Tabs & Panes",
-  workspace: "Tabs & Panes",
-  screen: "Tabs & Panes",
-  agents: "Agent Chat & Chief",
-  notifications: "Agent Chat & Chief",
-  cloud: "Agent Chat & Chief",
-  browser: "Browser & Terminal",
-  terminal: "Browser & Terminal",
+  window: "general",
+  settings: "general",
+  sidebar: "general",
+  remote: "general",
+  tab: "tabs",
+  pane: "tabs",
+  workspace: "tabs",
+  screen: "tabs",
+  agents: "agents",
+  notifications: "agents",
+  cloud: "agents",
+  browser: "browser",
+  terminal: "browser",
   other: OTHER_CATEGORY,
 };
 
@@ -229,22 +232,22 @@ export function shortcutCategory(binding: Pick<Binding, "command" | "source" | "
   const command = binding.command;
   const lower = command.toLowerCase();
   if (binding.heldElsewhere || SYSTEM_WIDE_COMMANDS.has(command) || lower.includes("fromanyapp")) {
-    return "System-Wide";
+    return "system";
   }
   if (AGENT_CHIEF_COMMANDS.has(command) || startsWithAny(lower, AGENT_CHIEF_PREFIXES)) {
-    return "Agent Chat & Chief";
+    return "agents";
   }
   if (BROWSER_TERMINAL_COMMANDS.has(command) || startsWithAny(lower, BROWSER_TERMINAL_PREFIXES)) {
-    return "Browser & Terminal";
+    return "browser";
   }
   if (startsWithAny(lower, TABS_PANES_PREFIXES)) {
-    return "Tabs & Panes";
+    return "tabs";
   }
   if (startsWithAny(lower, GENERAL_PALETTE_PREFIXES)) {
-    return "General & Palette";
+    return "general";
   }
   if (binding.source === "ghostty" || binding.source === "ghostty-fallback") {
-    return "Browser & Terminal";
+    return "browser";
   }
   return OTHER_CATEGORY;
 }

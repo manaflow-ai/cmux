@@ -25,7 +25,7 @@
 // a later turn ends; the chat's own question is declined when the person types a reply instead
 // (App.tsx `withdrawForTypedReply`), and its transcript record then reads "Answered in chat"
 // (direct.ts `recordQuestion`); one the agent or a Stop withdrew leaves when acpmux says so.
-import { nextStepAsk, type NextStepAsk } from "../conversation/nextStepAsk";
+import { nextStepAsk, type NextStepAsk, type NextStepKey } from "../conversation/nextStepAsk";
 import { NEXT_STEP } from "../conversation/turns";
 import { askKey } from "../conversation/waitingAskStore";
 import type { AcpmuxPermission, AcpmuxRow } from "../model";
@@ -53,7 +53,7 @@ export const hatTag = (text: string | undefined): HatTag | undefined => {
 
 /// One answer the hat draws as a button. `key` names the pane's own words for an answer the
 /// next-step card made up (Yes, Not now).
-export type HatAnswer = { id: string; label: string; key?: "recap.yes" | "recap.notNow"; recommended?: boolean };
+export type HatAnswer = { id: string; label: string; key?: NextStepKey; recommended?: boolean };
 
 export type HatQuestion = {
   /// Stable while it waits: the permission id, or `next:<row id>` for a tagged ask.

@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "ضم أجهزة Cloud الجديدة تلقائيًا"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Automatski pridruži nove Cloud mašine"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Tilslut nye Cloud-maskiner automatisk"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Neue Cloud-Maschinen automatisch hinzufügen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Unir automáticamente las nuevas máquinas de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Connecter automatiquement les nouvelles machines Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Aggiungi automaticamente le nuove macchine Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "新しい Cloud マシンを自動的に参加させる"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "ចូលរួមម៉ាស៊ីន Cloud ថ្មីដោយស្វ័យប្រវត្តិ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "새 Cloud 머신 자동 참여"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Koble til nye Cloud-maskiner automatisk"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Automatycznie dołączaj nowe maszyny Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Adicionar novas máquinas Cloud automaticamente"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Автоматически подключать новые машины Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "ให้เครื่อง Cloud ใหม่เข้าร่วมโดยอัตโนมัติ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Yeni Cloud makinelerini otomatik olarak kat"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Автоматично приєднувати нові машини Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "Tự động cho máy Cloud mới tham gia"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "自动加入新的 Cloud 机器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join new Cloud machines automatically"
+            "state" : "translated",
+            "value" : "自動加入新的 Cloud 機器"
           }
         }
       }

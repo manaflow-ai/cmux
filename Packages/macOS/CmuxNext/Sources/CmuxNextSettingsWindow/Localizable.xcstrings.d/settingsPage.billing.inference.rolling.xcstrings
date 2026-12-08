@@ -5,52 +5,52 @@
       "comment" : "Billing: a rolling quota with no single reset time.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Frees up as older usage ages out"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُحرَّر تدريجيًا مع تقادم الاستخدام الأقدم"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oslobađa se kako stariji utrošak zastarijeva"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frigives, efterhånden som ældre forbrug udløber"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird frei, sobald ältere Nutzung herausfällt"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "Se libera a medida que caduca el uso más antiguo"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "Se libère à mesure que l’ancienne utilisation expire"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "Si libera man mano che l’uso più vecchio scade"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "ទំនេរឡើងវិញ នៅពេលការប្រើប្រាស់ចាស់ៗផុតកំណត់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "오래된 사용량이 지나면서 다시 확보됨"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "Frigjøres etter hvert som eldre bruk faller bort"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "Zwalnia się, gdy starsze użycie wygasa"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "É liberado conforme o uso mais antigo expira"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "Освобождается по мере устаревания прошлого использования"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "คืนโควตาเมื่อการใช้งานเก่าหมดช่วงเวลา"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "Eski kullanım süresi doldukça açılır"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "Звільняється, коли старе використання виходить з вікна"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "Được giải phóng dần khi lượt dùng cũ hết hạn"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "较早的用量过期后逐步释放"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frees up as older usage ages out"
+            "state" : "translated",
+            "value" : "較早的用量過期後逐步釋出"
           }
         }
       }

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.tailnet.join.ssh.summary" : {
+      "comment" : "Settings > devices > Tailscale: the one-line description under the 'Enable Tailscale SSH' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow SSH connections to joined Cloud machines through Tailscale."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسمح باتصالات SSH بالأجهزة السحابية المنضمّة عبر Tailscale."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dozvoljava SSH veze s pridruženim mašinama u oblaku preko Tailscalea."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillader SSH-forbindelser til tilføjede cloudmaskiner via Tailscale."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlaubt SSH-Verbindungen zu hinzugefügten Cloud-Rechnern über Tailscale."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite conexiones SSH a las máquinas unidas a través de Tailscale."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorise les connexions SSH aux machines cloud jointes via Tailscale."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente connessioni SSH alle macchine cloud aggiunte tramite Tailscale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参加したクラウドのマシンへの Tailscale 経由の SSH 接続を許可します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អនុញ្ញាតការតភ្ជាប់ SSH ទៅម៉ាស៊ីនពពកដែលបានភ្ជាប់តាម Tailscale។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tailscale을 통해 연결된 클라우드 머신에 SSH 접속을 허용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillater SSH-tilkoblinger til tilkoblede skymaskiner via Tailscale."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zezwala na połączenia SSH z dołączonymi maszynami przez Tailscale."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite conexões SSH às máquinas adicionadas via Tailscale."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешает SSH-подключения к подключённым облачным машинам через Tailscale."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อนุญาตการเชื่อมต่อ SSH กับเครื่องคลาวด์ที่เข้าร่วมผ่าน Tailscale"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Katılan bulut makinelerine Tailscale üzerinden SSH bağlantılarına izin verir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволяє SSH-підключення до під’єднаних хмарних машин через Tailscale."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép kết nối SSH tới máy đám mây đã tham gia qua Tailscale."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许通过 Tailscale 以 SSH 连接已加入的云端机器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許透過 Tailscale 以 SSH 連線已加入的雲端機器。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

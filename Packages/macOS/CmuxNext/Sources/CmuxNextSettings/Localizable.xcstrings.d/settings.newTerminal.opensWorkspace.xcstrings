@@ -4,130 +4,130 @@
     "settings.newTerminal.opensWorkspace" : {
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "New Terminal Opens a Workspace"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الطرفية الجديدة تفتح مساحة عمل"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Novi terminal otvara radni prostor"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ny terminal åbner et arbejdsområde"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neues Terminal öffnet einen Arbeitsbereich"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "Una terminal nueva abre un espacio de trabajo"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "Un nouveau terminal ouvre un espace de travail"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "Un nuovo terminale apre un’area di lavoro"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "新規ターミナルでワークスペースを開く"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "ទែមីណាល់ថ្មីបើកកន្លែងធ្វើការ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "새 터미널이 작업 공간을 엶"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "Ny terminal åpner et arbeidsområde"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "Nowy terminal otwiera obszar roboczy"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "Novo terminal abre um espaço de trabalho"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "Новый терминал открывает рабочее пространство"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "เทอร์มินัลใหม่เปิดเวิร์กสเปซ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "Yeni terminal bir çalışma alanı açar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "Новий термінал відкриває робочий простір"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "Thiết bị đầu cuối mới mở không gian làm việc"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "新建终端时打开工作区"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New Terminal Opens a Workspace"
+            "state" : "translated",
+            "value" : "新增終端機時開啟工作區"
           }
         }
       }

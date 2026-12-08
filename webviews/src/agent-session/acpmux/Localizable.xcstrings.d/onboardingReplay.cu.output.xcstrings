@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.cu.output" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dark theme toggled · 4 tokens checked · 16.4:1 AAA contrast · Build approved"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم تبديل السمة الداكنة · فُحصت 4 رموز · تباين 16.4:1 AAA · اعتُمد الإصدار"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamna tema uključena · provjerena 4 tokena · kontrast 16.4:1 AAA · build odobren"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mørkt tema slået til · 4 tokens tjekket · kontrast 16.4:1 AAA · build godkendt"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dunkles Design aktiviert · 4 Tokens geprüft · Kontrast 16.4:1 AAA · Build freigegeben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tema oscuro activado · 4 tokens revisados · contraste 16.4:1 AAA · compilación aprobada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thème sombre activé · 4 jetons vérifiés · contraste 16.4:1 AAA · build approuvé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tema scuro attivato · 4 token controllati · contrasto 16.4:1 AAA · build approvata"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダークテーマに切り替え · 4 トークンを確認 · コントラスト 16.4:1 AAA · ビルドを承認"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បានប្តូររចនាប័ទ្មងងឹត · បានពិនិត្យ 4 token · កម្រិតពណ៌ 16.4:1 AAA · បានអនុម័ត build"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다크 테마 전환 · 토큰 4개 확인 · 대비 16.4:1 AAA · 빌드 승인"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mørkt tema slått på · 4 tokener sjekket · kontrast 16.4:1 AAA · bygg godkjent"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Włączono ciemny motyw · sprawdzono 4 tokeny · kontrast 16.4:1 AAA · build zatwierdzony"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tema escuro ativado · 4 tokens verificados · contraste 16.4:1 AAA · build aprovado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тёмная тема включена · проверено 4 токена · контраст 16.4:1 AAA · сборка одобрена"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สลับเป็นธีมมืดแล้ว · ตรวจ 4 โทเค็น · คอนทราสต์ 16.4:1 AAA · อนุมัติบิลด์แล้ว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karanlık tema açıldı · 4 belirteç denetlendi · 16.4:1 AAA kontrast · Derleme onaylandı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Темну тему ввімкнено · перевірено 4 токени · контраст 16.4:1 AAA · збірку схвалено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã bật giao diện tối · đã kiểm tra 4 token · tương phản 16.4:1 AAA · đã duyệt build"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已切换深色主题 · 检查了 4 个令牌 · 对比度 16.4:1 AAA · 构建已批准"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已切換深色主題 · 檢查了 4 個權杖 · 對比度 16.4:1 AAA · 建置已核准"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

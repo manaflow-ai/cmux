@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "جارٍ سحب الملفات"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Preuzimanje datoteka"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Tjekker filer ud"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Dateien werden ausgecheckt"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Extrayendo archivos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Extraction des fichiers"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Checkout dei file"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "ファイルをチェックアウトしています"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "កំពុង checkout ឯកសារ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "파일 체크아웃하는 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Sjekker ut filer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Pobieranie plików z repozytorium"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Fazendo checkout dos arquivos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Извлекаем файлы"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "กำลังเช็กเอาต์ไฟล์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Dosyalar çıkarılıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Отримуємо файли"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "Đang checkout tệp"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "正在检出文件"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking out files"
+            "state" : "translated",
+            "value" : "正在檢出檔案"
           }
         }
       }

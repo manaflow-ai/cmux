@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.cloud.signedOut.modelsBody" : {
+      "comment" : "Settings > Cloud when not signed in: a feature row's description.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدم Claude Code وCodex وGemini وAntigravity أو مفاتيح API في كل جلسة بعيدة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koristite Claude Code, Codex, Gemini i Antigravity ili API ključeve u svakoj udaljenoj sesiji."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brug Claude Code, Codex, Gemini og Antigravity eller API-nøgler i hver fjernsession."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nutze Claude Code, Codex, Gemini & Antigravity oder API-Schlüssel in jeder Remote-Sitzung."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bring Claude Code, Codex, Gemini & Antigravity, or API keys into every remote session."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa Claude Code, Codex, Gemini y Antigravity o claves de API en cada sesión remota."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilisez Claude Code, Codex, Gemini et Antigravity ou vos clés API dans chaque session distante."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa Claude Code, Codex, Gemini e Antigravity o chiavi API in ogni sessione remota."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code、Codex、Gemini と Antigravity、または API キーをすべてのリモートセッションで使えます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "នាំ Claude Code, Codex, Gemini និង Antigravity ឬកូនសោ API ចូលគ្រប់វគ្គពីចម្ងាយ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code, Codex, Gemini 및 Antigravity 또는 API 키를 모든 원격 세션에서 사용하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruk Claude Code, Codex, Gemini og Antigravity eller API-nøkler i hver ekstern økt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Używaj Claude Code, Codex, Gemini i Antigravity lub kluczy API w każdej zdalnej sesji."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Claude Code, Codex, Gemini e Antigravity ou chaves de API em cada sessão remota."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Используйте Claude Code, Codex, Gemini и Antigravity или API-ключи в каждом удалённом сеансе."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้ Claude Code, Codex, Gemini และ Antigravity หรือคีย์ API ในทุกเซสชันระยะไกล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code, Codex, Gemini ve Antigravity veya API anahtarlarını her uzak oturumda kullanın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використовуйте Claude Code, Codex, Gemini та Antigravity або API-ключі в кожному віддаленому сеансі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng Claude Code, Codex, Gemini & Antigravity hoặc khóa API trong mọi phiên từ xa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 Claude Code、Codex、Gemini 和 Antigravity 或 API 密钥带入每个远程会话。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將 Claude Code、Codex、Gemini 與 Antigravity 或 API 金鑰帶入每個遠端工作階段。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

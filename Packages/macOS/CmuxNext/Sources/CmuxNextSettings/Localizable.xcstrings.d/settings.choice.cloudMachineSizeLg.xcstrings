@@ -13,122 +13,122 @@
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "كبير (8 vCPU · 16 GB)"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Velika (8 vCPU · 16 GB)"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Stor (8 vCPU · 16 GB)"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Groß (8 vCPU · 16 GB)"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Grande (8 vCPU · 16 GB)"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Grande (8 vCPU · 16 Go)"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Grande (8 vCPU · 16 GB)"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "大（8 vCPU · 16 GB）"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "ធំ (8 vCPU · 16 GB)"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "대형(8 vCPU · 16GB)"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Stor (8 vCPU · 16 GB)"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Duża (8 vCPU · 16 GB)"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Grande (8 vCPU · 16 GB)"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Большая (8 vCPU · 16 ГБ)"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "ใหญ่ (8 vCPU · 16 GB)"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Büyük (8 vCPU · 16 GB)"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Велика (8 vCPU · 16 ГБ)"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "Lớn (8 vCPU · 16 GB)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "大（8 vCPU · 16 GB）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Large (8 vCPU · 16 GB)"
+            "state": "translated",
+            "value": "大（8 vCPU · 16 GB）"
           }
         }
       }

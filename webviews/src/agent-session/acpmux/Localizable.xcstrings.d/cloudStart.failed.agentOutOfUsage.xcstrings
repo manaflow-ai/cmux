@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card headline: what failed (cmux-cloud-start-core surface::What)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The agent is out of usage"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استنفد الوكيل استخدامه"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent je iskoristio svoju upotrebu"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenten har brugt sit forbrug"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Nutzungslimit des Agenten ist erreicht"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "El agente agotó su uso"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "L’agent a épuisé son utilisation"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "L’agente ha esaurito il suo utilizzo"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "エージェントの利用枠がなくなりました"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "ភ្នាក់ងារប្រើប្រាស់អស់ហើយ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "에이전트 사용량이 소진되었습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "Agenten har brukt opp forbruket"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "Agent wyczerpał limit użycia"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "O agente esgotou o uso"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "Лимит использования агента исчерпан"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "เอเจนต์ใช้โควตาหมดแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "Ajanın kullanım hakkı bitti"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "Ліміт використання агента вичерпано"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "Tác tử đã hết lượt dùng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "智能体用量已用完"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The agent is out of usage"
+            "state" : "translated",
+            "value" : "代理用量已用完"
           }
         }
       }

@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "جارٍ المغادرة…"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Napuštanje…"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Forlader…"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Wird verlassen …"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Saliendo…"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Déconnexion…"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Uscita…"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "退出中…"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "កំពុងចាកចេញ…"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "나가는 중…"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Forlater …"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Opuszczanie…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Saindo…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Выход…"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "กำลังออก…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Ayrılınıyor…"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Вихід…"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "Đang rời…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "正在退出…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leaving…"
+            "state" : "translated",
+            "value" : "正在退出…"
           }
         }
       }

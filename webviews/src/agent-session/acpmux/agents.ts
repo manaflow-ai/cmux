@@ -5,17 +5,17 @@ import { isDefaultChoice } from "./defaultChoice";
 // ("codex", "claude-sr"), which is not what the agent is called.
 
 const KNOWN: Record<string, string> = {
-  claude: "Claude Code",
+  claude: "Claude Code", // l10n-exempt: harness brand name
   codex: "Codex",
   gemini: "Antigravity",
   antigravity: "Antigravity",
-  muse: "Muse Code",
+  muse: "Muse Code", // l10n-exempt: harness brand name
   opencode: "OpenCode",
   cursor: "Cursor",
   pi: "Pi",
   goose: "Goose",
   amp: "Amp",
-  qwen: "Qwen Code",
+  qwen: "Qwen Code", // l10n-exempt: harness brand name
   copilot: "GitHub Copilot",
   aider: "Aider",
   deepseek: "DeepSeek",

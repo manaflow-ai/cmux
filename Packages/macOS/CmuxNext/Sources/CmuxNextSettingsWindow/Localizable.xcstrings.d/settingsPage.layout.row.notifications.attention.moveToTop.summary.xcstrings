@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.notifications.attention.moveToTop.summary" : {
+      "comment" : "Settings > notifications > Attention and Clearing: the one-line description under the 'Move notifying workspace to top' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Float a workspace to the top of the sidebar when it notifies you."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينقل مساحة العمل إلى أعلى الشريط الجانبي عندما تنبّهك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pomjera radni prostor na vrh bočne trake kada vas obavijesti."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytter et arbejdsområde øverst i indholdsoversigten, når det giver dig besked."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hebt einen Arbeitsbereich an den Anfang der Seitenleiste, wenn er dich benachrichtigt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sube un espacio de trabajo al principio de la barra lateral cuando te notifica."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fait remonter un espace de travail en haut de la barre latérale quand il vous notifie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Porta un’area di lavoro in cima alla barra laterale quando ti invia una notifica."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ワークスペースから通知が届いたら、サイドバーの先頭に移動します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្លាស់កន្លែងធ្វើការទៅលើគេនៃរបារចំហៀង ពេលវាជូនដំណឹងអ្នក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업 공간이 알림을 보내면 사이드바 맨 위로 올립니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytter et arbeidsområde øverst i sidepanelet når det varsler deg."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przenosi obszar roboczy na górę paska bocznego, gdy wysyła powiadomienie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leva um espaço de trabalho ao topo da barra lateral quando ele notifica você."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поднимает рабочее пространство в начало боковой панели, когда оно уведомляет вас."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ย้ายเวิร์กสเปซขึ้นไปบนสุดของแถบด้านข้างเมื่อมีการแจ้งเตือน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir çalışma alanı size bildirim gönderdiğinde onu kenar çubuğunun en üstüne taşır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Піднімає робочий простір на початок бічної панелі, коли він сповіщає вас."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đưa không gian làm việc lên đầu thanh bên khi nó thông báo cho bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区向你发出通知时，将其浮到边栏顶部。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作區向你發出通知時，將其浮到側邊欄頂部。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

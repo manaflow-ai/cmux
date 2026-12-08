@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.app.keyStyle.summary" : {
+      "comment" : "Settings > keyboard > Shortcuts and Layout: the one-line description under the 'Navigation key style' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use standard, Vim (j/k), or Emacs (⌃N/⌃P) bindings in lists."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدم الاختصارات القياسية أو Vim (j/k) أو Emacs (⌃N/⌃P) في القوائم."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koristite standardne, Vim (j/k) ili Emacs (⌃N/⌃P) tipke u listama."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brug standard-, Vim- (j/k) eller Emacs-taster (⌃N/⌃P) i lister."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard-, Vim- (j/k) oder Emacs-Tasten (⌃N/⌃P) in Listen verwenden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa atajos estándar, de Vim (j/k) o de Emacs (⌃N/⌃P) en las listas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilisez les raccourcis standard, Vim (j/k) ou Emacs (⌃N/⌃P) dans les listes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa tasti standard, Vim (j/k) o Emacs (⌃N/⌃P) negli elenchi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リストで標準、Vim（j/k）、Emacs（⌃N/⌃P）のキー割り当てを使います。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ប្រើគ្រាប់ចុចស្តង់ដារ Vim (j/k) ឬ Emacs (⌃N/⌃P) ក្នុងបញ្ជី។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "목록에서 표준, Vim(j/k), Emacs(⌃N/⌃P) 키 바인딩을 사용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruk standard-, Vim- (j/k) eller Emacs-taster (⌃N/⌃P) i lister."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Używaj w listach klawiszy standardowych, Vim (j/k) lub Emacs (⌃N/⌃P)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use teclas padrão, Vim (j/k) ou Emacs (⌃N/⌃P) nas listas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Стандартные клавиши, Vim (j/k) или Emacs (⌃N/⌃P) в списках."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้ปุ่มแบบมาตรฐาน Vim (j/k) หรือ Emacs (⌃N/⌃P) ในรายการ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listelerde standart, Vim (j/k) veya Emacs (⌃N/⌃P) tuşlarını kullanın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Стандартні клавіші, Vim (j/k) або Emacs (⌃N/⌃P) у списках."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng phím tiêu chuẩn, Vim (j/k) hoặc Emacs (⌃N/⌃P) trong danh sách."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在列表中使用标准、Vim（j/k）或 Emacs（⌃N/⌃P）键位。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在列表中使用標準、Vim（j/k）或 Emacs（⌃N/⌃P）按鍵配置。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

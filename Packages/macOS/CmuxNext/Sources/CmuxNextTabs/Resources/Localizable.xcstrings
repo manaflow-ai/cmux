@@ -88,12 +88,6 @@
             "value": "Running"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "実行中"
-          }
-        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -103,13 +97,13 @@
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running"
+            "value": "Radi"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running"
+            "value": "Kører"
           }
         },
         "de": {
@@ -133,12 +127,18 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running"
+            "value": "In esecuzione"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行中"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "កំពុងដំណើរការ"
           }
         },
@@ -151,48 +151,48 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running"
+            "value": "Kjører"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running"
+            "value": "Działa"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running"
+            "value": "Em execução"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running"
+            "value": "Выполняется"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running"
+            "value": "กำลังทำงาน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running"
+            "value": "Çalışıyor"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running"
+            "value": "Виконується"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Đang chạy"
           }
         },
@@ -5983,12 +5983,6 @@
             "value": "Untitled"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "名称未設定"
-          }
-        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -5998,13 +5992,13 @@
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untitled"
+            "value": "Bez naslova"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untitled"
+            "value": "Uden navn"
           }
         },
         "de": {
@@ -6028,13 +6022,19 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untitled"
+            "value": "Senza titolo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称未設定"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untitled"
+            "value": "គ្មានចំណងជើង"
           }
         },
         "ko": {
@@ -6046,48 +6046,48 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untitled"
+            "value": "Uten navn"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untitled"
+            "value": "Bez tytułu"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untitled"
+            "value": "Sem título"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untitled"
+            "value": "Без названия"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untitled"
+            "value": "ไม่มีชื่อ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untitled"
+            "value": "Adsız"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untitled"
+            "value": "Без назви"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Không có tiêu đề"
           }
         },
@@ -10548,123 +10548,123 @@
             "value": "Terminal"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الطرفية"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminale"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "ターミナル"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "الطرفية"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminal"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminal"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminal"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminal"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminal"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminale"
-          }
-        },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "ទែមីណល"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "터미널"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Terminal"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Terminal"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Terminal"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Терминал"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "เทอร์มินัล"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Terminal"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Термінал"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminal"
+            "state": "translated",
+            "value": "Thiết bị đầu cuối"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "终端"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "終端機"
           }
         }
@@ -14472,27 +14472,132 @@
     "tabs.playground.section.hoverClose": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Hover Close"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ホバー時の閉じる"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "الإغلاق عند التمرير"}},
-        "bs": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "da": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Schließen beim Hovern"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Cerrar al pasar el cursor"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Fermeture au survol"}},
-        "it": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "km": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "호버 닫기"}},
-        "nb": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "pl": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "pt-BR": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "ru": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "th": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "tr": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "uk": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "vi": {"stringUnit": {"state": "needs_review", "value": "Hover Close"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "悬停关闭"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "懸停關閉"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hover Close"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإغلاق عند التمرير"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatvaranje pri prelasku"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Luk ved hover"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schließen beim Hovern"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerrar al pasar el cursor"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fermeture au survol"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiusura al passaggio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ホバー時の閉じる"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បិទពេលដាក់ទស្សន៍ទ្រនិច"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "호버 닫기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lukk ved hover"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zamykanie po najechaniu"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar ao passar o cursor"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закрытие при наведении"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ปิดเมื่อชี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Üzerine gelince kapat"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закриття під час наведення"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đóng khi di chuột"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "悬停关闭"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "懸停關閉"
+          }
+        }
       }
     },
     "tabs.playground.section.busyUnread": {
@@ -14914,105 +15019,525 @@
     "tabs.playground.hoverClose.crossFade": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "The x takes the status's slot, cross-fading with it"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "× が状態表示の位置に入り、クロスフェードで切り替わる"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تأخذ x مكان الحالة مع تلاشٍ متقاطع"}},
-        "bs": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "da": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Das x nimmt den Platz des Status ein und blendet über"}},
-        "es": {"stringUnit": {"state": "translated", "value": "La x ocupa el lugar del estado, con fundido cruzado"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Le x prend la place de l'état, en fondu enchaîné"}},
-        "it": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "km": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "x가 상태 자리를 차지하며 크로스페이드"}},
-        "nb": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "pl": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "pt-BR": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "ru": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "th": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "tr": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "uk": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "vi": {"stringUnit": {"state": "needs_review", "value": "The x takes the status's slot, cross-fading with it"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "x 占据状态的位置，交叉淡入淡出"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "x 佔據狀態的位置，交叉淡入淡出"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The x takes the status's slot, cross-fading with it"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تأخذ x مكان الحالة مع تلاشٍ متقاطع"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "x zauzima mjesto statusa, uz pretapanje"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "x'et tager statussens plads og overtoner med den"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das x nimmt den Platz des Status ein und blendet über"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La x ocupa el lugar del estado, con fundido cruzado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le x prend la place de l'état, en fondu enchaîné"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La x prende il posto dello stato, in dissolvenza incrociata"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "× が状態表示の位置に入り、クロスフェードで切り替わる"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "x យកកន្លែងស្ថានភាព ដោយលាយរលាយចូលគ្នា"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "x가 상태 자리를 차지하며 크로스페이드"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "x-en tar statusens plass og overtoner med den"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "x zajmuje miejsce stanu, z przenikaniem"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O x ocupa o lugar do status, em fusão cruzada"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Крестик занимает место статуса с плавной сменой"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "x แทนที่ช่องสถานะ พร้อมเฟดไขว้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "x, durumun yerini çapraz geçişle alır"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Хрестик займає місце статусу з плавною зміною"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dấu x chiếm chỗ trạng thái, chuyển mờ chéo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "x 占据状态的位置，交叉淡入淡出"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "x 佔據狀態的位置，交叉淡入淡出"
+          }
+        }
       }
     },
     "tabs.playground.hoverClose.instant": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "The status gives way at once, as a sidebar row"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "サイドバーの行と同じく、状態表示がすぐに消える"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تختفي الحالة فورًا، كما في صف الشريط الجانبي"}},
-        "bs": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "da": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Der Status weicht sofort, wie in einer Seitenleistenzeile"}},
-        "es": {"stringUnit": {"state": "translated", "value": "El estado cede al instante, como una fila de la barra lateral"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "L'état s'efface aussitôt, comme une ligne de la barre latérale"}},
-        "it": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "km": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "사이드바 행처럼 상태가 즉시 사라짐"}},
-        "nb": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "pl": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "pt-BR": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "ru": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "th": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "tr": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "uk": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "vi": {"stringUnit": {"state": "needs_review", "value": "The status gives way at once, as a sidebar row"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "状态立即让位，与侧边栏行一致"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "狀態立即讓位，與側邊欄列一致"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The status gives way at once, as a sidebar row"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تختفي الحالة فورًا، كما في صف الشريط الجانبي"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status se odmah povlači, kao red bočne trake"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Statussen viger med det samme, som en række i indholdsoversigten"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Status weicht sofort, wie in einer Seitenleistenzeile"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El estado cede al instante, como una fila de la barra lateral"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L'état s'efface aussitôt, comme une ligne de la barre latérale"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lo stato cede subito il posto, come una riga della barra laterale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイドバーの行と同じく、状態表示がすぐに消える"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ស្ថានភាពបាត់ភ្លាមៗ ដូចជួររបារចំហៀង"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사이드바 행처럼 상태가 즉시 사라짐"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Statusen viker med en gang, som en rad i sidepanelet"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stan od razu ustępuje, jak wiersz paska bocznego"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O status sai na hora, como uma linha da barra lateral"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Статус сразу уступает место, как строка боковой панели"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "สถานะหายไปทันที เหมือนแถวแถบด้านข้าง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Durum hemen yer açar, kenar çubuğu satırı gibi"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Статус одразу поступається місцем, як рядок бічної панелі"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trạng thái nhường chỗ ngay, như một hàng thanh bên"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "状态立即让位，与侧边栏行一致"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "狀態立即讓位，與側邊欄列一致"
+          }
+        }
       }
     },
     "tabs.playground.hoverClose.disc": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Cross-fade, the x on its hover fill"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "クロスフェード、× にホバー時の塗りを表示"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تلاشٍ متقاطع، وx على تعبئة التمرير"}},
-        "bs": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "da": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Überblenden, das x auf seiner Hover-Füllung"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Fundido cruzado, la x sobre su relleno de hover"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Fondu enchaîné, le x sur son fond de survol"}},
-        "it": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "km": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "크로스페이드, 호버 채우기 위의 x"}},
-        "nb": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "pl": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "pt-BR": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "ru": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "th": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "tr": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "uk": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "vi": {"stringUnit": {"state": "needs_review", "value": "Cross-fade, the x on its hover fill"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "交叉淡入淡出，x 带悬停填充"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "交叉淡入淡出，x 帶懸停填充"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cross-fade, the x on its hover fill"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تلاشٍ متقاطع، وx على تعبئة التمرير"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pretapanje, x na svojoj pozadini pri prelasku"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overtoning, x'et på sin hover-udfyldning"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Überblenden, das x auf seiner Hover-Füllung"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fundido cruzado, la x sobre su relleno de hover"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fondu enchaîné, le x sur son fond de survol"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dissolvenza incrociata, la x sul suo riempimento al passaggio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クロスフェード、× にホバー時の塗りを表示"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "លាយរលាយ x នៅលើផ្ទៃពេលដាក់ទស្សន៍ទ្រនិច"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "크로스페이드, 호버 채우기 위의 x"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overtoning, x-en på hover-fyllet sitt"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przenikanie, x na swoim tle po najechaniu"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fusão cruzada, o x sobre seu preenchimento ao passar o cursor"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Плавная смена, крестик на своей подложке при наведении"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เฟดไขว้ x บนพื้นหลังเมื่อชี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çapraz geçiş, x üzerine gelme dolgusunda"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Плавна зміна, хрестик на своїй підкладці під час наведення"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chuyển mờ chéo, dấu x trên nền khi di chuột"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交叉淡入淡出，x 带悬停填充"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交叉淡入淡出，x 帶懸停填充"
+          }
+        }
       }
     },
     "tabs.playground.hoverClose.beside": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Before: the x beside the status"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "変更前: 状態表示の横に ×"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "قبل: x بجانب الحالة"}},
-        "bs": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "da": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Vorher: das x neben dem Status"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Antes: la x junto al estado"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Avant : le x à côté de l'état"}},
-        "it": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "km": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이전: 상태 옆의 x"}},
-        "nb": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "pl": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "pt-BR": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "ru": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "th": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "tr": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "uk": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "vi": {"stringUnit": {"state": "needs_review", "value": "Before: the x beside the status"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "之前：x 在状态旁边"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "之前：x 在狀態旁邊"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before: the x beside the status"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قبل: x بجانب الحالة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prije: x pored statusa"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Før: x'et ved siden af statussen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorher: das x neben dem Status"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antes: la x junto al estado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avant : le x à côté de l'état"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prima: la x accanto allo stato"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変更前: 状態表示の横に ×"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មុន៖ x នៅក្បែរស្ថានភាព"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이전: 상태 옆의 x"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Før: x-en ved siden av statusen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wcześniej: x obok stanu"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antes: o x ao lado do status"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Раньше: крестик рядом со статусом"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ก่อน: x อยู่ข้างสถานะ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Önce: x durumun yanında"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Раніше: хрестик поруч зі статусом"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trước: dấu x bên cạnh trạng thái"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "之前：x 在状态旁边"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "之前：x 在狀態旁邊"
+          }
+        }
       }
     },
     "tabs.playground.section.cornerRadius": {
@@ -15284,124 +15809,124 @@
             "value": "Pinned Tabs Gap"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فاصل علامات التبويب المثبتة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Razmak pričvršćenih kartica"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mellemrum ved fastgjorte faner"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abstand angehefteter Tabs"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espacio de pestañas fijadas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espace des onglets épinglés"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spazio delle schede fissate"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "ピン留めタブの間隔"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
-          }
-        },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "ចន្លោះផ្ទាំងដែលបានខ្ទាស់"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "고정된 탭 간격"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "Mellomrom ved festede faner"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "Odstęp przypiętych kart"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "Espaço das abas fixadas"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "Отступ закреплённых вкладок"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "ระยะห่างแท็บที่ปักหมุด"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "Sabitlenmiş sekme boşluğu"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "Відступ закріплених вкладок"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "Khoảng cách thẻ đã ghim"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "固定标签页间距"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pinned Tabs Gap"
+            "state": "translated",
+            "value": "固定分頁間距"
           }
         }
       }
@@ -15415,124 +15940,124 @@
             "value": "Tab gap, divider, tab gap"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فاصل تبويب، خط فاصل، فاصل تبويب"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Razmak kartice, razdjelnik, razmak kartice"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faneafstand, skillelinje, faneafstand"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tab-Abstand, Trenner, Tab-Abstand"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espacio de pestaña, divisor, espacio de pestaña"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espace d’onglet, séparateur, espace d’onglet"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spazio scheda, divisore, spazio scheda"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "タブ間隔、区切り線、タブ間隔"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
-          }
-        },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "ចន្លោះផ្ទាំង បន្ទាត់ខណ្ឌ ចន្លោះផ្ទាំង"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "탭 간격, 구분선, 탭 간격"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "Faneavstand, skillelinje, faneavstand"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "Odstęp karty, separator, odstęp karty"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "Espaço de aba, divisor, espaço de aba"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "Отступ вкладки, разделитель, отступ вкладки"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "ระยะแท็บ เส้นคั่น ระยะแท็บ"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "Sekme boşluğu, ayraç, sekme boşluğu"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "Відступ вкладки, роздільник, відступ вкладки"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "Khoảng thẻ, đường chia, khoảng thẻ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "标签页间距、分隔线、标签页间距"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, divider, tab gap"
+            "state": "translated",
+            "value": "分頁間距、分隔線、分頁間距"
           }
         }
       }
@@ -15546,124 +16071,124 @@
             "value": "Before: 4 pt extra, no divider"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قبل: 4 pt إضافية، بلا خط فاصل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prije: 4 pt više, bez razdjelnika"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Før: 4 pt ekstra, ingen skillelinje"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorher: 4 pt extra, kein Trenner"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antes: 4 pt extra, sin divisor"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avant : 4 pt de plus, sans séparateur"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prima: 4 pt in più, nessun divisore"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "以前: 4 pt 追加、区切り線なし"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
-          }
-        },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "មុន៖ បន្ថែម 4 pt គ្មានបន្ទាត់ខណ្ឌ"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "이전: 4pt 추가, 구분선 없음"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "Før: 4 pt ekstra, ingen skillelinje"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "Wcześniej: 4 pt więcej, bez separatora"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "Antes: 4 pt a mais, sem divisor"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "Раньше: +4 pt, без разделителя"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "ก่อน: เพิ่ม 4 pt ไม่มีเส้นคั่น"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "Önce: 4 pt fazla, ayraç yok"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "Раніше: +4 pt, без роздільника"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "Trước: thêm 4 pt, không có đường chia"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "之前：多 4 pt，无分隔线"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Before: 4 pt extra, no divider"
+            "state": "translated",
+            "value": "之前：多 4 pt，無分隔線"
           }
         }
       }
@@ -15677,124 +16202,124 @@
             "value": "Tab gap only: no divider, no extra space"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فاصل التبويب فقط: بلا خط فاصل ولا مسافة إضافية"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Samo razmak kartice: bez razdjelnika, bez dodatnog prostora"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun faneafstand: ingen skillelinje, ingen ekstra plads"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Tab-Abstand: kein Trenner, kein Extraplatz"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo espacio de pestaña: sin divisor ni espacio extra"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espace d’onglet seul : sans séparateur ni espace supplémentaire"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo spazio scheda: nessun divisore, nessuno spazio in più"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "タブ間隔のみ: 区切り線なし、追加の余白なし"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
-          }
-        },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "តែចន្លោះផ្ទាំង៖ គ្មានបន្ទាត់ខណ្ឌ គ្មានចន្លោះបន្ថែម"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "탭 간격만: 구분선 없음, 추가 공간 없음"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "Bare faneavstand: ingen skillelinje, ingen ekstra plass"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "Tylko odstęp karty: bez separatora i dodatkowego miejsca"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "Só espaço de aba: sem divisor, sem espaço extra"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "Только отступ вкладки: без разделителя и лишнего места"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "ระยะแท็บอย่างเดียว: ไม่มีเส้นคั่น ไม่มีที่ว่างเพิ่ม"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "Yalnızca sekme boşluğu: ayraç yok, ek boşluk yok"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "Лише відступ вкладки: без роздільника й зайвого місця"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "Chỉ khoảng thẻ: không đường chia, không thêm khoảng trống"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "仅标签页间距：无分隔线，无额外空间"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap only: no divider, no extra space"
+            "state": "translated",
+            "value": "僅分頁間距：無分隔線，無額外空間"
           }
         }
       }
@@ -15808,124 +16333,124 @@
             "value": "Wider: 6 pt, divider, 6 pt"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أعرض: 6 pt، خط فاصل، 6 pt"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Šire: 6 pt, razdjelnik, 6 pt"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bredere: 6 pt, skillelinje, 6 pt"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breiter: 6 pt, Trenner, 6 pt"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Más ancho: 6 pt, divisor, 6 pt"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plus large : 6 pt, séparateur, 6 pt"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Più largo: 6 pt, divisore, 6 pt"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "広め: 6 pt、区切り線、6 pt"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
-          }
-        },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "ធំជាង៖ 6 pt បន្ទាត់ខណ្ឌ 6 pt"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "더 넓게: 6pt, 구분선, 6pt"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "Bredere: 6 pt, skillelinje, 6 pt"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "Szerzej: 6 pt, separator, 6 pt"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "Mais largo: 6 pt, divisor, 6 pt"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "Шире: 6 pt, разделитель, 6 pt"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "กว้างขึ้น: 6 pt เส้นคั่น 6 pt"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "Daha geniş: 6 pt, ayraç, 6 pt"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "Ширше: 6 pt, роздільник, 6 pt"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "Rộng hơn: 6 pt, đường chia, 6 pt"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "更宽：6 pt、分隔线、6 pt"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wider: 6 pt, divider, 6 pt"
+            "state": "translated",
+            "value": "更寬：6 pt、分隔線、6 pt"
           }
         }
       }
@@ -15939,124 +16464,124 @@
             "value": "Tab gap, tall divider (tab height less 8 pt)"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فاصل تبويب، خط فاصل طويل (ارتفاع التبويب ناقص 8 pt)"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Razmak kartice, visok razdjelnik (visina kartice manje 8 pt)"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faneafstand, høj skillelinje (fanehøjde minus 8 pt)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tab-Abstand, hoher Trenner (Tab-Höhe minus 8 pt)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espacio de pestaña, divisor alto (altura de pestaña menos 8 pt)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espace d’onglet, séparateur haut (hauteur d’onglet moins 8 pt)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spazio scheda, divisore alto (altezza scheda meno 8 pt)"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "タブ間隔、高い区切り線 (タブの高さ - 8 pt)"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
-          }
-        },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "ចន្លោះផ្ទាំង បន្ទាត់ខណ្ឌខ្ពស់ (កម្ពស់ផ្ទាំងដក 8 pt)"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "탭 간격, 긴 구분선(탭 높이 - 8pt)"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "Faneavstand, høy skillelinje (fanehøyde minus 8 pt)"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "Odstęp karty, wysoki separator (wysokość karty minus 8 pt)"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "Espaço de aba, divisor alto (altura da aba menos 8 pt)"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "Отступ вкладки, высокий разделитель (высота вкладки минус 8 pt)"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "ระยะแท็บ เส้นคั่นสูง (ความสูงแท็บลบ 8 pt)"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "Sekme boşluğu, uzun ayraç (sekme yüksekliği eksi 8 pt)"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "Відступ вкладки, високий роздільник (висота вкладки мінус 8 pt)"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "Khoảng thẻ, đường chia cao (chiều cao thẻ trừ 8 pt)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "标签页间距、高分隔线（标签页高度减 8 pt）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, tall divider (tab height less 8 pt)"
+            "state": "translated",
+            "value": "分頁間距、高分隔線（分頁高度減 8 pt）"
           }
         }
       }
@@ -16070,124 +16595,124 @@
             "value": "Tab gap, stronger divider"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فاصل تبويب، خط فاصل أوضح"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Razmak kartice, jači razdjelnik"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faneafstand, kraftigere skillelinje"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tab-Abstand, kräftigerer Trenner"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espacio de pestaña, divisor más marcado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espace d’onglet, séparateur plus marqué"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spazio scheda, divisore più marcato"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "タブ間隔、濃い区切り線"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
-          }
-        },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "ចន្លោះផ្ទាំង បន្ទាត់ខណ្ឌដិតជាង"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "탭 간격, 더 진한 구분선"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "Faneavstand, tydeligere skillelinje"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "Odstęp karty, mocniejszy separator"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "Espaço de aba, divisor mais forte"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "Отступ вкладки, более заметный разделитель"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "ระยะแท็บ เส้นคั่นเข้มขึ้น"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "Sekme boşluğu, daha belirgin ayraç"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "Відступ вкладки, помітніший роздільник"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "Khoảng thẻ, đường chia đậm hơn"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "标签页间距、更明显的分隔线"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tab gap, stronger divider"
+            "state": "translated",
+            "value": "分頁間距、更明顯的分隔線"
           }
         }
       }
@@ -16201,124 +16726,124 @@
             "value": "Safari: wide space, no divider (12 pt)"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari: مسافة واسعة بلا خط فاصل (12 pt)"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari: širok razmak, bez razdjelnika (12 pt)"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari: bred afstand, ingen skillelinje (12 pt)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari: breiter Abstand, kein Trenner (12 pt)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari: espacio amplio, sin divisor (12 pt)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari : grand espace, sans séparateur (12 pt)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari: spazio ampio, nessun divisore (12 pt)"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "Safari: 広い余白、区切り線なし (12 pt)"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
-          }
-        },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari៖ ចន្លោះធំ គ្មានបន្ទាត់ខណ្ឌ (12 pt)"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari: 넓은 간격, 구분선 없음(12pt)"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari: bred avstand, ingen skillelinje (12 pt)"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari: szeroki odstęp, bez separatora (12 pt)"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari: espaço largo, sem divisor (12 pt)"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari: широкий отступ, без разделителя (12 pt)"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari: ระยะกว้าง ไม่มีเส้นคั่น (12 pt)"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari: geniş boşluk, ayraç yok (12 pt)"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari: широкий відступ, без роздільника (12 pt)"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari: khoảng rộng, không đường chia (12 pt)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari：较宽间距，无分隔线（12 pt）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Safari: wide space, no divider (12 pt)"
+            "state": "translated",
+            "value": "Safari：較寬間距，無分隔線（12 pt）"
           }
         }
       }

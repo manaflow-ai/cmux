@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "إذا تُرك فارغًا: اسمك متبوعًا بـ ‎-cmux."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Prazno: vaše ime s -cmux."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Tomt: dit navn med -cmux."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Leer: dein Name mit -cmux."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Vacío: tu nombre con -cmux."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Vide : votre nom suivi de -cmux."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Vuoto: il tuo nome con -cmux."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "空欄の場合: 名前に -cmux を付けたもの。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "ទទេ៖ ឈ្មោះរបស់អ្នកជាមួយ -cmux។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "비워 두면: 이름 뒤에 -cmux가 붙습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Tomt: navnet ditt med -cmux."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Puste: Twoje imię z -cmux."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Vazio: seu nome com -cmux."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Если пусто: ваше имя с -cmux."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "หากเว้นว่าง: ชื่อของคุณตามด้วย -cmux"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Boş: adınız ve -cmux."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Якщо порожньо: ваше ім’я з -cmux."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "Để trống: tên của bạn kèm -cmux."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "留空：你的名字加 -cmux。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Empty: your name with -cmux."
+            "state" : "translated",
+            "value" : "留空：你的名字加 -cmux。"
           }
         }
       }

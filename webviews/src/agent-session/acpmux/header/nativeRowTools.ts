@@ -288,9 +288,7 @@ function needsYouBinding(extra: NativeRowNeedsYou, t: Translate, key: NativeMenu
       const id = `needsYou:${itemKey}:answer:${choiceIndex}`;
       children.push({
         id,
-        label: menuLabel(
-          choice.id === "resume" && item.kind === "held" ? (t?.("needsYou.resume") ?? "Resume") : choice.label,
-        ),
+        label: menuLabel(choice.id === "resume" && item.kind === "held" ? t("needsYou.resume") : choice.label),
         enabled: true,
       });
       runs.set(
@@ -299,16 +297,16 @@ function needsYouBinding(extra: NativeRowNeedsYou, t: Translate, key: NativeMenu
       );
     }
     const goId = `needsYou:${itemKey}:goToSource`;
-    children.push({ id: goId, label: menuLabel(t?.("needsYou.goToSource") ?? "Go to source"), enabled: true });
+    children.push({ id: goId, label: menuLabel(t("needsYou.goToSource")), enabled: true });
     runs.set(goId, () => extra.actions.goTo(item));
     if (capabilities.askAbout) {
       const askId = `needsYou:${itemKey}:askAbout`;
-      children.push({ id: askId, label: menuLabel(t?.("needsYou.askAbout") ?? "Ask about this"), enabled: true });
+      children.push({ id: askId, label: menuLabel(t("needsYou.askAbout")), enabled: true });
       runs.set(
         askId,
         () =>
           void extra.actions
-            .ask(item, sideQuestionPrompt(item, t?.("needsYou.askSeed") ?? "What is going on here?"))
+            .ask(item, sideQuestionPrompt(item, t("needsYou.askSeed")))
             .catch((error) => extra.onFailure?.(item, "ask", error)),
       );
     }
@@ -316,16 +314,16 @@ function needsYouBinding(extra: NativeRowNeedsYou, t: Translate, key: NativeMenu
       const label = extra.failure.reason
         ? extra.failure.reason
         : extra.failure.action === "ask"
-          ? (t?.("needsYou.askFailed") ?? "Ask failed")
-          : (t?.("needsYou.answerFailed") ?? "Answer failed");
+          ? t("needsYou.askFailed")
+          : t("needsYou.answerFailed");
       children.push({ id: `needsYou:${itemKey}:failure`, label: menuLabel(label), enabled: false });
     }
     return {
       id: `needsYou:${itemKey}`,
       label: menuLabel(
         [
-          askText(item, t ?? ((key) => key)),
-          item.who.chief ? t?.("needsYou.chief") : item.who.name,
+          askText(item, t),
+          item.who.chief ? t("needsYou.chief") : item.who.name,
           capabilities.detail && item.detail ? item.detail : undefined,
         ]
           .filter(Boolean)
@@ -339,7 +337,7 @@ function needsYouBinding(extra: NativeRowNeedsYou, t: Translate, key: NativeMenu
     tool: {
       id: "needsYou",
       symbol: HEADER_SYMBOLS.inbox!,
-      label: boundedNativeText(t?.("needsYou.title") ?? "Needs you", "Needs you"),
+      label: boundedNativeText(t("needsYou.title")),
       enabled: true,
       toggled: false,
       badge: boundedNativeText(String(extra.items.length), "0"),
@@ -348,7 +346,7 @@ function needsYouBinding(extra: NativeRowNeedsYou, t: Translate, key: NativeMenu
         : [
             {
               id: "needsYou.empty",
-              label: menuLabel(t?.("needsYou.empty") ?? "Nothing needs you right now"),
+              label: menuLabel(t("needsYou.empty")),
               enabled: false,
             },
           ],

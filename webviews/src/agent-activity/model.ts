@@ -467,11 +467,11 @@ export const initialActivityState = (): ActivityState => ({
   watching: [],
   layout: "split",
   strings: {
-    title: "Agent Activity",
+    title: "Agent Activity", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
     filter: "Filter",
-    emptyTitle: "No computer use yet",
-    emptyDetail: "Sessions and their steps show here when an agent uses the computer.",
-    noFrame: "No screenshot for this step",
+    emptyTitle: "No computer use yet", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
+    emptyDetail: "Sessions and their steps show here when an agent uses the computer.", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
+    noFrame: "No screenshot for this step", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
     active: "Active",
     idle: "Idle",
     paused: "Paused",
@@ -480,28 +480,28 @@ export const initialActivityState = (): ActivityState => ({
     pause: "Pause",
     resume: "Resume",
     watch: "Watch",
-    unwatch: "Stop Watching",
-    thisMac: "This Mac",
+    unwatch: "Stop Watching", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
+    thisMac: "This Mac", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
     layout: "Layout",
     layoutSplit: "Split",
     layoutTimeline: "Timeline",
     layoutGrid: "Grid",
-    notStarted: "Computer use has not run here yet",
-    notSetUp: "Computer use needs Accessibility and Screen Recording",
-    unreachable: "Machine unreachable",
-    noFrames: "No screenshots yet",
+    notStarted: "Computer use has not run here yet", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
+    notSetUp: "Computer use needs Accessibility and Screen Recording", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
+    unreachable: "Machine unreachable", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
+    noFrames: "No screenshots yet", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
     position: "%1$lld of %2$lld",
     previous: "Previous",
     next: "Next",
     close: "Close",
-    fullScreen: "Full Screen",
-    exitFullScreen: "Exit Full Screen",
+    fullScreen: "Full Screen", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
+    exitFullScreen: "Exit Full Screen", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
     stepClick: "Click",
     stepType: "Type",
-    stepKeys: "Press Keys",
-    stepOpenApp: "Open App",
-    stepReadWindow: "Read Window",
-    stepListWindows: "List Windows",
+    stepKeys: "Press Keys", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
+    stepOpenApp: "Open App", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
+    stepReadWindow: "Read Window", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
+    stepListWindows: "List Windows", // l10n-exempt: English until the host's localized table arrives (AgentActivityStrings.swift sends every locale)
     stepScroll: "Scroll",
     stepDrag: "Drag",
     stepScreenshot: "Screenshot",

@@ -10,22 +10,28 @@
             "value" : "Increase or reduce the tint color intensity."
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Erhöht oder verringert die Intensität der Tönungsfarbe."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Augmentez ou réduisez l’intensité de la teinte."
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "زد أو قلل شدة لون الصبغة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pojačava ili smanjuje intenzitet boje nijanse."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Øger eller mindsker tonefarvens intensitet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erhöht oder verringert die Intensität der Tönungsfarbe."
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Aumenta o reduce la intensidad del tinte."
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "增加或降低色調強度。"
+            "value" : "Augmentez ou réduisez l’intensité de la teinte."
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "增加或降低色调强度。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "색상 강도를 높이거나 낮춥니다."
+            "value" : "Aumenta o riduce l’intensità della tinta."
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "色合いの強さを増減します。"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
+            "state" : "translated",
+            "value" : "បង្កើន ឬបន្ថយកម្រិតពណ៌លាំ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "색상 강도를 높이거나 낮춥니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
+            "state" : "translated",
+            "value" : "Øker eller reduserer intensiteten i tonefargen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
+            "state" : "translated",
+            "value" : "Zwiększa lub zmniejsza intensywność zabarwienia."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
+            "state" : "translated",
+            "value" : "Aumenta ou reduz a intensidade da cor do tom."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
+            "state" : "translated",
+            "value" : "Увеличивает или уменьшает насыщенность оттенка."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
+            "state" : "translated",
+            "value" : "เพิ่มหรือลดความเข้มของสีโทน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
+            "state" : "translated",
+            "value" : "Renk tonunun yoğunluğunu artırır veya azaltır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
+            "state" : "translated",
+            "value" : "Збільшує або зменшує насиченість відтінку."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Increase or reduce the tint color intensity."
+            "state" : "translated",
+            "value" : "Tăng hoặc giảm cường độ màu phủ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "增加或降低色调强度。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "增加或降低色調強度。"
           }
         }
       }

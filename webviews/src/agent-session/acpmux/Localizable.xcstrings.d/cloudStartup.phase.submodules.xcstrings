@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "جارٍ جلب الوحدات الفرعية"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Preuzimanje podmodula"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Henter submoduler"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Submodule werden abgerufen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Obteniendo submódulos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Récupération des sous-modules"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Recupero dei sottomoduli"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "サブモジュールを取得しています"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "កំពុងយក submodule"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "서브모듈 가져오는 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Henter undermoduler"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Pobieranie podmodułów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Obtendo submódulos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Получаем подмодули"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "กำลังดึงซับโมดูล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Alt modüller alınıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Отримуємо підмодулі"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "Đang lấy submodule"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "正在获取子模块"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting submodules"
+            "state" : "translated",
+            "value" : "正在取得子模組"
           }
         }
       }

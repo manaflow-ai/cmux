@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the Connect GitHub card under a turn whose GitHub call found no GitHub connection for this chat (conversation/GitHubConnectCard.tsx): the app did not run Connect GitHub and gave no reason",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Connect GitHub didn't start"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يبدأ ربط GitHub"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povezivanje GitHuba nije pokrenuto"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forbind GitHub startede ikke"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„GitHub verbinden“ wurde nicht gestartet"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "No se inició la conexión con GitHub"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "La connexion à GitHub n’a pas démarré"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "Il collegamento a GitHub non è partito"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "GitHub の接続を開始できませんでした"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "ការភ្ជាប់ GitHub មិនបានចាប់ផ្តើម"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "GitHub 연결이 시작되지 않았습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "Koble til GitHub startet ikke"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "Nie rozpoczęto łączenia z GitHubem"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "A conexão com o GitHub não iniciou"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "Подключение GitHub не запустилось"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "การเชื่อมต่อ GitHub ไม่ได้เริ่ม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "GitHub bağlantısı başlamadı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "Під’єднання GitHub не запустилося"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "Chưa bắt đầu kết nối GitHub"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "连接 GitHub 未启动"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub didn't start"
+            "state" : "translated",
+            "value" : "連接 GitHub 未啟動"
           }
         }
       }

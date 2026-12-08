@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "تم التخطي"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Preskočeno"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Sprunget over"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Übersprungen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Omitido"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Ignoré"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Saltato"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "スキップ"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "បានរំលង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "건너뜀"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Hoppet over"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Pominięto"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Ignorado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Пропущено"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "ข้ามแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Atlandı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Пропущено"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "Đã bỏ qua"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "已跳过"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skipped"
+            "state" : "translated",
+            "value" : "已略過"
           }
         }
       }

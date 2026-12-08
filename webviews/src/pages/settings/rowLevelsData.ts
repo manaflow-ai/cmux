@@ -3,7 +3,7 @@
 // cmux.json still have it). `merges` joins small cards of a category into one. Read by rowLevels.ts.
 export const ROW_LEVELS: {
   levels: Record<string, "more" | "hidden">;
-  merges: Record<string, { into: string; from: string[]; title: string }[]>;
+  merges: Record<string, { into: string; from: string[]; title: string; key?: string }[]>;
 } = {
   levels: {
     // General's Window card and its untitled When Quitting card show every row (Lucas 2026-11-11), so
@@ -485,6 +485,7 @@ export const ROW_LEVELS: {
         into: "settings.group.workspaceHibernation",
         from: ["settings.group.autoArchive"],
         title: "Idle Workspaces",
+        key: "settings.autoArchive.style",
       },
       {
         into: "settings.group.quit",
@@ -502,6 +503,7 @@ export const ROW_LEVELS: {
         into: "settings.group.updates",
         from: ["updates.1"],
         title: "Updates",
+        key: "settings.group.updates",
       },
     ],
     appearance: [
@@ -509,11 +511,13 @@ export const ROW_LEVELS: {
         into: "settings.group.densityMotion",
         from: ["appearance.2", "settings.group.motion", "settings.group.colorTransition"],
         title: "Density and Motion",
+        key: "settings.group.densityMotion",
       },
       {
         into: "settings.group.windowBackground",
         from: ["settings.group.surfaces", "appearance.10"],
         title: "Window Background",
+        key: "settings.group.windowBackground",
       },
     ],
     sidebar: [
@@ -521,11 +525,13 @@ export const ROW_LEVELS: {
         into: "sidebar.2",
         from: ["sidebar.1"],
         title: "Workspaces",
+        key: "settings.navigation.historySteps.workspaces",
       },
       {
         into: "sidebar.5",
         from: ["sidebar.6"],
         title: "Hover Cards",
+        key: "settingsPage.card.hoverCards",
       },
     ],
     tabs: [
@@ -533,21 +539,25 @@ export const ROW_LEVELS: {
         into: "settings.group.tabs",
         from: ["tabs.1"],
         title: "Tabs",
+        key: "settings.group.tabs",
       },
       {
         into: "settings.group.columns",
         from: ["tabs.4"],
         title: "Columns",
+        key: "settings.group.columns",
       },
       {
         into: "tabs.3",
         from: ["tabs.5"],
         title: "Opening and Focus",
+        key: "settingsPage.card.openingAndFocus",
       },
       {
         into: "settings.group.panes",
         from: ["settings.group.focusRing"],
         title: "Pane Style",
+        key: "settingsPage.card.paneStyle",
       },
     ],
     newTab: [
@@ -555,6 +565,7 @@ export const ROW_LEVELS: {
         into: "newTab.0",
         from: ["newTab.1"],
         title: "New Tab Page",
+        key: "settings.pageGroup.newTabPage",
       },
     ],
     terminal: [
@@ -562,6 +573,7 @@ export const ROW_LEVELS: {
         into: "terminal.3",
         from: ["settings.group.terminalCompatibility", "terminal.2"],
         title: "Behavior",
+        key: "settings.pageGroup.terminalBehavior",
       },
     ],
     editor: [
@@ -574,11 +586,13 @@ export const ROW_LEVELS: {
         into: "settings.group.editorDisplay",
         from: ["settings.group.editorCursor"],
         title: "Display",
+        key: "settings.group.editorDisplay",
       },
       {
         into: "settings.group.editorEditing",
         from: ["settings.group.editorSaving"],
         title: "Editing and Saving",
+        key: "settingsPage.card.editingAndSaving",
       },
     ],
     browser: [
@@ -596,11 +610,13 @@ export const ROW_LEVELS: {
         into: "settings.group.openingLinks",
         from: ["settings.group.links", "settings.group.remote"],
         title: "Opening Links",
+        key: "settings.group.openingLinks",
       },
       {
         into: "settings.group.passwords",
         from: ["settings.group.import"],
         title: "Passwords and Import",
+        key: "settingsPage.card.passwordsAndImport",
       },
     ],
     chat: [
@@ -608,6 +624,7 @@ export const ROW_LEVELS: {
         into: "chat.2",
         from: ["chat.5"],
         title: "Layout and Text",
+        key: "settingsPage.card.layoutAndText",
       },
     ],
     agents: [
@@ -615,6 +632,7 @@ export const ROW_LEVELS: {
         into: "settings.group.agentChat",
         from: ["settings.group.freeModel"],
         title: "Defaults",
+        key: "settings.pageGroup.agentDefaults",
       },
       {
         into: "settings.group.subsessions",
@@ -627,11 +645,13 @@ export const ROW_LEVELS: {
         into: "settings.group.chiefChat",
         from: ["settings.group.chiefPet"],
         title: "Chat",
+        key: "settings.category.chat",
       },
       {
         into: "settings.group.chiefEngine",
         from: ["settings.group.chiefReactions"],
         title: "Engine",
+        key: "settings.group.chiefEngine",
       },
     ],
     notifications: [
@@ -639,11 +659,13 @@ export const ROW_LEVELS: {
         into: "settings.group.banners",
         from: ["settings.group.dismissal"],
         title: "Banners",
+        key: "settingsPage.card.banners",
       },
       {
         into: "settings.group.feedMirror",
         from: ["settings.group.githubInbox"],
         title: "Feed",
+        key: "settings.group.feedMirror",
       },
     ],
     keyboard: [
@@ -658,6 +680,7 @@ export const ROW_LEVELS: {
         into: "settings.group.messagesServer",
         from: ["settings.group.machineColors"],
         title: "Messages Server",
+        key: "settings.group.messagesServer",
       },
     ],
     mobile: [
@@ -665,6 +688,7 @@ export const ROW_LEVELS: {
         into: "settings.group.phone",
         from: ["settings.group.mobile"],
         title: "Phone Access",
+        key: "settings.group.phone",
       },
     ],
     privacy: [
@@ -672,11 +696,13 @@ export const ROW_LEVELS: {
         into: "privacy.0",
         from: ["settings.group.sshLinks"],
         title: "This Mac",
+        key: "settings.choice.newChatsInLocal",
       },
       {
         into: "privacy.1",
         from: ["settings.group.hangReports"],
         title: "Network Requests",
+        key: "settings.pageGroup.network",
       },
     ],
     experimental: [
@@ -684,6 +710,7 @@ export const ROW_LEVELS: {
         into: "settings.group.labs",
         from: ["settings.group.appearanceTuning"],
         title: "Labs",
+        key: "settings.group.labs",
       },
     ],
     development: [

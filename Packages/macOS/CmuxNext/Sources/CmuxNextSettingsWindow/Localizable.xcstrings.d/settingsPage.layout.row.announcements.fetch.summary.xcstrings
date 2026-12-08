@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.announcements.fetch.summary" : {
+      "comment" : "Settings > privacy > Network and Diagnostics: the one-line description under the 'Check for announcements' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fetch release announcements without sending any identifying tokens."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يجلب إعلانات الإصدارات دون إرسال أي رموز تعريفية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preuzima obavještenja o izdanjima bez slanja identifikacijskih tokena."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henter udgivelsesmeddelelser uden at sende identificerende tokens."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lädt Release-Ankündigungen, ohne identifizierende Tokens zu senden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descarga anuncios de versiones sin enviar ningún token identificativo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Récupère les annonces de version sans envoyer de jeton d’identification."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scarica gli annunci di versione senza inviare token identificativi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "個人を特定するトークンを送らずに、リリースのお知らせを取得します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ទាញយកសេចក្តីប្រកាសការចេញផ្សាយ ដោយមិនផ្ញើតូខឹនកំណត់អត្តសញ្ញាណ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "식별 토큰을 보내지 않고 릴리스 공지를 가져옵니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henter utgivelsesnyheter uten å sende identifiserende tokener."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pobiera ogłoszenia o wydaniach bez wysyłania tokenów identyfikujących."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Busca anúncios de versão sem enviar tokens de identificação."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загружает объявления о выпусках без идентифицирующих токенов."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ดึงประกาศรุ่นใหม่โดยไม่ส่งโทเค็นที่ระบุตัวตน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kimlik belirten belirteç göndermeden sürüm duyurularını alır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завантажує оголошення про випуски без ідентифікаційних токенів."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tải thông báo phát hành mà không gửi mã nhận dạng nào."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "获取版本公告，不发送任何识别令牌。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取得版本公告，不傳送任何識別權杖。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

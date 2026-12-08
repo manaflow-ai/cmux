@@ -421,7 +421,9 @@ export function ComputerUseCard({ focus = null }: { focus?: string | null }) {
           data-computer-use-more-toggle=""
           onClick={() => setShowMore((was) => !was)}
         >
-          <span>{expanded ? "Hide advanced options" : "Advanced options"}</span>
+          <span>
+            {expanded ? t("settingsPage.computerUse.hideAdvanced") : t("settingsPage.computerUse.showAdvanced")}
+          </span>
           <svg
             className="bg-shelf-chevron"
             width="12"

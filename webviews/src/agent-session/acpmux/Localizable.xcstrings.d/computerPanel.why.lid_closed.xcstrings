@@ -5,130 +5,130 @@
       "comment" : "AUTO's reason, one sentence.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "You closed the lid."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أغلقت الغطاء."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatvorili ste poklopac."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du lukkede låget."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast den Deckel geschlossen."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "Cerraste la tapa."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "Vous avez fermé l’écran."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "Hai chiuso il coperchio."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "蓋を閉じました。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "អ្នកបានបិទគម្រប។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "덮개를 닫았습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "Du lukket lokket."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "Zamknięto pokrywę."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "Você fechou a tampa."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "Вы закрыли крышку."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "คุณปิดฝาเครื่อง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "Kapağı kapattınız."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "Ви закрили кришку."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "Bạn đã gập máy."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "你合上了盖子。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You closed the lid."
+            "state" : "translated",
+            "value" : "你闔上了螢幕。"
           }
         }
       }

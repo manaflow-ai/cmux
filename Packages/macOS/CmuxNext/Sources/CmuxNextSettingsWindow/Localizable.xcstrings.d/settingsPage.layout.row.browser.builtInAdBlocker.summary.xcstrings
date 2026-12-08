@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.builtInAdBlocker.summary" : {
+      "comment" : "Settings > browser > General: the one-line description under the 'Built-in ad blocker' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Block ads and trackers in Chromium tabs with uBlock Origin."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحظر الإعلانات وأدوات التتبع في علامات تبويب Chromium باستخدام uBlock Origin."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blokira reklame i tragače u Chromium karticama pomoću uBlock Origin."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blokerer reklamer og sporing i Chromium-faner med uBlock Origin."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blockiert Werbung und Tracker in Chromium-Tabs mit uBlock Origin."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloquea anuncios y rastreadores en las pestañas de Chromium con uBlock Origin."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloque les publicités et traqueurs dans les onglets Chromium avec uBlock Origin."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blocca pubblicità e tracker nelle schede Chromium con uBlock Origin."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uBlock Origin で Chromium タブの広告とトラッカーをブロックします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ទប់ស្កាត់ការផ្សាយពាណិជ្ជកម្ម និងកម្មវិធីតាមដានក្នុងផ្ទាំង Chromium ដោយ uBlock Origin។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uBlock Origin으로 Chromium 탭의 광고와 추적기를 차단합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blokkerer reklame og sporere i Chromium-faner med uBlock Origin."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blokuje reklamy i elementy śledzące w kartach Chromium za pomocą uBlock Origin."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloqueia anúncios e rastreadores nas abas do Chromium com o uBlock Origin."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Блокирует рекламу и трекеры во вкладках Chromium с помощью uBlock Origin."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บล็อกโฆษณาและตัวติดตามในแท็บ Chromium ด้วย uBlock Origin"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chromium sekmelerinde reklamları ve izleyicileri uBlock Origin ile engeller."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Блокує рекламу й трекери у вкладках Chromium за допомогою uBlock Origin."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chặn quảng cáo và trình theo dõi trong thẻ Chromium bằng uBlock Origin."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 uBlock Origin 拦截 Chromium 标签页中的广告和跟踪器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 uBlock Origin 封鎖 Chromium 分頁中的廣告和追蹤器。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

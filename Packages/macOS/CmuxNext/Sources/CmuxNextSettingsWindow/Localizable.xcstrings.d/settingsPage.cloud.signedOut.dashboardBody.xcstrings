@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.cloud.signedOut.dashboardBody" : {
+      "comment" : "Settings > Cloud when not signed in: a feature row's description.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أدِر الفواتير وحدود الإنفاق وقواعد الاحتفاظ على cmux.com/dashboard."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upravljajte fakturama, limitima potrošnje i pravilima čuvanja na cmux.com/dashboard."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrer fakturaer, udgiftsgrænser og opbevaringsregler på cmux.com/dashboard."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwalte Rechnungen, Ausgabenlimits und Aufbewahrungsregeln unter cmux.com/dashboard."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage invoices, spend limits, and retention rules at cmux.com/dashboard."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestiona facturas, límites de gasto y reglas de retención en cmux.com/dashboard."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gérez factures, plafonds de dépenses et règles de conservation sur cmux.com/dashboard."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestisci fatture, limiti di spesa e regole di conservazione su cmux.com/dashboard."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請求書、支出上限、保持ルールは cmux.com/dashboard で管理できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "គ្រប់គ្រងវិក្កយបត្រ ដែនកំណត់ចំណាយ និងច្បាប់រក្សាទុកនៅ cmux.com/dashboard។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux.com/dashboard에서 청구서, 지출 한도 및 보존 규칙을 관리하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrer fakturaer, utgiftsgrenser og oppbevaringsregler på cmux.com/dashboard."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zarządzaj fakturami, limitami wydatków i zasadami przechowywania na cmux.com/dashboard."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerencie faturas, limites de gastos e regras de retenção em cmux.com/dashboard."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Управляйте счетами, лимитами расходов и правилами хранения на cmux.com/dashboard."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จัดการใบแจ้งหนี้ วงเงินใช้จ่าย และกฎการเก็บรักษาได้ที่ cmux.com/dashboard"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faturaları, harcama sınırlarını ve saklama kurallarını cmux.com/dashboard adresinden yönetin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Керуйте рахунками, лімітами витрат і правилами зберігання на cmux.com/dashboard."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quản lý hóa đơn, giới hạn chi tiêu và quy tắc lưu giữ tại cmux.com/dashboard."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 cmux.com/dashboard 管理发票、支出上限和保留规则。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 cmux.com/dashboard 管理發票、支出上限與保留規則。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

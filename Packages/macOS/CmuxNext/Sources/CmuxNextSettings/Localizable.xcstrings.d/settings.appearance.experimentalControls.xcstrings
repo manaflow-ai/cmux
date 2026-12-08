@@ -10,22 +10,28 @@
             "value" : "Experimental Appearance Controls"
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Experimentelle Erscheinungsbild-Steuerung"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Contrôles d’apparence expérimentaux"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "عناصر تحكم المظهر التجريبية"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eksperimentalne kontrole izgleda"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eksperimentelle styringer af udseende"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Experimentelle Erscheinungsbild-Steuerung"
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Controles de apariencia experimentales"
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "實驗性外觀控制項"
+            "value" : "Contrôles d’apparence expérimentaux"
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "实验性外观控件"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "실험적 모양 제어"
+            "value" : "Controlli sperimentali dell’aspetto"
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "実験的な外観コントロール"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
+            "state" : "translated",
+            "value" : "ការគ្រប់គ្រងរូបរាងពិសោធន៍"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실험적 모양 제어"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
+            "state" : "translated",
+            "value" : "Eksperimentelle utseendekontroller"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
+            "state" : "translated",
+            "value" : "Eksperymentalne ustawienia wyglądu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
+            "state" : "translated",
+            "value" : "Controles experimentais de aparência"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
+            "state" : "translated",
+            "value" : "Экспериментальные настройки оформления"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
+            "state" : "translated",
+            "value" : "ตัวควบคุมลักษณะที่ปรากฏแบบทดลอง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
+            "state" : "translated",
+            "value" : "Deneysel görünüm denetimleri"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
+            "state" : "translated",
+            "value" : "Експериментальні налаштування вигляду"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Experimental Appearance Controls"
+            "state" : "translated",
+            "value" : "Điều khiển giao diện thử nghiệm"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实验性外观控件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "實驗性外觀控制項"
           }
         }
       }

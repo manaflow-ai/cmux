@@ -5,130 +5,130 @@
       "comment" : "Settings > Experimental > Composer Hat: Two Groups help: the running tray uses two groups and aligns with the plus glyph.",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+          }
+        },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "اعرض الوكلاء الفرعيين والمهام في الخلفية كمجموعتين، مع محاذاة القبعة لعلامة الزائد في المحرر."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Prikaži podagente i pozadinske zadatke kao dvije grupe, s kapom poravnatom sa znakom plus u uređivaču."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Vis underagenter og baggrundsopgaver som to grupper, med hatten justeret efter editorens plustegn."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Zeigt Subagenten und Hintergrundaufgaben als zwei Gruppen, die Leiste bündig mit dem Pluszeichen des Eingabefelds."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Muestra los subagentes y las tareas en segundo plano como dos grupos, con la barra alineada con el signo más del editor."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Affiche les sous-agents et les tâches en arrière-plan en deux groupes, le bandeau aligné sur le signe plus du compositeur."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Mostra subagenti e attività in background come due gruppi, con la barra allineata al segno più del compositore."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "サブエージェントとバックグラウンドタスクを 2 つのグループで表示し、ハットをコンポーザーのプラス記号に揃えます。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "បង្ហាញភ្នាក់ងាររង និងកិច្ចការផ្ទៃខាងក្រោយជាពីរក្រុម ដោយតម្រឹមមួកនឹងសញ្ញាបូករបស់ប្រអប់សរសេរ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "하위 에이전트와 백그라운드 작업을 두 그룹으로 표시하고, 상단 바를 작성기의 더하기 기호에 맞춥니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Viser underagenter og bakgrunnsoppgaver som to grupper, med topplinjen justert etter skriverens plusstegn."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Pokazuje podagentów i zadania w tle jako dwie grupy, z paskiem wyrównanym do znaku plus kompozytora."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Mostra subagentes e tarefas em segundo plano em dois grupos, com a barra alinhada ao sinal de mais do compositor."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Показывает субагентов и фоновые задачи двумя группами, а панель выравнивается по знаку «плюс» поля ввода."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "แสดงเอเจนต์ย่อยและงานเบื้องหลังเป็นสองกลุ่ม โดยจัดแถบให้ตรงกับเครื่องหมายบวกของช่องเขียน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Alt ajanları ve arka plan görevlerini iki grup olarak gösterir; şerit, oluşturucunun artı işaretiyle hizalanır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Показує субагентів і фонові завдання двома групами, а панель вирівнюється за знаком «плюс» поля введення."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "Hiển thị tác tử phụ và tác vụ nền thành hai nhóm, thanh được căn theo dấu cộng của khung soạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "将子智能体和后台任务分为两组显示，顶栏与输入框的加号对齐。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show subagents and background tasks as two groups, with the hat aligned to the composer's plus glyph."
+            "state" : "translated",
+            "value" : "將子代理和背景工作分為兩組顯示，頂列與輸入框的加號對齊。"
           }
         }
       }

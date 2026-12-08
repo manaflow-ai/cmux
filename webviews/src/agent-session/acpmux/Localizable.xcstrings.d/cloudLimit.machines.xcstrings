@@ -5,52 +5,52 @@
       "comment" : "A Cloud start was refused: the plan's machines-at-once limit is reached.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كل أجهزة Cloud في خطتك قيد التشغيل. أوقف أحدها مؤقتًا، أو رقِّ خطتك للمزيد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sve Cloud mašine iz vašeg plana rade. Pauzirajte jednu ili nadogradite za više."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle dit abonnements Cloud-maskiner kører. Sæt en på pause, eller opgrader for at få flere."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Cloud-Maschinen deines Tarifs laufen. Pausiere eine oder upgrade für mehr."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Todas las máquinas de Cloud de tu plan están en ejecución. Pausa una o mejora tu plan para tener más."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Toutes les machines Cloud de votre forfait sont en cours d’exécution. Mettez-en une en pause, ou passez à un forfait supérieur."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Tutte le macchine Cloud del piano sono in esecuzione. Mettine in pausa una o passa a un piano superiore."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីន Cloud ទាំងអស់ក្នុងគម្រោងរបស់អ្នកកំពុងដំណើរការ។ ផ្អាកមួយ ឬដំឡើងកម្រិតដើម្បីបានច្រើនទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "요금제의 Cloud 머신이 모두 실행 중입니다. 하나를 일시 정지하거나 업그레이드해 더 늘리세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Alle abonnementets Cloud-maskiner kjører. Sett én på pause, eller oppgrader for flere."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Wszystkie maszyny Cloud z planu działają. Wstrzymaj jedną lub ulepsz plan, aby mieć więcej."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Todas as máquinas do Cloud do seu plano estão em execução. Pause uma ou faça upgrade para ter mais."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Все машины Cloud вашего тарифа работают. Приостановите одну или перейдите на тариф выше."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "เครื่อง Cloud ทั้งหมดในแพ็กเกจกำลังทำงาน หยุดชั่วคราวหนึ่งเครื่อง หรืออัปเกรดเพื่อเพิ่ม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Planınızdaki tüm Cloud makineleri çalışıyor. Birini duraklatın veya daha fazlası için yükseltin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Усі машини Cloud вашого тарифу працюють. Призупиніть одну або перейдіть на вищий тариф."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Tất cả máy Cloud trong gói đang chạy. Hãy tạm dừng một máy hoặc nâng cấp để có thêm."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "套餐中的所有 Cloud 机器都在运行。请暂停一台，或升级以获得更多。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All of your plan's Cloud machines are running. Pause one, or upgrade for more."
+            "state" : "translated",
+            "value" : "方案中的所有 Cloud 機器都在執行。請暫停一台，或升級以取得更多。"
           }
         }
       }

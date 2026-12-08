@@ -10,22 +10,28 @@
             "value" : "Tune the glass while you watch the real windows update."
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Passe das Glas an und beobachte die echten Fenster."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Réglez le verre en regardant les vraies fenêtres se mettre à jour."
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "اضبط الزجاج بينما تراقب النوافذ الحقيقية تتحدث."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podesite staklo dok gledate kako se stvarni prozori ažuriraju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Justér glasset, mens du ser de rigtige vinduer blive opdateret."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passe das Glas an und beobachte die echten Fenster."
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Ajusta el cristal mientras ves actualizarse las ventanas reales."
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在觀察實際視窗更新時調整玻璃效果。"
+            "value" : "Réglez le verre en regardant les vraies fenêtres se mettre à jour."
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "观察真实窗口更新时调整玻璃效果。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "실제 창이 업데이트되는 동안 유리 효과를 조절합니다."
+            "value" : "Regola il vetro mentre guardi aggiornarsi le finestre reali."
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "実際のウィンドウの更新を見ながらガラスを調整します。"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
+            "state" : "translated",
+            "value" : "កែតម្រូវកញ្ចក់ ខណៈមើលបង្អួចពិតធ្វើបច្ចុប្បន្នភាព។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실제 창이 업데이트되는 동안 유리 효과를 조절합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
+            "state" : "translated",
+            "value" : "Juster glasset mens du ser de ekte vinduene oppdateres."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
+            "state" : "translated",
+            "value" : "Dostosuj szkło, obserwując, jak zmieniają się prawdziwe okna."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
+            "state" : "translated",
+            "value" : "Ajuste o vidro enquanto vê as janelas reais se atualizarem."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
+            "state" : "translated",
+            "value" : "Настраивайте стекло, наблюдая, как меняются настоящие окна."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
+            "state" : "translated",
+            "value" : "ปรับกระจกขณะดูหน้าต่างจริงอัปเดต"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
+            "state" : "translated",
+            "value" : "Gerçek pencerelerin güncellenişini izlerken camı ayarlayın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
+            "state" : "translated",
+            "value" : "Налаштовуйте скло, спостерігаючи, як змінюються справжні вікна."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tune the glass while you watch the real windows update."
+            "state" : "translated",
+            "value" : "Tinh chỉnh hiệu ứng kính trong khi xem các cửa sổ thật cập nhật."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "观察真实窗口更新时调整玻璃效果。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在觀察實際視窗更新時調整玻璃效果。"
           }
         }
       }

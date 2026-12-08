@@ -5,52 +5,52 @@
       "comment" : "Billing: when a quota resets; %@ is a date and time.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Resets %@"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُعاد التعيين %@"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetuje se %@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nulstilles %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird am %@ zurückgesetzt"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "Se restablece el %@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "Réinitialisation le %@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "Si azzera il %@"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "កំណត់ឡើងវិញ %@"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "%@에 초기화"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "Nullstilles %@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "Odnowienie: %@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "Reinicia em %@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "Сброс: %@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "รีเซ็ต %@"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "%@ tarihinde sıfırlanır"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "Скидання: %@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "Đặt lại vào %@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "%@ 重置"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets %@"
+            "state" : "translated",
+            "value" : "%@ 重設"
           }
         }
       }

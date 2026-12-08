@@ -5,52 +5,52 @@
       "comment" : "Settings > Cloud > Included models: what the section is.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Models your plan covers, with nothing to set up."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نماذج تغطيها خطتك، دون أي إعداد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modeli koje vaš plan pokriva, bez ikakvog podešavanja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modeller, som dit abonnement dækker, uden opsætning."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modelle, die dein Tarif abdeckt – ohne Einrichtung."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "Modelos que cubre tu plan, sin nada que configurar."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "Les modèles couverts par votre forfait, sans configuration."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "Modelli coperti dal tuo piano, senza nulla da configurare."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "ម៉ូដែលដែលគម្រោងរបស់អ្នកគ្របដណ្តប់ ដោយមិនចាំបាច់កំណត់អ្វីទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "요금제에 포함된 모델로, 따로 설정할 필요가 없습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "Modeller som abonnementet dekker, uten oppsett."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "Modele objęte planem, bez żadnej konfiguracji."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "Modelos cobertos pelo seu plano, sem nada para configurar."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "Модели, входящие в тариф, без настройки."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "โมเดลที่แพ็กเกจของคุณครอบคลุม ไม่ต้องตั้งค่าใดๆ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "Planınızın kapsadığı modeller; kurulum gerekmez."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "Моделі, що входять у тариф, без налаштування."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "Các mô hình gói của bạn bao gồm, không cần thiết lập."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "套餐包含的模型，无需设置。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Models your plan covers, with nothing to set up."
+            "state" : "translated",
+            "value" : "方案包含的模型，無須設定。"
           }
         }
       }

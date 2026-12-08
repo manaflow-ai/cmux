@@ -5,52 +5,52 @@
       "comment" : "Billing: a quota bar that counts the last 7 days.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "this week"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا الأسبوع"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ove sedmice"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "denne uge"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "diese Woche"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "esta semana"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "cette semaine"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "questa settimana"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "សប្ដាហ៍នេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "이번 주"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "denne uken"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "w tym tygodniu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "esta semana"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "на этой неделе"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "สัปดาห์นี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "bu hafta"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "цього тижня"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "tuần này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "本周"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this week"
+            "state" : "translated",
+            "value" : "本週"
           }
         }
       }

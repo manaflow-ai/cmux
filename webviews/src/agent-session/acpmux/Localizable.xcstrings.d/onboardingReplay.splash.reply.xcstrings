@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.splash.reply" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updated `theme.css` and `Header.tsx` — **18/18 tests** pass."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم تحديث `theme.css` و`Header.tsx`، ونجح **18/18 اختبارًا**."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ažurirani `theme.css` i `Header.tsx` — **18/18 testova** prolazi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opdaterede `theme.css` og `Header.tsx` — **18/18 tests** består."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` und `Header.tsx` aktualisiert – **18/18 Tests** bestanden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualicé `theme.css` y `Header.tsx`: **18/18 pruebas** superadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` et `Header.tsx` mis à jour — **18/18 tests** réussis."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiornati `theme.css` e `Header.tsx`: **18/18 test** superati."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` と `Header.tsx` を更新しました。**18/18 テスト**成功。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បានធ្វើបច្ចុប្បន្នភាព `theme.css` និង `Header.tsx` — **តេស្ត 18/18** ជាប់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css`와 `Header.tsx`를 업데이트했습니다. **테스트 18/18** 통과."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oppdaterte `theme.css` og `Header.tsx` – **18/18 tester** består."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zaktualizowano `theme.css` i `Header.tsx` — **18/18 testów** zaliczonych."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atualizei `theme.css` e `Header.tsx` — **18/18 testes** aprovados."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обновлены `theme.css` и `Header.tsx` — **18/18 тестов** пройдено."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อัปเดต `theme.css` และ `Header.tsx` แล้ว ผ่าน **การทดสอบ 18/18**"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` ve `Header.tsx` güncellendi; **18/18 test** başarılı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оновлено `theme.css` і `Header.tsx` — **18/18 тестів** пройдено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cập nhật `theme.css` và `Header.tsx` — **18/18 bài kiểm thử** đạt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新 `theme.css` 和 `Header.tsx`，**18/18 项测试**通过。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新 `theme.css` 和 `Header.tsx`，**18/18 項測試**通過。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

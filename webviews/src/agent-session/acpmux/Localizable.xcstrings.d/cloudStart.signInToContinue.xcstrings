@@ -5,130 +5,130 @@
       "comment" : "Agent pane: signed-out Cloud first-send recovery action",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sign in to continue"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سجّل الدخول للمتابعة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prijavite se za nastavak"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Log ind for at fortsætte"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Melde dich an, um fortzufahren"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "Inicia sesión para continuar"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "Connectez-vous pour continuer"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "Accedi per continuare"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "続けるにはサインインしてください"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "ចូលដើម្បីបន្ត"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "계속하려면 로그인하세요"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "Logg på for å fortsette"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "Zaloguj się, aby kontynuować"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "Entre para continuar"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "Войдите, чтобы продолжить"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "ลงชื่อเข้าใช้เพื่อดำเนินการต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "Devam etmek için oturum açın"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "Увійдіть, щоб продовжити"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "Đăng nhập để tiếp tục"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "登录以继续"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to continue"
+            "state" : "translated",
+            "value" : "登入以繼續"
           }
         }
       }

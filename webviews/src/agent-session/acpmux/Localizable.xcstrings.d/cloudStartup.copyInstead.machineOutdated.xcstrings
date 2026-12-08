@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudStartup.copyInstead.machineOutdated" : {
+      "comment" : "Cloud start checklist, clone row: the folder is copied, not cloned, and why",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copying the folder instead, because the Cloud machine needs an update to clone"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يجري نسخ المجلد بدلًا من ذلك لأن جهاز Cloud يحتاج إلى تحديث ليتمكن من الاستنساخ"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umjesto toga se kopira mapa jer Cloud mašini treba ažuriranje za kloniranje"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopierer mappen i stedet, fordi Cloud-maskinen skal opdateres for at kunne klone"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stattdessen wird der Ordner kopiert, da die Cloud-Maschine zum Klonen ein Update braucht"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se copiará la carpeta en su lugar porque la máquina de Cloud necesita una actualización para clonar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copie du dossier à la place, car la machine Cloud doit être mise à jour pour cloner"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viene copiata la cartella perché la macchina Cloud deve essere aggiornata per clonare"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud マシンがクローンするにはアップデートが必要なため、代わりにフォルダをコピーしています"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំពុងចម្លងថតជំនួសវិញ ព្រោះម៉ាស៊ីន Cloud ត្រូវការបច្ចុប្បន្នភាពដើម្បី clone"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 머신을 업데이트해야 복제할 수 있으므로 대신 폴더를 복사하는 중"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopierer mappen i stedet, fordi Cloud-maskinen må oppdateres for å klone"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zamiast tego kopiowany jest folder, bo maszyna Cloud wymaga aktualizacji do klonowania"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiando a pasta, pois a máquina do Cloud precisa de uma atualização para clonar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вместо этого копируется папка: машине Cloud нужно обновление для клонирования"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กำลังคัดลอกโฟลเดอร์แทน เพราะเครื่อง Cloud ต้องอัปเดตก่อนจึงจะโคลนได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud makinesinin klonlamak için güncellenmesi gerektiğinden klasör kopyalanıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Натомість копіюється папка: машині Cloud потрібне оновлення для клонування"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang sao chép thư mục thay thế vì máy Cloud cần cập nhật để clone"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 机器需要更新才能克隆，改为复制文件夹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 機器需要更新才能複製，改為拷貝資料夾"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

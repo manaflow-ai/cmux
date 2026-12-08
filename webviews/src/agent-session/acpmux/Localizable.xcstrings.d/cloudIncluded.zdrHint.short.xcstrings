@@ -5,52 +5,52 @@
       "comment" : "The short form of the zero data retention hint row over a Cloud chat's composer, shown when the pane is too narrow for the sentence. ZDR is zero data retention. {times} is a number, how many times more included usage shared-data mode gives.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "ZDR on · {times}× more usage without it"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZDR مفعّل · استخدام أكثر بـ{times}× بدونه"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZDR uključen · {times}× više upotrebe bez njega"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZDR til · {times}× mere forbrug uden"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZDR an · {times}× mehr Nutzung ohne"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR activado · {times}× más uso sin él"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR activé · {times}× plus d’utilisation sans"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR attivo · {times}× utilizzo in più senza"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR បើក · ប្រើបានច្រើនជាង {times}× បើគ្មាន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR 켜짐 · 끄면 사용량 {times}배"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR på · {times}× mer bruk uten"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR wł. · {times}× więcej użycia bez"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR ativado · {times}× mais uso sem ele"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR вкл. · без него в {times}× больше"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "เปิด ZDR · ปิดแล้วใช้ได้มากขึ้น {times} เท่า"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR açık · kapalıyken {times}× daha fazla kullanım"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR увімк. · без нього в {times}× більше"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR bật · tắt để dùng gấp {times}×"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR 已开启 · 关闭可得 {times} 倍用量"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "state" : "translated",
+            "value" : "ZDR 已開啟 · 關閉可得 {times} 倍用量"
           }
         }
       }

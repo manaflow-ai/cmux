@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.status.inferCommandBusy.summary" : {
+      "comment" : "Settings > appearance > Loading Indicator: the one-line description under the 'Show running commands' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indicate when a terminal tab has an active foreground command."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يشير إلى وجود أمر نشط في المقدمة في علامة تبويب الطرفية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokazuje kada kartica terminala ima aktivnu naredbu u prvom planu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser, når en terminalfane har en aktiv kommando i forgrunden."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt an, wenn in einem Terminal-Tab ein Befehl im Vordergrund läuft."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indica cuándo una pestaña de terminal tiene un comando activo en primer plano."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indique qu’une commande au premier plan s’exécute dans un onglet de terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indica quando una scheda del terminale ha un comando attivo in primo piano."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターミナルのタブでフォアグラウンドのコマンドが実行中であることを示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញនៅពេលផ្ទាំងទែមីណាល់មានពាក្យបញ្ជាសកម្មនៅផ្ទៃខាងមុខ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "터미널 탭에서 포그라운드 명령이 실행 중임을 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser når en terminalfane har en aktiv kommando i forgrunnen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokazuje, gdy na karcie terminala działa polecenie pierwszoplanowe."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indica quando uma aba de terminal tem um comando ativo em primeiro plano."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывает, что во вкладке терминала выполняется команда."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ระบุเมื่อแท็บเทอร์มินัลมีคำสั่งเบื้องหน้าทำงานอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir terminal sekmesinde ön planda çalışan bir komut olduğunu gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показує, що у вкладці термінала виконується команда."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho biết khi thẻ terminal có lệnh đang chạy ở tiền cảnh."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指示终端标签页中是否有前台命令正在运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指示終端機分頁中是否有前景指令正在執行。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

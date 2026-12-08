@@ -5,130 +5,130 @@
       "comment" : "Computer panel heading; {name} is the agent's name.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Computer for “{name}”"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كمبيوتر «{name}»"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Računar za „{name}”"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Computer til “{name}”"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Computer für „{name}“"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "Computadora de “{name}”"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "Ordinateur de « {name} »"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "Computer per “{name}”"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "「{name}」のコンピュータ"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "កុំព្យូទ័រសម្រាប់ “{name}”"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "“{name}”의 컴퓨터"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "Datamaskin for «{name}»"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "Komputer dla „{name}”"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "Computador de “{name}”"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "Компьютер для «{name}»"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "คอมพิวเตอร์สำหรับ “{name}”"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "“{name}” için bilgisayar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "Комп’ютер для «{name}»"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "Máy tính cho “{name}”"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "“{name}”的计算机"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer for “{name}”"
+            "state" : "translated",
+            "value" : "「{name}」的電腦"
           }
         }
       }

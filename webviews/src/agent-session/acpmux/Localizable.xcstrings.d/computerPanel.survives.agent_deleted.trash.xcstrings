@@ -5,130 +5,130 @@
       "comment" : "Survives table note.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gone after 7 days in the trash."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُحذف بعد 7 أيام في سلة المهملات."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nestaje nakon 7 dana u smeću."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Væk efter 7 dage i papirkurven."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nach 7 Tagen im Papierkorb gelöscht."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "Se elimina tras 7 días en la papelera."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "Supprimé après 7 jours dans la corbeille."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "Eliminato dopo 7 giorni nel cestino."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "ゴミ箱で 7 日後に削除されます。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "បាត់បន្ទាប់ពី 7 ថ្ងៃក្នុងធុងសំរាម។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "휴지통에서 7일 후 삭제됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "Borte etter 7 dager i papirkurven."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "Usuwane po 7 dniach w koszu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "Removido após 7 dias na lixeira."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "Удаляется через 7 дней в корзине."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "ถูกลบหลังอยู่ในถังขยะ 7 วัน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "Çöp kutusunda 7 gün sonra silinir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "Видаляється через 7 днів у кошику."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "Bị xóa sau 7 ngày trong thùng rác."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "在废纸篓中 7 天后删除。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gone after 7 days in the trash."
+            "state" : "translated",
+            "value" : "在垃圾桶中 7 天後刪除。"
           }
         }
       }

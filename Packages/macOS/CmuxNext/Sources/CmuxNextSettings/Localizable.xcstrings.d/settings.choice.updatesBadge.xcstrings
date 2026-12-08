@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "شارة على الإعدادات فقط"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Samo oznaka na postavkama"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Kun kendetegn på Indstillinger"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Nur Kennzeichen an den Einstellungen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Solo indicador en Ajustes"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Pastille sur Réglages uniquement"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Solo badge su Impostazioni"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "តែស្លាកលើការកំណត់ប៉ុណ្ណោះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "설정에만 배지 표시"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Bare merke på Innstillinger"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Tylko plakietka na Ustawieniach"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Apenas indicador em Ajustes"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Только значок на настройках"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "แสดงป้ายที่การตั้งค่าเท่านั้น"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Yalnızca Ayarlar'da işaret"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Лише позначка на налаштуваннях"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "Chỉ hiện huy hiệu trên Cài đặt"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "仅在设置上显示标记"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Badge Settings Only"
+            "state" : "translated",
+            "value" : "僅在設定上顯示標記"
           }
         }
       }

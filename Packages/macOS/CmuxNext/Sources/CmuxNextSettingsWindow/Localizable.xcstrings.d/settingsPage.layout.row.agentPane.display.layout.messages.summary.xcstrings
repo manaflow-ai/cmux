@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.display.layout.messages.summary" : {
+      "comment" : "Settings > chat > Display and Layout: the one-line description under the 'Message layout' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose bubbles on the right or flat rows with an accent bar on the left."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر فقاعات على اليمين أو صفوفًا مسطحة بشريط تمييز على اليسار."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite oblačiće desno ili ravne redove s trakom naglaska lijevo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg bobler til højre eller flade rækker med en accentbjælke til venstre."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprechblasen rechts oder flache Zeilen mit Akzentleiste links."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige burbujas a la derecha o filas planas con una barra de acento a la izquierda."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez des bulles à droite ou des lignes plates avec une barre d’accent à gauche."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli fumetti a destra o righe piatte con una barra d’accento a sinistra."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右側の吹き出しか、左にアクセントバーが付いたフラットな行かを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសពពុះនៅខាងស្តាំ ឬជួរសំប៉ែតមានរបារពណ៌នៅខាងឆ្វេង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오른쪽 말풍선 또는 왼쪽에 강조 막대가 있는 평면 행을 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg bobler til høyre eller flate rader med en uthevingsstripe til venstre."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dymki po prawej lub płaskie wiersze z paskiem akcentu po lewej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha balões à direita ou linhas simples com uma barra de destaque à esquerda."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пузыри справа или плоские строки с цветной полосой слева."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกบับเบิลด้านขวา หรือแถวเรียบที่มีแถบสีเน้นด้านซ้าย"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sağda baloncuklar ya da solda vurgu çubuklu düz satırlar seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Бульбашки праворуч або пласкі рядки з кольоровою смугою ліворуч."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn bong bóng bên phải hoặc hàng phẳng có thanh nhấn bên trái."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择右侧气泡，或左侧带强调条的平铺行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇右側氣泡，或左側帶強調條的平鋪列。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

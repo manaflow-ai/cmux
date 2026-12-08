@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.newChatsIn.summary" : {
+      "comment" : "Settings > agents > Defaults and Permissions: the one-line description under the 'Start new chats in' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose whether new chats start locally or in a Cloud machine."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر ما إذا كانت المحادثات الجديدة تبدأ محليًا أو على جهاز سحابي."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite da li novi chatovi počinju lokalno ili na mašini u oblaku."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, om nye chats starter lokalt eller på en cloudmaskine."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege fest, ob neue Chats lokal oder auf einem Cloud-Rechner starten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige si los chats nuevos empiezan en local o en una máquina en la nube."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez si les nouvelles conversations démarrent en local ou sur une machine cloud."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli se le nuove chat partono in locale o su una macchina cloud."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいチャットをローカルで開始するか、クラウドのマシンで開始するかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសថាតើការជជែកថ្មីចាប់ផ្តើមក្នុងម៉ាស៊ីននេះ ឬលើម៉ាស៊ីនពពក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 채팅을 로컬에서 시작할지 클라우드 머신에서 시작할지 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg om nye chatter starter lokalt eller på en skymaskin."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, czy nowe czaty startują lokalnie, czy na maszynie w chmurze."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha se novos chats começam localmente ou em uma máquina na nuvem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите, начинать новые чаты локально или на облачной машине."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกว่าจะเริ่มแชทใหม่ในเครื่องหรือบนเครื่องคลาวด์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni sohbetlerin yerelde mi yoksa bir bulut makinesinde mi başlayacağını seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть, починати нові чати локально чи на хмарній машині."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn bắt đầu cuộc trò chuyện mới trên máy này hay trên máy đám mây."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择新聊天在本地还是在云端机器上启动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇新聊天在本機還是在雲端機器上啟動。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

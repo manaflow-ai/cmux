@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.agentTools.outsideHelp" : {
+      "comment" : "Settings > Agents > cmux Tools: help under the outside-cmux section title",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run a command in your terminal to connect agents started outside cmux."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شغّل أمرًا في الطرفية لتوصيل الوكلاء التي بدأت خارج cmux."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokrenite naredbu u terminalu da povežete agente pokrenute izvan cmuxa."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kør en kommando i din terminal for at forbinde agenter, der er startet uden for cmux."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Führe einen Befehl im Terminal aus, um außerhalb von cmux gestartete Agenten zu verbinden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ejecuta un comando en tu terminal para conectar agentes iniciados fuera de cmux."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exécutez une commande dans votre terminal pour connecter les agents lancés hors de cmux."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esegui un comando nel terminale per collegare gli agenti avviati fuori da cmux."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux の外で起動したエージェントを接続するには、ターミナルでコマンドを実行します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ដំណើរការពាក្យបញ្ជាក្នុងទែមីណាល់របស់អ្នក ដើម្បីភ្ជាប់ភ្នាក់ងារដែលចាប់ផ្ដើមនៅក្រៅ cmux។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 밖에서 시작한 에이전트를 연결하려면 터미널에서 명령을 실행하십시오."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kjør en kommando i terminalen for å koble til agenter som er startet utenfor cmux."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uruchom polecenie w terminalu, aby połączyć agentów uruchomionych poza cmux."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Execute um comando no Terminal para conectar agentes iniciados fora do cmux."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выполните команду в терминале, чтобы подключить агентов, запущенных вне cmux."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เรียกใช้คำสั่งในเทอร์มินัลเพื่อเชื่อมต่อเอเจนต์ที่เริ่มนอก cmux"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux dışında başlatılan ajanları bağlamak için Terminal'de bir komut çalıştırın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виконайте команду в терміналі, щоб під'єднати агентів, запущених поза cmux."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chạy một lệnh trong Terminal để kết nối các tác tử khởi chạy bên ngoài cmux."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在终端中运行一条命令，即可连接在 cmux 外启动的智能体。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在終端機中執行一個指令，即可連接在 cmux 外啟動的代理。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -19,7 +19,8 @@ function parseManualAgent(line: string): { id: string | null; label: string } {
 }
 
 function statusPillFor(state: AgentToolsCardRow["state"]): { status: string; label: string; warn: boolean } {
-  if (state === "terminals") return { status: "success", label: "Active in cmux", warn: false };
+  if (state === "terminals")
+    return { status: "success", label: t("settingsPage.agentTools.activeInCmux"), warn: false };
   if (state === "failed") return { status: "warning", label: t("settingsWindow.agentTools.state.failed"), warn: true };
   return { status: "quiet", label: t("settingsWindow.agentTools.state.ready"), warn: false };
 }
@@ -103,7 +104,7 @@ export function AgentToolsCard() {
             </div>
           )}
         </div>
-        <p className="accounts-sec-desc">Agents started inside cmux receive cmux tools automatically.</p>
+        <p className="accounts-sec-desc">{t("settingsPage.agentTools.insideNote")}</p>
 
         {state === null || !state.loaded ? (
           <div className="rows">
@@ -204,8 +205,8 @@ export function AgentToolsCard() {
 
       {manual.length > 0 && (
         <section className="group" data-agent-tools-manual="">
-          <h3 className="group-title">Use cmux Tools Outside cmux</h3>
-          <p className="accounts-sec-desc">Run a command in your terminal to connect agents started outside cmux.</p>
+          <h3 className="group-title">{t("settingsPage.agentTools.outsideTitle")}</h3>
+          <p className="accounts-sec-desc">{t("settingsPage.agentTools.outsideHelp")}</p>
           <div className="rows">
             {manual.map((line) => {
               const agent = parseManualAgent(line);

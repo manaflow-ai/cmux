@@ -7,13 +7,16 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Switch } from "../../ui/Switch";
 import { focusRoute } from "../../ui/focusRoute";
+import type { Strings } from "../shared/i18n";
 import type { PageClient } from "../shared/pageClient";
+import { ENGLISH_ADD_DEVICE_STRINGS } from "./addDeviceStrings";
 import { AddDeviceOps, type AddDevicePlatformId, type AddDeviceSnapshot, type PairInvitePhase } from "./types";
 
-const PLATFORM_OPTIONS: readonly { id: AddDevicePlatformId; label: string }[] = [
-  { id: "macOrLinux", label: "Mac or Linux" },
-  { id: "windows", label: "Windows" },
-  { id: "phone", label: "iPhone" },
+// `key` is a catalog key; Windows and iPhone are names, the same in every language.
+const PLATFORM_OPTIONS: readonly { id: AddDevicePlatformId; key?: string; name?: string }[] = [
+  { id: "macOrLinux", key: "addDevice.install.platform.macOrLinux" },
+  { id: "windows", name: "Windows" },
+  { id: "phone", name: "iPhone" },
 ];
 
 const CROCKFORD = new Set("0123456789ABCDEFGHJKMNPQRSTVWXYZ");
@@ -41,7 +44,14 @@ function formatRemaining(ms: number): string {
   return `${min}:${String(sec).padStart(2, "0")}`;
 }
 
-export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
+export function AddDeviceSheetPage({
+  client,
+  strings = ENGLISH_ADD_DEVICE_STRINGS,
+}: {
+  client: PageClient | null;
+  strings?: Strings;
+}) {
+  const t = strings.t;
   const [snapshot, setSnapshot] = useState<AddDeviceSnapshot | null>(null);
   const [installMode, setInstallMode] = useState(false);
   const [showQr, setShowQr] = useState(false);
@@ -194,13 +204,13 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
 
   const submitCode = async () => {
     if (!isPairingCodeReady(codeDraft)) {
-      setCodeError("Enter the full pairing code shown on the other machine.");
+      setCodeError(t("addDevice.code.incomplete"));
       return;
     }
     setCodeError(undefined);
     const res = await client
       ?.call<{ ok?: boolean; error?: string }>(AddDeviceOps.submitCode, { code: codeDraft })
-      .catch(() => ({ ok: false, error: "Could not submit pairing code." }));
+      .catch(() => ({ ok: false, error: t("addDevice.code.submitFailed") }));
     if (res && res.error) setCodeError(res.error);
   };
 
@@ -220,7 +230,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         runChief: runChiefDraft,
       });
     } catch (err) {
-      setConfirmError(err instanceof Error ? err.message : "Click Confirm to approve this machine.");
+      setConfirmError(err instanceof Error ? err.message : t("addDevice.review.confirmFailed"));
     }
   };
 
@@ -229,14 +239,14 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       <div className="cmux-add-device" ref={rootRef}>
         <header className="ad-head">
           <div className="ad-head__left">
-            <h2 className="ad-title">Add a Device</h2>
+            <h2 className="ad-title">{t("addDevice.title.addDevice")}</h2>
           </div>
-          <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
+          <Button variant="ghost" icon aria-label={t("addDevice.action.close")} onClick={close}>
             <Icon name="action.close" size={14} />
           </Button>
         </header>
         <div className="ad-body">
-          <div className="ad-empty">Loading…</div>
+          <div className="ad-empty">{t("addDevice.loading")}</div>
         </div>
       </div>
     );
@@ -248,9 +258,9 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       <>
         <header className="ad-head">
           <div className="ad-head__left">
-            <h2 className="ad-title">Add a Device</h2>
+            <h2 className="ad-title">{t("addDevice.title.addDevice")}</h2>
           </div>
-          <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
+          <Button variant="ghost" icon aria-label={t("addDevice.action.close")} onClick={close}>
             <Icon name="action.close" size={14} />
           </Button>
         </header>
@@ -258,16 +268,14 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         <div className="ad-body">
           <div className="ad-card">
             <div>
-              <h3 className="ad-card__heading">Pair a Mac or Linux machine</h3>
+              <h3 className="ad-card__heading">{t("addDevice.home.pairHeading")}</h3>
               <p className="ad-card__sub">
-                {snap.offersInvite
-                  ? "Generate a one-time pairing code to link another machine to your account."
-                  : "Run this line on the other machine to install cmux and connect it."}
+                {snap.offersInvite ? t("addDevice.home.pairInviteSub") : t("addDevice.home.pairCommandSub")}
               </p>
             </div>
             {snap.offersInvite ? (
               <Button variant="solid" size="lg" className="ad-full-cta" onClick={() => void navigate("pair")}>
-                Pair Another Machine…
+                {t("addDevice.home.pairAnother")}
               </Button>
             ) : (
               <>
@@ -283,29 +291,29 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   onClick={() => void triggerCopy("primary", "primary")}
                 >
                   <Icon name={primaryCopied ? "status.check" : "action.copy"} size={14} />
-                  <span>{primaryCopied ? "Copied" : "Copy Command"}</span>
+                  <span>{primaryCopied ? t("addDevice.action.copied") : t("addDevice.action.copyCommand")}</span>
                 </Button>
               </>
             )}
           </div>
 
           <div>
-            <p className="ad-kicker">Other ways</p>
+            <p className="ad-kicker">{t("addDevice.home.otherWays")}</p>
             <div className="ad-list">
               <button type="button" className="ad-row" onClick={() => void navigate("enterCode")}>
-                <span>Enter a pairing code</span>
+                <span>{t("addDevice.home.enterCode")}</span>
                 <span className="ad-row__meta">
                   <Icon name="nav.forward" size={12} />
                 </span>
               </button>
               <button type="button" className="ad-row" onClick={() => void navigate("installNewDevice")}>
-                <span>Install on a new device</span>
+                <span>{t("addDevice.home.installNew")}</span>
                 <span className="ad-row__meta">
                   <Icon name="nav.forward" size={12} />
                 </span>
               </button>
               <button type="button" className="ad-row" onClick={() => void navigate("network")}>
-                <span>Connect over SSH</span>
+                <span>{t("addDevice.home.ssh")}</span>
                 <span className="ad-row__meta">
                   <Icon name="nav.forward" size={12} />
                 </span>
@@ -324,26 +332,31 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           <header className="ad-head">
             <div className="ad-head__left">
               {snap.canGoBackFromPair && (
-                <Button variant="ghost" icon aria-label="Back" onClick={() => void navigate("home")}>
+                <Button
+                  variant="ghost"
+                  icon
+                  aria-label={t("addDevice.action.back")}
+                  onClick={() => void navigate("home")}
+                >
                   <Icon name="nav.back" size={14} />
                 </Button>
               )}
-              <h2 className="ad-title">Pair Another Machine</h2>
+              <h2 className="ad-title">{t("addDevice.pair.title")}</h2>
             </div>
-            <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
+            <Button variant="ghost" icon aria-label={t("addDevice.action.close")} onClick={close}>
               <Icon name="action.close" size={14} />
             </Button>
           </header>
           <div className="ad-body">
             <div className="ad-card">
               <div className="ad-empty" style={{ padding: "12px 0" }}>
-                Making a pairing code…
+                {t("addDevice.pair.minting")}
               </div>
             </div>
           </div>
           <footer className="ad-foot ad-foot--end">
             <Button variant="ghost" size="md" onClick={close}>
-              Cancel
+              {t("addDevice.action.cancel")}
             </Button>
           </footer>
         </>
@@ -362,15 +375,20 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           <header className="ad-head">
             <div className="ad-head__left">
               {snap.canGoBackFromPair && (
-                <Button variant="ghost" icon aria-label="Back" onClick={() => void navigate("home")}>
+                <Button
+                  variant="ghost"
+                  icon
+                  aria-label={t("addDevice.action.back")}
+                  onClick={() => void navigate("home")}
+                >
                   <Icon name="nav.back" size={14} />
                 </Button>
               )}
-              <h2 className="ad-title">Pair Another Machine</h2>
+              <h2 className="ad-title">{t("addDevice.pair.title")}</h2>
             </div>
             <div className="ad-head__right">
               <span className="ad-timer">{remaining}</span>
-              <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
+              <Button variant="ghost" icon aria-label={t("addDevice.action.close")} onClick={close}>
                 <Icon name="action.close" size={14} />
               </Button>
             </div>
@@ -379,8 +397,8 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           <div className="ad-body">
             <div className="ad-card">
               <div className="ad-card__head">
-                <span className="ad-card__label">Run in terminal on the other machine</span>
-                <div className="ad-seg" role="group" aria-label="Command mode">
+                <span className="ad-card__label">{t("addDevice.pair.runOnOther")}</span>
+                <div className="ad-seg" role="group" aria-label={t("addDevice.pair.commandMode")}>
                   <button
                     type="button"
                     className="ad-seg__btn"
@@ -390,7 +408,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                       setCopiedKey(null);
                     }}
                   >
-                    Has cmux
+                    {t("addDevice.pair.hasCmux")}
                   </button>
                   <button
                     type="button"
@@ -401,7 +419,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                       setCopiedKey(null);
                     }}
                   >
-                    Install
+                    {t("addDevice.pair.install")}
                   </button>
                 </div>
               </div>
@@ -412,7 +430,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                 </code>
                 <Button variant="solid" size="md" onClick={() => void triggerCopy(copyTarget, copyTarget)}>
                   <Icon name={cmdCopied ? "status.check" : "action.copy"} size={12} />
-                  <span>{cmdCopied ? "Copied" : "Copy"}</span>
+                  <span>{cmdCopied ? t("addDevice.action.copied") : t("addDevice.action.copy")}</span>
                 </Button>
               </div>
             </div>
@@ -426,7 +444,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               >
                 <span className="ad-row__lead">
                   <Icon name="device.pairing" size={14} className="ad-icon-muted" />
-                  <span>Code &amp; QR</span>
+                  <span>{t("addDevice.pair.codeAndQr")}</span>
                 </span>
                 <span className="ad-row__meta">
                   <span className="ad-mono">{invite.code}</span>
@@ -439,18 +457,18 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               <div className="ad-qr-drawer">
                 {invite.qrDataUrl && (
                   <div className="ad-qr-frame">
-                    <img src={invite.qrDataUrl} alt="Pairing QR code" />
+                    <img src={invite.qrDataUrl} alt={t("addDevice.pair.qrAlt")} />
                   </div>
                 )}
                 <div className="ad-qr-meta">
                   <div>
-                    <div className="ad-card__label">One-time code</div>
+                    <div className="ad-card__label">{t("addDevice.pair.oneTimeCode")}</div>
                     <div className="ad-code-large">{invite.code}</div>
                   </div>
                   <div>
                     <Button variant="subtle" size="md" onClick={() => void triggerCopy("inviteCode", "inviteCode")}>
                       <Icon name={codeCopied ? "status.check" : "action.copy"} size={12} />
-                      <span>{codeCopied ? "Copied code" : "Copy code"}</span>
+                      <span>{codeCopied ? t("addDevice.pair.copiedCode") : t("addDevice.pair.copyCode")}</span>
                     </Button>
                   </div>
                 </div>
@@ -459,9 +477,9 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           </div>
 
           <footer className="ad-foot">
-            <span className="ad-waiting">Waiting for machine…</span>
+            <span className="ad-waiting">{t("addDevice.pair.waiting")}</span>
             <Button variant="ghost" size="md" onClick={close}>
-              Cancel
+              {t("addDevice.action.cancel")}
             </Button>
           </footer>
         </>
@@ -473,22 +491,22 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         <>
           <header className="ad-head">
             <div className="ad-head__left">
-              <h2 className="ad-title">Machine connected</h2>
+              <h2 className="ad-title">{t("addDevice.lookup.title")}</h2>
             </div>
-            <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
+            <Button variant="ghost" icon aria-label={t("addDevice.action.close")} onClick={close}>
               <Icon name="action.close" size={14} />
             </Button>
           </header>
           <div className="ad-body">
             <div className="ad-card">
               <div className="ad-empty" style={{ padding: "12px 0" }}>
-                Reading machine details…
+                {t("addDevice.lookup.reading")}
               </div>
             </div>
           </div>
           <footer className="ad-foot ad-foot--end">
             <Button variant="ghost" size="md" onClick={close}>
-              Cancel
+              {t("addDevice.action.cancel")}
             </Button>
           </footer>
         </>
@@ -498,15 +516,20 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     if (invite.kind === "review" || invite.kind === "approving" || invite.kind === "approveFailed") {
       const busy = invite.kind === "approving";
       const errorText = confirmError ?? (invite.kind === "approveFailed" ? invite.error : undefined);
-      const confirmLabel = busy ? "Confirming…" : invite.kind === "approveFailed" ? "Try Again" : "Confirm";
+      const confirmLabel = busy
+        ? t("addDevice.review.confirming")
+        : invite.kind === "approveFailed"
+          ? // retry-prompt-ok: approving grants this device access to the Mac; the person must choose it again.
+            t("addDevice.review.tryAgain")
+          : t("addDevice.review.confirm");
 
       return (
         <>
           <header className="ad-head">
             <div className="ad-head__left">
-              <h2 className="ad-title">Confirm machine</h2>
+              <h2 className="ad-title">{t("addDevice.review.title")}</h2>
             </div>
-            <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
+            <Button variant="ghost" icon aria-label={t("addDevice.action.close")} onClick={close}>
               <Icon name="action.close" size={14} />
             </Button>
           </header>
@@ -523,7 +546,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             </div>
 
             <div>
-              <span className="ad-field-label">Verification words</span>
+              <span className="ad-field-label">{t("addDevice.review.words")}</span>
               <div className="ad-words">
                 {invite.words.map((word, index) => (
                   <div className="ad-word" key={`${index}-${word}`}>
@@ -536,7 +559,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
 
             <div>
               <label className="ad-field-label" htmlFor="ad-machine-name">
-                Name
+                {t("addDevice.review.name")}
               </label>
               <Input
                 id="ad-machine-name"
@@ -549,7 +572,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             </div>
 
             <label className="ad-switch-row">
-              <span className="ad-switch-row__label">Run Chief on this machine</span>
+              <span className="ad-switch-row__label">{t("addDevice.review.runChief")}</span>
               <Switch size="md" checked={runChiefDraft} onCheckedChange={(checked) => setRunChiefDraft(checked)} />
             </label>
 
@@ -562,7 +585,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
 
           <footer className="ad-foot">
             <Button variant="ghost" size="md" onClick={close}>
-              Cancel
+              {t("addDevice.action.cancel")}
             </Button>
             <Button variant="solid" size="md" disabled={busy || !invite.canApprove} onClick={() => void confirmPair()}>
               {confirmLabel}
@@ -580,9 +603,9 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               <span className="ad-icon-ok">
                 <Icon name="status.check" size={16} />
               </span>
-              <h2 className="ad-title">Machine paired</h2>
+              <h2 className="ad-title">{t("addDevice.paired.title")}</h2>
             </div>
-            <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
+            <Button variant="ghost" icon aria-label={t("addDevice.action.close")} onClick={close}>
               <Icon name="action.close" size={14} />
             </Button>
           </header>
@@ -594,14 +617,14 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               </div>
               <div className="ad-machine-card__body">
                 <div className="ad-machine-card__name">{invite.machineName}</div>
-                <div className="ad-machine-card__meta">Connected to your account</div>
+                <div className="ad-machine-card__meta">{t("addDevice.paired.connected")}</div>
               </div>
             </div>
           </div>
 
           <footer className="ad-foot ad-foot--clean ad-foot--end">
             <Button variant="solid" size="md" onClick={close}>
-              Done
+              {t("addDevice.action.done")}
             </Button>
           </footer>
         </>
@@ -610,12 +633,12 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
 
     const title =
       invite.kind === "expired"
-        ? "Code expired"
+        ? t("addDevice.ended.expired")
         : invite.kind === "signedOut"
-          ? "Sign in to pair"
+          ? t("addDevice.ended.signedOut")
           : invite.kind === "voided"
-            ? "Code voided"
-            : "Connection interrupted";
+            ? t("addDevice.ended.voided")
+            : t("addDevice.ended.lost");
 
     return (
       <>
@@ -626,7 +649,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             </span>
             <h2 className="ad-title">{title}</h2>
           </div>
-          <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
+          <Button variant="ghost" icon aria-label={t("addDevice.action.close")} onClick={close}>
             <Icon name="action.close" size={14} />
           </Button>
         </header>
@@ -639,7 +662,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
 
         <footer className="ad-foot ad-foot--clean">
           <Button variant="ghost" size="md" onClick={close}>
-            Cancel
+            {t("addDevice.action.cancel")}
           </Button>
           {invite.kind === "signedOut" ? (
             <Button
@@ -647,7 +670,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               size="md"
               onClick={() => void client?.call(AddDeviceOps.signIn, {}).catch(() => undefined)}
             >
-              Sign In
+              {t("addDevice.action.signIn")}
             </Button>
           ) : (
             <Button
@@ -655,7 +678,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               size="md"
               onClick={() => void client?.call(AddDeviceOps.inviteNewCode, {}).catch(() => undefined)}
             >
-              New Code
+              {t("addDevice.ended.newCode")}
             </Button>
           )}
         </footer>
@@ -669,12 +692,12 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       <>
         <header className="ad-head">
           <div className="ad-head__left">
-            <Button variant="ghost" icon aria-label="Back" onClick={() => void navigate("home")}>
+            <Button variant="ghost" icon aria-label={t("addDevice.action.back")} onClick={() => void navigate("home")}>
               <Icon name="nav.back" size={14} />
             </Button>
-            <h2 className="ad-title">Enter a pairing code</h2>
+            <h2 className="ad-title">{t("addDevice.home.enterCode")}</h2>
           </div>
-          <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
+          <Button variant="ghost" icon aria-label={t("addDevice.action.close")} onClick={close}>
             <Icon name="action.close" size={14} />
           </Button>
         </header>
@@ -682,7 +705,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         <div className="ad-body">
           <div>
             <label className="ad-field-label" htmlFor="ad-pair-code">
-              Pairing code
+              {t("addDevice.code.label")}
             </label>
             <Input
               ref={codeInputRef}
@@ -707,10 +730,10 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
 
         <footer className="ad-foot">
           <Button variant="ghost" size="md" onClick={() => void navigate("home")}>
-            Back
+            {t("addDevice.action.back")}
           </Button>
           <Button variant="solid" size="md" disabled={!ready} onClick={() => void submitCode()}>
-            Continue
+            {t("addDevice.action.continue")}
           </Button>
         </footer>
       </>
@@ -724,18 +747,18 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       <>
         <header className="ad-head">
           <div className="ad-head__left">
-            <Button variant="ghost" icon aria-label="Back" onClick={() => void navigate("home")}>
+            <Button variant="ghost" icon aria-label={t("addDevice.action.back")} onClick={() => void navigate("home")}>
               <Icon name="nav.back" size={14} />
             </Button>
-            <h2 className="ad-title">Install on a new device</h2>
+            <h2 className="ad-title">{t("addDevice.home.installNew")}</h2>
           </div>
-          <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
+          <Button variant="ghost" icon aria-label={t("addDevice.action.close")} onClick={close}>
             <Icon name="action.close" size={14} />
           </Button>
         </header>
 
         <div className="ad-body">
-          <div className="ad-seg ad-seg--full" role="group" aria-label="Platform">
+          <div className="ad-seg ad-seg--full" role="group" aria-label={t("addDevice.install.platform")}>
             {PLATFORM_OPTIONS.map((option) => (
               <button
                 key={option.id}
@@ -747,14 +770,14 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   void client?.call(AddDeviceOps.setPlatform, { platform: option.id }).catch(() => undefined);
                 }}
               >
-                {option.label}
+                {option.key ? t(option.key) : option.name}
               </button>
             ))}
           </div>
 
           {hasCommand ? (
             <div className="ad-card">
-              <span className="ad-card__label">Run in a terminal on the new machine</span>
+              <span className="ad-card__label">{t("addDevice.install.runOnNew")}</span>
               <div className="ad-cmd-well ad-cmd-well--solo">
                 <code className="ad-cmd-well__code" title={snap.platformCommand}>
                   {snap.platformCommand}
@@ -763,26 +786,24 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             </div>
           ) : (
             <div className="ad-card">
-              <h3 className="ad-card__heading">Install cmux on iPhone</h3>
-              <p className="ad-card__sub">
-                Download cmux from the App Store and sign in with the same account to connect.
-              </p>
+              <h3 className="ad-card__heading">{t("addDevice.install.iphoneHeading")}</h3>
+              <p className="ad-card__sub">{t("addDevice.install.iphoneSub")}</p>
             </div>
           )}
         </div>
 
         <footer className="ad-foot">
           <Button variant="ghost" size="md" onClick={() => void navigate("home")}>
-            Back
+            {t("addDevice.action.back")}
           </Button>
           {hasCommand ? (
             <Button variant="solid" size="md" onClick={() => void triggerCopy("setup", "setup")}>
               <Icon name={cmdCopied ? "status.check" : "action.copy"} size={12} />
-              <span>{cmdCopied ? "Copied" : "Copy Command"}</span>
+              <span>{cmdCopied ? t("addDevice.action.copied") : t("addDevice.action.copyCommand")}</span>
             </Button>
           ) : (
             <Button variant="solid" size="md" onClick={close}>
-              Done
+              {t("addDevice.action.done")}
             </Button>
           )}
         </footer>
@@ -795,12 +816,12 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       <>
         <header className="ad-head">
           <div className="ad-head__left">
-            <Button variant="ghost" icon aria-label="Back" onClick={() => void navigate("home")}>
+            <Button variant="ghost" icon aria-label={t("addDevice.action.back")} onClick={() => void navigate("home")}>
               <Icon name="nav.back" size={14} />
             </Button>
-            <h2 className="ad-title">Connect over SSH</h2>
+            <h2 className="ad-title">{t("addDevice.home.ssh")}</h2>
           </div>
-          <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
+          <Button variant="ghost" icon aria-label={t("addDevice.action.close")} onClick={close}>
             <Icon name="action.close" size={14} />
           </Button>
         </header>
@@ -814,12 +835,10 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
 
           <div className="ad-list ad-list--scroll">
             {snap.candidatesLoading ? (
-              <div className="ad-empty">Scanning for machines…</div>
+              <div className="ad-empty">{t("addDevice.network.scanning")}</div>
             ) : snap.hosts.length === 0 ? (
               <div className="ad-empty">
-                {snap.candidatesUnavailable
-                  ? "No discovered machines found. Enter a host address manually."
-                  : "No new SSH machines found on your network."}
+                {snap.candidatesUnavailable ? t("addDevice.network.noneDiscovered") : t("addDevice.network.noneFound")}
               </div>
             ) : (
               snap.hosts.map((host) => (
@@ -855,7 +874,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                 size="sm"
                 onClick={() => void client?.call(AddDeviceOps.installTailscale, {}).catch(() => undefined)}
               >
-                Install Tailscale…
+                {t("addDevice.network.installTailscale")}
               </Button>
             </div>
           )}
@@ -863,14 +882,14 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
 
         <footer className="ad-foot">
           <Button variant="ghost" size="md" onClick={() => void navigate("home")}>
-            Back
+            {t("addDevice.action.back")}
           </Button>
           <Button
             variant="solid"
             size="md"
             onClick={() => void client?.call(AddDeviceOps.addByName, {}).catch(() => undefined)}
           >
-            Enter host…
+            {t("addDevice.network.enterHost")}
           </Button>
         </footer>
       </>

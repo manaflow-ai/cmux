@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agents.commitAttribution.summary" : {
+      "comment" : "Settings > agents > Sub-sessions and Skills: the one-line description under the 'Commit co-author line' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Control whether Claude Code adds a co-author trailer to commits and PRs."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحكّم فيما إذا كان Claude Code يضيف سطر مؤلف مشارك إلى الإيداعات وطلبات الدمج."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odredite da li Claude Code dodaje red koautora u commite i PR-ove."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Styr, om Claude Code tilføjer en medforfatterlinje til commits og PR’er."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege fest, ob Claude Code Commits und PRs eine Co-Autor-Zeile hinzufügt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controla si Claude Code añade una línea de coautor a commits y PR."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indique si Claude Code ajoute une mention de co-auteur aux commits et aux PR."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stabilisci se Claude Code aggiunge una riga di coautore a commit e PR."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code がコミットや PR に共同作成者のトレーラーを追加するかどうかを設定します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "គ្រប់គ្រងថាតើ Claude Code បន្ថែមបន្ទាត់សហអ្នកនិពន្ធក្នុង commit និង PR ឬអត់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code가 커밋과 PR에 공동 작성자 트레일러를 추가할지 정합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg om Claude Code legger til en medforfatterlinje i commits og PR-er."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Określ, czy Claude Code dodaje wiersz współautora do commitów i PR."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controla se o Claude Code adiciona uma linha de coautor a commits e PRs."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавляет ли Claude Code строку соавтора в коммиты и PR."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ควบคุมว่า Claude Code จะเพิ่มบรรทัดผู้ร่วมเขียนในคอมมิตและ PR หรือไม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code’un commit ve PR’lere ortak yazar satırı ekleyip eklemeyeceğini belirleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чи додає Claude Code рядок співавтора до комітів і PR."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn Claude Code có thêm dòng đồng tác giả vào commit và PR hay không."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制 Claude Code 是否在提交和 PR 中添加合著者尾注。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制 Claude Code 是否在提交和 PR 中加入共同作者附註。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

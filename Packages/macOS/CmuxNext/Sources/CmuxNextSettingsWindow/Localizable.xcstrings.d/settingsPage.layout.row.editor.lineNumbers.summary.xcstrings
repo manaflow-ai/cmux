@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.editor.lineNumbers.summary" : {
+      "comment" : "Settings > editor > Display: the one-line description under the 'Line numbers' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show absolute, relative, or no line numbers in the gutter."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اعرض أرقام أسطر مطلقة أو نسبية أو لا شيء في الهامش."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikažite apsolutne, relativne ili nikakve brojeve redova na margini."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis absolutte, relative eller ingen linjenumre i margenen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Absolute, relative oder keine Zeilennummern am Rand anzeigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra números de línea absolutos, relativos o ninguno en el margen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche des numéros de ligne absolus, relatifs ou aucun dans la marge."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra numeri di riga assoluti, relativi o nessuno nel margine."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "余白に絶対行番号、相対行番号を表示するか、表示しないかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញលេខបន្ទាត់ដាច់ខាត ទាក់ទង ឬមិនបង្ហាញក្នុងគែម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "여백에 절대 줄 번호, 상대 줄 번호를 표시하거나 표시하지 않습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis absolutte, relative eller ingen linjenumre i margen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bezwzględne, względne lub brak numerów wierszy na marginesie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra números de linha absolutos, relativos ou nenhum na margem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Абсолютные, относительные номера строк или без номеров на поле."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงหมายเลขบรรทัดแบบสัมบูรณ์ แบบสัมพัทธ์ หรือไม่แสดงในขอบ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kenar boşluğunda mutlak, göreli satır numaraları gösterin ya da hiç göstermeyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Абсолютні, відносні номери рядків або без номерів на полі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện số dòng tuyệt đối, tương đối hoặc không hiện ở lề."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在边栏中显示绝对行号、相对行号或不显示。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在邊欄中顯示絕對行號、相對行號或不顯示。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

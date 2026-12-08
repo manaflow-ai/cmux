@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.workspaces.freeing.idleMinutes.summary" : {
+      "comment" : "Settings > general > Idle Workspaces: the one-line description under the 'Free terminals after' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How long a hibernated workspace sits idle before its shells end."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المدة التي تبقى فيها مساحة العمل المُسبَتة خاملة قبل إنهاء أصدافها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koliko dugo hibernirani radni prostor miruje prije zatvaranja ljuski."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvor længe et arbejdsområde i dvale er inaktivt, før dets skaller afsluttes."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie lange ein ruhender Arbeitsbereich inaktiv ist, bevor seine Shells beendet werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiempo de inactividad de un espacio hibernado antes de cerrar sus shells."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durée d’inactivité d’un espace en veille avant la fermeture de ses shells."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quanto tempo un’area ibernata resta inattiva prima che le sue shell vengano chiuse."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハイバネート中のワークスペースが、どれくらいアイドル状態だったらシェルを終了するか。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រយៈពេលដែលកន្លែងធ្វើការដែលបានបញ្ឈប់បណ្ដោះអាសន្ននៅទំនេរ មុនពេលបញ្ចប់ shell។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최대 절전 상태의 작업 공간이 얼마나 유휴 상태여야 셸을 종료할지 정합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvor lenge et arbeidsområde i dvale er inaktivt før skallene avsluttes."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jak długo uśpiony obszar roboczy jest bezczynny, zanim jego powłoki zostaną zakończone."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quanto tempo um espaço hibernado fica ocioso antes de seus shells serem encerrados."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сколько времени усыплённое пространство простаивает, прежде чем завершить его оболочки."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ระยะเวลาที่เวิร์กสเปซที่พักเครื่องว่างอยู่ก่อนจะปิดเชลล์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uyutulan bir çalışma alanının kabukları sonlandırılmadan önce ne kadar boşta kalacağı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скільки часу приспаний простір простоює, перш ніж завершити його оболонки."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thời gian không gian làm việc ngủ đông ở trạng thái rảnh trước khi kết thúc shell."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "休眠中的工作区闲置多久后结束其 shell。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "休眠中的工作區閒置多久後結束其 shell。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

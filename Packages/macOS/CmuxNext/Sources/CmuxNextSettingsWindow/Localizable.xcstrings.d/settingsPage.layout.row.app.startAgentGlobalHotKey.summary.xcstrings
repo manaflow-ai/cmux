@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.app.startAgentGlobalHotKey.summary" : {
+      "comment" : "Settings > general > Window: the one-line description under the 'Start agent from any app' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press ⌃⌥⌘Space to start an agent while another app is in front."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اضغط ⌃⌥⌘Space لبدء وكيل أثناء استخدام تطبيق آخر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pritisnite ⌃⌥⌘Space da pokrenete agenta dok koristite drugu aplikaciju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tryk på ⌃⌥⌘Space for at starte en agent, mens en anden app er aktiv."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drücke ⌃⌥⌘Space, um einen Agent zu starten, während eine andere App aktiv ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pulsa ⌃⌥⌘Space para iniciar un agente mientras usas otra app."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appuyez sur ⌃⌥⌘Space pour lancer un agent pendant que vous utilisez une autre app."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Premi ⌃⌥⌘Space per avviare un agente mentre usi un’altra app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのアプリを使用中でも ⌃⌥⌘Space でエージェントを開始できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ចុច ⌃⌥⌘Space ដើម្បីចាប់ផ្តើមភ្នាក់ងារ ខណៈកំពុងប្រើកម្មវិធីផ្សេង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 앱을 사용 중일 때 ⌃⌥⌘Space를 눌러 에이전트를 시작합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trykk ⌃⌥⌘Space for å starte en agent mens en annen app er i forgrunnen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Naciśnij ⌃⌥⌘Space, aby uruchomić agenta, gdy aktywna jest inna aplikacja."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pressione ⌃⌥⌘Space para iniciar um agente enquanto usa outro app."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажмите ⌃⌥⌘Space, чтобы запустить агента, когда активно другое приложение."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กด ⌃⌥⌘Space เพื่อเริ่มเอเจนต์ขณะใช้งานแอปอื่นอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Başka bir uygulama öndeyken ajan başlatmak için ⌃⌥⌘Space tuşlarına basın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Натисніть ⌃⌥⌘Space, щоб запустити агента, коли активна інша програма."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhấn ⌃⌥⌘Space để bắt đầu tác tử khi đang dùng ứng dụng khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在其他应用位于前台时，按下 ⌃⌥⌘Space 即可启动智能体。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在其他 App 位於前景時，按下 ⌃⌥⌘Space 即可啟動代理。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

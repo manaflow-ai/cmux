@@ -357,7 +357,7 @@ function heading(rest: string): boolean {
 
 const NOTES: Record<ToolMentionId, string> = {
   "computer-use":
-    "The person wrote @computer-use: do this with cmux Computer Use, which drives the apps on this Mac (the cmux-computer-use skill and its tools). Use it for the steps that need an app's own window.",
+    "The person wrote @computer-use: do this with cmux Computer Use, which drives the apps on this Mac (the cmux-computer-use skill and its tools). Use it for the steps that need an app's own window.", // l10n-exempt: sent to the agent
   "browser-use":
     "The person wrote @browser-use: do this in the cmux browser (the cmux-browser skill, or `cmux browser` in your shell), not in a separate or headless browser.",
 };

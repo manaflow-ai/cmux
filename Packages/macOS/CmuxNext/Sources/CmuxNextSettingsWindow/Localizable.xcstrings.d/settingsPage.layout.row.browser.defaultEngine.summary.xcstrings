@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.defaultEngine.summary" : {
+      "comment" : "Settings > browser > General: the one-line description under the 'Browser engine' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Chromium or WebKit for embedded browser tabs."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر Chromium أو WebKit لعلامات تبويب المتصفح المدمج."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite Chromium ili WebKit za kartice ugrađenog preglednika."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg Chromium eller WebKit til indlejrede browserfaner."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chromium oder WebKit für eingebettete Browser-Tabs wählen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige Chromium o WebKit para las pestañas del navegador integrado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez Chromium ou WebKit pour les onglets du navigateur intégré."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli Chromium o WebKit per le schede del browser integrato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "埋め込みブラウザのタブで Chromium と WebKit のどちらを使うかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើស Chromium ឬ WebKit សម្រាប់ផ្ទាំងកម្មវិធីរុករកដែលបង្កប់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내장 브라우저 탭에 Chromium 또는 WebKit을 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg Chromium eller WebKit for innebygde nettleserfaner."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz Chromium lub WebKit dla kart wbudowanej przeglądarki."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha Chromium ou WebKit para as abas do navegador integrado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chromium или WebKit для вкладок встроенного браузера."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือก Chromium หรือ WebKit สำหรับแท็บเบราว์เซอร์ในตัว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gömülü tarayıcı sekmeleri için Chromium veya WebKit’i seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chromium або WebKit для вкладок вбудованого браузера."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn Chromium hoặc WebKit cho thẻ trình duyệt tích hợp."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为内嵌浏览器标签页选择 Chromium 或 WebKit。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為內嵌瀏覽器分頁選擇 Chromium 或 WebKit。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

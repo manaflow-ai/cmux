@@ -28,6 +28,7 @@ export class ChiefAccessDenied extends ChiefAccessError {
 
 /** The Chief gateway is temporarily unavailable (503); callers may retry with backoff. */
 export class ChiefUnavailable extends ChiefApiError {
+  // l10n-exempt: error text for logs; ChiefWeb.tsx and outbox.ts show a localized state by error class, never this message
   constructor(message = "Chief is unavailable", code?: string) {
     super(503, message, code);
     this.name = "ChiefUnavailable";
@@ -45,6 +46,7 @@ export interface ChiefApi {
 export class SendRefused extends Error {
   readonly code?: string;
 
+  // l10n-exempt: error text for logs; ChiefWeb.tsx and outbox.ts show a localized state by error class, never this message
   constructor(message = "Message was rejected", code?: string) {
     super(message);
     this.name = "SendRefused";
@@ -107,10 +109,12 @@ async function request(
   const payload = await bodyOf(response);
   if (response.status === 401) throw new ExpiredSession();
   if (response.status === 403 || response.status === 404) {
+    // l10n-exempt: error text for logs; ChiefWeb.tsx and outbox.ts show a localized state by error class, never this message
     const error = messageOf(payload, response.status === 404 ? "Chief not found" : "Chief access denied");
     throw new ChiefAccessDenied(response.status, error.message, error.code);
   }
   if (response.status === 503) {
+    // l10n-exempt: error text for logs; ChiefWeb.tsx and outbox.ts show a localized state by error class, never this message
     const error = messageOf(payload, "Chief is unavailable");
     throw new ChiefUnavailable(error.message, error.code);
   }
@@ -145,6 +149,7 @@ export const chiefApi: ChiefApi = {
       clientMessageId: clientId,
     });
     if (raw.ok !== true) {
+      // l10n-exempt: error text for logs; ChiefWeb.tsx and outbox.ts show a localized state by error class, never this message
       const error = messageOf(raw, "Message was rejected");
       throw new SendRefused(error.message, error.code);
     }

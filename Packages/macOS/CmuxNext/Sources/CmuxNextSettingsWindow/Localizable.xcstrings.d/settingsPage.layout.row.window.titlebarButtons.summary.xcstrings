@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.window.titlebarButtons.summary" : {
+      "comment" : "Settings > general > Window: the one-line description under the 'Titlebar buttons' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose when window buttons appear while the sidebar is hidden."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر متى تظهر أزرار النافذة أثناء إخفاء الشريط الجانبي."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite kada se dugmad prozora prikazuju dok je bočna traka skrivena."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, hvornår vinduesknapperne vises, mens indholdsoversigten er skjult."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege fest, wann die Fenstertasten bei ausgeblendeter Seitenleiste erscheinen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige cuándo aparecen los botones de la ventana con la barra lateral oculta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez quand les boutons de fenêtre apparaissent lorsque la barre latérale est masquée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli quando mostrare i pulsanti della finestra mentre la barra laterale è nascosta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サイドバーを隠しているときに、ウインドウボタンを表示するタイミングを選択します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសពេលដែលប៊ូតុងបង្អួចបង្ហាញ ខណៈរបារចំហៀងត្រូវបានលាក់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사이드바가 숨겨져 있을 때 윈도우 버튼이 나타나는 시점을 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg når vindusknappene vises mens sidepanelet er skjult."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, kiedy przyciski okna mają się pojawiać przy ukrytym pasku bocznym."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha quando os botões da janela aparecem com a barra lateral oculta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите, когда показывать кнопки окна при скрытой боковой панели."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกว่าจะให้ปุ่มหน้าต่างแสดงเมื่อใดขณะซ่อนแถบด้านข้าง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kenar çubuğu gizliyken pencere düğmelerinin ne zaman görüneceğini seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть, коли показувати кнопки вікна, якщо бічну панель приховано."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn thời điểm hiện nút cửa sổ khi thanh bên đang ẩn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择边栏隐藏时窗口按钮何时出现。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇側邊欄隱藏時視窗按鈕何時出現。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

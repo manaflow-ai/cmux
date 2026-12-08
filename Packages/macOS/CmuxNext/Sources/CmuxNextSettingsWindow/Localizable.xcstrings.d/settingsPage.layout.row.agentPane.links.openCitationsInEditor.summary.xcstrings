@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.links.openCitationsInEditor.summary" : {
+      "comment" : "Settings > chat > Files and History: the one-line description under the 'Open file citations in editor' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open local file links with line numbers in your chosen editor."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يفتح روابط الملفات المحلية مع أرقام الأسطر في المحرر الذي اخترته."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvara linkove lokalnih datoteka s brojevima redova u odabranom uređivaču."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åbner links til lokale filer med linjenumre i din valgte editor."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lokale Dateilinks mit Zeilennummern im gewählten Editor öffnen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre los enlaces a archivos locales con número de línea en el editor elegido."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvre les liens vers des fichiers locaux avec numéro de ligne dans l’éditeur choisi."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apre i link ai file locali con numero di riga nell’editor scelto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行番号付きのローカルファイルのリンクを、選んだエディタで開きます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បើកតំណឯកសារមូលដ្ឋានដែលមានលេខបន្ទាត់ ក្នុងកម្មវិធីកែដែលអ្នកជ្រើស។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "줄 번호가 있는 로컬 파일 링크를 선택한 편집기에서 엽니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpner lenker til lokale filer med linjenummer i valgt redigeringsprogram."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwiera linki do plików lokalnych z numerami wierszy w wybranym edytorze."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre links de arquivos locais com número de linha no editor escolhido."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открывает ссылки на локальные файлы с номерами строк в выбранном редакторе."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดลิงก์ไฟล์ในเครื่องที่มีหมายเลขบรรทัดในโปรแกรมแก้ไขที่คุณเลือก"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Satır numaralı yerel dosya bağlantılarını seçtiğiniz düzenleyicide açar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкриває посилання на локальні файли з номерами рядків у вибраному редакторі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở liên kết tệp cục bộ có số dòng trong trình soạn thảo đã chọn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在所选编辑器中打开带行号的本地文件链接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在所選編輯器中打開帶行號的本機檔案連結。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

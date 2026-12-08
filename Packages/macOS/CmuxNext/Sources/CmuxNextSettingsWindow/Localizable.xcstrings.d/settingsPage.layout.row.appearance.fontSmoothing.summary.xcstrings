@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.appearance.fontSmoothing.summary" : {
+      "comment" : "Settings > appearance > Text and Density: the one-line description under the 'Text smoothing' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adjust macOS font antialiasing weight across dark and light surfaces."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اضبط سماكة تنعيم خطوط macOS على الأسطح الداكنة والفاتحة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podesite debljinu zaglađivanja fontova macOS-a na tamnim i svijetlim površinama."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Justér tykkelsen af skriftudjævning i macOS på mørke og lyse flader."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stärke der macOS-Schriftglättung auf dunklen und hellen Flächen anpassen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajusta el grosor del suavizado de fuentes de macOS en superficies oscuras y claras."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajustez l’épaisseur de l’anticrénelage des polices macOS sur fonds sombres et clairs."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regola lo spessore dell’antialiasing dei font di macOS su superfici scure e chiare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダークとライトの表示で、macOS のフォントのアンチエイリアスの太さを調整します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កែសម្រួលកម្រាស់ការធ្វើឱ្យពុម្ពអក្សរ macOS រលោង លើផ្ទៃងងឹត និងភ្លឺ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "어두운 화면과 밝은 화면에서 macOS 글꼴 앤티앨리어싱 굵기를 조정합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Juster tykkelsen på skriftutjevningen i macOS på mørke og lyse flater."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dostosuj grubość wygładzania czcionek macOS na ciemnych i jasnych powierzchniach."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajuste a espessura da suavização de fontes do macOS em superfícies escuras e claras."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройка толщины сглаживания шрифтов macOS на тёмном и светлом фоне."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ปรับน้ำหนักการลบรอยหยักของแบบอักษร macOS บนพื้นผิวมืดและสว่าง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koyu ve açık yüzeylerde macOS yazı tipi kenar yumuşatma kalınlığını ayarlayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Налаштування товщини згладжування шрифтів macOS на темному й світлому тлі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Điều chỉnh độ đậm khử răng cưa phông chữ macOS trên nền tối và sáng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整 macOS 在深色和浅色界面上的字体抗锯齿粗细。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "調整 macOS 在深色和淺色介面上的字體反鋸齒粗細。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.cloud.drawer.spendCapNote" : {
+      "comment" : "A Cloud machine paused by the spend limit: the note in its details.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أُوقف مؤقتًا تلقائيًا عند بلوغ الإنفاق الشهري حدّك. عدّله على cmux.com/dashboard."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatski pauzirano kada je mjesečna potrošnja dostigla limit. Podesite na cmux.com/dashboard."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sat på pause automatisk, da det månedlige forbrug nåede din grænse. Justér på cmux.com/dashboard."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch pausiert, als die monatlichen Ausgaben dein Limit erreicht haben. Anpassen unter cmux.com/dashboard."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paused automatically when monthly spend reached your limit. Adjust on cmux.com/dashboard."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se pausó automáticamente al alcanzar tu límite de gasto mensual. Ajústalo en cmux.com/dashboard."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mise en pause automatique : les dépenses mensuelles ont atteint votre plafond. Modifiez-le sur cmux.com/dashboard."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sospesa automaticamente al raggiungimento del limite di spesa mensile. Modificalo su cmux.com/dashboard."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "月間の支出が上限に達したため自動的に一時停止しました。cmux.com/dashboard で調整できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បានផ្អាកដោយស្វ័យប្រវត្តិ ពេលការចំណាយប្រចាំខែដល់ដែនកំណត់។ កែតម្រូវនៅ cmux.com/dashboard។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "월 지출이 한도에 도달하여 자동으로 일시 정지되었습니다. cmux.com/dashboard에서 조정하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Satt på pause automatisk da månedlige utgifter nådde grensen. Juster på cmux.com/dashboard."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wstrzymano automatycznie po osiągnięciu miesięcznego limitu wydatków. Zmień go na cmux.com/dashboard."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausada automaticamente quando os gastos mensais atingiram seu limite. Ajuste em cmux.com/dashboard."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приостановлена автоматически: месячные расходы достигли лимита. Изменить можно на cmux.com/dashboard."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "หยุดชั่วคราวอัตโนมัติเมื่อยอดใช้จ่ายรายเดือนถึงวงเงิน ปรับได้ที่ cmux.com/dashboard"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aylık harcama sınırınıza ulaştığı için otomatik olarak duraklatıldı. cmux.com/dashboard adresinden ayarlayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Призупинено автоматично: місячні витрати досягли ліміту. Змінити можна на cmux.com/dashboard."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã tự động tạm dừng khi chi tiêu hàng tháng đạt giới hạn. Điều chỉnh tại cmux.com/dashboard."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "月度支出达到上限，已自动暂停。可在 cmux.com/dashboard 调整。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每月支出達到上限，已自動暫停。可在 cmux.com/dashboard 調整。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

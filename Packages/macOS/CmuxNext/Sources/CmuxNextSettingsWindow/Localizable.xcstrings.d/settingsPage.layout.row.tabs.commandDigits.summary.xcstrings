@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.tabs.commandDigits.summary" : {
+      "comment" : "Settings > keyboard > Tabs and Sidebar: the one-line description under the '⌘1 to ⌘9 switches' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose whether number shortcuts jump between workspaces or tabs."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر ما إذا كانت اختصارات الأرقام تنتقل بين مساحات العمل أو علامات التبويب."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite da li brojčane prečice prebacuju između radnih prostora ili kartica."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, om taltasterne springer mellem arbejdsområder eller faner."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege fest, ob Zifferntasten zwischen Arbeitsbereichen oder Tabs springen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige si los atajos numéricos saltan entre espacios de trabajo o pestañas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez si les raccourcis numériques passent d’un espace de travail ou d’un onglet à l’autre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli se le scorciatoie numeriche passano tra aree di lavoro o schede."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "数字のショートカットでワークスペースを移動するか、タブを移動するかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសថាតើផ្លូវកាត់លេខលោតរវាងកន្លែងធ្វើការ ឬផ្ទាំង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "숫자 단축키로 작업 공간 사이를 이동할지 탭 사이를 이동할지 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg om talltastene hopper mellom arbeidsområder eller faner."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, czy skróty cyfrowe przełączają obszary robocze, czy karty."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha se os atalhos numéricos alternam entre espaços de trabalho ou abas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переключать цифрами рабочие пространства или вкладки."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกว่าทางลัดตัวเลขจะสลับระหว่างเวิร์กสเปซหรือแท็บ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sayı kısayollarının çalışma alanları mı yoksa sekmeler arasında mı geçiş yapacağını seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перемикати цифрами робочі простори чи вкладки."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn phím tắt số chuyển giữa không gian làm việc hay giữa các thẻ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择数字快捷键是在工作区之间还是标签页之间跳转。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇數字快速鍵是在工作區之間還是分頁之間跳轉。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

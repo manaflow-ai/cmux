@@ -2754,7 +2754,7 @@ export class AcpmuxDirectClient {
         // Timed-out open (`openError`, `native.timed_out`) retries as recovery.
         const openError = opened ? undefined : (socket as { openError?: Error }).openError;
         if (openError) this.wire.lifecycle("error", { message: openError.message });
-        else this.wire.lifecycle("error", { message: opened ? "WebSocket error" : "Unable to connect" });
+        else this.wire.lifecycle("error", { message: opened ? "WebSocket error" : "Unable to connect" }); // l10n-exempt: lifecycle log message
         this.opening = false;
         reject(openError ?? new Error(translate("error.connectFailed")));
       };

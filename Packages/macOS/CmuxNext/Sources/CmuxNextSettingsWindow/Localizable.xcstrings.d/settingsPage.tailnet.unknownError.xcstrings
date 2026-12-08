@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "لم يُرجع أمر tailnet أي نتيجة."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "Naredba tailneta nije vratila rezultat."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "tailnet-kommandoen returnerede intet resultat."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "Der Tailnet-Befehl hat kein Ergebnis geliefert."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "El comando de tailnet no devolvió ningún resultado."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "La commande tailnet n’a renvoyé aucun résultat."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "Il comando tailnet non ha restituito alcun risultato."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "tailnet コマンドから結果が返されませんでした。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "ពាក្យបញ្ជា tailnet មិនបានត្រឡប់លទ្ធផលទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "tailnet 명령이 결과를 반환하지 않았습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "tailnet-kommandoen returnerte ikke noe resultat."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "Polecenie tailnet nie zwróciło wyniku."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "O comando da tailnet não retornou resultado."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "Команда tailnet не вернула результат."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "คำสั่ง tailnet ไม่ได้ส่งผลลัพธ์กลับมา"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "Tailnet komutu bir sonuç döndürmedi."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "Команда tailnet не повернула результат."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "Lệnh tailnet không trả về kết quả."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "tailnet 命令未返回结果。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "tailnet 指令未傳回結果。"
           }
         }
       }

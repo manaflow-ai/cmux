@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.diagnostics.hangReports.summary" : {
+      "comment" : "Settings > privacy > Network and Diagnostics: the one-line description under the 'Send hang reports' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share Nightly freeze stack traces without file names, text, or addresses."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يشارك تتبعات المكدس لتجمّد Nightly دون أسماء ملفات أو نصوص أو عناوين."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dijeli tragove steka zamrzavanja Nightlyja bez imena datoteka, teksta ili adresa."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deler stakspor fra Nightly-frys uden filnavne, tekst eller adresser."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teilt Stacktraces von Nightly-Hängern ohne Dateinamen, Text oder Adressen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comparte trazas de bloqueos de Nightly sin nombres de archivo, texto ni direcciones."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partage les traces de pile des blocages de Nightly sans noms de fichiers, texte ni adresses."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Condivide gli stack trace dei blocchi di Nightly senza nomi di file, testo o indirizzi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nightly のフリーズ時のスタックトレースを、ファイル名、テキスト、アドレスを除いて共有します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ចែករំលែកដានជង់ពេល Nightly គាំង ដោយគ្មានឈ្មោះឯកសារ អត្ថបទ ឬអាសយដ្ឋាន។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 이름, 텍스트, 주소 없이 Nightly 멈춤 스택 추적을 공유합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deler stakkspor fra Nightly-heng uten filnavn, tekst eller adresser."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wysyła ślady stosu zawieszeń Nightly bez nazw plików, tekstu i adresów."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compartilha rastros de pilha de travamentos do Nightly sem nomes de arquivo, texto ou endereços."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправляет трассировки зависаний Nightly без имён файлов, текста и адресов."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แชร์สแต็กเทรซเมื่อ Nightly ค้าง โดยไม่มีชื่อไฟล์ ข้อความ หรือที่อยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nightly donma yığın izlerini dosya adı, metin veya adres olmadan paylaşır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Надсилає трасування зависань Nightly без імен файлів, тексту й адрес."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chia sẻ dấu vết ngăn xếp khi Nightly bị treo, không kèm tên tệp, văn bản hay địa chỉ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享 Nightly 冻结堆栈跟踪，不含文件名、文本或地址。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享 Nightly 凍結堆疊追蹤，不含檔名、文字或位址。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "أدخل مبلغًا موجبًا بخانتين عشريتين على الأكثر."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Unesite pozitivan iznos s najviše dvije decimale."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Indtast et positivt beløb med højst to decimaler."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Gib einen positiven Betrag mit höchstens zwei Nachkommastellen ein."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Introduce un importe positivo con dos decimales como máximo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Saisissez un montant positif avec au plus deux décimales."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Inserisci un importo positivo con al massimo due decimali."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "小数点以下 2 桁までの正の金額を入力してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "សូមបញ្ចូលចំនួនវិជ្ជមាន ដែលមានខ្ទង់ទសភាគយ៉ាងច្រើនពីរ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "소수점 이하 두 자리까지의 양수 금액을 입력하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Skriv inn et positivt beløp med høyst to desimaler."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Wpisz kwotę dodatnią z maksymalnie dwoma miejscami po przecinku."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Insira um valor positivo com no máximo duas casas decimais."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Введите положительную сумму не более чем с двумя знаками после запятой."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "ป้อนจำนวนเงินที่เป็นบวก ทศนิยมไม่เกินสองตำแหน่ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "En fazla iki ondalık basamaklı pozitif bir tutar girin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Введіть додатну суму не більш ніж із двома знаками після коми."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "Hãy nhập số tiền dương, tối đa hai chữ số thập phân."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "请输入正数金额，最多保留两位小数。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enter a positive amount with at most two decimal places."
+            "state" : "translated",
+            "value" : "請輸入正數金額，最多保留兩位小數。"
           }
         }
       }

@@ -5,52 +5,52 @@
       "comment" : "On a Cloud limit card: the limit is the team's shared wallet of bought credits.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "From your team's credits."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من أرصدة فريقك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iz kredita vašeg tima."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fra dit teams kreditter."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus dem Guthaben deines Teams."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "De los créditos de tu equipo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "Sur les crédits de votre équipe."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "Dai crediti del team."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "ពីក្រេឌីតរបស់ក្រុមអ្នក។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "팀 크레딧에서 사용합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "Fra teamets kreditter."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "Z kredytów zespołu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "Dos créditos da sua equipe."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "Из кредитов команды."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "จากเครดิตของทีม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "Ekibinizin kredilerinden."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "З кредитів команди."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "Từ tín dụng của nhóm."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "来自你团队的点数。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "From your team's credits."
+            "state" : "translated",
+            "value" : "來自你團隊的點數。"
           }
         }
       }

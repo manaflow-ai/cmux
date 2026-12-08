@@ -5,52 +5,52 @@
       "comment" : "Settings > Cloud > Included models: under the Zero data retention switch while it is on.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "On. Model providers do not keep your prompts or outputs."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مفعّل. لا يحتفظ مزوّدو النماذج بمطالباتك أو مخرجاتك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uključeno. Pružaoci modela ne čuvaju vaše upite ni izlaze."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Til. Modeludbydere gemmer ikke dine prompts eller svar."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein. Modellanbieter speichern deine Prompts und Ausgaben nicht."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "Activado. Los proveedores de modelos no conservan tus prompts ni resultados."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "Activé. Les fournisseurs de modèles ne conservent pas vos prompts ni vos réponses."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "Attivato. I fornitori dei modelli non conservano prompt né output."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "បើក។ អ្នកផ្តល់ម៉ូដែលមិនរក្សាទុកសំណើ ឬលទ្ធផលរបស់អ្នកទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "켜짐. 모델 제공업체가 프롬프트나 출력을 보관하지 않습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "På. Modelleverandører beholder ikke prompter eller svar."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "Włączone. Dostawcy modeli nie przechowują Twoich promptów ani odpowiedzi."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "Ativado. Os provedores de modelos não guardam seus prompts nem respostas."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "Включено. Поставщики моделей не хранят ваши запросы и ответы."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "เปิด ผู้ให้บริการโมเดลจะไม่เก็บพรอมต์หรือเอาต์พุตของคุณ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "Açık. Model sağlayıcıları istemlerinizi veya çıktılarınızı saklamaz."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "Увімкнено. Постачальники моделей не зберігають ваші запити й відповіді."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "Bật. Nhà cung cấp mô hình không lưu lời nhắc hay đầu ra của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "开启。模型提供方不会保留你的提示词或输出。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs."
+            "state" : "translated",
+            "value" : "開啟。模型提供者不會保留你的提示詞或輸出。"
           }
         }
       }

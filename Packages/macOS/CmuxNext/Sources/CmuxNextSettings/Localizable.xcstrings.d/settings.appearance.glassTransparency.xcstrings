@@ -10,22 +10,28 @@
             "value" : "Glass Transparency"
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Glastransparenz"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Transparence du verre"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "شفافية الزجاج"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prozirnost stakla"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Glassets gennemsigtighed"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Glastransparenz"
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Transparencia del cristal"
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "玻璃透明度"
+            "value" : "Transparence du verre"
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "玻璃透明度"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "유리 투명도"
+            "value" : "Trasparenza del vetro"
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "ガラスの透明度"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
+            "state" : "translated",
+            "value" : "ភាពថ្លានៃកញ្ចក់"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "유리 투명도"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
+            "state" : "translated",
+            "value" : "Glassets gjennomsiktighet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
+            "state" : "translated",
+            "value" : "Przezroczystość szkła"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
+            "state" : "translated",
+            "value" : "Transparência do vidro"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
+            "state" : "translated",
+            "value" : "Прозрачность стекла"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
+            "state" : "translated",
+            "value" : "ความโปร่งใสของกระจก"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
+            "state" : "translated",
+            "value" : "Cam saydamlığı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
+            "state" : "translated",
+            "value" : "Прозорість скла"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Glass Transparency"
+            "state" : "translated",
+            "value" : "Độ trong suốt của kính"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "玻璃透明度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "玻璃透明度"
           }
         }
       }

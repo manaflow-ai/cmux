@@ -11,124 +11,124 @@
             "value" : "Chief's Workspaces"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chief's Workspaces"
-          }
-        },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "مساحات عمل Chief"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "Chiefovi radni prostori"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "Chiefs arbejdsområder"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arbeitsbereiche von Chief"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Espacios de trabajo de Chief"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Espaces de travail de Chief"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "Aree di lavoro di Chief"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief のワークスペース"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "កន្លែងធ្វើការរបស់ Chief"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief의 작업 공간"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "Chiefs arbeidsområder"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "Obszary robocze Chiefa"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "Espaços de trabalho do Chief"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "Рабочие пространства Chief"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "เวิร์กสเปซของ Chief"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "Chief'in çalışma alanları"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "Робочі простори Chief"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces"
+            "state" : "translated",
+            "value" : "Không gian làm việc của Chief"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief 的工作区"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief 的工作區"
           }
         }
       }

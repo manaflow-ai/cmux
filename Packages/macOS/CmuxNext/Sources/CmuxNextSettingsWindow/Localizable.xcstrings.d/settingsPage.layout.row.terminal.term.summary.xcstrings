@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.terminal.term.summary" : {
+      "comment" : "Settings > terminal > Behavior: the one-line description under the 'Terminal type (TERM)' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Value reported to shells and SSH hosts via the TERM variable."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "القيمة المُبلَّغ عنها للأصداف ومضيفي SSH عبر المتغير TERM."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vrijednost koja se prijavljuje ljuskama i SSH hostovima kroz varijablu TERM."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Værdien, der sendes til skaller og SSH-værter via variablen TERM."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wert, den Shells und SSH-Hosts über die Variable TERM erhalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valor que reciben los shells y hosts SSH en la variable TERM."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valeur transmise aux shells et hôtes SSH par la variable TERM."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valore comunicato a shell e host SSH tramite la variabile TERM."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TERM 変数でシェルや SSH ホストに伝える値。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "តម្លៃដែលរាយការណ៍ទៅ shell និងម៉ាស៊ីន SSH តាមអថេរ TERM។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TERM 변수를 통해 셸과 SSH 호스트에 전달되는 값입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verdien som oppgis til skall og SSH-verter via variabelen TERM."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wartość przekazywana powłokom i hostom SSH w zmiennej TERM."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valor informado a shells e hosts SSH pela variável TERM."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Значение, передаваемое оболочкам и SSH-хостам в переменной TERM."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ค่าที่ส่งให้เชลล์และโฮสต์ SSH ผ่านตัวแปร TERM"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TERM değişkeniyle kabuklara ve SSH ana bilgisayarlarına bildirilen değer."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Значення, що передається оболонкам і SSH-хостам у змінній TERM."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giá trị báo cho shell và máy chủ SSH qua biến TERM."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过 TERM 变量报告给 shell 和 SSH 主机的值。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "透過 TERM 變數回報給 shell 和 SSH 主機的值。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

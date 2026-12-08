@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the Connect GitHub card under a turn whose GitHub call found no GitHub connection for this chat (conversation/GitHubConnectCard.tsx): after the tap, while GitHub's page is open",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Finish on GitHub. This chat goes on when you're back"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أكمل على GitHub. تتابع هذه المحادثة عند عودتك"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Završite na GitHubu. Ovaj chat nastavlja kad se vratite"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gør det færdigt på GitHub. Chatten fortsætter, når du er tilbage"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schließe es auf GitHub ab. Dieser Chat geht weiter, wenn du zurück bist"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "Termina en GitHub. Este chat continúa cuando vuelvas"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "Terminez sur GitHub. La conversation reprend à votre retour"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "Completa su GitHub. La chat prosegue al tuo ritorno"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "GitHub で完了してください。戻るとこのチャットが続行します"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "បញ្ចប់នៅលើ GitHub។ ការជជែកនេះបន្តពេលអ្នកត្រឡប់មកវិញ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "GitHub에서 마치세요. 돌아오면 이 채팅이 계속됩니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "Fullfør på GitHub. Chatten fortsetter når du er tilbake"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "Dokończ na GitHubie. Czat będzie kontynuowany po powrocie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "Conclua no GitHub. Esta conversa continua quando você voltar"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "Завершите на GitHub. Чат продолжится, когда вы вернётесь"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "ทำให้เสร็จบน GitHub แชทนี้จะดำเนินต่อเมื่อคุณกลับมา"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "GitHub’da tamamlayın. Döndüğünüzde bu sohbet devam eder"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "Завершіть на GitHub. Чат продовжиться, коли ви повернетеся"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "Hoàn tất trên GitHub. Cuộc trò chuyện sẽ tiếp tục khi bạn quay lại"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "请在 GitHub 上完成。你回来后此聊天会继续"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Finish on GitHub. This chat goes on when you're back"
+            "state" : "translated",
+            "value" : "請在 GitHub 上完成。你回來後此聊天會繼續"
           }
         }
       }

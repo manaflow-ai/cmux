@@ -5,52 +5,52 @@
       "comment" : "Agent pane: a Cloud start refused because the folder needs a larger machine than the plan includes. {size} is a machine size such as '8 vCPU and 16 GB memory'",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This folder needs a machine with {size}, more than your plan includes."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحتاج هذا المجلد إلى جهاز بمواصفات {size}، أكثر مما تتضمنه خطتك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ova mapa treba mašinu sa {size}, više nego što vaš plan uključuje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne mappe kræver en maskine med {size}, mere end dit abonnement inkluderer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Ordner braucht eine Maschine mit {size} – mehr, als dein Tarif enthält."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "Esta carpeta necesita una máquina con {size}, más de lo que incluye tu plan."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "Ce dossier nécessite une machine avec {size}, plus que ce qu’inclut votre forfait."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "Questa cartella richiede una macchina con {size}, più di quanto incluso nel piano."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "ថតនេះត្រូវការម៉ាស៊ីនដែលមាន {size} ច្រើនជាងអ្វីដែលគម្រោងរបស់អ្នករួមបញ្ចូល។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "이 폴더에는 요금제에 포함된 것보다 큰 {size} 머신이 필요합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "Denne mappen trenger en maskin med {size}, mer enn abonnementet inkluderer."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "Ten folder wymaga maszyny z {size}, więcej niż obejmuje plan."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "Esta pasta precisa de uma máquina com {size}, mais do que seu plano inclui."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "Этой папке нужна машина с {size} — больше, чем входит в тариф."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "โฟลเดอร์นี้ต้องใช้เครื่องที่มี {size} ซึ่งเกินกว่าที่แพ็กเกจของคุณรวมไว้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "Bu klasör, planınızın kapsamından fazla olan {size} özellikli bir makine gerektiriyor."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "Цій папці потрібна машина з {size} — більше, ніж входить у тариф."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "Thư mục này cần máy có {size}, vượt quá mức gói của bạn bao gồm."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "此文件夹需要 {size} 的机器，超出了你的套餐范围。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This folder needs a machine with {size}, more than your plan includes."
+            "state" : "translated",
+            "value" : "此資料夾需要 {size} 的機器，超出了你的方案範圍。"
           }
         }
       }

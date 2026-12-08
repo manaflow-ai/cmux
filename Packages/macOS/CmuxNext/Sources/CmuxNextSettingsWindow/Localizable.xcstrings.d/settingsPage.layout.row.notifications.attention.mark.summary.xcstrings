@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.notifications.attention.mark.summary" : {
+      "comment" : "Settings > notifications > Attention and Clearing: the one-line description under the 'Needs You indicator' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mark waiting tabs and sidebar rows with a badge or subtle glow."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعلّم علامات التبويب وصفوف الشريط الجانبي المنتظرة بشارة أو توهج خفيف."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Označava kartice i redove bočne trake koji čekaju oznakom ili blagim sjajem."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markerer ventende faner og rækker i indholdsoversigten med et mærke eller en diskret glød."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markiert wartende Tabs und Seitenleistenzeilen mit einem Kennzeichen oder dezentem Leuchten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marca las pestañas y filas de la barra lateral en espera con un distintivo o un brillo sutil."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signale les onglets et lignes de la barre latérale en attente par un badge ou une légère lueur."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contrassegna schede e righe della barra laterale in attesa con un badge o un leggero bagliore."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待機中のタブとサイドバーの行に、バッジか控えめな光で印を付けます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "សម្គាល់ផ្ទាំង និងជួររបារចំហៀងដែលកំពុងរង់ចាំ ដោយផ្លាកសញ្ញា ឬពន្លឺស្រាល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대기 중인 탭과 사이드바 행을 배지나 은은한 빛으로 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merker ventende faner og sidepanelrader med et merke eller en diskret glød."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oznacza czekające karty i wiersze paska bocznego plakietką lub delikatną poświatą."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marca abas e linhas da barra lateral em espera com um selo ou brilho sutil."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отмечает ожидающие вкладки и строки боковой панели значком или мягким свечением."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ทำเครื่องหมายแท็บและแถวแถบด้านข้างที่รออยู่ด้วยป้ายหรือแสงเรืองจางๆ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekleyen sekmeleri ve kenar çubuğu satırlarını rozet veya hafif bir parıltıyla işaretler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Позначає вкладки й рядки бічної панелі, що чекають, значком або м’яким світінням."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đánh dấu thẻ và hàng thanh bên đang chờ bằng huy hiệu hoặc ánh sáng nhẹ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用标记或柔和光晕标示等待中的标签页和边栏行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用標記或柔和光暈標示等待中的分頁和側邊欄列。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

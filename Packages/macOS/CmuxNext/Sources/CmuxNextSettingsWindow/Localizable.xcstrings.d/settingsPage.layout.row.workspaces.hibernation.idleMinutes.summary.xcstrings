@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.workspaces.hibernation.idleMinutes.summary" : {
+      "comment" : "Settings > general > Idle Workspaces: the one-line description under the 'Hibernate after' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How long a workspace stays unopened before its memory is freed."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المدة التي تبقى فيها مساحة العمل دون فتح قبل تحرير ذاكرتها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koliko dugo radni prostor ostaje neotvoren prije oslobađanja memorije."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvor længe et arbejdsområde står uåbnet, før dets hukommelse frigøres."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie lange ein Arbeitsbereich ungeöffnet bleibt, bevor sein Speicher freigegeben wird."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiempo sin abrir un espacio de trabajo antes de liberar su memoria."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durée sans ouverture avant que la mémoire d’un espace de travail soit libérée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quanto tempo un’area di lavoro resta chiusa prima che ne venga liberata la memoria."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ワークスペースを開かないまま、どれくらい経ったらメモリを解放するか。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រយៈពេលដែលកន្លែងធ្វើការមិនត្រូវបានបើក មុនពេលដោះលែងអង្គចងចាំ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업 공간을 열지 않은 상태로 얼마나 지나면 메모리를 해제할지 정합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvor lenge et arbeidsområde står uåpnet før minnet frigjøres."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jak długo obszar roboczy pozostaje nieotwarty, zanim jego pamięć zostanie zwolniona."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quanto tempo um espaço fica sem ser aberto antes de liberar sua memória."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сколько времени рабочее пространство не открывается, прежде чем освободить его память."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ระยะเวลาที่เวิร์กสเปซไม่ได้เปิดก่อนจะคืนหน่วยความจำ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir çalışma alanının belleği boşaltılmadan önce ne kadar süre açılmadan kalacağı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скільки часу робочий простір не відкривається, перш ніж звільнити його пам’ять."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thời gian không gian làm việc không được mở trước khi giải phóng bộ nhớ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区未打开多久后释放其内存。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作區未打開多久後釋放其記憶體。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

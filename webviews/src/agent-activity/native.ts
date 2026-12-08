@@ -36,7 +36,7 @@ const webKitNative: ActivityNative = {
         error?: { userMessage?: string };
       },
     ).then((reply) => {
-      if (!reply.ok) throw new Error(reply.error?.userMessage ?? "Agent Activity request failed");
+      if (!reply.ok) throw new Error(reply.error?.userMessage ?? "Agent Activity request failed"); // l10n-exempt: error fallback; the host's userMessage is localized
       return reply.value as any;
     });
   },

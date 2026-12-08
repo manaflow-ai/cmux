@@ -5,130 +5,130 @@
       "comment" : "Survives table note.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Memory is saved, so running programs carry on."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُحفظ الذاكرة، فتستمر البرامج الجارية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memorija se čuva, pa programi nastavljaju raditi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hukommelsen gemmes, så kørende programmer fortsætter."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Arbeitsspeicher wird gesichert, laufende Programme machen weiter."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "La memoria se guarda, así que los programas siguen."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "La mémoire est enregistrée, les programmes continuent."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "La memoria viene salvata, quindi i programmi proseguono."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "メモリが保存されるため、実行中のプログラムは続行します。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "អង្គចងចាំត្រូវបានរក្សាទុក ដូច្នេះកម្មវិធីដែលកំពុងរត់បន្តទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "메모리가 저장되므로 실행 중인 프로그램이 계속됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "Minnet lagres, så kjørende programmer fortsetter."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "Pamięć jest zapisywana, więc programy działają dalej."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "A memória é salva, então os programas continuam."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "Память сохраняется, поэтому программы продолжают работу."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "หน่วยความจำถูกบันทึก โปรแกรมที่ทำงานอยู่จึงทำต่อได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "Bellek kaydedilir, çalışan programlar devam eder."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "Пам’ять зберігається, тож програми працюють далі."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "Bộ nhớ được lưu nên chương trình tiếp tục chạy."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "内存会被保存，运行中的程序会继续。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Memory is saved, so running programs carry on."
+            "state" : "translated",
+            "value" : "記憶體會被保存，執行中的程式會繼續。"
           }
         }
       }

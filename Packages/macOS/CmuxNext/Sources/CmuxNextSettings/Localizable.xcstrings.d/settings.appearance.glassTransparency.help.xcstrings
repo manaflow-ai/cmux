@@ -10,22 +10,28 @@
             "value" : "How much of the desktop or wallpaper shows through the glass."
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wie viel vom Schreibtisch oder Hintergrundbild durch das Glas sichtbar ist."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quelle part du bureau ou du fond d’écran transparaît à travers le verre."
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "مقدار ظهور سطح المكتب أو الخلفية من خلال الزجاج."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koliko se radne površine ili pozadinske slike vidi kroz staklo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvor meget af skrivebordet eller baggrunden der ses gennem glasset."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie viel vom Schreibtisch oder Hintergrundbild durch das Glas sichtbar ist."
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Cuánto del escritorio o fondo se ve a través del cristal."
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "桌面或桌布透過玻璃顯示的程度。"
+            "value" : "Quelle part du bureau ou du fond d’écran transparaît à travers le verre."
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "桌面或墙纸透过玻璃显示的程度。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "데스크톱이나 배경화면이 유리를 통해 보이는 정도입니다."
+            "value" : "Quanto della scrivania o dello sfondo si vede attraverso il vetro."
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "デスクトップや壁紙がガラス越しに見える量です。"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
+            "state" : "translated",
+            "value" : "កម្រិតដែលផ្ទៃតុ ឬផ្ទាំងរូបភាពមើលឃើញតាមកញ្ចក់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데스크톱이나 배경화면이 유리를 통해 보이는 정도입니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
+            "state" : "translated",
+            "value" : "Hvor mye av skrivebordet eller bakgrunnsbildet som vises gjennom glasset."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
+            "state" : "translated",
+            "value" : "Jak bardzo pulpit lub tapeta prześwituje przez szkło."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
+            "state" : "translated",
+            "value" : "Quanto da mesa ou do papel de parede aparece através do vidro."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
+            "state" : "translated",
+            "value" : "Насколько рабочий стол или обои видны сквозь стекло."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
+            "state" : "translated",
+            "value" : "ระดับที่เดสก์ท็อปหรือภาพพื้นหลังมองทะลุกระจกได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
+            "state" : "translated",
+            "value" : "Masaüstünün veya duvar kâğıdının camdan ne kadar göründüğü."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
+            "state" : "translated",
+            "value" : "Наскільки робочий стіл або шпалери видно крізь скло."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "How much of the desktop or wallpaper shows through the glass."
+            "state" : "translated",
+            "value" : "Mức độ màn hình nền hoặc hình nền hiện qua lớp kính."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "桌面或墙纸透过玻璃显示的程度。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "桌面或桌布透過玻璃顯示的程度。"
           }
         }
       }

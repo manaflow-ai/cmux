@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agents.subsessions.enabled.summary" : {
+      "comment" : "Settings > agents > Sub-sessions and Skills: the one-line description under the 'Allow sub-sessions' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Let agents spin up parallel child sessions under their parent chat."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتيح للوكلاء تشغيل جلسات فرعية متوازية ضمن محادثتهم الأصلية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dozvoljava agentima da pokreću paralelne podsesije unutar svog chata."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lader agenter starte parallelle undersessioner under deres chat."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents dürfen unter ihrem Chat parallele Untersitzungen starten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que los agentes abran sesiones hijas en paralelo bajo su chat."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet aux agents de lancer des sessions enfants en parallèle sous leur conversation."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente agli agenti di avviare sessioni figlie in parallelo sotto la loro chat."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが親チャットの下で並行して子セッションを立ち上げられるようにします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អនុញ្ញាតឱ្យភ្នាក់ងារបង្កើតសម័យកូនស្របគ្នា ក្រោមការជជែកមេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 상위 채팅 아래에서 병렬 하위 세션을 시작할 수 있게 합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lar agenter starte parallelle underøkter under chatten sin."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenci mogą uruchamiać równoległe sesje podrzędne w swoim czacie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que agentes iniciem sessões filhas em paralelo sob o chat principal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенты могут запускать параллельные дочерние сеансы в своём чате."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ให้เอเจนต์เริ่มเซสชันย่อยแบบขนานภายใต้แชทหลัก"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajanların üst sohbetlerinin altında paralel alt oturumlar başlatmasına izin verir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенти можуть запускати паралельні дочірні сеанси у своєму чаті."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho tác tử mở các phiên con song song trong cuộc trò chuyện cha."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许智能体在父聊天下启动并行的子会话。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許代理在父聊天下啟動平行的子工作階段。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

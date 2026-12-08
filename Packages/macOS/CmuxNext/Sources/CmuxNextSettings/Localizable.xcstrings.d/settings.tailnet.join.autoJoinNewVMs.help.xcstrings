@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "اطلب مفتاحًا عند إنشاء جهاز Cloud جديد وأضفه إلى tailnet الخاصة بك."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Zatraži ključ kada se napravi nova Cloud mašina i dodaj je u svoj tailnet."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Bed om en nøgle, når en ny Cloud-maskine oprettes, og føj den til dit tailnet."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Fragt nach einem Schlüssel, wenn eine neue Cloud-Maschine erstellt wird, und fügt sie deinem Tailnet hinzu."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Pide una clave al crear una máquina de Cloud nueva y la añade a tu tailnet."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Demande une clé à la création d’une nouvelle machine Cloud et l’ajoute à votre tailnet."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Chiede una chiave quando viene creata una nuova macchina Cloud e la aggiunge alla tua tailnet."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "新しい Cloud マシンの作成時にキーを要求し、tailnet に追加します。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "ស្នើសុំសោនៅពេលបង្កើតម៉ាស៊ីន Cloud ថ្មី ហើយបន្ថែមវាទៅ tailnet របស់អ្នក។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "새 Cloud 머신이 생성되면 키를 요청하고 tailnet에 추가합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Ber om en nøkkel når en ny Cloud-maskin opprettes, og legger den til i tailnettet ditt."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Prosi o klucz po utworzeniu nowej maszyny Cloud i dodaje ją do Twojego tailnetu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Pede uma chave quando uma nova máquina Cloud é criada e a adiciona à sua tailnet."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Запрашивает ключ при создании новой машины Cloud и добавляет её в ваш tailnet."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "ขอคีย์เมื่อมีการสร้างเครื่อง Cloud ใหม่ แล้วเพิ่มเข้า tailnet ของคุณ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Yeni bir Cloud makinesi oluşturulduğunda anahtar ister ve onu tailnet'inize ekler."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Запитує ключ під час створення нової машини Cloud і додає її до вашого tailnet."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "Yêu cầu khóa khi tạo máy Cloud mới và thêm máy vào tailnet của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "创建新的 Cloud 机器时请求密钥，并将其添加到你的 tailnet。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "建立新的 Cloud 機器時要求金鑰，並將其加入你的 tailnet。"
           }
         }
       }

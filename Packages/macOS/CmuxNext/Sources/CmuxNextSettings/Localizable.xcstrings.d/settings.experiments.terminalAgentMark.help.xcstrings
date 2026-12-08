@@ -5,130 +5,130 @@
       "comment" : "Settings > Experimental > Terminal Agent Marks help: how a terminal agent's mark differs from an agent chat's.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض الوكيل الذي يعمل في علامة تبويب طرفية أيقونته على مربع بزوايا مستديرة، فيتميز عن محادثة الوكيل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent koji radi u kartici terminala prikazuje svoju ikonu na zaobljenom kvadratu, pa se razlikuje od chata s agentom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En agent, der kører i en terminalfane, viser sit symbol på en afrundet firkant, så den skiller sig ud fra en agentchat."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Agent in einem Terminal-Tab zeigt sein Symbol auf einem abgerundeten Quadrat und hebt sich so von einem Agent-Chat ab."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "Un agente que se ejecuta en una pestaña de terminal muestra su icono en un cuadrado redondeado, para distinguirse de un chat de agente."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "Un agent exécuté dans un onglet de terminal affiche son icône sur un carré arrondi, pour le distinguer d’une conversation d’agent."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "Un agente in esecuzione in una scheda del terminale mostra la sua icona su un quadrato arrotondato, per distinguersi da una chat con un agente."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "ターミナルタブで動いているエージェントは、アイコンを角丸の四角に表示し、エージェントチャットと区別できるようにします。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "ភ្នាក់ងារដែលដំណើរការក្នុងផ្ទាំងទែមីណាល់ បង្ហាញរូបតំណាងរបស់វានៅលើការ៉េជ្រុងមូល ដើម្បីឱ្យខុសពីការជជែកជាមួយភ្នាក់ងារ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "터미널 탭에서 실행 중인 에이전트는 둥근 사각형 위에 아이콘을 표시해 에이전트 채팅과 구별됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "En agent som kjører i en terminalfane, viser symbolet sitt på en avrundet firkant, så den skiller seg fra en agentchat."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "Agent działający w karcie terminala pokazuje swoją ikonę na zaokrąglonym kwadracie, aby odróżniał się od czatu z agentem."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "Um agente executado em uma aba de terminal mostra seu ícone em um quadrado arredondado, para se diferenciar de um chat de agente."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "Агент, работающий во вкладке терминала, показывает значок на скруглённом квадрате, чтобы отличаться от чата с агентом."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "เอเจนต์ที่ทำงานในแท็บเทอร์มินัลจะแสดงไอคอนบนสี่เหลี่ยมมุมมน เพื่อให้แยกจากแชทกับเอเจนต์ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "Terminal sekmesinde çalışan bir ajan, simgesini yuvarlatılmış bir kare üzerinde gösterir; böylece ajan sohbetinden ayrılır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "Агент, що працює у вкладці термінала, показує значок на заокругленому квадраті, щоб відрізнятися від чату з агентом."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "Tác tử chạy trong thẻ thiết bị đầu cuối hiển thị biểu tượng trên một hình vuông bo góc để phân biệt với cuộc trò chuyện với tác tử."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "在终端标签页中运行的智能体会将图标显示在圆角方块上，以便与智能体聊天区分。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "An agent running in a terminal tab shows its icon on a rounded square, so it stands apart from an agent chat."
+            "state" : "translated",
+            "value" : "在終端機分頁中執行的代理會將圖像顯示在圓角方塊上，以便與代理聊天區分。"
           }
         }
       }

@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "تثبيت التحديثات عند الإنهاء"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Instaliraj ažuriranja pri izlasku"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Installer opdateringer ved afslutning"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Updates beim Beenden installieren"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Instalar actualizaciones al salir"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Installer les mises à jour en quittant"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Installa gli aggiornamenti all’uscita"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "ដំឡើងបច្ចុប្បន្នភាព ពេលចាកចេញ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "종료할 때 업데이트 설치"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Installer oppdateringer ved avslutning"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Instaluj uaktualnienia przy zamykaniu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Instalar atualizações ao encerrar"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Устанавливать обновления при выходе"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "ติดตั้งรายการอัปเดตเมื่อออก"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Çıkarken güncellemeleri yükle"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Установлювати оновлення під час виходу"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "Cài bản cập nhật khi thoát"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "退出时安装更新"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Updates When Quitting"
+            "state" : "translated",
+            "value" : "結束時安裝更新"
           }
         }
       }

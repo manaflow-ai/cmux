@@ -5,130 +5,130 @@
       "comment" : "Survives table value.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kept to the last snapshot"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "محفوظ حتى آخر لقطة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zadržano do posljednjeg snimka"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bevaret til seneste snapshot"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bis zum letzten Snapshot erhalten"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "Se conserva hasta la última instantánea"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "Conservé jusqu’au dernier instantané"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "Conservato fino all’ultima istantanea"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "最後のスナップショットまで保持"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "រក្សាទុករហូតដល់រូបថតចុងក្រោយ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "마지막 스냅샷까지 유지됨"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "Beholdt til siste øyeblikksbilde"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "Zachowane do ostatniej migawki"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "Mantido até o último snapshot"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "Сохраняется до последнего снимка"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "เก็บไว้ถึงสแนปช็อตล่าสุด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "Son anlık görüntüye kadar korunur"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "Зберігається до останнього знімка"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "Giữ đến bản chụp gần nhất"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "保留至最近一次快照"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kept to the last snapshot"
+            "state" : "translated",
+            "value" : "保留至最近一次快照"
           }
         }
       }

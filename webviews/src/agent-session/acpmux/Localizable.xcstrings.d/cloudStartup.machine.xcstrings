@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "إعداد جهاز Cloud"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Postavi Cloud mašinu"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Konfigurer en Cloud-maskine"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud-Maschine einrichten"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Configurar una máquina de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Configurer une machine Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Configura una macchina Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud マシンを準備"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "រៀបចំម៉ាស៊ីន Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud 머신 설정"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Sett opp en Cloud-maskin"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Przygotuj maszynę Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Configurar uma máquina do Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Подготовить машину Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "ตั้งค่าเครื่อง Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud makinesi kur"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Підготувати машину Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "Thiết lập máy Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "设置 Cloud 机器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up a Cloud machine"
+            "state" : "translated",
+            "value" : "設定 Cloud 機器"
           }
         }
       }

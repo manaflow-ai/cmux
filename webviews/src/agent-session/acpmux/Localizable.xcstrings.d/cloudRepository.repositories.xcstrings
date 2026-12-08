@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{org} repositories"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مستودعات {org}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repozitoriji organizacije {org}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositories i {org}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositorys von {org}"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "Repositorios de {org}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "Dépôts de {org}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "Repository di {org}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "{org} のリポジトリ"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "ឃ្លាំងរបស់ {org}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "{org} 저장소"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "Repoer i {org}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "Repozytoria {org}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "Repositórios de {org}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "Репозитории {org}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "ที่เก็บของ {org}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "{org} depoları"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "Репозиторії {org}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "Kho của {org}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "{org} 的仓库"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{org} repositories"
+            "state" : "translated",
+            "value" : "{org} 的儲存庫"
           }
         }
       }

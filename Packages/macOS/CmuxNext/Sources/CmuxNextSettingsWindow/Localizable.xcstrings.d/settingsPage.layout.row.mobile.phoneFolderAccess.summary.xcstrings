@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.mobile.phoneFolderAccess.summary" : {
+      "comment" : "Settings > mobile > iPhone Connection: the one-line description under the 'Let iPhones browse folders' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhones you allow can list and open the folders cmux can open here."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن لأجهزة iPhone المسموح بها عرض وفتح المجلدات التي يفتحها cmux هنا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dozvoljeni iPhonei mogu prikazati i otvoriti mape koje cmux ovdje otvara."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhones, du tillader, kan vise og åbne de mapper, cmux kan åbne her."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Freigegebene iPhones können die Ordner auflisten und öffnen, die cmux hier öffnen kann."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los iPhone permitidos pueden listar y abrir las carpetas que cmux puede abrir aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les iPhone autorisés peuvent lister et ouvrir les dossiers que cmux peut ouvrir ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gli iPhone consentiti possono elencare e aprire le cartelle che cmux apre qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可した iPhone は、cmux がここで開けるフォルダを一覧表示して開けます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone ដែលអនុញ្ញាតអាចរាយ និងបើកថតដែល cmux បើកបាននៅទីនេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "허용한 iPhone은 cmux가 여기서 열 수 있는 폴더를 나열하고 열 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhoner du tillater kan vise og åpne mappene cmux kan åpne her."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dozwolone iPhone’y mogą wyświetlać i otwierać foldery dostępne dla cmux."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhones permitidos podem listar e abrir as pastas que o cmux abre aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешённые iPhone могут видеть и открывать папки, доступные cmux здесь."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone ที่อนุญาตจะแสดงและเปิดโฟลเดอร์ที่ cmux เปิดได้ที่นี่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzin verdiğiniz iPhone’lar cmux’un burada açabildiği klasörleri listeleyip açabilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволені iPhone можуть бачити й відкривати папки, доступні cmux тут."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone được cho phép có thể liệt kê và mở thư mục mà cmux mở được ở đây."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你允许的 iPhone 可列出并打开 cmux 在此可打开的文件夹。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你允許的 iPhone 可列出並打開 cmux 在此可打開的資料夾。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

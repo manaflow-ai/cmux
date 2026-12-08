@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.cu.reply" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checked dark mode on `localhost:5173` with Browser Use: contrast is **16.4:1 AAA**, interactive states work. Build approved."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فحصتُ الوضع الداكن على `localhost:5173` باستخدام Browser Use: التباين **16.4:1 AAA**، والحالات التفاعلية تعمل. تمت الموافقة على البنية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provjerio sam tamni način na `localhost:5173` uz Browser Use: kontrast je **16.4:1 AAA**, interaktivna stanja rade. Build je odobren."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tjekkede mørk tilstand på `localhost:5173` med Browser Use: kontrasten er **16.4:1 AAA**, interaktive tilstande virker. Build godkendt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dunkelmodus auf `localhost:5173` mit Browser Use geprüft: Kontrast **16.4:1 AAA**, interaktive Zustände funktionieren. Build freigegeben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisé el modo oscuro en `localhost:5173` con Browser Use: contraste **16.4:1 AAA**, los estados interactivos funcionan. Build aprobada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mode sombre vérifié sur `localhost:5173` avec Browser Use : contraste **16.4:1 AAA**, états interactifs OK. Build approuvé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modalità scura verificata su `localhost:5173` con Browser Use: contrasto **16.4:1 AAA**, stati interattivi funzionanti. Build approvata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Browser Use で `localhost:5173` のダークモードを確認しました。コントラストは **16.4:1 AAA**、インタラクティブな状態も正常です。ビルドを承認しました。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បានពិនិត្យរបៀបងងឹតនៅលើ `localhost:5173` ជាមួយ Browser Use៖ កម្រិតពន្លឺផ្ទុយ **16.4:1 AAA** ស្ថានភាពអន្តរកម្មដំណើរការ។ បានអនុម័ត build។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Browser Use로 `localhost:5173`의 다크 모드를 확인했습니다. 대비 **16.4:1 AAA**, 인터랙티브 상태 정상. 빌드를 승인했습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sjekket mørk modus på `localhost:5173` med Browser Use: kontrasten er **16.4:1 AAA**, interaktive tilstander fungerer. Bygget er godkjent."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprawdziłem tryb ciemny na `localhost:5173` za pomocą Browser Use: kontrast **16.4:1 AAA**, stany interaktywne działają. Build zatwierdzony."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifiquei o modo escuro em `localhost:5173` com o Browser Use: contraste **16.4:1 AAA**, estados interativos funcionando. Build aprovado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверил тёмный режим на `localhost:5173` с помощью Browser Use: контраст **16.4:1 AAA**, интерактивные состояния работают. Сборка одобрена."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตรวจโหมดมืดบน `localhost:5173` ด้วย Browser Use แล้ว: คอนทราสต์ **16.4:1 AAA** สถานะแบบโต้ตอบทำงานได้ อนุมัติบิลด์แล้ว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`localhost:5173` üzerinde koyu modu Browser Use ile denetledim: kontrast **16.4:1 AAA**, etkileşimli durumlar çalışıyor. Derleme onaylandı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перевірив темний режим на `localhost:5173` за допомогою Browser Use: контраст **16.4:1 AAA**, інтерактивні стани працюють. Збірку схвалено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã kiểm tra chế độ tối trên `localhost:5173` bằng Browser Use: độ tương phản **16.4:1 AAA**, các trạng thái tương tác hoạt động. Đã duyệt bản build."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用 Browser Use 在 `localhost:5173` 检查深色模式：对比度 **16.4:1 AAA**，交互状态正常。构建已批准。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用 Browser Use 在 `localhost:5173` 檢查深色模式：對比度 **16.4:1 AAA**，互動狀態正常。建置已核准。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

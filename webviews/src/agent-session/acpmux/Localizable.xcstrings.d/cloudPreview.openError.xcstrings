@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "تعذّر فتح المعاينة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Nije moguće otvoriti pregled"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Forhåndsvisningen kunne ikke åbnes"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Vorschau konnte nicht geöffnet werden"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "No se pudo abrir la vista previa"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Impossible d’ouvrir l’aperçu"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Impossibile aprire l’anteprima"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "プレビューを開けませんでした"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "មិនអាចបើកការមើលជាមុនបាន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "미리보기를 열 수 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Kunne ikke åpne forhåndsvisningen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Nie można otworzyć podglądu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Não foi possível abrir a pré-visualização"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Не удалось открыть предпросмотр"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "เปิดตัวอย่างไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Önizleme açılamadı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Не вдалося відкрити попередній перегляд"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "Không mở được bản xem trước"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "无法打开预览"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Could not open preview"
+            "state" : "translated",
+            "value" : "無法打開預覽"
           }
         }
       }

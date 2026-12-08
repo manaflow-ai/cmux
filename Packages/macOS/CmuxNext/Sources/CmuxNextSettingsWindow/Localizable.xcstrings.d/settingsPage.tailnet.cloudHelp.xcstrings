@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "أضف جهاز Cloud إلى Tailscale أو Headscale باستخدام مفتاح تُدخله لهذا الانضمام."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Dodajte Cloud mašinu u Tailscale ili Headscale pomoću ključa koji unesete za ovo pridruživanje."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Føj en Cloud-maskine til Tailscale eller Headscale med en nøgle, du indtaster til denne tilslutning."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Füge eine Cloud-Maschine mit einem Schlüssel, den du für diesen Beitritt eingibst, zu Tailscale oder Headscale hinzu."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Añade una máquina de Cloud a Tailscale o Headscale con una clave que introduces para esta unión."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Ajoutez une machine Cloud à Tailscale ou Headscale avec une clé saisie pour cette connexion."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Aggiungi una macchina Cloud a Tailscale o Headscale con una chiave che inserisci per questa adesione."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "この参加用に入力するキーで、Cloud マシンを Tailscale または Headscale に追加します。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "បន្ថែមម៉ាស៊ីន Cloud ទៅ Tailscale ឬ Headscale ដោយប្រើសោដែលអ្នកបញ្ចូលសម្រាប់ការចូលរួមនេះ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "이번 참여에 입력하는 키로 Cloud 머신을 Tailscale 또는 Headscale에 추가합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Legg til en Cloud-maskin i Tailscale eller Headscale med en nøkkel du skriver inn for denne tilkoblingen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Dodaj maszynę Cloud do Tailscale lub Headscale za pomocą klucza podanego dla tego dołączenia."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Adicione uma máquina Cloud ao Tailscale ou Headscale com uma chave que você insere para esta entrada."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Добавьте машину Cloud в Tailscale или Headscale с ключом, который вы вводите для этого подключения."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "เพิ่มเครื่อง Cloud เข้า Tailscale หรือ Headscale ด้วยคีย์ที่คุณป้อนสำหรับการเข้าร่วมครั้งนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Bu katılım için girdiğiniz bir anahtarla Tailscale veya Headscale'e bir Cloud makinesi ekleyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Додайте машину Cloud до Tailscale або Headscale за допомогою ключа, який ви вводите для цього приєднання."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "Thêm một máy Cloud vào Tailscale hoặc Headscale bằng khóa bạn nhập cho lần tham gia này."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "使用你为本次加入输入的密钥，将 Cloud 机器添加到 Tailscale 或 Headscale。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a Cloud machine to Tailscale or Headscale with a key you enter for this join."
+            "state" : "translated",
+            "value" : "使用你為本次加入輸入的金鑰，將 Cloud 機器加入 Tailscale 或 Headscale。"
           }
         }
       }

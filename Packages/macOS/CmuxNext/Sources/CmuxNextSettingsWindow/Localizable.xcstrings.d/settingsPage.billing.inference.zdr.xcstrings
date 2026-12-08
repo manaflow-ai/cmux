@@ -5,130 +5,130 @@
       "comment" : "Billing: the title of the quota bar for models run with zero data retention.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Model usage, zero data retention"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدام النماذج، مع عدم الاحتفاظ بالبيانات"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Korištenje modela, nulto zadržavanje podataka"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modelbrug, nul datalagring"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellnutzung, Null-Datenspeicherung"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "Uso de modelos, retención cero de datos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "Utilisation des modèles, zéro rétention des données"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "Uso dei modelli, conservazione zero dei dati"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "モデル使用量（ゼロデータ保持）"
+            "value" : "モデル使用量（データ保持なし）"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "ការប្រើម៉ូដែល ដោយមិនរក្សាទុកទិន្នន័យ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "모델 사용량(데이터 무보존)"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "Modellbruk, null datalagring"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "Użycie modeli, zerowe przechowywanie danych"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "Uso de modelos, retenção zero de dados"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "Использование моделей, нулевое хранение данных"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "การใช้โมเดล แบบไม่เก็บข้อมูล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "Model kullanımı, sıfır veri saklama"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "Використання моделей, нульове зберігання даних"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "Dùng mô hình, không lưu giữ dữ liệu"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "模型用量（零数据保留）"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention"
+            "state" : "translated",
+            "value" : "模型用量（零資料保留）"
           }
         }
       }

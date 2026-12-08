@@ -3699,7 +3699,7 @@ function ComposerFrame({
               accept=".jsonl,.json,text/plain,application/json"
               // /import picker: never shown or focused; the label is the command's language-neutral name.
               hidden
-              aria-label="/import"
+              aria-label="/import" // l10n-exempt: slash command syntax
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = "";

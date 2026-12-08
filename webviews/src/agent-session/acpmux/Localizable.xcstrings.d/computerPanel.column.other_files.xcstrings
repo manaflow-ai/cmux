@@ -5,130 +5,130 @@
       "comment" : "Survives table column.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Other files on the computer"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ملفات أخرى على الكمبيوتر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ostale datoteke na računaru"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Andre filer på computeren"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Andere Dateien auf dem Computer"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "Otros archivos en la computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "Autres fichiers sur l’ordinateur"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "Altri file sul computer"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "コンピュータ上のその他のファイル"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "ឯកសារផ្សេងទៀតលើកុំព្យូទ័រ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "컴퓨터의 기타 파일"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "Andre filer på datamaskinen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "Inne pliki na komputerze"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "Outros arquivos no computador"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "Другие файлы на компьютере"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "ไฟล์อื่นในคอมพิวเตอร์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "Bilgisayardaki diğer dosyalar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "Інші файли на комп’ютері"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "Tệp khác trên máy tính"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "计算机上的其他文件"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Other files on the computer"
+            "state" : "translated",
+            "value" : "電腦上的其他檔案"
           }
         }
       }

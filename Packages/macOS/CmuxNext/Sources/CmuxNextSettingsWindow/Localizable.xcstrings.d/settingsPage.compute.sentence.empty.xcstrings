@@ -1,0 +1,480 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.compute.sentence.empty" : {
+      "comment" : "Settings > Cloud > Compute (Labs team compute allotment): no one used Cloud: %1$d is the number of seats, %2$@ the monthly amount they include",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "No Cloud use yet. %1$d seat includes %2$@ a month."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "No Cloud use yet. %1$d seats include %2$@ a month."
+                }
+              }
+            }
+          }
+        },
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
+                }
+              }
+            }
+          }
+        },
+        "bs" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud još nije korišten. %1$d mjesto uključuje %2$@ mjesečno."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud još nije korišten. %1$d mjesta uključuju %2$@ mjesečno."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud još nije korišten. %1$d mjesta uključuje %2$@ mjesečno."
+                }
+              }
+            }
+          }
+        },
+        "da" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud er ikke brugt endnu. %1$d plads inkluderer %2$@ om måneden."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud er ikke brugt endnu. %1$d pladser inkluderer %2$@ om måneden."
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud wurde noch nicht genutzt. %1$d Platz enthält %2$@ pro Monat."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud wurde noch nicht genutzt. %1$d Plätze enthalten %2$@ pro Monat."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Aún no se ha usado Cloud. %1$d puesto incluye %2$@ al mes."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Aún no se ha usado Cloud. %1$d puestos incluyen %2$@ al mes."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Aún no se ha usado Cloud. %1$d puestos incluyen %2$@ al mes."
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud n’a pas encore été utilisé. %1$d siège inclut %2$@ par mois."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud n’a pas encore été utilisé. %1$d sièges incluent %2$@ par mois."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud n’a pas encore été utilisé. %1$d sièges incluent %2$@ par mois."
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud non è ancora stato usato. %1$d postazione include %2$@ al mese."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud non è ancora stato usato. %1$d postazioni includono %2$@ al mese."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud non è ancora stato usato. %1$d postazioni includono %2$@ al mese."
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "クラウドはまだ使用されていません。%1$d シートで月額 %2$@ 分が含まれます。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "クラウドはまだ使用されていません。%1$d シートで月額 %2$@ 分が含まれます。"
+                }
+              }
+            }
+          }
+        },
+        "km" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "មិនទាន់មានការប្រើ Cloud នៅឡើយទេ។ កៅអី %1$d រួមបញ្ចូល %2$@ ក្នុងមួយខែ។"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "មិនទាន់មានការប្រើ Cloud នៅឡើយទេ។ កៅអី %1$d រួមបញ្ចូល %2$@ ក្នុងមួយខែ។"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "아직 Cloud 사용 내역이 없습니다. 시트 %1$d개에 월 %2$@이(가) 포함되어 있습니다."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "아직 Cloud 사용 내역이 없습니다. 시트 %1$d개에 월 %2$@이(가) 포함되어 있습니다."
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud er ikke brukt ennå. %1$d plass inkluderer %2$@ i måneden."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud er ikke brukt ennå. %1$d plasser inkluderer %2$@ i måneden."
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud nie był jeszcze używany. %1$d stanowisko obejmuje %2$@ miesięcznie."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud nie był jeszcze używany. %1$d stanowiska obejmują %2$@ miesięcznie."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud nie był jeszcze używany. %1$d stanowisk obejmuje %2$@ miesięcznie."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud nie był jeszcze używany. %1$d stanowiska obejmuje %2$@ miesięcznie."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "O Cloud ainda não foi usado. %1$d assento inclui %2$@ por mês."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "O Cloud ainda não foi usado. %1$d assentos incluem %2$@ por mês."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "O Cloud ainda não foi usado. %1$d assentos incluem %2$@ por mês."
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud ещё не использовался. %1$d место включает %2$@ в месяц."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud ещё не использовался. %1$d места включают %2$@ в месяц."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud ещё не использовался. %1$d мест включают %2$@ в месяц."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud ещё не использовался. %1$d места включают %2$@ в месяц."
+                }
+              }
+            }
+          }
+        },
+        "th" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ยังไม่มีการใช้ Cloud ที่นั่ง %1$d ที่รวม %2$@ ต่อเดือน"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ยังไม่มีการใช้ Cloud ที่นั่ง %1$d ที่รวม %2$@ ต่อเดือน"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud henüz kullanılmadı. %1$d koltuk aylık %2$@ içerir."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud henüz kullanılmadı. %1$d koltuk aylık %2$@ içerir."
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud ще не використовувався. %1$d місце включає %2$@ на місяць."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud ще не використовувався. %1$d місця включають %2$@ на місяць."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud ще не використовувався. %1$d місць включають %2$@ на місяць."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cloud ще не використовувався. %1$d місця включають %2$@ на місяць."
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Chưa dùng Cloud. %1$d chỗ bao gồm %2$@ mỗi tháng."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Chưa dùng Cloud. %1$d chỗ bao gồm %2$@ mỗi tháng."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "云端尚未使用。%1$d 个席位每月包含 %2$@。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "云端尚未使用。%1$d 个席位每月包含 %2$@。"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "雲端尚未使用。%1$d 個席位每月包含 %2$@。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "雲端尚未使用。%1$d 個席位每月包含 %2$@。"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

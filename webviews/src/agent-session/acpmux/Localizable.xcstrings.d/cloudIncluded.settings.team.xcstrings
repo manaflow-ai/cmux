@@ -5,52 +5,52 @@
       "comment" : "Settings > Cloud > Included models: a team admin's switch that allows shared-data mode for the team.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Allow shared-data mode for your team"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السماح بوضع البيانات المشتركة لفريقك"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dozvoli način dijeljenih podataka za tim"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillad tilstanden med delte data for dit team"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modus „Geteilte Daten“ für dein Team erlauben"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "Permitir el modo de datos compartidos en tu equipo"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "Autoriser le mode données partagées pour votre équipe"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "Consenti la modalità dati condivisi per il team"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "អនុញ្ញាតរបៀបចែករំលែកទិន្នន័យសម្រាប់ក្រុម"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "팀에 데이터 공유 모드 허용"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "Tillat modus for delte data for teamet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "Zezwól zespołowi na tryb udostępniania danych"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "Permitir o modo de dados compartilhados para sua equipe"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "Разрешить команде режим общих данных"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "อนุญาตโหมดแชร์ข้อมูลสำหรับทีม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "Ekibiniz için paylaşılan veri moduna izin ver"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "Дозволити команді режим спільних даних"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "Cho phép nhóm dùng chế độ chia sẻ dữ liệu"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "允许团队使用数据共享模式"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow shared-data mode for your team"
+            "state" : "translated",
+            "value" : "允許團隊使用資料共享模式"
           }
         }
       }

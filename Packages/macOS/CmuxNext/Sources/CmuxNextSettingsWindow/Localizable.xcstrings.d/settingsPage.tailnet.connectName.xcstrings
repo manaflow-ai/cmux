@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "اسم الجهاز (اختياري)"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Naziv uređaja (opcionalno)"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Enhedsnavn (valgfrit)"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Gerätename (optional)"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Nombre del dispositivo (opcional)"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Nom de l’appareil (facultatif)"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Nome del dispositivo (facoltativo)"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "デバイス名（オプション）"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "ឈ្មោះឧបករណ៍ (ស្រេចចិត្ត)"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "기기 이름(선택 사항)"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Enhetsnavn (valgfritt)"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Nazwa urządzenia (opcjonalnie)"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Nome do dispositivo (opcional)"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Имя устройства (необязательно)"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "ชื่ออุปกรณ์ (ไม่บังคับ)"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Cihaz adı (isteğe bağlı)"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Назва пристрою (необов’язково)"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "Tên thiết bị (không bắt buộc)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "设备名称（可选）"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "裝置名稱（選填）"
           }
         }
       }

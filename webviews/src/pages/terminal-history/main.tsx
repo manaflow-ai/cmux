@@ -27,7 +27,7 @@ export function mountTerminalHistoryPage(
           focusRoute(
             document.querySelector<HTMLInputElement>(".terminal-history-search input"),
             "person",
-            "Find in terminal transcript",
+            "Find in terminal transcript", // l10n-exempt: focus log reason
           );
         }
       },

@@ -30,6 +30,7 @@ import {
   bindingCounts,
   buildGroupedRows,
   canEditWhen,
+  categoryTitleKey,
   displayStrokes,
   formatCommandTitle,
   isReadOnly,
@@ -148,6 +149,10 @@ const GroupHeader = memo(function GroupHeader({
 export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; strings: Strings }) {
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const { t } = strings;
+  const groupTitle = (category: string) => {
+    const key = categoryTitleKey(category);
+    return key ? t(key) : category;
+  };
   const disconnected = snap.connection === "disconnected";
   // A lost link keeps the list on screen and says so only once it lasts (ui/lasting.ts): a daemon
   // restart drops it for a few seconds, and the person has nothing to do (Leo, 2026-11-14).
@@ -290,7 +295,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
     const control = next ? tabbables(next).at(back ? -1 : 0) : undefined;
     if (!next || !control) return false;
     next.scrollIntoView?.({ block: "nearest" });
-    return focusRoute(control, "person", "Tab to the next binding's control");
+    return focusRoute(control, "person", "Tab to the next binding's control"); // l10n-exempt: focus log reason
   };
 
   const tableKeys = (event: KeyboardEvent<HTMLElement>) => {
@@ -357,7 +362,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
                 onClick={() => void store.resetAll()}
               >
                 <Icon name="reset" />
-                <span>Reset All</span>
+                <span>{t("keybindings.page.resetAll")}</span>
               </Button>
             </div>
           </div>
@@ -403,18 +408,18 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
                 onClick={() => void store.toggleSearchRecording()}
               >
                 <Icon name="keyboard" />
-                <span className="keys-record-label">Keys</span>
+                <span className="keys-record-label">{t("keybindings.page.keys")}</span>
               </button>
             </div>
 
-            <div className="keys-filter-seg" role="group" aria-label="Filter shortcuts">
+            <div className="keys-filter-seg" role="group" aria-label={t("keybindings.page.filterShortcuts")}>
               <Button
                 bare
                 className={`keys-filter-pill${snap.filter === "all" && !sameKeyActive ? " on" : ""}`}
                 aria-pressed={snap.filter === "all" && !sameKeyActive}
                 onClick={() => store.setFilter("all")}
               >
-                <span>All</span>
+                <span>{t("keybindings.page.filterAll")}</span>
                 <span className="keys-filter-count">({counts.all})</span>
               </Button>
               <Button
@@ -423,7 +428,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
                 aria-pressed={snap.filter === "modified" && !sameKeyActive}
                 onClick={() => store.setFilter("modified")}
               >
-                <span>Modified</span>
+                <span>{t("keybindings.page.filterModified")}</span>
                 <span className="keys-filter-count">({counts.modified})</span>
               </Button>
               <button
@@ -432,7 +437,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
                 aria-pressed={snap.conflictsOnly}
                 onClick={() => store.setConflictsOnly(!snap.conflictsOnly)}
               >
-                <span>Conflicts</span>
+                <span>{t("keybindings.page.filterConflicts")}</span>
                 <span className="keys-filter-count">({counts.conflicts})</span>
               </button>
             </div>
@@ -441,11 +446,11 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
           {sameKeyActive && (
             <div className="keys-same-key-bar">
               <div className="keys-same-key-left">
-                <span>Showing bindings for</span>
+                <span>{t("keybindings.page.showingBindingsFor")}</span>
                 <Keycaps display={snap.keyFilterDisplay || snap.keyFilter?.key || ""} />
               </div>
               <Button bare className="keys-same-key-clear" onClick={() => store.resetQuery()}>
-                Clear filter
+                {t("keybindings.page.clearFilter")}
               </Button>
             </div>
           )}
@@ -497,7 +502,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
                   </strong>
                   {hasActiveFilter && (
                     <Button bare className="keys-btn keys-empty-reset" onClick={() => store.resetQuery()}>
-                      Reset filters
+                      {t("keybindings.page.resetFilters")}
                     </Button>
                   )}
                 </div>
@@ -510,9 +515,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
           <div className="keys-shell">
             {isFlat && (
               <div className="keys-flat-meta">
-                <span>
-                  Showing {orderedRows.length} matching {orderedRows.length === 1 ? "shortcut" : "shortcuts"}
-                </span>
+                <span>{strings.format("keybindings.page.showingMatching", String(orderedRows.length))}</span>
               </div>
             )}
             <div
@@ -559,7 +562,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
                       <div key={row} className="keys-slot" data-row={row} data-size={kind} ref={measure}>
                         {meta?.isFirstInGroup && meta.groupTitle !== undefined && meta.groupCount !== undefined && (
                           <GroupHeader
-                            title={meta.groupTitle}
+                            title={groupTitle(meta.groupTitle)}
                             count={meta.groupCount}
                             first={Boolean(meta.isFirstGroup)}
                           />

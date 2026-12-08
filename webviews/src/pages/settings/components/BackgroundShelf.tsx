@@ -3,7 +3,7 @@
 // fused popover (`0px-split-lock` layout). Opening `View more` or any custom source locks
 // `Show less` and `[Upload | Link | Folder]` 0.0 px over the closed shelf footer and aligns
 // flush with the card's left and right edges.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../../ui/Button";
 import { focusRoute } from "../../../ui/focusRoute";
@@ -13,7 +13,7 @@ import { Tooltip } from "../../../ui/Tooltip";
 import { useSettingsState, useStore } from "../context";
 import { Icon } from "../icons";
 import { rowsByKey } from "../schema";
-import { text } from "../strings";
+import { t, text } from "../strings";
 import {
   readRecentWallpapers,
   rememberPick,
@@ -89,17 +89,30 @@ function isLiveBackdrop(item: { video?: boolean; live?: boolean; collection?: st
   );
 }
 
+/** A page string with React nodes in its `%@` places (a name drawn in <strong>): one whole translated
+ * sentence, whatever order the language puts its parts in. */
+function tParts(key: string, ...parts: ReactNode[]): ReactNode[] {
+  const marks = parts.map((_, index) => `\uE000${index}\uE001`);
+  return t(key, ...marks)
+    .split(/(\uE000\d+\uE001)/)
+    .filter((piece) => piece !== "")
+    .map((piece) => {
+      const mark = /^\uE000(\d+)\uE001$/.exec(piece);
+      return mark ? parts[Number(mark[1])] : piece;
+    });
+}
+
 function normalizeCollectionTitle(collection: string, title?: string): string {
   const trimmed = (title ?? "").trim();
   if (collection === "museumIcons" || trimmed.toLowerCase() === "museum icons") {
-    return "Museum Art";
+    return t("settingsPage.background.museumArt");
   }
-  return trimmed || "Artworks";
+  return trimmed || t("settingsPage.background.artworks");
 }
 
 function shortShelfTitle(item: BackdropChoice): string {
-  if (item.special === "desktop" || item.id === DESKTOP_ID) return "Desktop";
-  if (item.special === "daily" || item.id === DAILY_ID) return "Shuffle";
+  if (item.special === "desktop" || item.id === DESKTOP_ID) return t("settingsPage.background.desktopShort");
+  if (item.special === "daily" || item.id === DAILY_ID) return t("settingsPage.background.shuffleShort");
   return item.title.split(" — ")[0] || item.title;
 }
 
@@ -325,26 +338,26 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   const featured = useMemo<BackdropChoice[]>(() => {
     const noneTile: BackdropChoice = {
       id: "none",
-      title: "None",
-      attribution: "Solid window surface",
+      title: t("settingsPage.background.none"),
+      attribution: t("settingsPage.background.noneHelp"),
       collection: "system",
-      collectionTitle: "System",
+      collectionTitle: t("settingsPage.background.system"),
       special: "none",
     };
     const desktopTile: BackdropChoice = byId.get(DESKTOP_ID) ?? {
       id: DESKTOP_ID,
-      title: "macOS Desktop",
-      attribution: "Use your current desktop wallpaper",
+      title: t("settingsPage.background.desktop"),
+      attribution: t("settingsPage.background.desktopHelp"),
       collection: "system",
-      collectionTitle: "System",
+      collectionTitle: t("settingsPage.background.system"),
       special: "desktop",
     };
     const dailyTile: BackdropChoice = {
       id: DAILY_ID,
-      title: "Daily Art Shuffle",
-      attribution: "Rotates artworks daily",
+      title: t("settingsPage.background.daily"),
+      attribution: t("settingsPage.background.dailyHelp"),
       collection: "system",
-      collectionTitle: "System",
+      collectionTitle: t("settingsPage.background.system"),
       special: "daily",
     };
 
@@ -367,7 +380,10 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   }, [galleryPool]);
 
   const collectionOptions = useMemo<SelectOption[]>(
-    () => [{ value: "all", label: "All collections" }, ...collections.map((c) => ({ value: c.id, label: c.title }))],
+    () => [
+      { value: "all", label: t("settingsPage.background.allCollections") },
+      ...collections.map((c) => ({ value: c.id, label: c.title })),
+    ],
     [collections],
   );
 
@@ -408,11 +424,11 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
 
   const activeLabel =
     current === "none"
-      ? "None"
+      ? t("settingsPage.background.none")
       : current === DAILY_ID
-        ? "Daily Art Shuffle"
+        ? t("settingsPage.background.daily")
         : current === DESKTOP_ID
-          ? "macOS Desktop"
+          ? t("settingsPage.background.desktop")
           : (byId.get(current)?.title ??
             current
               .replace(/^(system|file|folder):/, "")
@@ -645,7 +661,7 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
         >
           <span className="bg-shelf-frame">
             <ThumbMedia item={item} hasHostBackdrops={hasHostBackdrops} />
-            {isLiveBackdrop(item) && <span className="bg-shelf-tag">Live</span>}
+            {isLiveBackdrop(item) && <span className="bg-shelf-tag">{t("settingsPage.background.live")}</span>}
             {pending && (
               <span className="bg-shelf-pending-icon" aria-hidden="true">
                 <Icon name="icloud.and.arrow.down" className="backdrop-download" />
@@ -688,7 +704,9 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
         >
           <span className="bg-pop-thumb">
             <ThumbMedia item={item} hasHostBackdrops={hasHostBackdrops} />
-            {isLiveBackdrop(item) && <span className="bg-shelf-tag bg-pop-tag">Live</span>}
+            {isLiveBackdrop(item) && (
+              <span className="bg-shelf-tag bg-pop-tag">{t("settingsPage.background.live")}</span>
+            )}
             {pending && (
               <span className="bg-shelf-pending-icon" aria-hidden="true">
                 <Icon name="icloud.and.arrow.down" className="backdrop-download" />
@@ -706,14 +724,14 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
       className="bg-seg-ctrl"
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
       role="group"
-      aria-label="Custom background sources"
+      aria-label={t("settingsPage.background.customSources")}
       data-bg-custom-seg={isOpenState ? "open" : "closed"}
     >
       {(
         [
-          ["upload", "Upload"],
-          ["link", "Link"],
-          ["folder", "Folder"],
+          ["upload", t("settingsPage.background.upload")],
+          ["link", t("settingsPage.background.link")],
+          ["folder", t("settingsWindow.wallpaperSwitch.folder")],
         ] as const
       ).map(([targetTab, label]) => {
         const active = isOpenState && tab === targetTab;
@@ -753,12 +771,12 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
           data-bg-shelf-close=""
           onClick={() => closePopover(true)}
         >
-          <span>Show less</span>
+          <span>{t("settingsPage.background.showLess")}</span>
           <ChevronDown className="bg-shelf-chevron" />
         </Button>
 
         {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role */}
-        <div className="bg-seg-ctrl" role="group" aria-label="Library sections">
+        <div className="bg-seg-ctrl" role="group" aria-label={t("settingsPage.background.librarySections")}>
           <Button
             bare
             type="button"
@@ -770,7 +788,9 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
               setVisibleCount(INITIAL_GALLERY_COUNT);
             }}
           >
-            {galleryPool.length > 0 ? `Gallery (${galleryPool.length})` : "Gallery"}
+            {galleryPool.length > 0
+              ? t("settingsPage.background.galleryCount", galleryPool.length)
+              : t("settingsPage.background.gallery")}
           </Button>
           <Button
             bare
@@ -783,7 +803,9 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
               setVisibleCount(INITIAL_GALLERY_COUNT);
             }}
           >
-            {livePool.length > 0 ? `Live (${livePool.length})` : "Live"}
+            {livePool.length > 0
+              ? t("settingsPage.background.liveCount", livePool.length)
+              : t("settingsPage.background.live")}
           </Button>
         </div>
       </div>
@@ -795,11 +817,16 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   const statusNode = (
     <div className={direction === "down" ? "bg-pop-status is-bottom" : "bg-pop-status is-top"}>
       <span className="bg-pop-status-active">
-        Active: <strong>{activeLabel}</strong>
+        {tParts("settingsPage.background.active", <strong key="active">{activeLabel}</strong>)}
       </span>
       {direction === "up" && (
-        /* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role */
-        <div className="bg-pop-quick-swatches" role="group" aria-label="Quick presets" data-bg-quick-swatches="">
+        <div
+          className="bg-pop-quick-swatches"
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+          role="group"
+          aria-label={t("settingsPage.background.quickPresets")}
+          data-bg-quick-swatches=""
+        >
           {featured.map((item) => {
             const selected = current === item.id;
             return (
@@ -852,12 +879,10 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
           </svg>
           <span>
             {isCustomFile ? (
-              <>
-                Active: <strong>{activeLabel}</strong>. Click to choose another image.
-              </>
+              <>{tParts("settingsPage.background.activeChooseAnother", <strong key="active">{activeLabel}</strong>)}</>
             ) : (
               <>
-                <strong>Choose an image from Finder</strong> (PNG, JPG, HEIC, AVIF)
+                <strong>{t("settingsPage.background.chooseImage")}</strong> (PNG, JPG, HEIC, AVIF)
               </>
             )}
           </span>
@@ -865,18 +890,16 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
       </div>
     ) : tab === "link" ? (
       <div className="bg-pop-custom-pane" data-bg-pane="link">
-        <div className="bg-pop-custom-desc">Paste an image or video URL to use as your window background.</div>
+        <div className="bg-pop-custom-desc">{t("settingsPage.background.pasteUrl")}</div>
         <BackdropLink onAdded={() => void restoreOpacityIfOpaque()} onClose={() => closePopover(true)} />
       </div>
     ) : tab === "folder" ? (
       <div className="bg-pop-custom-pane" data-bg-pane="folder">
         <div className="bg-pop-custom-desc">
           {isCustomFolder ? (
-            <>
-              Shuffling from <strong>{activeLabel}</strong>.
-            </>
+            <>{tParts("settingsPage.background.shufflingFrom", <strong key="folder">{activeLabel}</strong>)}</>
           ) : (
-            "Rotate automatically through images in a local folder."
+            t("settingsPage.background.folderHelp")
           )}
         </div>
         <div className="bg-pop-folder-actions">
@@ -887,7 +910,7 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
             disabled={disabled || busyAction}
             onClick={() => void runAction(() => store.chooseBackdropFolder())}
           >
-            {isCustomFolder ? "Change folder…" : "Choose folder…"}
+            {isCustomFolder ? t("settingsPage.background.changeFolder") : t("settingsPage.background.chooseFolder")}
           </Button>
         </div>
       </div>
@@ -904,12 +927,12 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
               value={query}
               placeholder={
                 tab === "live"
-                  ? "Search live wallpapers…"
+                  ? t("settingsPage.background.searchLive")
                   : galleryPool.length > 0
-                    ? `Search ${galleryPool.length} artworks, artists…`
-                    : "Search artworks, artists…"
+                    ? t("settingsPage.background.searchArtworksCount", galleryPool.length)
+                    : t("settingsPage.background.searchArtworks")
               }
-              aria-label="Search backgrounds"
+              aria-label={t("settingsPage.background.searchLabel")}
               spellCheck={false}
               onChange={(event) => {
                 setQuery(event.currentTarget.value);
@@ -921,7 +944,7 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
                 bare
                 type="button"
                 className="bg-pop-search-clear"
-                aria-label="Clear search"
+                aria-label={t("settingsPage.background.clearSearch")}
                 onClick={() => {
                   setQuery("");
                   setVisibleCount(INITIAL_GALLERY_COUNT);
@@ -941,7 +964,7 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
                 setCollection(next);
                 setVisibleCount(INITIAL_GALLERY_COUNT);
               }}
-              label="Collection"
+              label={t("settingsPage.background.collection")}
               closeOnPick
               itemAligned
               align="end"
@@ -957,10 +980,10 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
           ) : (
             <div className="bg-shelf-empty">
               {query.trim()
-                ? `No backgrounds match "${query.trim()}".`
+                ? t("settingsPage.background.noMatch", query.trim())
                 : tab === "live"
-                  ? "No live wallpapers available."
-                  : "No artworks in this collection."}
+                  ? t("settingsPage.background.noLive")
+                  : t("settingsPage.background.noArtworks")}
             </div>
           )}
           {remainingCount > 0 && <div ref={sentinelRef} className="bg-shelf-sentinel" aria-hidden="true" />}
@@ -978,14 +1001,14 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     >
       <div className="bg-shelf-head">
         <div className="row-label">
-          <div className="row-title">Window background</div>
-          <div className="row-help">Pick a preset, or browse artworks, live wallpapers, and your own images.</div>
+          <div className="row-title">{t("settingsPage.background.title")}</div>
+          <div className="row-help">{t("settingsPage.background.help")}</div>
         </div>
         <span className="bg-shelf-active-note">{activeLabel}</span>
       </div>
 
       {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role */}
-      <div className="bg-shelf-grid" role="group" aria-label="Featured backgrounds">
+      <div className="bg-shelf-grid" role="group" aria-label={t("settingsPage.background.featured")}>
         {featured.map(renderShelfTile)}
       </div>
 
@@ -1003,7 +1026,11 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
           data-bg-shelf-toggle=""
           onClick={() => (open ? closePopover(false) : openPopoverOn("gallery"))}
         >
-          <span>{browseTotal > 0 ? `Show more (${browseTotal})` : "Show more"}</span>
+          <span>
+            {browseTotal > 0
+              ? t("settingsPage.background.showMoreCount", browseTotal)
+              : t("settingsPage.background.showMore")}
+          </span>
           <ChevronDown className="bg-shelf-chevron" />
         </Button>
 
@@ -1016,7 +1043,7 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
           <section
             ref={popoverRef}
             className="bg-popover ui-glass ui-glass-transient"
-            aria-label="Background library"
+            aria-label={t("settingsPage.background.library")}
             data-bg-shelf-drawer=""
             data-direction={direction}
             style={

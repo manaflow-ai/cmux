@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "إزالة الأجهزة غير المتصلة تلقائيًا"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Automatski ukloni mašine van mreže"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Fjern offline maskiner automatisk"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Offline-Maschinen automatisch entfernen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Quitar automáticamente las máquinas desconectadas"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Retirer automatiquement les machines hors ligne"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Rimuovi automaticamente le macchine offline"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "オフラインのマシンを自動的に削除"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "ដកម៉ាស៊ីនដែលគ្មានអ៊ីនធឺណិតចេញដោយស្វ័យប្រវត្តិ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "오프라인 머신 자동 제거"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Fjern frakoblede maskiner automatisk"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Automatycznie usuwaj maszyny offline"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Remover máquinas offline automaticamente"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Автоматически удалять машины в офлайне"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "นำเครื่องที่ออฟไลน์ออกโดยอัตโนมัติ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Çevrimdışı makineleri otomatik olarak kaldır"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Автоматично вилучати машини поза мережею"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "Tự động xóa máy ngoại tuyến"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "自动移除离线机器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "自動移除離線機器"
           }
         }
       }

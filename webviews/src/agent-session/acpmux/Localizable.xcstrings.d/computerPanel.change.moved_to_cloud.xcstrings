@@ -5,130 +5,130 @@
       "comment" : "Computer panel history.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Moved to Cloud"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نُقل إلى Cloud"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Premješteno u Cloud"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flyttet til Cloud"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Cloud verschoben"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Movido a Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Déplacé vers Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Spostato in Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Cloud に移動しました"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "បានផ្លាស់ទៅ Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Cloud로 이동함"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Flyttet til Cloud"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Przeniesiono do Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Movido para o Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Перенесено в Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "ย้ายไป Cloud แล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Cloud’a taşındı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Перенесено в Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "Đã chuyển lên Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "已移到 Cloud"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Moved to Cloud"
+            "state" : "translated",
+            "value" : "已移到 Cloud"
           }
         }
       }

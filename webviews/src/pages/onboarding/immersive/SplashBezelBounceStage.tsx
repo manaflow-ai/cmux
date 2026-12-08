@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ImmersivePayload, SplashSidebarMetrics } from "./ImmersiveOnboarding";
 import cmuxDarkIconImg from "./assets/cmux-dark-icon.png";
+import { useImmersiveStrings } from "./immersiveStrings";
 
 const DEFAULT_SIDEBAR_METRICS: SplashSidebarMetrics = {
   dividerX: 240,
@@ -70,11 +71,14 @@ const WELCOME_WORDMARK: Array<{ ch: string; rgb: [number, number, number] }> = [
   { ch: "x", rgb: [124, 58, 237] },
 ];
 
+// l10n-exempt: the canvas replica of cmux Classic's terminal welcome banner. Its glyphs sit one per
+// monospace cell, as the terminal printed them (in English), so the replica keeps that text.
 const WELCOME_SUBS: Array<{ row: number; text: string; rgb: [number, number, number] }> = [
   { row: 3, text: "the open source terminal", rgb: [130, 130, 140] },
   { row: 4, text: "built for coding agents", rgb: [130, 130, 140] },
 ];
 
+// l10n-exempt: the same replica's shortcut list, printed by the terminal in English.
 const WELCOME_SHORTCUTS = [
   { key: "⌘N", label: "New Workspace" },
   { key: "⌘T", label: "New Surface" },
@@ -362,6 +366,15 @@ export function SplashBezelBounceStage({
   const keyHudRef = useRef<HTMLDivElement | null>(null);
   const keyHudKeysRef = useRef<HTMLSpanElement | null>(null);
   const keyHudLabelRef = useRef<HTMLSpanElement | null>(null);
+  const strings = useImmersiveStrings();
+  // The keystroke HUD's labels, read by the animation loop (a ref, so a language change needs no restart).
+  const hudLabelsRef = useRef({ toggleSidebar: "", newWorkspace: "" });
+  useLayoutEffect(() => {
+    hudLabelsRef.current = {
+      toggleSidebar: strings.t("onboarding.immersive.shortcut.toggleSidebar"),
+      newWorkspace: strings.t("onboarding.immersive.shortcut.newWorkspace"),
+    };
+  }, [strings]);
 
   const expanding = state.isExpandingFromSplash;
   const expandingRef = useRef(expanding);
@@ -569,7 +582,7 @@ export function SplashBezelBounceStage({
       }
     });
 
-    const headText = "  Default shortcuts";
+    const headText = "  Default shortcuts"; // l10n-exempt: the terminal banner replica (see WELCOME_SUBS)
     for (let i = 0; i < headText.length; i++) {
       if (headText[i] === " ") continue;
       addGlyph(headText[i], padLeft + i * charW, headY, [212, 215, 222], "shortcut", 8, 600);
@@ -954,7 +967,8 @@ export function SplashBezelBounceStage({
 
         if (cmdBPulse) {
           if (hudKeys.textContent !== "⌘ B") hudKeys.textContent = "⌘ B";
-          if (hudLabel.textContent !== "Toggle Sidebar") hudLabel.textContent = "Toggle Sidebar";
+          if (hudLabel.textContent !== hudLabelsRef.current.toggleSidebar)
+            hudLabel.textContent = hudLabelsRef.current.toggleSidebar;
           const belowTermTop = Math.min(curLayout.vh - 88, Math.max(curTermY + curTermH, win.y + win.height) + 26);
           hud.style.left = `${(win.x + win.width * 0.5).toFixed(1)}px`;
           hud.style.top = `${belowTermTop.toFixed(1)}px`;
@@ -963,7 +977,8 @@ export function SplashBezelBounceStage({
           hud.dataset.popped = cmdBPulse.popped ? "true" : "false";
         } else if (cmdNPulse) {
           if (hudKeys.textContent !== "⌘ N") hudKeys.textContent = "⌘ N";
-          if (hudLabel.textContent !== "New Workspace") hudLabel.textContent = "New Workspace";
+          if (hudLabel.textContent !== hudLabelsRef.current.newWorkspace)
+            hudLabel.textContent = hudLabelsRef.current.newWorkspace;
           const hudMidX = show.x + curLayout.sidebarWidth + (show.width - curLayout.sidebarWidth) * 0.5;
           const belowShowTop = Math.min(curLayout.vh - 76, show.y + show.height + 18);
           hud.style.left = `${hudMidX.toFixed(1)}px`;
@@ -1532,7 +1547,7 @@ export function SplashBezelBounceStage({
           cmux
         </h1>
         <p ref={taglineRef} className="imm-bb-logo-tagline">
-          One workspace for your AI agents.
+          {strings.t("onboarding.immersive.splash.tagline")}
         </p>
       </div>
 
@@ -1549,7 +1564,7 @@ export function SplashBezelBounceStage({
           onMouseEnter={() => send("playCue", { cue: "hover" })}
           onClick={() => send("beginTourFromSplash")}
         >
-          <span>Get Started</span>
+          <span>{strings.t("onboarding.immersive.splash.getStarted")}</span>
           <span className="imm-bb-keycap">↵</span>
         </button>
       </div>
@@ -1563,6 +1578,7 @@ export function SplashBezelBounceStage({
         {dots}
       </div>
 
+      {/* l10n-exempt: the timeline scrubber is a developer-only tool (state.showDevBar); its labels stay English. */}
       {!expanding &&
         state.showDevBar &&
         (scrubberOpen ? (
@@ -1677,7 +1693,7 @@ export function SplashBezelBounceStage({
         </span>
         <span className="imm-bb-keystroke-sep" />
         <span ref={keyHudLabelRef} className="imm-bb-keystroke-label">
-          Toggle Sidebar
+          {strings.t("onboarding.immersive.shortcut.toggleSidebar")}
         </span>
       </div>
 

@@ -5,130 +5,130 @@
       "comment" : "A button on a Cloud plan limit's dialog: opens the payment page for a pack of usage credits, or the billing page.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Buy usage credits"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شراء أرصدة استخدام"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kupi kredite za upotrebu"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Køb forbrugskreditter"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nutzungsguthaben kaufen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "Comprar créditos de uso"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "Acheter des crédits d’utilisation"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "Acquista crediti di utilizzo"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "利用クレジットを購入"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "ទិញក្រេឌីតប្រើប្រាស់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "사용량 크레딧 구입"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "Kjøp brukskreditter"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "Kup kredyty na użycie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "Comprar créditos de uso"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "Купить кредиты использования"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "ซื้อเครดิตการใช้งาน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "Kullanım kredisi satın al"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "Купити кредити використання"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "Mua tín dụng sử dụng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "购买用量点数"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits"
+            "state" : "translated",
+            "value" : "購買用量點數"
           }
         }
       }

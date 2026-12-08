@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.omnibar.remoteSuggestions.summary" : {
+      "comment" : "Settings > privacy > Network and Diagnostics: the one-line description under the 'Search suggestions' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send address bar queries to your default search engine for suggestions."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يرسل استعلامات شريط العنوان إلى محرك البحث الافتراضي للحصول على اقتراحات."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šalje upite iz adresne trake zadanom pretraživaču radi prijedloga."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender søgninger fra adresselinjen til din standardsøgemaskine for at få forslag."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sendet Eingaben der Adressleiste für Vorschläge an deine Standardsuchmaschine."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envía las consultas de la barra de direcciones a tu buscador para obtener sugerencias."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoie les saisies de la barre d’adresse à votre moteur de recherche pour des suggestions."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invia le ricerche della barra degli indirizzi al motore predefinito per i suggerimenti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アドレスバーの入力をデフォルトの検索エンジンに送り、候補を受け取ります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្ញើសំណួររបារអាសយដ្ឋានទៅម៉ាស៊ីនស្វែងរកលំនាំដើម ដើម្បីទទួលការណែនាំ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주소 표시줄 검색어를 기본 검색 엔진에 보내 제안을 받습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender søk fra adressefeltet til standard søkemotor for forslag."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wysyła zapytania z paska adresu do domyślnej wyszukiwarki po podpowiedzi."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envia buscas da barra de endereços ao buscador padrão para obter sugestões."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправляет запросы адресной строки поисковику по умолчанию за подсказками."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ส่งคำค้นในแถบที่อยู่ไปยังเครื่องมือค้นหาเริ่มต้นเพื่อรับคำแนะนำ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öneriler için adres çubuğu sorgularını varsayılan arama motorunuza gönderir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Надсилає запити адресного рядка типовому пошуковику по підказки."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gửi truy vấn thanh địa chỉ tới công cụ tìm kiếm mặc định để lấy gợi ý."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将地址栏查询发送到默认搜索引擎以获取建议。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將網址列查詢傳送到預設搜尋引擎以取得建議。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

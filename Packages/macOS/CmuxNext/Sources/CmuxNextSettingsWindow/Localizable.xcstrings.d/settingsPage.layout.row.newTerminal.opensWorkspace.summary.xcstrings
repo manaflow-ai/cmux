@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.newTerminal.opensWorkspace.summary" : {
+      "comment" : "Settings > terminal > Behavior: the one-line description under the 'New terminal opens a workspace' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create a new workspace instead of a tab when starting a terminal."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أنشئ مساحة عمل جديدة بدلًا من علامة تبويب عند بدء طرفية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pri pokretanju terminala kreira novi radni prostor umjesto kartice."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opret et nyt arbejdsområde i stedet for en fane, når du starter en terminal."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beim Starten eines Terminals einen neuen Arbeitsbereich statt eines Tabs erstellen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crea un espacio de trabajo nuevo en lugar de una pestaña al iniciar un terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crée un nouvel espace de travail plutôt qu’un onglet à l’ouverture d’un terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crea una nuova area di lavoro invece di una scheda quando avvii un terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターミナルを開始するときに、タブではなく新しいワークスペースを作成します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្កើតកន្លែងធ្វើការថ្មីជំនួសផ្ទាំង ពេលចាប់ផ្តើមទែមីណាល់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "터미널을 시작할 때 탭 대신 새 작업 공간을 만듭니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opprett et nytt arbeidsområde i stedet for en fane når du starter en terminal."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przy uruchamianiu terminala twórz nowy obszar roboczy zamiast karty."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cria um novo espaço de trabalho em vez de uma aba ao iniciar um terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При запуске терминала создавать новое пространство вместо вкладки."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สร้างเวิร์กสเปซใหม่แทนแท็บเมื่อเริ่มเทอร์มินัล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal başlatırken sekme yerine yeni bir çalışma alanı oluşturur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Під час запуску термінала створювати новий простір замість вкладки."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tạo không gian làm việc mới thay vì thẻ khi mở terminal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动终端时新建工作区，而不是标签页。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟動終端機時新增工作區，而非分頁。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

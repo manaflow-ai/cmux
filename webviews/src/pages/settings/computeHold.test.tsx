@@ -28,9 +28,7 @@ test("the mock backend sets and clears the hold and leaves the commit and the pr
   expect(set.allotment?.person_hold_seconds).toBe(900);
   expect(set.allotment?.commit_micros).toBe(before.allotment?.commit_micros ?? 0);
   expect(set.decision).toEqual(before.decision);
-  expect(computeModel(set, "en").hold.line).toBe(
-    "A machine someone is chatting on stays ready for 15 minutes after each reply. Agents' machines still pause when idle.",
-  );
+  expect(computeModel(set, "en").hold.line).toBe("A chat's machine stays ready 15 minutes after each reply.");
   const cleared = runMockAllotment(set, { person_hold_seconds: null });
   expect(cleared.allotment && "person_hold_seconds" in cleared.allotment).toBe(false);
 });

@@ -2,11 +2,15 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { installDom } from "../../settings/testDom";
+import { createStrings } from "../../shared/i18n";
+import table from "../generated/strings.json";
 import {
   ImmersiveOnboardingRoot,
   type ImmersiveClassicImportPayload,
   type ImmersivePayload,
 } from "./ImmersiveOnboarding";
+
+const strings = createStrings(table, ["en"]);
 
 const restore = installDom();
 const mounted: Array<{ root: Root; el: HTMLElement }> = [];
@@ -82,7 +86,11 @@ async function mount(classicImport?: ImmersiveClassicImportPayload | null) {
   document.body.append(el);
   const reactRoot = createRoot(el);
   mounted.push({ root: reactRoot, el });
-  await act(async () => reactRoot.render(<ImmersiveOnboardingRoot client={client} initial={basePayload(classicImport)} />));
+  await act(async () =>
+    reactRoot.render(
+      <ImmersiveOnboardingRoot client={client} initial={basePayload(classicImport)} strings={strings} />,
+    ),
+  );
   return { root: el, calls };
 }
 
@@ -102,7 +110,11 @@ test("shows cmux Classic import card when available and sends importClassic on c
   const btn = card!.querySelector<HTMLButtonElement>("button");
   expect(btn?.textContent?.trim()).toBe("Import");
   await act(async () => btn!.click());
-  expect(calls.some((c) => c.op === "cmux.onboarding.immersive" && (c.params as { action?: string })?.action === "importClassic")).toBe(true);
+  expect(
+    calls.some(
+      (c) => c.op === "cmux.onboarding.immersive" && (c.params as { action?: string })?.action === "importClassic",
+    ),
+  ).toBe(true);
 });
 
 test("shows progress and disables Continue while cmux Classic is importing", async () => {
@@ -134,4 +146,32 @@ test("shows imported workspace count when done and retry when classic is running
   });
   expect(runningRoot.querySelector(".imm-classic-card")?.textContent).toContain("cmux (classic) is open.");
   expect(runningRoot.querySelector(".imm-classic-card button")?.textContent?.trim()).toBe("Import");
+});
+
+// In a Japanese app the import stage and its hand-off card read Japanese. Before, the rebuilt import stage
+// (BrowserImportView) and the hand-off card were English literals that never reached the onboarding table.
+test("the import stage and its hand-off card follow the app's language", async () => {
+  const ja = createStrings(table, ["ja"]);
+  const client = {
+    call: async () => ({}) as never,
+    subscribe: async () => () => {},
+    handle: () => () => {},
+  };
+  const el = document.createElement("div");
+  document.body.append(el);
+  const reactRoot = createRoot(el);
+  mounted.push({ root: reactRoot, el });
+  const payload: ImmersivePayload = {
+    ...basePayload({ phase: "available", progress: 0, workspaces: 0, settingsOnly: false }),
+    importerCanStart: true,
+    handoffWait: { reason: "fullDiskAccess", placement: "otherDisplay" },
+  };
+  await act(async () => reactRoot.render(<ImmersiveOnboardingRoot client={client} initial={payload} strings={ja} />));
+  expect(el.querySelector(".imm-card-title")?.textContent).toBe(ja.t("onboarding.immersive.import.titleClassic"));
+  expect(el.querySelector(".imm-settings-wait-title")?.textContent).toBe("システム設定での操作をお待ちしています");
+  expect(el.querySelector(".imm-settings-wait-detail")?.textContent).toBe(
+    "「フルディスクアクセス」で cmux をオンにしてください。 もう一方のディスプレイで開きました。",
+  );
+  expect(el.querySelector(".imm-primary-full")?.textContent).toContain(ja.t("onboarding.immersive.import.selected"));
+  expect(el.textContent).not.toMatch(/Import Selected|Skip for now|Waiting in|I’m Done/);
 });

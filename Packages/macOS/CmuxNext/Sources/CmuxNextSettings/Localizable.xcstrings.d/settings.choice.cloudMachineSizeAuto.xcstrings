@@ -13,122 +13,122 @@
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "تلقائي (2 vCPU · 4 GB)"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Automatski (2 vCPU · 4 GB)"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Automatisk (2 vCPU · 4 GB)"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Automatisch (2 vCPU · 4 GB)"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Automático (2 vCPU · 4 GB)"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Automatique (2 vCPU · 4 Go)"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Automatica (2 vCPU · 4 GB)"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "自動（2 vCPU · 4 GB）"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "ស្វ័យប្រវត្តិ (2 vCPU · 4 GB)"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "자동(2 vCPU · 4GB)"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Automatisk (2 vCPU · 4 GB)"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Automatyczny (2 vCPU · 4 GB)"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Automático (2 vCPU · 4 GB)"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Автоматически (2 vCPU · 4 ГБ)"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "อัตโนมัติ (2 vCPU · 4 GB)"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Otomatik (2 vCPU · 4 GB)"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Автоматично (2 vCPU · 4 ГБ)"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "Tự động (2 vCPU · 4 GB)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "自动（2 vCPU · 4 GB）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Automatic (2 vCPU · 4 GB)"
+            "state": "translated",
+            "value": "自動（2 vCPU · 4 GB）"
           }
         }
       }

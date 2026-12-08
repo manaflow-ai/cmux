@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.phone.cloudReplica.summary" : {
+      "comment" : "Settings > mobile > Remote Access: the one-line description under the 'Show workspaces while Mac is offline' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync workspace names and unread counts to your phone without terminal output."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يزامن أسماء مساحات العمل وأعداد غير المقروء مع هاتفك دون مخرجات الطرفية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sinhronizuje nazive i broj nepročitanih na telefon bez izlaza terminala."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synkroniserer navne og antal ulæste til telefonen uden terminaloutput."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronisiert Arbeitsbereichsnamen und Ungelesen-Zähler ohne Terminalausgabe aufs iPhone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincroniza nombres de espacios y no leídos con tu teléfono, sin la salida del terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronise noms d’espaces et non-lus vers votre téléphone, sans la sortie du terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincronizza nomi delle aree e non letti sul telefono, senza l’output del terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ワークスペース名と未読数を iPhone に同期します。ターミナルの出力は含みません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ធ្វើសមកាលកម្មឈ្មោះកន្លែងធ្វើការ និងចំនួនមិនទាន់អានទៅទូរសព្ទ ដោយគ្មានលទ្ធផលទែមីណាល់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업 공간 이름과 읽지 않은 수를 휴대폰에 동기화합니다. 터미널 출력은 제외합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synkroniserer navn og antall uleste til telefonen uten terminalutdata."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronizuje nazwy obszarów i liczniki z telefonem bez wyjścia terminala."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincroniza nomes de espaços e não lidas com o celular, sem a saída do terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Синхронизирует названия пространств и счётчики на телефон без вывода терминала."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ซิงค์ชื่อเวิร์กสเปซและจำนวนที่ยังไม่อ่านไปยังโทรศัพท์ โดยไม่รวมเอาต์พุตเทอร์มินัล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalışma alanı adlarını ve okunmamış sayılarını terminal çıktısı olmadan telefonunuza eşitler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Синхронізує назви просторів і лічильники на телефон без виводу термінала."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đồng bộ tên không gian làm việc và số chưa đọc sang điện thoại, không kèm đầu ra terminal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将工作区名称和未读数同步到手机，不含终端输出。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將工作區名稱和未讀數同步到手機，不含終端機輸出。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

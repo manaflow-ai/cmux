@@ -5,130 +5,130 @@
       "comment" : "Agent pane: status after the person pressed Go on a pull request they tried on",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Go: it merges once CI is green."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم: يُدمج بمجرد نجاح CI."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokrenuto: spaja se kada CI prođe."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sat i gang: det flettes, når CI er grøn."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los: Es wird zusammengeführt, sobald CI grün ist."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "Listo: se fusionará cuando CI esté en verde."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "C’est parti : la fusion aura lieu quand la CI sera au vert."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "Via: verrà unito quando la CI sarà verde."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "実行しました: CI が通るとマージされます。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "ចាប់ផ្តើមហើយ៖ វានឹងបញ្ចូលនៅពេល CI ជោគជ័យ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "진행합니다: CI가 통과하면 병합됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "I gang: det flettes når CI er grønn."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "Gotowe: zostanie scalone, gdy CI będzie zielone."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "Pronto: será mesclado quando a CI passar."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "Готово: слияние произойдёт, когда CI пройдёт."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "เริ่มแล้ว: จะผสานเมื่อ CI ผ่าน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "Başladı: CI yeşil olunca birleştirilecek."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "Готово: злиття відбудеться, коли CI пройде."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "Đã chạy: sẽ hợp nhất khi CI xanh."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "已开始：CI 通过后即合并。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Go: it merges once CI is green."
+            "state" : "translated",
+            "value" : "已開始：CI 通過後即合併。"
           }
         }
       }

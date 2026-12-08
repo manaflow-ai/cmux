@@ -5,130 +5,130 @@
       "comment" : "Survives table event.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cloud computer lost"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فُقد كمبيوتر Cloud"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud računar izgubljen"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-computer mistet"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-Computer verloren"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Computadora de Cloud perdida"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Ordinateur Cloud perdu"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Computer Cloud perso"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Cloud コンピュータが失われた"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "បាត់កុំព្យូទ័រ Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Cloud 컴퓨터 유실"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Cloud-datamaskin tapt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Utracono komputer Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Computador do Cloud perdido"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Компьютер Cloud потерян"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "คอมพิวเตอร์ Cloud สูญหาย"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Cloud bilgisayarı kayboldu"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Комп’ютер Cloud втрачено"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Mất máy tính Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Cloud 计算机丢失"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud computer lost"
+            "state" : "translated",
+            "value" : "Cloud 電腦遺失"
           }
         }
       }

@@ -546,11 +546,12 @@ export function runbookPrompt(path: string, steps: readonly RunbookStep[]): stri
   return [
     `Run this runbook for me, step by step: ${path}`,
     "",
+    // l10n-exempt: the prompt sent to the agent that runs the runbook, never shown as interface text
     "Read the whole file first for context. You start in its repository. It has these steps, in order:",
     "",
     listed.join("\n\n"),
     "",
-    "How to run it:",
+    "How to run it:", // l10n-exempt: part of the prompt sent to the agent
     `- Keep a checklist with your plan tool: one item per step, titled "Step N of ${total}: <what it does>". Mark each one done when its check passes.`,
     "- Run the steps in a terminal, in order, exactly as written. Do not skip, reorder or combine steps, and run nothing the doc does not say.",
     "- After each step, read its output and check it did what the doc says it should. Say in one line what you checked.",

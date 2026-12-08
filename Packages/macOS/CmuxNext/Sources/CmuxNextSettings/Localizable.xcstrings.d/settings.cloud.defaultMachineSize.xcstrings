@@ -13,122 +13,122 @@
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "الحجم الافتراضي للجهاز"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Zadana veličina mašine"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Standardstørrelse for maskiner"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Standardgröße für Maschinen"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Tamaño predeterminado de máquina"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Taille de machine par défaut"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Dimensione predefinita della macchina"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "デフォルトのマシンサイズ"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "ទំហំម៉ាស៊ីនលំនាំដើម"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "기본 머신 크기"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Standard maskinstørrelse"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Domyślny rozmiar maszyny"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Tamanho padrão da máquina"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Размер машины по умолчанию"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "ขนาดเครื่องเริ่มต้น"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Varsayılan makine boyutu"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Типовий розмір машини"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "Kích thước máy mặc định"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "默认机器规格"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Default Machine Size"
+            "state": "translated",
+            "value": "預設機器規格"
           }
         }
       }

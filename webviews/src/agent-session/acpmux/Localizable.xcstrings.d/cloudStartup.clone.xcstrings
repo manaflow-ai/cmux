@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "استنساخ المستودع"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Kloniraj repozitorij"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Klon repository"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Repository klonen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Clonar repositorio"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Cloner le dépôt"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Clona repository"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "リポジトリをクローン"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Clone ឃ្លាំង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "저장소 복제"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Klon repo"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Sklonuj repozytorium"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Clonar repositório"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Клонировать репозиторий"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "โคลนที่เก็บ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Depoyu klonla"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Клонувати репозиторій"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "Clone kho"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "克隆仓库"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Clone repository"
+            "state" : "translated",
+            "value" : "複製儲存庫"
           }
         }
       }

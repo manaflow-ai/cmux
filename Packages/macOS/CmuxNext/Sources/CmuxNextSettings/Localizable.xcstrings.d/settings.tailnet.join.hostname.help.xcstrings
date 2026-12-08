@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "قالب اختياري لاسم الجهاز. استخدم {vm} لاسم جهاز Cloud."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Opcionalni šablon naziva uređaja. Koristite {vm} za naziv Cloud mašine."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Valgfri skabelon til enhedsnavn. Brug {vm} for Cloud-maskinens navn."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Optionale Vorlage für den Gerätenamen. {vm} steht für den Namen der Cloud-Maschine."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Plantilla opcional del nombre del dispositivo. Usa {vm} para el nombre de la máquina de Cloud."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Modèle facultatif de nom d’appareil. Utilisez {vm} pour le nom de la machine Cloud."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Modello facoltativo del nome del dispositivo. Usa {vm} per il nome della macchina Cloud."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "デバイス名のテンプレート（オプション）。Cloud マシン名には {vm} を使います。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "គំរូឈ្មោះឧបករណ៍ (ស្រេចចិត្ត)។ ប្រើ {vm} សម្រាប់ឈ្មោះម៉ាស៊ីន Cloud។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "선택 사항인 기기 이름 템플릿입니다. Cloud 머신 이름에는 {vm}을 사용하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Valgfri mal for enhetsnavn. Bruk {vm} for navnet på Cloud-maskinen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Opcjonalny szablon nazwy urządzenia. Użyj {vm} dla nazwy maszyny Cloud."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Modelo opcional de nome do dispositivo. Use {vm} para o nome da máquina Cloud."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Необязательный шаблон имени устройства. {vm} — имя машины Cloud."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "เทมเพลตชื่ออุปกรณ์ (ไม่บังคับ) ใช้ {vm} แทนชื่อเครื่อง Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "İsteğe bağlı cihaz adı şablonu. Cloud makinesinin adı için {vm} kullanın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Необов’язковий шаблон назви пристрою. {vm} — назва машини Cloud."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "Mẫu tên thiết bị (không bắt buộc). Dùng {vm} cho tên máy Cloud."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "可选的设备名称模板。使用 {vm} 表示 Cloud 机器名称。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "選填的裝置名稱範本。使用 {vm} 表示 Cloud 機器名稱。"
           }
         }
       }

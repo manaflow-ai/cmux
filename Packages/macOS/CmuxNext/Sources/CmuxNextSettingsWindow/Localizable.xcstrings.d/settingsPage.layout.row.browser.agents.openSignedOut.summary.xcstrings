@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.agents.openSignedOut.summary" : {
+      "comment" : "Settings > browser > Agents: the one-line description under the 'Open agent tabs signed out' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start agent browser tabs in a clean signed-out profile until you lend a site."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تبدأ علامات تبويب الوكلاء في ملف شخصي نظيف دون تسجيل دخول حتى تُعير موقعًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kartice agenata počinju u čistom odjavljenom profilu dok ne posudite stranicu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentfaner starter i en ren, logget ud profil, indtil du låner et websted ud."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent-Tabs starten in einem sauberen, abgemeldeten Profil, bis du eine Website freigibst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las pestañas de agentes empiezan en un perfil limpio sin sesión hasta que prestes un sitio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les onglets d’agent s’ouvrent dans un profil vierge, déconnecté, jusqu’au prêt d’un site."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le schede degli agenti partono da un profilo pulito senza accesso finché non presti un sito."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サイトを貸し出すまで、エージェントのブラウザタブはサインアウトしたクリーンなプロファイルで開始します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្ទាំងរុករករបស់ភ្នាក់ងារចាប់ផ្តើមក្នុងប្រវត្តិរូបស្អាតមិនបានចូល រហូតអ្នកឱ្យខ្ចីគេហទំព័រ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사이트를 빌려줄 때까지 에이전트 브라우저 탭은 로그아웃된 깨끗한 프로필에서 시작합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentfaner starter i en ren, avlogget profil til du låner ut et nettsted."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karty agentów startują w czystym profilu bez logowania, dopóki nie udostępnisz witryny."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As abas de agentes começam em um perfil limpo e desconectado até você emprestar um site."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вкладки агентов открываются в чистом профиле без входа, пока вы не предоставите сайт."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แท็บเบราว์เซอร์ของเอเจนต์จะเริ่มในโปรไฟล์ที่ไม่ได้ลงชื่อเข้าใช้จนกว่าคุณจะให้ยืมเว็บไซต์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir siteyi ödünç verene kadar ajan sekmeleri temiz, oturum kapalı bir profilde başlar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вкладки агентів відкриваються в чистому профілі без входу, доки ви не надасте сайт."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thẻ trình duyệt của tác tử mở trong hồ sơ sạch chưa đăng nhập cho đến khi bạn cho mượn trang."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你借出某个网站之前，智能体浏览器标签页在干净的未登录配置文件中启动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你借出某個網站之前，代理瀏覽器分頁在乾淨的未登入設定檔中啟動。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

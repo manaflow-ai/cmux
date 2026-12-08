@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.editor.wordWrap.summary" : {
+      "comment" : "Settings > editor > Font and Formatting: the one-line description under the 'Word wrap' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wrap long lines to fit the editor width; toggle anytime with ⌥Z."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يلتف الأسطر الطويلة لتناسب عرض المحرر؛ بدّل ذلك في أي وقت باستخدام ⌥Z."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prelama duge redove po širini uređivača; uključite ili isključite pomoću ⌥Z."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ombryder lange linjer efter editorens bredde; slå til og fra med ⌥Z."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lange Zeilen an die Editorbreite umbrechen; jederzeit mit ⌥Z umschalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajusta las líneas largas al ancho del editor; actívalo o desactívalo con ⌥Z."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renvoie les longues lignes à la largeur de l’éditeur ; basculez à tout moment avec ⌥Z."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manda a capo le righe lunghe in base alla larghezza dell’editor; attiva o disattiva con ⌥Z."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長い行をエディタの幅に合わせて折り返します。⌥Z でいつでも切り替えられます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រុំបន្ទាត់វែងឱ្យសមនឹងទទឹងកម្មវិធីកែ បិទបើកពេលណាក៏បានដោយ ⌥Z។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "긴 줄을 편집기 너비에 맞게 줄 바꿈하며, ⌥Z로 언제든 전환할 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bryter lange linjer etter bredden på redigeringsvinduet; slå av og på med ⌥Z."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zawija długie wiersze do szerokości edytora; przełączaj w każdej chwili skrótem ⌥Z."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quebra linhas longas na largura do editor; alterne a qualquer momento com ⌥Z."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переносит длинные строки по ширине редактора; переключение — ⌥Z."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตัดบรรทัดยาวให้พอดีกับความกว้างของโปรแกรมแก้ไข สลับได้ทุกเมื่อด้วย ⌥Z"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uzun satırları düzenleyici genişliğine sığacak şekilde kaydırır; istediğiniz an ⌥Z ile değiştirin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переносить довгі рядки за шириною редактора; перемикання — ⌥Z."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ngắt dòng dài cho vừa độ rộng trình soạn thảo; bật/tắt bất cứ lúc nào bằng ⌥Z."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将长行折行以适应编辑器宽度；随时可按 ⌥Z 切换。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將長行換行以符合編輯器寬度；隨時可按 ⌥Z 切換。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

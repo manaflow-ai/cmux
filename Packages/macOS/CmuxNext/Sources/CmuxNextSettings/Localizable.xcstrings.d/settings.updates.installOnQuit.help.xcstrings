@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "يُثبَّت التحديث الذي تم تنزيله عند إنهاء cmux. تستمر الطرفيات في العمل."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "Preuzeto ažuriranje se instalira kada cmux izađe. Terminali nastavljaju raditi."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "En hentet opdatering installeres, når cmux afsluttes. Terminaler kører videre."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "Ein geladenes Update wird beim Beenden von cmux installiert. Terminals laufen weiter."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "Una actualización descargada se instala al salir de cmux. Las terminales siguen en marcha."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "Une mise à jour téléchargée s’installe quand vous quittez cmux. Les terminaux continuent de fonctionner."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "Un aggiornamento scaricato viene installato all’uscita da cmux. I terminali restano attivi."
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "បច្ចុប្បន្នភាពដែលបានទាញយកនឹងដំឡើង ពេល cmux ចាកចេញ។ ទែមីណាល់នៅតែដំណើរការ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "다운로드한 업데이트는 cmux를 종료할 때 설치됩니다. 터미널은 계속 실행됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "En nedlastet oppdatering installeres når cmux avsluttes. Terminaler fortsetter å kjøre."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "Pobrane uaktualnienie instaluje się przy zamykaniu cmux. Terminale działają dalej."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "Uma atualização baixada é instalada quando o cmux é encerrado. Os terminais continuam em execução."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "Загруженное обновление устанавливается при выходе из cmux. Терминалы продолжают работать."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "รายการอัปเดตที่ดาวน์โหลดแล้วจะติดตั้งเมื่อออกจาก cmux เทอร์มินัลยังทำงานต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "İndirilen güncelleme cmux kapanırken yüklenir. Terminaller çalışmaya devam eder."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "Завантажене оновлення встановлюється під час виходу з cmux. Термінали продовжують працювати."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "Bản cập nhật đã tải sẽ được cài khi cmux thoát. Thiết bị đầu cuối vẫn tiếp tục chạy."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "已下载的更新会在 cmux 退出时安装。终端会继续运行。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A downloaded update installs as cmux quits. Terminals keep running."
+            "state" : "translated",
+            "value" : "已下載的更新會在 cmux 結束時安裝。終端機會繼續執行。"
           }
         }
       }

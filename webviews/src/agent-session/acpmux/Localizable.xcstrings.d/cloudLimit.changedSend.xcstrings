@@ -5,52 +5,52 @@
       "comment" : "Under a Cloud limit line in a chat after one of its buttons changed the account: the person sends the message again.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "That's set. Send your message again."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم الضبط. أرسل رسالتك مرة أخرى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Postavljeno. Ponovo pošaljite poruku."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det er indstillet. Send din besked igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erledigt. Sende deine Nachricht noch einmal."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "Listo. Vuelve a enviar tu mensaje."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "C’est fait. Renvoyez votre message."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "Fatto. Invia di nuovo il messaggio."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "បានកំណត់ហើយ។ ផ្ញើសាររបស់អ្នកម្តងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "설정했습니다. 메시지를 다시 보내세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "Det er satt. Send meldingen på nytt."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "Gotowe. Wyślij wiadomość ponownie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "Pronto. Envie sua mensagem novamente."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "Готово. Отправьте сообщение ещё раз."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "ตั้งค่าแล้ว ส่งข้อความอีกครั้ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "Ayarlandı. Mesajınızı tekrar gönderin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "Готово. Надішліть повідомлення ще раз."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "Đã đặt. Hãy gửi lại tin nhắn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "已设置。请再次发送你的消息。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Send your message again."
+            "state" : "translated",
+            "value" : "已設定。請再次傳送你的訊息。"
           }
         }
       }

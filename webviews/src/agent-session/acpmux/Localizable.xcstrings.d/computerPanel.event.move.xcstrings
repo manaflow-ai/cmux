@@ -5,130 +5,130 @@
       "comment" : "Survives table event.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Move between Mac and Cloud"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "النقل بين الـ Mac وCloud"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Premještanje između Maca i Clouda"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flyt mellem Mac og Cloud"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wechsel zwischen Mac und Cloud"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Mover entre Mac y Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Déplacement entre Mac et Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Spostamento tra Mac e Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Mac と Cloud 間の移動"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "ផ្លាស់រវាង Mac និង Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Mac과 Cloud 간 이동"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Flytt mellom Mac og Cloud"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Przeniesienie między Makiem a Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Mover entre Mac e Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Перенос между Mac и Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "ย้ายระหว่าง Mac กับ Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Mac ile Cloud arasında taşıma"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Перенесення між Mac і Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "Chuyển giữa Mac và Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "在 Mac 与 Cloud 之间移动"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Move between Mac and Cloud"
+            "state" : "translated",
+            "value" : "在 Mac 與 Cloud 之間移動"
           }
         }
       }

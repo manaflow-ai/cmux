@@ -1,6 +1,8 @@
 import type { AcpmuxActivity, AcpmuxRow } from "../../agent-session/acpmux/model";
 import type { HomeRun, HomeRunStep } from "./types";
 import { stepActivity } from "./runMessages";
+import { currentLanguage, translate, type StringKey, type Translate } from "../../agent-session/acpmux/i18n";
+import { intl } from "../../ui/intl";
 
 /** Consecutive tool steps as one agent-pane activity row; text and thought steps between them. */
 export type RunBlock =
@@ -44,9 +46,9 @@ function inputString(step: HomeRunStep, key: string): string | undefined {
 }
 
 /** A one-line title suitable for the collapsed step list; raw JSON keys never reach this output. */
-export function homeToolTitle(step: HomeRunStep): string {
+export function homeToolTitle(step: HomeRunStep, t: Translate = translate): string {
   const tool = step.tool;
-  if (!tool) return "Tool call";
+  if (!tool) return t("tools.homeGroup.call");
   const explicit = tool.title?.trim();
   const command = inputString(step, "command") ?? inputString(step, "cmd");
   if (command) return command.split("\n", 1)[0]!.trim().slice(0, 120);
@@ -79,26 +81,33 @@ export function homeToolKind(step: HomeRunStep): HomeToolKind {
 }
 
 /** Build the concise Home summary while retaining source steps for drill-in details. */
-export function homeToolGroup(steps: readonly HomeRunStep[]): HomeToolGroup {
+export function homeToolGroup(
+  steps: readonly HomeRunStep[],
+  t: Translate = translate,
+  language: string = currentLanguage(),
+): HomeToolGroup {
   const entries = steps
     .filter((step) => !isHomeToolNoise(step))
-    .map((step) => ({ step, kind: homeToolKind(step), title: homeToolTitle(step) }));
+    .map((step) => ({ step, kind: homeToolKind(step), title: homeToolTitle(step, t) }));
   const counts = new Map<HomeToolKind, number>();
   for (const entry of entries) counts.set(entry.kind, (counts.get(entry.kind) ?? 0) + 1);
   const parts: string[] = [];
-  const labels: Record<HomeToolKind, string> = {
-    command: "command",
-    read: "read",
-    edit: "edit",
-    search: "search",
-    capture: "capture",
-    tool: "tool",
+  // Each kind is one whole counted phrase (its own plural forms); the list is joined the language's way.
+  const labels: Record<HomeToolKind, StringKey> = {
+    command: "tools.homeGroup.commands",
+    read: "tools.homeGroup.reads",
+    edit: "tools.homeGroup.edits",
+    search: "tools.homeGroup.searches",
+    capture: "tools.homeGroup.captures",
+    tool: "tools.homeGroup.tools",
   };
   for (const kind of ["command", "read", "edit", "search", "capture", "tool"] as HomeToolKind[]) {
     const count = counts.get(kind);
-    if (count) parts.push(`${count} ${labels[kind]}${count === 1 ? "" : "s"}`);
+    if (count) parts.push(t(labels[kind], { n: count }));
   }
-  return { entries, summary: parts.length ? `Ran ${parts.join(", ")}` : "No visible tool calls" };
+  if (!parts.length) return { entries, summary: t("tools.homeGroup.none") };
+  const list = intl.ListFormat(language, { style: "short", type: "unit" }).format(parts);
+  return { entries, summary: t("tools.homeGroup.ran", { list }) };
 }
 
 export function runBlocks(run: HomeRun, steps: readonly HomeRunStep[]): RunBlock[] {

@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the card an agent's settings_ask call draws (conversation/GitHubConnectCard.tsx): the card's line; {org} is the GitHub org or OWNER/REPO the agent named",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This chat needs GitHub connected for {org}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحتاج هذه المحادثة إلى ربط GitHub لـ {org}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovaj chat treba povezan GitHub za {org}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne chat skal have GitHub forbundet for {org}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Chat braucht eine GitHub-Verbindung für {org}"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "Este chat necesita GitHub conectado para {org}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "Cette conversation nécessite une connexion à GitHub pour {org}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "Questa chat richiede GitHub collegato per {org}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "このチャットには {org} の GitHub 接続が必要です"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "ការជជែកនេះត្រូវការភ្ជាប់ GitHub សម្រាប់ {org}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "이 채팅에는 {org}의 GitHub 연결이 필요합니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "Denne chatten trenger GitHub tilkoblet for {org}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "Ten czat wymaga połączenia z GitHubem dla {org}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "Esta conversa precisa do GitHub conectado para {org}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "Этому чату нужно подключение GitHub для {org}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "แชทนี้ต้องเชื่อมต่อ GitHub สำหรับ {org}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "Bu sohbet için {org} adına GitHub bağlantısı gerekiyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "Цьому чату потрібне під’єднання GitHub для {org}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "Cuộc trò chuyện này cần kết nối GitHub cho {org}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "此聊天需要为 {org} 连接 GitHub"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat needs GitHub connected for {org}"
+            "state" : "translated",
+            "value" : "此聊天需要為 {org} 連接 GitHub"
           }
         }
       }

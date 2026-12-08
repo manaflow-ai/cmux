@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.status.runNotifyMinimumSeconds.summary" : {
+      "comment" : "Settings > notifications > Banners and Dock: the one-line description under the 'Notify after long runs' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alert when a terminal command finishes after running longer than this."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التنبيه عند انتهاء أمر طرفية استغرق أطول من هذه المدة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upozori kada se naredba terminala završi nakon što je radila duže od ovoga."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giv besked, når en terminalkommando slutter efter at have kørt længere end dette."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hinweis, wenn ein Terminalbefehl nach längerer Laufzeit als diese endet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avisa cuando un comando del terminal termina tras ejecutarse más tiempo que esto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alerte quand une commande du terminal se termine après avoir duré plus longtemps que ceci."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avvisa quando un comando del terminale termina dopo aver impiegato più di questo tempo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターミナルのコマンドがこの時間より長く実行されて終了したときに通知します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជូនដំណឹងពេលពាក្យបញ្ជាទែមីណាល់បញ្ចប់ បន្ទាប់ពីដំណើរការយូរជាងនេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "터미널 명령이 이 시간보다 오래 실행된 후 끝나면 알립니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Varsle når en terminalkommando avsluttes etter å ha kjørt lenger enn dette."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alert, gdy polecenie terminala zakończy się po działaniu dłuższym niż ten czas."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alerta quando um comando do terminal termina após rodar mais que isso."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оповещать, когда команда терминала завершается после работы дольше этого времени."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แจ้งเตือนเมื่อคำสั่งเทอร์มินัลเสร็จหลังทำงานนานกว่านี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir terminal komutu bu süreden uzun çalıştıktan sonra bittiğinde uyarır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сповіщати, коли команда термінала завершується після роботи довше за цей час."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cảnh báo khi lệnh terminal kết thúc sau khi chạy lâu hơn thời gian này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "终端命令运行超过此时长并结束时提醒。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終端機指令執行超過此時長並結束時提醒。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

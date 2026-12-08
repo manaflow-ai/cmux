@@ -113,15 +113,22 @@ function askOf(args: Record<string, unknown>): NextStepAsk | undefined {
   // An action is its label, or `{label, run}` (customizeRun.ts): a typed action keeps its run.
   // A `run` the daemon would refuse is dropped, and the button stays an ordinary answer; a typed
   // action with no label is named for its verb.
-  const VERB = { try: "Try it on", keep: "Keep", revert: "Revert" } as const; // l10n-allow: a prompt to the agent
+  // The reply goes to the agent in English; the button draws the pane's words (`key`).
+  const VERB = {
+    try: { label: "Try it on", key: "nextStep.tryItOn" }, // l10n-exempt: sent to the agent; drawn by key
+    keep: { label: "Keep", key: "liveCustomize.keep" }, // l10n-exempt: sent to the agent; drawn by key
+    revert: { label: "Revert", key: "liveCustomize.revert" }, // l10n-exempt: sent to the agent; drawn by key
+  } as const;
   const actions = field(args, "actions");
   const picked: NextStepOption[] = [];
   for (const action of Array.isArray(actions) ? actions : []) {
     const object = record(action);
     const run = object ? readRun(object.run) : undefined;
-    const label = words(typeof action === "string" ? action : object?.label) ?? (run && VERB[run.customize]);
+    const own = words(typeof action === "string" ? action : object?.label);
+    const verb = own === undefined && run ? VERB[run.customize] : undefined;
+    const label = own ?? verb?.label;
     if (label === undefined || label.length > MAX_LABEL || picked.some((option) => option.label === label)) continue;
-    picked.push(run ? { label, run } : { label });
+    picked.push(run ? { label, run, ...(verb && { key: verb.key }) } : { label });
   }
   const unique = picked.slice(0, MAX_ACTIONS);
   const options: NextStepOption[] = unique.length
