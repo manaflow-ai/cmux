@@ -352,7 +352,10 @@
     },
     "cmux-next-dev-daily.yml#sign": "apple-signing-release",
     "cmux-next-dev-daily.yml#sign-blacksmith": "apple-signing-release",
-    "cmux-next-dev-daily.yml#verify": "apple-signing-release",
+    "cmux-next-dev-daily.yml#verify": {
+      "class": "apple-signing-release",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "cmux-next-fast-tier-seed.yml#seed": "apple-app-build",
     "cmux-next-frame-pacing.yml#bench": "apple-gui",
     "cmux-next-ios-kit.yml#kit-tests": "apple-swift-tests",
