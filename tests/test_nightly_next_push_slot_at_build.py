@@ -154,7 +154,8 @@ for values in itertools.product(*choices.values()):
 
 # The push slot is per signer Mac, so the first signer visit holds it since the signer split
 # (docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-sign-notary-off-signer.md); nightly-next-one runs off it.
-SLOT_JOB = JOBS.get("nightly-next-sign-app") or ONE
+SLOT_JOB_ID = "nightly-next-sign-app" if "nightly-next-sign-app" in JOBS else "nightly-next-one"
+SLOT_JOB = JOBS[SLOT_JOB_ID]
 one_concurrency = SLOT_JOB.get("concurrency") or {}
 one_group = str(one_concurrency.get("group", ""))
 if one_concurrency.get("cancel-in-progress") is not False:
@@ -289,8 +290,12 @@ else:
         if "needs.resolve-nightly-cmux-tui-client.outputs.tip_sha" not in str(retry_env.get("TIP_SHA", "")) \
                 or "inputs.nightly_next_loop_retry" not in str(retry_env.get("RETRY", "")):
             failures.append("the retry step reads the commit that left (TIP_SHA) and this run's retry count (RETRY)")
-    if "steps.one-leave.outputs.pending" not in str((ONE.get("outputs") or {}).get("left_pending", "")):
-        failures.append("nightly-next-one outputs left_pending (it left before nightly-next moved)")
+    # Since the signer split the leave step runs in the first signer visit; nightly-next-one forwards its output.
+    if "steps.one-leave.outputs.pending" not in str((SLOT_JOB.get("outputs") or {}).get("left_pending", "")):
+        failures.append(f"{SLOT_JOB_ID} outputs left_pending (it left before nightly-next moved)")
+    if SLOT_JOB is not ONE and f"needs.{SLOT_JOB_ID}.outputs.left_pending" not in str(
+            (ONE.get("outputs") or {}).get("left_pending", "")):
+        failures.append(f"nightly-next-one forwards {SLOT_JOB_ID}'s left_pending")
     checkout = next((s for s in wake.get("steps", []) if "actions/checkout" in str(s.get("uses", ""))), {})
     if "scripts/cmux-next/lib" not in str((checkout.get("with") or {}).get("sparse-checkout", "")):
         failures.append("wake-nightly-next-tick checks out scripts/cmux-next/lib (origin-net.sh, the ls-remote read)")
