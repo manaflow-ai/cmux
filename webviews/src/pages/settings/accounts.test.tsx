@@ -75,18 +75,20 @@ test("coming back to the Settings window asks the host to free rows a login left
   expect(page.provider.accountRuns.length).toBe(runs);
 });
 
-test("the active team is one menu row; choosing another team runs selectTeam and moves the check", async () => {
+test("the active team is one menu row inside Account under the personal profile; choosing another team runs selectTeam and moves the check", async () => {
   const page = await renderPage({ path: "/settings/accounts" });
-  const section = () => page.container.querySelector<HTMLElement>("[data-accounts-teams]")!;
-  const button = () => section().querySelector<HTMLButtonElement>(".ui-select-button")!;
-  const native = () => section().querySelector<HTMLSelectElement>("select.ui-select-native")!;
-  expect(section().querySelectorAll(".row").length).toBe(1);
-  expect(section().querySelector(".row-title")?.textContent).toBe("Active Team");
-  expect(section().querySelector('input[type="radio"]')).toBeNull();
+  const accountCard = () => page.container.querySelector<HTMLElement>('[data-card="cmux-account"]')!;
+  const row = () => accountCard().querySelector<HTMLElement>("[data-accounts-teams]")!;
+  const button = () => row().querySelector<HTMLButtonElement>(".ui-select-button")!;
+  const native = () => row().querySelector<HTMLSelectElement>("select.ui-select-native")!;
+  expect(row().classList.contains("row")).toBe(true);
+  expect(row().previousElementSibling).toBe(accountCard().querySelector('[data-account="cmux"]'));
+  expect(row().querySelector(".row-title")?.textContent).toBe("Active Team");
+  expect(row().querySelector('input[type="radio"]')).toBeNull();
   expect(button().textContent).toBe("Personal");
   expect(button().getAttribute("aria-haspopup")).toBe("menu");
   const [titleId, valueId] = button().getAttribute("aria-labelledby")!.split(" ");
-  expect(titleId).toBe(section().querySelector(".row-title")!.id);
+  expect(titleId).toBe(row().querySelector(".row-title")!.id);
   expect(page.container.ownerDocument.getElementById(valueId!)?.textContent).toBe("Personal");
   expect(button().disabled).toBe(false);
   await act(async () => button().click());
@@ -99,6 +101,43 @@ test("the active team is one menu row; choosing another team runs selectTeam and
   expect(page.provider.accountRuns.at(-1)).toEqual({ action: "selectTeam", team: "team-acme" });
   expect(button().textContent).toBe("Acme");
   expect(native().value).toBe("team-acme");
+  page.unmount();
+});
+
+test("Active Team sits directly under the personal profile inside Account and before GitHub", async () => {
+  const page = await renderPage({
+    path: "/settings/accounts",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        github: {
+          title: "GitHub",
+          detail: "Connect the cmux GitHub App.",
+          connect: "Connect GitHub",
+          refresh: "Refresh",
+          reconfigure: "Configure",
+          disconnect: "Disconnect",
+          cancel: "Cancel",
+          confirm: "Disconnect GitHub?",
+          signIn: null,
+          signInBackend: null,
+          cliSignIn: "Use GitHub CLI",
+          cliSignInDetail: "Optional personal login for gh and git.",
+          busy: false,
+          canConnect: true,
+          connections: [],
+        },
+      };
+    },
+  });
+  const accountCard = page.container.querySelector<HTMLElement>('[data-card="cmux-account"]')!;
+  const githubCard = page.container.querySelector<HTMLElement>('[data-card="github-connection"]')!;
+  const accountRows = [...accountCard.querySelectorAll<HTMLElement>(".rows > .row")];
+  expect(accountRows.length).toBe(2);
+  expect(accountRows[0]?.getAttribute("data-account")).toBe("cmux");
+  expect(accountRows[1]?.hasAttribute("data-accounts-teams")).toBe(true);
+  expect(Boolean(accountCard.compareDocumentPosition(githubCard) & window.Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(page.container.querySelectorAll("[data-accounts-teams]").length).toBe(1);
   page.unmount();
 });
 
