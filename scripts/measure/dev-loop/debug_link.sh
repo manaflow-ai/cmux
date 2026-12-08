@@ -62,7 +62,7 @@ build() { # ARM SETTINGS LABEL -> appends one row: arm label rc wall_s log
 
 rc=0
 first=1
-IFS=';' read -ra arm_list <<<"$arms"
+IFS=';' read -ra arm_list < <(printf '%s\n' "$arms")
 for spec in "${arm_list[@]}"; do
   arm="${spec%%=*}"
   settings="${spec#*=}"

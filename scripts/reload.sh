@@ -1982,7 +1982,7 @@ fi
 # Extra build settings for this one build, space-separated SETTING=VALUE words (no spaces inside a value):
 # scripts/measure/dev-loop/debug_link.sh A/Bs Debug link and compile settings through it on one Mac.
 if [[ -n "${CMUX_RELOAD_XCODEBUILD_SETTINGS:-}" ]]; then
-  read -ra _reload_extra_settings <<<"$CMUX_RELOAD_XCODEBUILD_SETTINGS"
+  read -ra _reload_extra_settings < <(printf '%s\n' "$CMUX_RELOAD_XCODEBUILD_SETTINGS")
   for _setting in "${_reload_extra_settings[@]}"; do
     if [[ "$_setting" != *=* ]]; then
       echo "error: CMUX_RELOAD_XCODEBUILD_SETTINGS: '$_setting' is not SETTING=VALUE" >&2
