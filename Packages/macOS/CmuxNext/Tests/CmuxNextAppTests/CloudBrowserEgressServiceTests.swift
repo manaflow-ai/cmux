@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextBrowser
+@testable import CmuxNextBrowser
 import CmuxNextBrowserCore
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -13,7 +13,7 @@ import Testing
 /// The egress switch's choice is its Cloud machine's (https://github.com/manaflow-ai/cmux/issues/76303): every
 /// Cloud browser tab of that machine shows and takes it, it outlives a relaunch, and only a Cloud browser tab (a
 /// tab bound to a proxy machine that carries every host) has one.
-@MainActor
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct CloudBrowserEgressServiceTests {
     private static let secret = String(repeating: "s", count: 40)
 
@@ -158,5 +158,196 @@ struct CloudBrowserEgressServiceTests {
         #expect(relaunched.storePlan(for: tab, url: localhost) == .blank)
         #expect(await relaunched.configuration(for: tab, url: github, base: BrowserTabConfiguration()) == nil)
         #expect(await relaunched.configuration(for: tab, url: localhost, base: BrowserTabConfiguration()) == nil)
+    }
+
+    @Test func togglingCloudEgressPreservesOmnibarIconsAndURLAcrossReroute() async throws {
+        _ = NSApplication.shared
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        defer { service.proxy.stop() }
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_icons"
+        service.setProxyMachine(machine, name: "Cloud", port: 41_007, username: "v2-op", password: Self.secret, everyHost: true)
+
+        let pageURL = try #require(URL(string: "http://localhost:3000/"))
+        let tab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 101), kind: .browser))
+        let key = tab.id
+        Self.bind(service, tab: key, machine: machine)
+
+        let cache = TabContentCache(
+            daemon: DaemonService(),
+            cef: CEFEngine(layout: nil, stores: .inMemory(), signInCallbacks: CEFSignInCallbacks()),
+            fileInput: NoFileInput(),
+            localhost: service
+        )
+        defer { cache.release(key) }
+        cache.findTab = { $0 == key ? tab : nil }
+        cache.configureBrowser = { [weak service] model, url, base in await service?.configuration(for: model, url: url, base: base) }
+
+        let paneChrome = BrowserPaneChrome()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            paneChrome.drop()
+            window.close()
+        }
+
+        cache.onBrowserEntryCreated = { [weak service, weak cache] entry in
+            entry.state.configureToolbar = { buttons in buttons.pins = { ["profile"] } }
+            entry.state.onPageURLChange = { [weak entry] url in
+                entry?.state.bookmarkStar = BookmarkService.canBookmark(url) ? .off : .hidden
+            }
+            entry.state.bookmarkStar = BookmarkService.canBookmark(entry.effectiveURL) ? .off : .hidden
+            service?.attachEgressSwitch(
+                to: entry.state,
+                key: entry.key,
+                browser: { cache?.existingBrowser($0) },
+                recreate: { cache?.reroute($0, to: $1) }
+            )
+        }
+        cache.onBrowserReady = { [weak cache, weak paneChrome] readyKey in
+            guard readyKey == key, let entry = cache?.browsers[key], let paneChrome else { return }
+            let chrome = paneChrome.bind(entry.tab, state: entry.state)
+            if window.contentView !== chrome {
+                chrome.frame = window.contentLayoutRect
+                window.contentView = chrome
+            }
+            chrome.layoutSubtreeIfNeeded()
+        }
+
+        let engine = MockBrowserEngine(kind: .cef)
+        let initialTab = engine.makeMockTab(BrowserTabConfiguration(initialURL: pageURL))
+        let initialEntry = cache.install(initialTab, for: key)
+        let chrome = paneChrome.bind(initialEntry.tab, state: initialEntry.state)
+        chrome.frame = window.contentLayoutRect
+        window.contentView = chrome
+        chrome.layoutSubtreeIfNeeded()
+
+        var requestedURLs: [URL?] = []
+        var pendingMakes: [CheckedContinuation<any BrowserTab, any Error>] = []
+        defer {
+            while !pendingMakes.isEmpty { pendingMakes.removeFirst().resume(throwing: CancellationError()) }
+        }
+        cache.makeCEFTab = { config in
+            requestedURLs.append(config.initialURL)
+            return try await withCheckedThrowingContinuation { pendingMakes.append($0) }
+        }
+
+        let bar = chrome.addressBar
+        #expect(bar.displayedText == "http://localhost:3000")
+        #expect(!bar.egressButton.isHidden && bar.egressButton.shownIcon == .cloud)
+        #expect(!bar.annotateButton.isHidden)
+        #expect(!bar.starButton.isHidden && bar.bookmarkStarState == .off)
+        #expect(chrome.toolbarButtons.button(.profile)?.isHidden == false)
+        #expect(chrome.toolbarButtons.button(.overflow)?.isHidden == false)
+
+        // Toggle automatic -> local (recreate store). While makeCEFTab is suspended, nothing may blank or drop.
+        bar.egressButton.press()
+        for _ in 0..<40 where pendingMakes.isEmpty { await Task.yield() }
+        #expect(pendingMakes.count == 1)
+        #expect(requestedURLs == [pageURL])
+        #expect(cache.browsers[key]?.tab === initialTab)
+        #expect(bar.displayedText == "http://localhost:3000")
+        #expect(!bar.egressButton.isHidden && bar.egressButton.shownIcon == .machineLocal)
+        #expect(!bar.annotateButton.isHidden, "Annotate Page must stay visible while store swap runs")
+        #expect(!bar.starButton.isHidden && bar.bookmarkStarState == .off, "Bookmark star must stay visible while store swap runs")
+        #expect(chrome.toolbarButtons.button(.profile)?.isHidden == false)
+        #expect(chrome.toolbarButtons.button(.overflow)?.isHidden == false)
+
+        // Finish makeCEFTab with a freshly created tab that starts blank (as a waking CEFTab does before commit).
+        let replacement = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        pendingMakes.removeFirst().resume(returning: replacement)
+        for _ in 0..<40 where cache.browsers[key]?.tab !== replacement { await Task.yield() }
+        #expect(cache.browsers[key]?.tab === replacement)
+        #expect(initialTab.isClosed)
+        replacement.simulate(.urlChanged(try #require(URL(string: "about:blank"))))
+        chrome.layoutSubtreeIfNeeded()
+        #expect(bar.displayedText == "http://localhost:3000")
+        #expect(!bar.egressButton.isHidden && bar.egressButton.shownIcon == .machineLocal)
+        #expect(!bar.annotateButton.isHidden, "Annotate Page must stay visible after reroute binds the new tab")
+        #expect(!bar.starButton.isHidden && bar.bookmarkStarState == .off, "Bookmark star must stay visible after reroute binds the new tab")
+        #expect(chrome.toolbarButtons.button(.profile)?.isHidden == false)
+        #expect(chrome.toolbarButtons.button(.overflow)?.isHidden == false)
+
+        // Toggle again while replacement is still waking (`about:blank`): effectiveURL keeps `pageURL` instead of nil.
+        bar.egressButton.press()
+        for _ in 0..<40 where pendingMakes.isEmpty { await Task.yield() }
+        #expect(requestedURLs == [pageURL, pageURL])
+        let third = engine.makeMockTab(BrowserTabConfiguration(initialURL: pageURL))
+        pendingMakes.removeFirst().resume(returning: third)
+        for _ in 0..<40 where cache.browsers[key]?.tab !== third { await Task.yield() }
+        #expect(cache.browsers[key]?.tab === third)
+        #expect(bar.displayedText == "http://localhost:3000")
+        #expect(!bar.egressButton.isHidden && bar.egressButton.shownIcon == .cloud)
+        #expect(!bar.annotateButton.isHidden)
+        #expect(!bar.starButton.isHidden && bar.bookmarkStarState == .off)
+    }
+
+    @Test func rapidDoubleToggleQueuesSecondRerouteAndRebuildForAgentClosesImmediately() async throws {
+        _ = NSApplication.shared
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        defer { service.proxy.stop() }
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_queue"
+        service.setProxyMachine(machine, name: "Cloud", port: 41_008, username: "v2-qr", password: Self.secret, everyHost: true)
+
+        let pageURL = try #require(URL(string: "http://localhost:3000/"))
+        let tab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 102), kind: .browser))
+        let key = tab.id
+        Self.bind(service, tab: key, machine: machine)
+
+        let cache = TabContentCache(
+            daemon: DaemonService(),
+            cef: CEFEngine(layout: nil, stores: .inMemory(), signInCallbacks: CEFSignInCallbacks()),
+            fileInput: NoFileInput(),
+            localhost: service
+        )
+        defer { cache.release(key) }
+        cache.findTab = { $0 == key ? tab : nil }
+        cache.configureBrowser = { [weak service] model, url, base in await service?.configuration(for: model, url: url, base: base) }
+
+        var pendingMakes: [CheckedContinuation<any BrowserTab, any Error>] = []
+        defer {
+            while !pendingMakes.isEmpty { pendingMakes.removeFirst().resume(throwing: CancellationError()) }
+        }
+        var storeKeys: [String?] = []
+        cache.makeCEFTab = { config in
+            storeKeys.append(config.machineStore?.machineKey)
+            return try await withCheckedThrowingContinuation { pendingMakes.append($0) }
+        }
+
+        let engine = MockBrowserEngine(kind: .cef)
+        let first = engine.makeMockTab(BrowserTabConfiguration(initialURL: pageURL))
+        cache.install(first, for: key)
+
+        // First reroute (.local store) suspends; a second reroute (.cloud store) queues behind it.
+        await service.setCloudBrowserEgress(.local, machine: machine)
+        cache.reroute(key, to: pageURL)
+        for _ in 0..<40 where pendingMakes.isEmpty { await Task.yield() }
+        #expect(pendingMakes.count == 1)
+
+        await service.setCloudBrowserEgress(.cloud, machine: machine)
+        cache.reroute(key, to: pageURL)
+
+        let superseded = engine.makeMockTab(BrowserTabConfiguration(initialURL: pageURL))
+        pendingMakes.removeFirst().resume(returning: superseded)
+        for _ in 0..<40 where pendingMakes.isEmpty { await Task.yield() }
+        #expect(superseded.isClosed, "superseded reroute page is closed without replacing the mounted entry")
+        #expect(cache.browsers[key]?.tab === first)
+        #expect(pendingMakes.count == 1)
+        #expect(storeKeys == [service.cloudStoreKey(machine: machine, egress: .local), service.cloudStoreKey(machine: machine, egress: .cloud)])
+
+        let finalPage = engine.makeMockTab(BrowserTabConfiguration(initialURL: pageURL))
+        pendingMakes.removeFirst().resume(returning: finalPage)
+        for _ in 0..<40 where cache.browsers[key]?.tab !== finalPage { await Task.yield() }
+        #expect(cache.browsers[key]?.tab === finalPage)
+        #expect(first.isClosed)
+
+        // Agent rebuilds still drop and close the old page synchronously before makeCEFTab returns.
+        cache.rebuildForAgent(key)
+        #expect(cache.browsers[key] == nil)
+        #expect(finalPage.isClosed)
+        for _ in 0..<40 where pendingMakes.isEmpty { await Task.yield() }
+        let agentPage = engine.makeMockTab(BrowserTabConfiguration(initialURL: pageURL))
+        pendingMakes.removeFirst().resume(returning: agentPage)
+        for _ in 0..<40 where cache.browsers[key]?.tab !== agentPage { await Task.yield() }
+        #expect(cache.browsers[key]?.tab === agentPage)
     }
 }
