@@ -172,8 +172,7 @@ struct NewTabSpareHiddenFitTests {
             let queue = FrameBatchQueue(owner: "NewTabSpareHiddenFitTests.still", budgeted: .background, on: services.mainWork)
             var ranInMotion = false
             var ran = false
-            // The spring's own start and landing, as the layout says them (`observeLayoutMotion`), never a clock: a poll
-            // every 50 ms missed a whole spring on a loaded Mac ("the press did not spring", load 44, 2026-12-08). The
+            // The spring's own start and landing, as the layout says them (`observeLayoutMotion`), never a clock. The
             // work is asked in the turn the motion starts, so it is held by this spring whatever the Mac's load.
             var sprang = false
             var landed = false
@@ -191,9 +190,17 @@ struct NewTabSpareHiddenFitTests {
                 }
             }
             defer { motion.cancel() }
-            #expect(services.registry.perform("resizePaneLeft", invocation: ActionInvocation(origin: .user)), "the press was refused")
+            // A key resize moves nothing until the daemon has made the split's pane (`LayoutHandleMap.sendsNow`: the pane
+            // the app shows first names nothing there), so one press in the split's own turn is refused quietly and no
+            // spring starts: this row was red by that, where the suite's first row, whose key comes seconds after its
+            // split, sprang. The key is pressed again while the layout is still, until one press springs.
             // Upper limits only: each wait ends at the layout's own word.
-            try await PasswordManagerRouteTests.until({ sprang }, within: .seconds(30), report: { "the press did not spring" })
+            try await PasswordManagerRouteTests.until({
+                if !sprang, !layout.isInLayoutMotion {
+                    services.registry.perform("resizePaneLeft", invocation: ActionInvocation(origin: .user))
+                }
+                return sprang
+            }, within: .seconds(30), report: { "no press sprang: the key was refused until the wait ended" })
             try #require(askedInMotion, "fixture: the work was asked while the layout was still, so no spring held it")
             try await PasswordManagerRouteTests.until({ landed }, within: .seconds(30), report: { "the press never landed" })
             try await PasswordManagerRouteTests.until({ ran }, within: .seconds(30), report: { "the held work never ran after the landing" })
