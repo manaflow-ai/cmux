@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48010930111",
+  "recorded_at": "2026-12-08T07:44:25Z",
+  "reason": "cmux-tui edad6c8baa57 changes the image's cmux-tui (pinned 9f79b764cede)",
+  "dry_run": false,
+  "cmux_tui": "edad6c8baa57ea1d0b1ea832b917695d4b39e1b2",
+  "fixes": [
+    {
+      "sha": "a6f76670603ffec4a85229d65135e77fc557651b",
+      "mergedAt": "2026-12-07T23:02:22-08:00",
+      "subject": "cmux-signed-envelope: hybrid ed25519 + ML-DSA-87 envelope and web_updates.open_envelope FFI op (Rust half of #75207) (#76039)"
+    },
+    {
+      "sha": "14e667c323215f70044acfc8302091b976c1483f",
+      "mergedAt": "2026-12-07T22:44:08-08:00",
+      "subject": "base red: privacy.md's connects table matches hosts.txt again; an edit to hosts.txt runs the check (#76856)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-08T07:44:25Z",
+    "snapshot_id": "sh-329122929ed24f65b6fac57525067be5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48010930111): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "aa0afb5cad365966ff64e141cfa1e6f047d7442c",
+    "image": "cloud-native-auto-edad6c8b-48010930111-1",
+    "revision": "ci-48010930111-1",
+    "at": "2026-12-08T07:44:25Z"
+  },
+  "rolled_back": false
+}
