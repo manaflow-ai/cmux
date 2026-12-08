@@ -145,6 +145,26 @@ struct LayoutRaceWireAndStoreTests {
         #expect(screen.layoutRevision == 43)
     }
 
+    @Test func screenRevisionsDecodeIndependentlyForOlderAndMixedPayloads() throws {
+        let treeJSON = """
+        {
+          "workspaces": [{
+            "id": 1,
+            "key": "00000000-0000-4000-8000-000000000042",
+            "name": "revisions",
+            "screens": [
+              {"id": 2, "layout_revision": 42},
+              {"id": 3},
+              {"id": 4, "layout_revision": "unrecognized"},
+              {"id": 5, "layout_revision": 99}
+            ]
+          }]
+        }
+        """
+        let tree = try WireCoding.decoder().decode(DaemonTree.self, from: Data(treeJSON.utf8))
+        #expect(tree.workspaces.first?.screens.map(\.layoutRevision) == [42, nil, nil, 99])
+    }
+
     @Test func daemonErrorClassifiesStaleLayoutAndRowRevisions() {
         let staleLayout = DaemonError.command(cmd: "set-split-ratio", message: "stale", code: DaemonError.staleLayoutRevisionCode)
         let staleRow = DaemonError.command(cmd: "set-row-heights", message: "stale", code: DaemonError.rowSetStaleCode)

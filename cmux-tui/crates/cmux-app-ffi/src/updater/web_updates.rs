@@ -14,6 +14,9 @@
 //!   A pointer whose staged `rollout` (hq RFD 0224) does not cover this Mac yet
 //!   is refused as `staged`: the app keeps the web it serves, as for one that is
 //!   not newer. `host` stands in for this Mac's id (tests); the app sends none.
+//! - `web_updates.open_envelope` `{envelope, keys, ratchet?}` → `{"ok": true, "payload": "..."}` or
+//!   `{"refusal": {"kind": "unsigned" | "malformed", ...}}`: the signed pointer's ed25519 signature
+//!   and its ML-DSA-87 partner's by cmux-signed-envelope's hybrid rule (the app's keys file text).
 //! - `web_updates.tree_digest` `{root}` → `{"digest"}` or `{"refusal"}`:
 //!   web-bundle-key.py's `--outputs` digest of an unpacked tree. Blocking.
 //! - `web_updates.archive_digest` `{file}` → `{size, sha256}` or `{"refusal"}`:
@@ -30,6 +33,8 @@ use std::path::{Path, PathBuf};
 
 /// The largest archive the app downloads.
 pub const MAXIMUM_SIZE: i64 = 200 << 20;
+/// A signed web update pointer envelope is a few kilobytes.
+pub const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
 
 /// web-bundle-key.py OUTPUTS, in its order (the app's `WebUpdateTree.outputs`).
 pub const OUTPUTS: [&str; 5] = [
@@ -51,6 +56,9 @@ pub enum Refusal {
     Integrity(String),
     /// The pointer's staged rollout does not cover this Mac yet (why).
     Staged(String),
+    /// No signature by a trusted key, or the post-quantum half of a hybrid signature is
+    /// missing or bad (cmux-signed-envelope's hybrid rule; why).
+    Unsigned(String),
 }
 
 /// `cas`: a manifest and a pack under `prefix` on the archive's host.
@@ -110,7 +118,11 @@ impl Pointer {
         if !(1..=MAXIMUM_SIZE).contains(&self.size) {
             return bad(&format!("size {}", self.size));
         }
-        if !is_hex(&self.commit, 40) || self.abi <= 0 || self.committed_at <= 0 {
+        if !is_hex(&self.commit, 40)
+            || self.abi <= 0
+            || self.committed_at <= 0
+            || self.published_at <= 0
+        {
             return bad("commit or abi");
         }
         if let Some(rollout) = self.rollout {
@@ -156,6 +168,15 @@ pub fn read_pointer(payload: &str, channel: &str) -> Result<Pointer, Refusal> {
     if body.get("schema").and_then(Value::as_i64) != Some(1) {
         return Err(malformed());
     }
+    // Domain separation: web update pointers carry no `purpose` (other signed files like
+    // cmux-linux-release, cmux-config-ring, cmux-cloud-machine-update carry one).
+    if body.contains_key("purpose") {
+        return Err(Refusal::Malformed("web pointer must not carry a purpose".to_owned()));
+    }
+    let expires_at = match body.remove("expires_at") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_i64().ok_or_else(malformed)?),
+    };
     // A malformed `cas` never refuses the pointer: the archive is the floor.
     let cas = body
         .remove("cas")
@@ -168,6 +189,18 @@ pub fn read_pointer(payload: &str, channel: &str) -> Result<Pointer, Refusal> {
         return Err(Refusal::WrongChannel(pointer.channel));
     }
     pointer.validate()?;
+    if let Some(expires_at) = expires_at {
+        if expires_at <= 0 || expires_at < pointer.published_at {
+            return Err(Refusal::Malformed("pointer expires before publication".to_owned()));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Refusal::Malformed("system clock before unix epoch".to_owned()))?
+            .as_secs() as i64;
+        if expires_at <= now {
+            return Err(Refusal::Malformed(format!("pointer expired at {expires_at}")));
+        }
+    }
     Ok(pointer)
 }
 
@@ -274,6 +307,40 @@ pub fn archive_digest(file: &Path) -> Result<(i64, String), Refusal> {
     Ok((size, hex(&hash.finalize())))
 }
 
+/// Opens `envelope` (a signed web update pointer's bytes) against the keys file `keys` (the
+/// app's web-update-keys.json, `ml_dsa_87` partners included): an ed25519 signature by a
+/// trusted key and, by cmux-signed-envelope's hybrid rule, its ML-DSA-87 partner's. `ratchet`
+/// is the file that keeps the one-way ratchet across launches (this app's own support folder).
+/// Returns the verified UTF-8 payload so callers can enforce exact payload agreement.
+pub fn open_envelope(
+    envelope: &str,
+    keys: &str,
+    ratchet: Option<PathBuf>,
+) -> Result<String, Refusal> {
+    if envelope.len() > MAX_ENVELOPE_BYTES {
+        return Err(Refusal::Malformed("pointer envelope too large".to_owned()));
+    }
+    if let Some(path) = ratchet.as_deref() {
+        let bytes = path.as_os_str().as_encoded_bytes();
+        let valid_name =
+            matches!(path.components().next_back(), Some(std::path::Component::Normal(_)));
+        if bytes.is_empty() || bytes.ends_with(b"/") || bytes.ends_with(b"\\") || !valid_name {
+            return Err(Refusal::Malformed("invalid ratchet path".to_owned()));
+        }
+    }
+    let partners =
+        cmux_signed_envelope::hybrid::parse_partners_json(keys).map_err(Refusal::Unsigned)?;
+    let trusted = cmux_signed_envelope::parse_keys_json(keys).map_err(Refusal::Unsigned)?;
+    let bytes = cmux_signed_envelope::open_with_partners_and_ratchet(
+        envelope.as_bytes(),
+        &trusted,
+        &partners,
+        ratchet.as_deref(),
+    )
+    .map_err(Refusal::Unsigned)?;
+    String::from_utf8(bytes).map_err(|_| Refusal::Malformed("not a pointer payload".to_owned()))
+}
+
 fn refusal(r: Refusal) -> Value {
     json!({ "refusal": r })
 }
@@ -286,6 +353,13 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         channel: String,
         #[serde(default)]
         host: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct OpenEnvelope {
+        envelope: String,
+        keys: String,
+        #[serde(default)]
+        ratchet: Option<PathBuf>,
     }
     #[derive(Deserialize)]
     struct Root {
@@ -304,6 +378,13 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             });
             match read {
                 Ok(pointer) => json!({ "pointer": pointer }),
+                Err(r) => refusal(r),
+            }
+        }
+        "web_updates.open_envelope" => {
+            let OpenEnvelope { envelope, keys, ratchet } = de(request)?;
+            match open_envelope(&envelope, &keys, ratchet) {
+                Ok(payload) => json!({ "ok": true, "payload": payload }),
                 Err(r) => refusal(r),
             }
         }

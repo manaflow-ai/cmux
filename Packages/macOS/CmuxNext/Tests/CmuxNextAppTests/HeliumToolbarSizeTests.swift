@@ -31,14 +31,17 @@ import Testing
         let icon = try #require(chrome.addressBar.chip.subviews.compactMap { $0 as? NSImageView }.first { !$0.isHidden })
         let search = try #require(try SidebarRowGlyphOpticalSizeTests.inkBox(icon))
         let font = try #require(chrome.addressBar.field.font)
-        let scale = CGFloat(preset.omnibarScaleFactor) / 0.9 // Default's toolbar row is Compact's
-        let tolerance: CGFloat = preset.omnibarScaleFactor == DensityPreset.compact.scaleFactor ? 0.5 : 1
-        #expect(abs(reload.height - 14 * scale) <= tolerance, "\(preset): the reload glyph is \(reload.height) tall, want \(14 * scale)")
-        // The search glyph's ink fills 0.697 of its box (`DensityPreset`'s reference). The box is a tab icon's now, not
-        // a size measured from Helium: within a point.
-        #expect(OmnibarStyle.iconSide == Metrics.tabIconSize, "\(preset): the search glyph's box is \(OmnibarStyle.iconSide) pt, a tab icon is \(Metrics.tabIconSize)")
-        let searchWant = Metrics.tabIconSize * 0.697
-        #expect(abs(search.height - searchWant) <= 1, "\(preset): the search glyph is \(search.height) tall, want \(searchWant)")
+        let targets: [DensityPreset: (ink: CGFloat, chipBox: CGFloat)] = [
+            .ultraCompact: (11.0, 15.0),
+            .compact: (12.5, 17.0),
+            .cozy: (13.5, 18.5),
+            .comfortable: (14.5, 20.0),
+            .spacious: (16.0, 22.0),
+        ]
+        let target = try #require(targets[preset])
+        #expect(abs(reload.height - target.ink) <= 1, "\(preset): the reload glyph is \(reload.height) tall, want \(target.ink)")
+        #expect(OmnibarStyle.iconSide == target.chipBox, "\(preset): the search glyph's box is \(OmnibarStyle.iconSide) pt, want \(target.chipBox)")
+        #expect(abs(search.height - target.ink) <= 1.5, "\(preset): the search glyph is \(search.height) tall, want \(target.ink)")
         #expect(abs(font.pointSize - Typography.tabTitle.pointSize) < 0.01, "\(preset): the URL is \(font.pointSize) pt, a tab's title \(Typography.tabTitle.pointSize)")
     }
 

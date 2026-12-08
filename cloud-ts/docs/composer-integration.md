@@ -542,8 +542,9 @@ the folder holds. `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words 
   uploaded to a store, so the folder reads only while a bridge of this computer runs. Each read the machine does not hold yet is a round
   trip through the control plane, at the speed of the link (a first `git status` in a large clone takes tens of
   seconds, a commit there longer). A walk of every file goes at the speed this computer's disk lists them (a
-  folder of two million files takes minutes), and the machine's kernel keeps every name it saw. A checkout that is a git worktree of a repository outside the folder has no
-  repository on the machine.
+  folder of two million files takes minutes), and the machine's kernel keeps every name it saw. A linked git worktree (the folder
+  itself, or any worktree inside it) is shown a `.git` directory made of its own git directory over its repository's, so git
+  works in it on the machine even when the repository is outside the folder; what git writes there stays on the machine.
 
 ## At merge
 

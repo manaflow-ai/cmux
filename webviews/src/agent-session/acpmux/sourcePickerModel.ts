@@ -9,7 +9,7 @@ import {
 } from "./githubRepos";
 import { githubRepository } from "./githubRepository";
 import type { StringKey } from "./i18n";
-import { isAgentHome, projectLabel } from "./sessionList";
+import { activityTime, isAgentHome, projectLabel } from "./sessionList";
 
 type GitHubAction = "connect" | "refresh" | "retry";
 
@@ -84,6 +84,8 @@ export type CloudFolder = {
   home?: true;
   /// What tells this machine from another beside its name: the chat it ran last.
   note?: string;
+  /// When a chat last worked in it (its newest chat's activity), for the folder menu's recent list.
+  at?: number;
 };
 
 /// The Cloud folders the folder menu itself lists, under their machines' names: the folders chats worked in. A
@@ -111,6 +113,8 @@ export function cloudSourceFolders(
     lane?: string;
     turnCount?: number;
     worked?: boolean;
+    activityAt?: number;
+    updatedAt?: number;
   }[],
   machines: readonly { id: string; label: string; kind: string; detail?: string; disabled?: boolean }[],
   peerKinds: Readonly<Record<string, string>>,
@@ -125,6 +129,9 @@ export function cloudSourceFolders(
     if (neverStarted(session)) continue;
     const machine = byPeer.get(peer);
     const group = groups.get(peer) ?? new Map<string, CloudFolder>();
+    const used = activityTime(session);
+    const known = group.get(path);
+    if (known && used !== undefined && (known.at === undefined || used > known.at)) known.at = used;
     if (!group.has(path))
       group.set(path, {
         id: path,
@@ -133,6 +140,7 @@ export function cloudSourceFolders(
         machine: machine?.label === peer ? (session.host ?? peer) : (machine?.label ?? session.host ?? peer),
         stage: machine?.detail,
         ...(machine?.disabled ? { disabled: true } : {}),
+        ...(used !== undefined ? { at: used } : {}),
       });
     groups.set(peer, group);
   }

@@ -32,7 +32,7 @@ JOBS = {
     # And in the production promote on 2026-11-24: promote-production 138367811946 picked 3bbe7dc (the
     # owner.state_full sign-in fix every production Cloud probe was failing on) and died in checkout.
     "backend.yml": ["deploy-staging", "deploy-dashboard-staging", "deploy-development", "promote-gates",
-                    "promote-production", "rollback-production", "chief-off-production", "journey-production"],
+                    "promote-production", "rollback-production", "chief-off-production"],
 }
 
 

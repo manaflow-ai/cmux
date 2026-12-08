@@ -721,8 +721,17 @@ export function cloudV2Terminal(summary: { harness?: string; cloudV2?: CloudV2Me
 ///
 /// `command`: what the person typed to run there (a New Tab page's Run in Terminal). The bridge types it into the
 /// machine's shell once it answers (`term --run`), and the shell stays.
+/// A Cloud terminal tab's name: the chat's folder's name (`~/manaflow/cmuxterm-hq` is `cmuxterm-hq`), as a local
+/// terminal's; undefined for a chat with no folder of its own (home, or a chat's fresh folder under `chats`).
+export function cloudV2TerminalName(cwd: string | undefined): string | undefined {
+  const path = cwd?.trim().replace(/\/+$/, "");
+  if (!path) return undefined;
+  if (/^(?:\/home\/[^/]+|\/root|\/Users\/[^/]+|~)$/.test(path) || /\/chats\/[^/]+$/.test(path)) return undefined;
+  return path.slice(path.lastIndexOf("/") + 1) || undefined;
+}
+
 export function cloudV2TerminalOpen(
-  summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
+  summary: { harness?: string; cwd?: string; cloudV2?: CloudV2Meta } | undefined,
   machineName: string,
   command?: string,
 ):
@@ -744,7 +753,8 @@ export function cloudV2TerminalOpen(
     run: true,
     machine: {
       id: summary?.cloudV2?.machineId || "cloud",
-      name: machineName,
+      // Named after the project, as a local terminal of the chat's folder is; the machine's name only for a chat with none.
+      name: cloudV2TerminalName(summary?.cwd) ?? machineName,
       ...(argv?.length ? { argv: [...argv, ...run] } : {}),
     },
   };

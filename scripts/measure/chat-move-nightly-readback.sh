@@ -194,6 +194,22 @@ else
     --control-socket "$("$side" socket "$name")" ${local_only:+--local-only} \
     2>&1 | tee "$out/run.log"
   status=${PIPESTATUS[0]}
+  # A turn the CI host's Claude route refused (no free account: run 47746637205, "The selected Claude model route is
+  # unavailable", chat.turn_failed) says nothing about the move: retry once after a backoff, then report it as the rig's
+  # (exit 3, "infra: model route"), never as a product red.
+  if [[ $status -ne 0 ]] && grep -q 'selected Claude model route is unavailable' "$out/run.log"; then
+    echo "CMV retry: the Claude model route was unavailable; once more after 90 s" | tee -a "$out/run.log"
+    sleep 90
+    cp "$out/run.log" "$out/run-first-try.log"
+    python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
+      --control-socket "$("$side" socket "$name")" ${local_only:+--local-only} \
+      2>&1 | tee "$out/run.log"
+    status=${PIPESTATUS[0]}
+    if [[ $status -ne 0 ]] && grep -q 'selected Claude model route is unavailable' "$out/run.log"; then
+      echo "CMV FAIL infra: model route (the CI host's Claude route had no account twice; no product result)" | tee -a "$out/run.log"
+      status=3
+    fi
+  fi
   [[ $status -eq 0 ]] || signin_diag after
 fi
 # The copy's own output: why its daemon or a chat did not start (side-instance.sh logs).

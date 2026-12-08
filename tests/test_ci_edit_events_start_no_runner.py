@@ -71,8 +71,6 @@ EDIT_READS: dict[tuple[str, str], tuple[frozenset[str], str]] = {
         "into feat-cmux-next a skip reads the same as a warning"),
     ("classic-api-guard.yml", "pull_request_target"): (ALL, "fails a pull request into main that lacks the "
         "line; a skip under its name would read as a pass"),
-    ("classic-frozen-guard.yml", "pull_request_target"): (ALL, "fails a frozen change; a skip under its name "
-        "would read as a pass"),
     ("pr-router.yml", "pull_request"): (frozenset({"body", "base"}), "routes a body edit for the size "
         "budget's `size:` line and the classic API guard's `Classic API change:` line, and a base change for the "
         "guard (callees cmux-next-size-budget.yml, classic-api-guard.yml; each callee's own job `if:` skips the "
@@ -84,12 +82,6 @@ EDIT_READS: dict[tuple[str, str], tuple[frozenset[str], str]] = {
     ("pr-checks.yml", "pull_request"): (frozenset({"body"}), "its advisory job's PR size step reads the `Size:` "
         "line and UI review its section (the pick step runs only what the edit moved); none of its steps fails a "
         "pull request"),
-    ("cloud-resume-matrix.yml", "pull_request"): (frozenset({"body"}), "opt-in: a `resume-matrix: run` or "
-        "`resume-matrix: full` line in the body starts it, and its job `if:` skips an edit that leaves the body "
-        "as it was (#54761); not a merge gate"),
-    ("cloud-wake-echo.yml", "pull_request"): (frozenset({"body"}), "opt-in: a `wake-echo: run` line in the "
-        "body starts it, and its job `if:` skips an edit that leaves the body as it was (#54761); not a merge "
-        "gate"),
     ("gallery-advisory.yml", "pull_request"): (frozenset({"body"}), "advisory: re-runs only when a body edit "
         "adds or drops a `Gallery:` or `Visual-change:` line (#56329); other edits take a -noop concurrency "
         "group and skip"),

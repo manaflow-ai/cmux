@@ -176,7 +176,9 @@ public final class BrowserFitFrameView: NSView {
         menu.addItem(.separator())
         add(Strings.turnOff, .fit(nil), to: menu)
         // Upward: the bar is at the bottom of the pane.
-        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: choose.bounds.minY - 4), in: choose)
+        let gap = PopupPlacement.defaultGap
+        let y = choose.isFlipped ? choose.bounds.minY - gap - menu.size.height : choose.bounds.maxY + gap + menu.size.height
+        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: y), in: choose)
     }
 
     @objc private func turnOff() { run(.fit(nil)) }
