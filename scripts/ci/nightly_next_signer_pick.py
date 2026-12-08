@@ -168,9 +168,9 @@ RESUME_TITLE = re.compile(r"^Resume nightly-next\b")
 WAITING = ("queued", "pending", "waiting", "requested")
 # LONG_TAIL_IS_A_BUILD (goal nightly-30min, 2026-12-07): sign-live-code-variant takes the whole signer Mac (glaeda's
 # EXCLUSIVE_CLASS) for 22 to 71 min (runs 47855180202, 47848780823, 47842310441: overlay download, graft, notarize,
-# publish), not the minutes a dSYM or delta tail takes. Run 47855180202's pick (15:33Z) read cmux15, held by run
-# 47848780823's sign-live-code-variant, and cmux32, held by a short tail, both as "busy only with a signer tail job";
-# the tie went to the host name, so cmux15 won and nightly-next-one waited 58 min (15:42Z to 16:39Z) while cmux32
+# publish), not the minutes a dSYM or delta tail takes. Run 47855180202's pick (15:33Z) read one signer, held by run
+# 47848780823's sign-live-code-variant, and another, held by a short tail, both as "busy only with a signer tail job";
+# the tie went to the host name, so one signer won and nightly-next-one waited 58 min (15:42Z to 16:39Z) while another
 # was free within minutes. Such a host now ranks with the building ones, by the tail's start.
 LONG_TAIL_JOBS = ("sign-live-code-variant",)
 RUNNER_PIN = re.compile(r"^glaeda-runner-[a-z0-9._-]+$")
