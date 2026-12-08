@@ -691,6 +691,10 @@ class MediaBranch:
         if (self.dir / "HEAD").is_file():
             self.git("config", "remote.origin.url", self.url)
             return
+        # A folder there with no HEAD is a clone a killed run or a cache sweep left half made (cmux#77695's CI:
+        # the rename below failed with "Directory not empty"). The caller holds the lock, so no run is using it.
+        if self.dir.exists():
+            shutil.rmtree(self.dir, ignore_errors=True)
         staging = self.dir.with_name(f"{self.dir.name}.new-{os.getpid()}")
         shutil.rmtree(staging, ignore_errors=True)
         self.git("init", "-q", "--bare", str(staging), cwd=self.dir.parent)
