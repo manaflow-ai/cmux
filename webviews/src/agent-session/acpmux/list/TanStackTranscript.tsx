@@ -1014,7 +1014,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const el = scroller.current;
     if (!el || el.clientHeight <= 0 || draggingThumbRef.current || userScrollIntent(el).isScrollbarDragging()) return;
     cancelAnimationFrame(prependAnchorRafRef.current);
-    prependAnchorRafRef.current = requestAnimationFrame(() => {
+    let attempts = 0;
+    const retry = () => {
       prependAnchorRafRef.current = 0;
       const node = scroller.current;
       if (
@@ -1027,8 +1028,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         userScrollIntent(node).isScrollbarDragging()
       )
         return;
-      restoreReadingAnchor(node);
-    });
+      const restored = restoreReadingAnchor(node);
+      if (!restored && attempts < 8) {
+        attempts += 1;
+        prependAnchorRafRef.current = requestAnimationFrame(retry);
+      }
+    };
+    prependAnchorRafRef.current = requestAnimationFrame(retry);
   }, [firstRowId, rows.length, released, pendingScroll, sessionId, restoreReadingAnchor]);
 
   useLayoutEffect(
