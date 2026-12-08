@@ -137,7 +137,7 @@ test("Agents: no Cloud line while Cloud is off, row buttons name their agent, th
   expect(labels).toEqual(["Sign In to Claude Code", "Install Codex"]);
   const toggle = rows.root.querySelector('[role="switch"]')!;
   const labelId = toggle.getAttribute("aria-labelledby")!;
-  expect(rows.root.querySelector(`#${labelId}`)?.textContent?.trim()).toBe("Launch at Login");
+  expect(rows.root.querySelector(`[id="${labelId}"]`)?.textContent?.trim()).toBe("Launch at Login");
   expect(rows.root.textContent).not.toContain("Keep your workspaces ready");
   expect(buttonNamed(rows.root, "Next↵")).toBeUndefined();
   expect(buttonNamed(rows.root, "Continue↵")).toBeDefined();
