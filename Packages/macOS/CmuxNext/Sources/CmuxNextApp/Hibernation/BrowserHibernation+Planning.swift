@@ -280,6 +280,4 @@ extension BrowserHibernation {
         if prewarm { prewarmedCount += 1 }
         cache?.trace(key, prewarm ? "prewarmed (thaw)" : "thawed")
     }
-
-
 }
