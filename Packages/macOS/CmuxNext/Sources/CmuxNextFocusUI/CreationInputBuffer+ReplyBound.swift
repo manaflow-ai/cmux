@@ -11,13 +11,6 @@ extension CreationInputBuffer {
     /// 2 s deadline (5b72fdac44^). This is that budget, and it does not follow the request deadline.
     public static let replyWaitBound: Duration = .seconds(10)
 
-    /// Lifecycle phase of a single ticket across the buffer's maps (`absent` once purged by `cancel(tab:)`).
-    public nonisolated enum TicketPhase: String, Equatable, Sendable, CustomStringConvertible {
-        case pending, closing, answeringClose, resolved, failed, stranded, absent
-        public var phaseLabel: String { rawValue }
-        public var description: String { phaseLabel }
-    }
-
     /// The bound that ended a hold (``onBound``).
     public enum Bound: Sendable { case limit, reply }
 

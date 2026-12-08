@@ -12,18 +12,18 @@ import Testing
 /// A Close Tab key that comes after New Tab keys while a hold of the window's keys is open: the order of a person's
 /// keys.
 ///
-/// An act never runs before the act of a key that the person pressed before it. So a Close Tab key that comes after
-/// New Tab keys closes the tab of the newest New Tab key: where a hold keeps New Tab keys, it waits in the hold behind
-/// them. It never closes a tab that was there before the keys, and it takes no other New Tab key's tab.
+/// An act never runs before the act of a key that the person pressed before it. So a Close Tab
+/// key that comes after New Tab keys closes the tab of the newest New Tab key: it waits in the hold behind the kept
+/// New Tab keys. It never closes a tab that was there before the keys, and it takes no other New Tab key's tab.
 ///
 /// The app on a fresh same-tree daemon. Each key is a key-down event with Command through the key router
 /// (`KeyRouter.interceptKeyDown` inside `dispatchingSynthetic`, then the window when the router does not take it). A
 /// key that a hold keeps runs again on the same path (`heldKeyReplay`). The tests, by the thing that opens the hold:
 /// - a split key: the new pane's stand-in shows at once, and the keys wait for the daemon's answer. One test with New
 ///   Tab keys that make New Tab pages, one with New Tab keys that make terminals;
-/// - the New Tab key itself, where it makes a terminal (the pane's daemon holds no agent tabs). That hold keeps no New
-///   Tab key (`CreationInputBuffer.makerRunsNow`), so each key of a row runs in its own call. One test with terminals
-///   only, and two of the mix (a terminal, then a New Tab page; the focus stays in the pane or goes to another one);
+/// - the New Tab key itself, where it makes a terminal (the pane's daemon holds no agent tabs). One test with terminals
+///   only, and two tests of the mix: the first New Tab key makes a terminal and the second makes a New Tab page, with
+///   the focus on the new terminal and with the focus moved to another pane before the daemon's answer;
 /// - a Close Tab key on a terminal: the tab leaves at once, and the keys wait while the app reads from the daemon what
 ///   runs in the terminal;
 /// - a creation that never answers: the hold ends at its reply bound, by force (the last test, with its own rule).
@@ -173,9 +173,8 @@ struct ACloseTabKeyAfterKeptNewTabKeysTests {
         var tabKeyCounts: [Double?] { AHoldsEndCountsItsTabKeyPairsAndLostCloseKeysTests.counts(services) }
         /// How many New Tab actions ran, then how many Close Tab actions.
         var tabActCounts: [Int] { [tabActs.count(where: { $0 == "newTab.default" }), tabActs.count(where: { $0 == "closeTab" })] }
-        /// The same two counts as the keys ask for them: the action of each key when no key goes in a pair, and, when
-        /// one Close Tab key goes with one New Tab key, the action of each key but the two of that pair.
-        var tabActCountsOfEachKey: [Int] { [newTabKeys, closeTabKeys] }
+        /// The same two counts as the keys ask for them when one Close Tab key goes with one New Tab key: the action
+        /// of each key but the two of that pair.
         var tabActCountsWithOnePair: [Int] { [newTabKeys - 1, closeTabKeys - 1] }
 
         private func label(_ id: String) -> String { (start.contains(id) ? "old tab " : "new tab ") + id }
@@ -327,11 +326,12 @@ struct ACloseTabKeyAfterKeptNewTabKeysTests {
                 "at the end \(new.count) new tabs (want \(keys.wantNewTabs)) and \(gone.count) old tabs closed (want \(keys.wantOldTabsGone)): new \(new), closed \(gone); \(keys.keptNewTabKeys) New Tab keys were kept by a hold; \(keys.said)")
     }
 
-    /// A row whose hold a New Tab key opened by making a terminal. That hold keeps no key of the row: the action of
-    /// each key ran in the key's own call, no key ran again, and `debug.focus` counts no pair and no lost key.
-    static func checkEachKeyRanInItsOwnCall(_ close: Keys.Outcome?, _ keys: Keys) {
-        #expect(close == .ran && keys.keptNewTabKeys == 0 && keys.keptKeysRunAgain == 0, "a hold that a New Tab key opened by making a terminal kept a key of the row: \(keys.keptNewTabKeys) New Tab keys kept by a hold, the Close Tab key in its own call: \(close.map { "\($0)" } ?? "no call"), \(keys.keptKeysRunAgain) kept keys ran again (want 0, then ran, then 0); \(keys.said)")
-        #expect(keys.tabActCounts == keys.tabActCountsOfEachKey && keys.tabKeyCounts == [0, 0], "the tab actions that ran are \(keys.tabActs) and the debug read counts \(keys.tabKeyCounts) (want \(keys.tabActCountsOfEachKey[0]) New Tab actions and \(keys.tabActCountsOfEachKey[1]) Close Tab actions, the action of each key, then 0 cancelled pairs and 0 lost Close Tab keys); \(keys.said)")
+    /// A row whose hold keeps one Close Tab key behind a kept New Tab key and ends as a normal end: the key router
+    /// took the Close Tab key with no action in the key's own call, and `debug.focus` counts 1 pair and no lost key.
+    static func checkThePair(_ close: Keys.Outcome?, _ keys: Keys, _ services: AppServices) {
+        #expect(close == .kept, "the Close Tab key that came after a kept New Tab key was not kept by a hold (its own call: \(close.map { "\($0)" } ?? "no call")); \(keys.said)")
+        let counted = AHoldsEndCountsItsTabKeyPairsAndLostCloseKeysTests.counts(services)
+        #expect(counted == [1, 0], "the debug read counts \(counted) (want 1 cancelled pair, then 0 lost Close Tab keys); \(keys.said)")
     }
 
     /// A row whose hold keeps two New Tab keys that make terminals and then one Close Tab key. In each order of the
@@ -482,12 +482,12 @@ struct ACloseTabKeyAfterKeptNewTabKeysTests {
     }
 
     /// The New Tab key opens the hold itself (it makes a terminal: the pane's daemon holds no agent tabs): Cmd-T, Cmd-T
-    /// as a repeat two times, Cmd-W, in one turn. Each key runs in its own call. At the end: two of the three new tabs.
+    /// as a repeat two times, Cmd-W, in one turn. At the end: two of the three new tabs.
     @Test func aCloseTabKeyAfterAHeldNewTabKeyThatMakesTerminalsClosesTheNewestNewTab() async throws {
         try await Self.withTerminalPane { services, window, log in
             services.agentTabs.holdsTabs = { _ in false }
             let keys = Keys(services: services, window: window, log: log)
-            var failure: (any Error)?, close: Keys.Outcome?
+            var failure: (any Error)?
             do {
                 // One turn of the main actor: the daemon's answer to the first creation cannot come between the keys.
                 let first = try keys.newTab()
@@ -495,11 +495,11 @@ struct ACloseTabKeyAfterKeptNewTabKeysTests {
                              "setup: the first New Tab key did not run, or it opened no hold; \(keys.said)")
                 try keys.newTab(repeats: true)
                 try keys.newTab(repeats: true)
-                close = try keys.closeTab()
+                try keys.closeTab()
                 try await Self.settle(keys, in: window, services: services)
             } catch { failure = error }
             Self.check(keys, "a held New Tab key that makes terminals, a Close Tab key", lateAnswers: 1)
-            Self.checkEachKeyRanInItsOwnCall(close, keys)
+            Self.checkOnePairAndOneKeyThatRanAgain(keys)
             if let failure { throw failure }
         }
     }
@@ -507,8 +507,8 @@ struct ACloseTabKeyAfterKeptNewTabKeysTests {
     /// The mix. The first New Tab key makes a terminal and opens the hold; from the second key on, a New Tab key makes
     /// a New Tab page: Cmd-T, Cmd-T, Cmd-W, in one turn. With `focusLeaves`, the focus then goes to the window's other
     /// pane in the same turn, before the daemon's answer to the terminal. At the end: one new tab, and it is the
-    /// terminal of the first key (the hold keeps no key: the second New Tab key makes its page in its own call, the
-    /// Close Tab key closes that page in its own call, and no end counts a pair).
+    /// terminal of the first key (the Close Tab key and the New Tab key of the page went together: the hold keeps the
+    /// Close Tab key, and its end counts 1 pair).
     @Test(arguments: [false, true])
     func aCloseTabKeyAfterATerminalAndAPageNewTabKeyClosesThePage(focusLeaves: Bool) async throws {
         try await Self.withTerminalPane { services, window, log in
@@ -533,7 +533,7 @@ struct ACloseTabKeyAfterKeptNewTabKeysTests {
             let kinds = keys.newTabKinds
             #expect(kinds == ["terminal"],
                     "at the end the new tabs are \(kinds) (want the terminal of the first key only: the Close Tab key closes the page of the second key); \(keys.said)")
-            Self.checkEachKeyRanInItsOwnCall(close, keys)
+            Self.checkThePair(close, keys, services)
             held.release()
             if let failure { throw failure }
         }

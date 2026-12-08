@@ -75,12 +75,6 @@ struct ACloseTabKeyAwayFromTheKeptNewTabKeysTests {
     /// turn, before the daemon's answer to the first New Tab key. At the end: the first pane has the tabs of the two
     /// New Tab keys, the tab of the second pane is closed, and the hold's end counts no pair and no lost key. In its
     /// own call the Close Tab key ran its action: the hold did not keep it behind a New Tab key of another pane.
-    ///
-    /// A hold whose every creation is the terminal of a New Tab key in the focused pane keeps no New Tab key: each
-    /// runs in its own call (`CreationInputBuffer.makerRunsNow`). So the row gives the hold one more creation between
-    /// the two New Tab keys, which is the test's and never answers (`CreationInputCoordinator.begin`, under the intent
-    /// of the first New Tab key). The hold does not know that creation as a tab of the pane that stays the focused
-    /// one, so it keeps the second New Tab key. The Close Tab key ends the hold in its own call, with that creation.
     @Test func aCloseTabKeyInAnotherPaneThanAKeptNewTabKeyClosesTheTabOfItsOwnPaneWithNoMouseEvent() async throws {
         try await Rows.withTerminalPane { services, window, log in
             let content = try #require(services.windows.active?.workspaceContent, "setup: the window shows no workspace")
@@ -93,14 +87,11 @@ struct ACloseTabKeyAwayFromTheKeptNewTabKeysTests {
                          "setup: the two terminal panes have \(newTabPane.orderedIDs.count) and \(closing.count) tabs (want 1 and 1)")
             let keys = Rows.Keys(services: services, window: window, log: log)
             try #require(Counts.counts(services) == [0, 0], "setup: the counts are \(Counts.counts(services)) before the keys (want 0 and 0)")
-            var failure: (any Error)?, close: Rows.Keys.Outcome?, ticket: CreationInputBuffer.Ticket?
+            var failure: (any Error)?, close: Rows.Keys.Outcome?
             do {
                 // One turn of the main actor: the daemon's answer to the first creation cannot come between the keys.
                 let first = try keys.newTab()
                 try #require(first == .ran && holds.isHolding(in: window), "setup: the first New Tab key did not run, or it opened no hold; \(keys.said)")
-                // One more creation, which never answers: with it the hold keeps the next New Tab key.
-                ticket = try #require(holds.begin(in: window, generation: services.windows.active?.focus.state.generation, tab: "pending_tab_that_never_answers"),
-                                      "setup: the hold took no creation that never answers; \(keys.said)")
                 let second = try keys.newTab()
                 try #require(second == .kept, "setup: the hold did not keep the second New Tab key; \(keys.said)")
                 PaneHandlers.focus(closePane.layoutPaneID, in: content)
@@ -120,7 +111,6 @@ struct ACloseTabKeyAwayFromTheKeptNewTabKeysTests {
             #expect(new.count == 2 && newThere.count == 2,
                     "at the end \(new.count) new tabs, \(newThere.count) of them in the first pane (want 2 and 2: the tabs of the two New Tab keys): new \(new), the first pane's tabs \(inNewTabPane); \(keys.said)")
             #expect(counted == [0, 0], "the debug read counts \(counted) (want 0 cancelled pairs, then 0 lost Close Tab keys: the keys of two panes make no pair); \(keys.said)")
-            holds.resolve(ticket, landed: false, in: window)
             if let failure { throw failure }
         }
     }
