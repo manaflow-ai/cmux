@@ -1594,19 +1594,7 @@
       "cut": []
     },
     "cloud": {
-      "sections": [
-        {
-          "id": "cloud-workspaces",
-          "title": "Cloud Workspaces",
-          "rows": [
-            {
-              "key": "cloud.useMyGitHubLogin",
-              "title": "Proxy GitHub login from this Mac",
-              "summary": "Proxy each Cloud chat's repo via this Mac's gh login; your token stays local."
-            }
-          ]
-        }
-      ],
+      "sections": [],
       "cut": []
     },
     "models": {
@@ -1764,6 +1752,11 @@
           "id": "style",
           "title": "Shortcuts and Layout",
           "rows": [
+            {
+              "key": "keyboard.shortcuts",
+              "title": "Keyboard shortcuts",
+              "summary": "View and customize shortcuts for every cmux command."
+            },
             {
               "key": "app.keyStyle",
               "title": "Navigation key style",

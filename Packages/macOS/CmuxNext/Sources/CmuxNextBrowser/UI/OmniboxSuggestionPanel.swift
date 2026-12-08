@@ -14,7 +14,7 @@ import QuartzCore
 /// Rows only report the pointer and clicks; the omnibar state machine
 /// decides which one row is highlighted.
 final class OmniboxSuggestionPanel {
-    var onPick: ((Int, NSEvent.ModifierFlags) -> Void)?
+    var onPick: ((Int, OmnibarInput.Disposition) -> Void)?
     /// Pointer over row (nil: left the rows), in screen points.
     var onHover: ((Int?, CGPoint) -> Void)?
 
@@ -59,7 +59,7 @@ final class OmniboxSuggestionPanel {
                 let row = SuggestionRowView(suggestion: suggestion, faviconSource: faviconSource)
                 row.show(suggestion, detail: details[index])
                 rowViewsMade += 1
-                row.onClick = { [weak self] flags in self?.onPick?(index, flags) }
+                row.onClick = { [weak self] disposition in self?.onPick?(index, disposition) }
                 row.onPointer = { [weak self] inside, pointer in
                     guard let self else { return }
                     // Leaving one row for the next keeps the pointer on the card: the next row's entry takes the
