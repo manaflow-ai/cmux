@@ -373,7 +373,11 @@ window, its only writer. `window_record.put` and `window_record.delete`
 compare `expected_revision` with the record's own revision (`0` = absent), so
 windows and Macs never contend on one shared document. A put whose `record`
 equals the stored one writes nothing: it answers the stored record at its
-revision, and no event follows. The daemon trusts the
+revision, and no event follows. A `record` of more than 1 MiB (about 23,000
+workspaces in one window) is refused and writes nothing: `operation.failed`
+with `details.extra` `{reason_code: "record_too_large", bytes, limit}`. The
+same record is refused again, so a writer does not put it again until it
+changes. The daemon trusts the
 `install_id` a request names until connections carry an authenticated install
 identity. At the first open of a registry with these tables, the rows of the
 `windows` frontend projection (frontend `cmux-next`, scope `personal`) become

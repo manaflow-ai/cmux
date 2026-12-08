@@ -467,8 +467,23 @@ export class Control {
     if (admitted) await admitted;
     if (m.state !== "paused") return;
     this.setMachine(m, { state: "resuming" });
+    // The agent dials as soon as its VM runs, so its link is waited for from the provider's answer to the wake on,
+    // beside the rest of the resume (the boot write), not after it. Each part is timed apart for the log.
+    const asked = performance.now();
+    let startMs: number | null = null;
+    let onStarted!: () => void;
+    const started = new Promise<void>((r) => (onStarted = r));
+    const linked = started.then(() =>
+      this.links.has(m.id) ? undefined : Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, 60_000))]),
+    );
+    linked.catch(() => {});
     try {
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+        started: (ms) => {
+          startMs = ms;
+          onStarted();
+        },
+      });
     } catch (e) {
       // The provider no longer has the VM: the machine is gone, and its chats are told so.
       if (await this.vmGone(m, e)) throw machineDeleted();
@@ -480,7 +495,14 @@ export class Control {
     // A memory-resumed agent may keep its socket; one that closed it before the pause, or that
     // booted from disk, says hello again (and that hello sets the state). A resume is done when
     // the machine can be used, so wait for the link, but not forever on a machine that never dials.
-    if (!this.links.has(m.id)) await Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, 60_000))]);
+    const resumedMs = performance.now() - asked;
+    onStarted(); // a driver that cannot say when the VM ran: the wait begins now, as before
+    await linked;
+    const ms = (n: number) => Math.round(n);
+    this.log(
+      `machine ${m.id} resumed: start ${startMs === null ? "?" : ms(startMs)} ms, ` +
+        `boot write ${startMs === null ? "?" : ms(resumedMs - startMs)} ms, linked ${ms(performance.now() - asked)} ms`,
+    );
     if (this.links.has(m.id) && (m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "ready" });
   }
 
@@ -1536,19 +1558,24 @@ export class Control {
     const o: TermOwner = { machineId, sub, queue: [], queued: 0 };
     this.termOwners.set(termId, o);
     this.termTouch(machineId);
-    let link: Link;
-    try {
-      link = await this.termLink(machineId);
-    } catch (e) {
-      if (this.termOwners.get(termId) === o) this.termOwners.delete(termId);
-      throw e;
-    }
-    // Closed, or asked for again, while its machine woke.
-    if (this.termOwners.get(termId) !== o) return;
-    const t = threadId ? this.threads.get(threadId) : undefined;
-    const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
-    o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place };
-    this.termDrain(termId, o, link);
+    const opening = (async () => {
+      let link: Link;
+      try {
+        link = await this.termLink(machineId);
+      } catch (e) {
+        if (this.termOwners.get(termId) === o) this.termOwners.delete(termId);
+        throw e;
+      }
+      // Closed, or asked for again, while its machine woke.
+      if (this.termOwners.get(termId) !== o) return;
+      const t = threadId ? this.threads.get(threadId) : undefined;
+      const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
+      o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place };
+      this.termDrain(termId, o, link);
+    })();
+    // The answer comes on the machine's socket (it may be waking): stay in memory for it (a no-op on a long-lived process).
+    this.rt.waitUntil(opening.catch(() => {}));
+    return opening;
   }
   /**
    * Keys for a terminal. A machine its provider paused under an open terminal (`pausesIdle`) holds a link that

@@ -98,6 +98,10 @@ export interface BrowserImportViewProps {
   offlineLine?: string | null;
   /** Pre-probed dark template icon URLs (immersive pre-warms them before Stage 5 mounts). */
   darkTemplateSrcs?: ReadonlySet<string>;
+  /** Optional card rendered above the browser list (e.g. cmux Classic import in immersive onboarding). */
+  beforeList?: ReactNode;
+  /** Hide the browser list when empty (used when `beforeList` carries the primary card). */
+  hideEmptyList?: boolean;
   /** Optional footer/CTA actions slot (used by ImmersiveOnboarding inside its glass card). */
   actions?: ReactNode;
 }
@@ -159,6 +163,8 @@ export function BrowserImportView({
   showTargets = false,
   offlineLine,
   darkTemplateSrcs: externalDarkSrcs,
+  beforeList,
+  hideEmptyList = false,
   actions,
 }: BrowserImportViewProps) {
   const phase = importer?.phase ?? "detecting";
@@ -326,7 +332,9 @@ export function BrowserImportView({
         </div>
       ) : (
         <div className="bi-main">
-          <div className="bi-list" data-phase={phase} data-empty={rows.length === 0 ? "" : undefined}>
+          {beforeList}
+          {!hideEmptyList && (
+            <div className="bi-list" data-phase={phase} data-empty={rows.length === 0 ? "" : undefined}>
             {isIdle && rows.length === 0 ? (
               <div className="bi-row bi-row-empty">
                 <span className="bi-row-detail">{labels.notSearched}</span>
@@ -498,6 +506,7 @@ export function BrowserImportView({
               })
             )}
           </div>
+          )}
 
           {kindChoices.length > 0 && rows.length > 0 && (
             <fieldset className="bi-kinds" aria-label={labels.dataGroupAria}>

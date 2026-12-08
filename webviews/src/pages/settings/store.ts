@@ -385,9 +385,16 @@ export class SettingsStore {
     // Subscribe all at once (one round trip), before the reads, so no change lands between.
     const listening = Promise.all([
       this.listen("cmux.settings.host.changed", (host) => this.queryClient.setQueryData(settingsKeys.host, host)),
-      this.listen("cmux.settings.accounts.changed", (accounts) =>
-        this.queryClient.setQueryData(settingsKeys.accounts, accounts),
-      ),
+      this.listen("cmux.settings.accounts.changed", (accounts) => {
+        const prev = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
+        this.queryClient.setQueryData(settingsKeys.accounts, accounts);
+        const scopeOf = (state: AccountsState | undefined) =>
+          `${state?.cmux.detail ?? ""}\0${state?.teams?.options.find((option) => option.active)?.id ?? ""}`;
+        if (prev === undefined || scopeOf(prev) !== scopeOf(accounts)) {
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "cloudInference"] });
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "billing"] });
+        }
+      }),
       this.listen("cmux.settings.harnesses.changed", (harnesses) =>
         this.queryClient.setQueryData(settingsKeys.harnesses, harnesses),
       ),

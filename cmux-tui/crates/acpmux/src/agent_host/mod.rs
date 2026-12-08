@@ -34,6 +34,8 @@ mod persisted_format_tests;
 #[cfg(unix)]
 pub(crate) mod proc_table;
 pub mod program_wait;
+#[cfg(test)]
+pub(crate) mod record_loads;
 #[cfg(unix)]
 pub(crate) mod record_watch;
 #[cfg(all(test, acpmux_tests_rest, unix))]
@@ -262,6 +264,9 @@ pub struct SpawnSpec {
     /// its own environment and may not see the settings file selected by the daemon.
     #[serde(default)]
     pub codex_prompt_suggestions: bool,
+    /// A cache grant resolved by the daemon from its own settings before launching the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_broker_cache: Option<String>,
     /// Directory for the record, socket fallback aside.
     pub hosts_dir: PathBuf,
     pub socket: PathBuf,
@@ -597,6 +602,8 @@ pub fn random_hex(bytes: usize) -> Result<String> {
 
 /// Every record in `dir`: those this build reads, and those it cannot.
 pub fn load_records(dir: &Path) -> Result<(Vec<(PathBuf, HostRecord)>, Vec<UnreadableRecord>)> {
+    #[cfg(test)]
+    record_loads::count();
     // Debug builds only: while the file `ACPMUX_TEST_HOST_RECORDS_FAIL_FILE` names exists, the
     // records cannot be read, as on a disk that fails, so the daemon's integration tests can drive
     // that path. Release builds have no seam.

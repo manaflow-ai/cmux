@@ -64,7 +64,6 @@ enum FirstPartyPageSchemes {
         .chiefUsage,
         .cloud,
         .cloudPricing,
-        .cloudProgress,
         .debugSettings,
         .diff,
         .editor,

@@ -99,7 +99,7 @@ extension ProfileBarView {
         guard let host = layer else { return }
         let rects = slotRects()
         let strip = strip
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         let container = CALayer()
         container.frame = bounds
         // The dots stay inside the strip's drawn range: a dot sliding past the "+" or the bar's edges is cut there,

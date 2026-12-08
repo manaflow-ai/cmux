@@ -63,6 +63,27 @@ struct AgentPaneGitWorktreeTests {
         #expect(sent.calls.first?.1 == AcpmuxPathPolicy.canonical(folder))
     }
 
+    /// cmux#76281: the worktree New Worktree made on the click is a root of the pane, so the chat the page then starts
+    /// there passes the folder check with no second click (every harness was refused "outside the folders this pane
+    /// may use"). A worktree root the host does not make (gone, or the home folder) is never granted.
+    @Test func theMadeWorktreeIsARootOnTheSameClick() async throws {
+        let (model, _, folder) = try Self.rig()
+        let worktree = folder + "-worktrees/fix-login"
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: folder + "-worktrees") }
+        model.onGitWrite = { _, _ in Data(#"{"value":{"root":"\#(worktree)","branch":"cmux/fix-login"},"replayed":false}"#.utf8) }
+        model.transport.gestures.record()
+        let reply = await model.respond(to: Self.request(["cwd": folder, "idempotency_key": "k1"]))
+        #expect(reply["ok"] as? Bool == true, "\(reply)")
+        #expect(model.transport.addedRoots.contains(try #require(AcpmuxPathPolicy.canonical(worktree))))
+        // The home folder named as a worktree root is never granted.
+        let home = try #require(model.transport.homeFolder)
+        model.onGitWrite = { _, _ in Data(#"{"value":{"root":"\#(home)","branch":"b"},"replayed":false}"#.utf8) }
+        model.transport.gestures.record()
+        _ = await model.respond(to: Self.request(["cwd": folder, "idempotency_key": "k2"]))
+        #expect(!model.transport.addedRoots.contains(AcpmuxPathPolicy.canonical(home) ?? home))
+    }
+
     /// Page script alone makes no worktree.
     @Test func withoutAClickNothingRuns() async throws {
         let (model, sent, folder) = try Self.rig()

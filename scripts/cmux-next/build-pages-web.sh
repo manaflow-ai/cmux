@@ -36,7 +36,6 @@ chief-usage
 chief-views
 cloud
 cloud-pricing
-cloud-progress
 debug-settings
 feed
 files
