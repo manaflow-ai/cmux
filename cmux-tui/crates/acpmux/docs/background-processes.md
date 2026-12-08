@@ -47,6 +47,9 @@ Status 2026-10-14: partly built. What exists:
   long (`_acpmux/claude/foreground_work`), and sleeps only until the next one
   reaches 30 s, until the message is read. Another agent's message moves
   nothing.
+- Antigravity's commands (`hub/acp_background.rs`): a `run_command` call still open past its
+  declared `WaitMsBeforeAsync` is listed as a process, origin `auto_backgrounded`, until the call
+  ends. Details under "Where the records come from".
 
 Not built yet: `process/watch`, Codex's output and its
 `thread/backgroundTerminals/list` at session load, and the per-session
@@ -102,6 +105,7 @@ Process {
   outputBytes   // the output file's length when listed; null with no file
   outputFile?   // the file the harness writes its output to
   preview?      // {url, port}: the dev server it runs, while it runs
+  stoppable?    // false: process/kill cannot stop it (an ACP agent's command); absent: it can
 }
 ```
 
@@ -197,6 +201,30 @@ harness itself exited. Its last output is kept and its command is shown with
   it is refused with invalid params "tail is Claude Code only for now".
 - Codex caps a session at 64 unified-exec processes; that cap is compiled
   in.
+
+**An agent that speaks ACP itself** (Antigravity's `agy acp`, `hub/acp_background.rs`):
+
+- ACP has no process entity, so such an agent never says that a command went to the
+  background. Antigravity's `run_command` declares how long it waits for the command in the
+  foreground (`WaitMsBeforeAsync`, often 5000). A command that still runs at that time goes on as
+  an Antigravity task (the model reads it with `manage_task`), and on the ACP connection the call
+  stays `in_progress` with no update until the command exits.
+- The hub follows each `execute` call that declares `WaitMsBeforeAsync`, and arms a timer at
+  that wait plus one second. When the timer finds the call still open, the command went to the
+  background: the hub logs a `background_task_update` `running` for the call (origin
+  `auto_backgrounded`, `startedAt` the call's start, `command` its `CommandLine`, `description`
+  its `toolSummary`, `stoppable: false`), as the translator logs one for Claude Code. A command
+  that ends inside that second never shows. The call's end logs the process's end: `failed` for
+  a failed call or a nonzero `rawOutput.exit_code`, else `completed`. After a daemon restart, the
+  end of a call whose row still runs ends it too (the only rows with `stoppable: false`). A
+  harness exit drops the followed calls; the registry ends their rows `lost`.
+- The rule reads the call's input, not the harness's name, and never runs in a chat with its own
+  bridge (Claude Code's translator, Codex's app-server): those chats see no change, also when one
+  of their tools' inputs names the field.
+- Such a process cannot be stopped one by one: ACP has no request for it, and acpmux walks no
+  process tree. `process/kill` refuses it, and its record says `stoppable: false`. Stopping the
+  turn ends it (Antigravity ends its open calls on a cancel). `process/tail` reads it empty: no
+  output file is named.
 
 **The daemon's own tasks** (`hub/bg_registry.rs`). acpmux's Bash hook rewrites
 a Claude Code background shell, or a known-slow foreground command, into a

@@ -179,6 +179,8 @@ pub(crate) mod tabs;
 #[cfg(test)]
 mod tests;
 pub(crate) mod values;
+#[cfg(test)]
+mod window_record_limit_tests;
 pub(crate) mod window_record_store;
 pub(crate) mod window_records;
 pub(crate) mod workspace;

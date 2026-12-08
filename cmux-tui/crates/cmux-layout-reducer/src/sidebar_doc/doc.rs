@@ -165,7 +165,7 @@ impl Doc {
     }
 
     pub fn section(&self, id: &str) -> Option<&Section> {
-        self.section_at.get(id).map(|&at| &self.sections[at])
+        self.section_at.get(id).and_then(|&at| self.sections.get(at))
     }
 
     /// `id`'s position in display order.

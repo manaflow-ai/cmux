@@ -26,15 +26,16 @@ extension AgentPaneView {
             // (chatSnapshot/live.ts), so the next launch draws what it showed last.
             else { _ = self.pageEvents?.publish(.chatSnapshotWrite) }
         }
-        page.onQuestionKeyChannelInvalidated = { [weak self] in
+        page.onQuestionKeyChannelChanged = { [weak self] in
             guard let self else { return }
             self.model.transport.gestures.recordQuestionReturn(false)
-            // Keep the owner cache stable for this event. The channel has
-            // already dropped its listener; the normal refresh path sees the
-            // missing targets and reinstalls it. Defer that refresh so the
-            // invalidation is observable synchronously and a Return that
-            // follows it still gets a fresh binding.
-            // task-owner: one deferred refresh for this invalidation; a released view is ignored.
+            // Keep the owner cache stable for this event. An invalidated
+            // channel has already dropped its listener, and a channel that
+            // just became ready has none yet; the normal refresh path sees the
+            // missing targets and installs them. Defer that refresh so the
+            // change is observable synchronously and a Return that follows
+            // it still gets a fresh binding.
+            // task-owner: one deferred refresh for this change; a released view is ignored.
             Task { @MainActor [weak self] in self?.refreshQuestionKeyBinding() }
         }
         page.onOpenExternal = { [weak self, weak page] url in

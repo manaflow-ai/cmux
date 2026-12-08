@@ -210,10 +210,12 @@ fn drain(group: &cmux_process::ChildGroup, lifetime: Option<&std::fs::File>) -> 
         if left.is_zero() {
             bail!("lane-copy descendants did not stop within five seconds; source retained");
         }
-        let mut observed = libc::pollfd { fd: lifetime.as_raw_fd(), events: 0, revents: 0 };
+        let mut observed =
+            libc::pollfd { fd: lifetime.as_raw_fd(), events: libc::POLLHUP, revents: 0 };
         // SAFETY: the worker owns this live descriptor and the pollfd storage.
-        // POLLHUP is reported without requesting POLLIN, even for buffered data;
-        // the independent stderr consumer can therefore never hide writer exit.
+        // Darwin requires POLLHUP in the requested mask to register its read
+        // filter. Omitting POLLIN avoids readiness spins on buffered diagnostics;
+        // neither observation nor the independent consumer can hide writer exit.
         let result = unsafe { libc::poll(&mut observed, 1, left.as_millis().min(10) as i32) };
         if result < 0 {
             let error = std::io::Error::last_os_error();
