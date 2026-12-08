@@ -219,16 +219,25 @@ function ListShell(deps: TranscriptShellDeps) {
   return drawTranscriptShell(deps);
 }
 
-function RowFramesLayer({
-  cache,
-  sources,
-  view,
-}: {
+type RowFramesLayerProps = {
   cache: RowFrameCache;
   sources: RowFrameSources;
   view: Parameters<typeof drawRowFrames>[2];
-}) {
+};
+
+/// The rows' own frame, drawn again only when something it reads changed. The view is rebuilt each render
+/// of the list; a new dock room (a line in the composer) changes none of its fields, so the rows keep.
+const RowFramesLayer = React.memo(function RowFramesLayer({ cache, sources, view }: RowFramesLayerProps) {
   return drawRowFrames(cache, sources, view);
+}, sameRowFrames);
+
+function sameRowFrames(a: RowFramesLayerProps, b: RowFramesLayerProps): boolean {
+  if (a.cache !== b.cache || a.sources !== b.sources) return false;
+  const x = a.view as Record<string, unknown>;
+  const y = b.view as Record<string, unknown>;
+  const keys = Object.keys(x);
+  if (keys.length !== Object.keys(y).length) return false;
+  return keys.every((key) => Object.is(x[key], y[key]));
 }
 
 /// Lazily indexes `row.id -> index` per immutable `rows` array so streamed updates do not pay

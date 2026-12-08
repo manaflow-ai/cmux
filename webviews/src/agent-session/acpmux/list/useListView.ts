@@ -24,7 +24,7 @@ const sameBox = (a: ListBox, b: ListBox) =>
 /// that frame's paint, and the rows would sit one frame at the place of the old size (a taller composer
 /// over the last row, a shorter view's end below its foot). An effect's own update is drawn at once already.
 function drawNow(update: () => void, fromObserver: boolean) {
-  if (fromObserver && false) flushSync(update);
+  if (fromObserver) flushSync(update);
   else update();
 }
 
