@@ -19,6 +19,7 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
     private let sent: @Sendable (Data) -> Void
     private let lock = NSLock()
     private var wrote = 0
+    private var read = 0
     private var closedHere = false
     /// cmux on the Mac is still starting (``ClosingDaemonDialer/startsDaemon``): what the phone writes waits
     /// here, and the Mac's host says so (`mac-starting`), until ``finishStarting()``.
@@ -32,6 +33,7 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
         private let lock = NSLock()
         private var pending: Data?
         private var output: AsyncStream<Data>.Continuation?
+        private var released = 0
 
         init(dripping: Bool) { pending = dripping ? Data() : nil }
 
@@ -40,7 +42,7 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
         /// The Mac's bytes: through at once, or held while the path drips.
         func arrived(_ data: Data) {
             let through = lock.withLock { () -> Bool in
-                guard pending != nil else { return true }
+                guard pending != nil else { released += data.count; return true }
                 pending?.append(data)
                 return false
             }
@@ -49,6 +51,8 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
 
         /// Held bytes not delivered yet.
         var held: Int { lock.withLock { pending?.count ?? 0 } }
+        /// Bytes this path let through to the phone, held or not.
+        var delivered: Int { lock.withLock { released } }
 
         /// Delivers the held bytes up to and including the next newline (one whole line).
         func deliverLine() {
@@ -67,6 +71,7 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
                 let n = min(count ?? held.count, held.count)
                 let chunk = Data(held.prefix(n))
                 pending = all ? nil : Data(held.dropFirst(n))
+                released += chunk.count
                 return (chunk, self.output)
             }
             if !chunk.isEmpty { output?.yield(chunk) }
@@ -129,7 +134,17 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
         for data in pending { try await inner.send(data) }
     }
 
-    func receive() async throws -> Data? { await iterator.next() }
+    func receive() async throws -> Data? {
+        let data = await iterator.next()
+        if let data { lock.withLock { read += data.count } }
+        return data
+    }
+
+    /// The phone has taken every byte the slow path let through (events sent past it aside).
+    var readAllDelivered: Bool {
+        let delivered = slowPath.delivered
+        return lock.withLock { read } >= delivered
+    }
 
     func close(code: String, reason: String) async {
         lock.withLock { closedHere = true }
@@ -498,6 +513,14 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     /// Lets whatever a clock move woke run, for a check that nothing happened.
     func letWokenTasksRun() async throws {
         try await Task.sleep(for: .milliseconds(100)) // test: a negative check has no event to wait for
+    }
+
+    /// The slow path delivers its next whole line, and the phone has read it: the channel took it,
+    /// and its client counted what it took.
+    func deliverLineRead(on channel: MacClosableChannel, _ rig: Rig) async throws {
+        channel.deliverLine()
+        try await eventually("the phone to read the delivered line", within: .seconds(30)) { channel.readAllDelivered }
+        _ = await replyBytes(rig) // the client's turn that took the line has counted it
     }
 
     /// Moves the clock through `steps` one at a time, as time passes: before each, a timer due at its
@@ -1331,8 +1354,10 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             // The list says "Updating…" the whole time it is read (the TURN rig: 70 s of dimmed rows
             // with nothing said before the list was whole).
             #expect(rig.store.macListReading.contains("m1"), "nothing said the list was updating at step \(steps)")
-            channel.deliverLine()
-            // About 2 s a page: the list's bound passes every five pages.
+            try await deliverLineRead(on: channel, rig)
+            // About 2 s a page: the list's bound passes every five pages. The clock moves only once the
+            // phone has the line: on a slow simulator, time moved over unread lines (several held at
+            // once after the setup) read as a silent channel (kit run 48074965183).
             rig.clock.advance(by: .seconds(2))
             await Task.yield()
             #expect(!rig.saidNotAnswering, "said Offline at step \(steps)")
@@ -1586,7 +1611,10 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.store.setMacListPartial(true, macID: "m1")
         rig.session.servedLink = nil
         rig.live.armWorkspacesDeadlineForTests(rig.session, link)
-        rig.clock.advance(by: Self.deadline)
+        // The bound's task reads the list's progress before it sleeps: the clock moves once it sleeps
+        // (moved before, a slow simulator's bound slept from the new time and never passed; kit run
+        // 48074965183).
+        try await nextTry(rig, in: Self.deadline, "the list's bound")
         try await eventually("the part to be failed", within: .seconds(30)) { rig.offersRetry }
         #expect(!rig.store.macListReading.contains("m1"))
     }
