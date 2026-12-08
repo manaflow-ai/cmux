@@ -389,7 +389,7 @@ extension SidebarGridAlignmentTests {
 
     /// Base rail/bar geometry is independent of text and icon columns. At default interface
     /// density each nested step is seven from the rows' inset; a header's bar starts on its members' pill edge
-    /// and the rail runs `groupRailOffset` from it, in its lane beside it (Lawrence 2026-12-06).
+    /// and the rail sits `groupRailOffset` inside it (Lawrence 2026-12-06).
     @Test(arguments: [false, true], Array(0...6))
     func groupBarAndRailXStayAtBaseEveryDepth(comfortable: Bool, depth: Int) {
         Self.withDensity(comfortable) {

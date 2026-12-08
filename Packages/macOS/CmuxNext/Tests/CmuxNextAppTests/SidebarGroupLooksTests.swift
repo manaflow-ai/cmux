@@ -130,7 +130,7 @@ import Testing
     }
 
     /// Chromium's model: no indent. The members keep the loose rows' x and each open group, colored or not, runs a
-    /// rail in its lane beside their edge, clear of their fills, in its color; there is no block.
+    /// rail inside their edge, over their fills, in its color; there is no block.
     @Test(arguments: [GroupTint.none, GroupTint.palette(.blue)])
     func chipMembersKeepTheLooseRowsXAndRunARail(tint: GroupTint) throws {
         let (sidebar, window) = Self.sidebar(.chip, tint: tint)
