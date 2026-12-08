@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Overflow memory floor: a job that needs 12 GiB or more never runs on the bare overflow label.
+"""Overflow memory fit: a job's measured peak, with headroom, fits the smallest runner its overflow label can name.
 
-vars.CI_OVERFLOW_LINUX names one runner size for every job that reads it (a Namespace 4x8, 8 GB, on 2026-12-08;
-a Blacksmith 4 vCPU, 16 GB, after). The acpmux cargo build's rustc peaks at 6.8 GB RSS and was SIGKILLed there
-(run 48103587147, job 147609189408): the base red "agent pane acpmux cargo cache" for 3 h.
-.github/job-size-classes.json holds each job's measured p95 memory (scripts/ci/runner_vocabulary.py measure).
-A job measured at or over the floor must pick
-`vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux'` (or _XL), so the
-overflow takes its size label.
+vars.CI_OVERFLOW_LINUX names one runner shape for every job that reads it. On 2026-12-08 it named a Namespace 4x8
+(8 GiB); the acpmux cargo build's rustc peaks at 6.8 GB RSS and was SIGKILLed there (run 48103587147, job
+147609189408): the base red "agent pane acpmux cargo cache" for 3 h. The label a job reads decides the memory it can
+land on, so this compares, per job:
 
-Usage: overflow_memory_floor.py [--floor GIB]   exit 1, one line per offending job.
+    need = measured p95 mem_gib (.github/job-size-classes.json) x headroom.mem (.github/runner-vocabulary.json)
+    cap  = the smallest mem_gib among the shapes the job's overflow variable can resolve to (OVERFLOW_SHAPES below,
+           memory read from runner-vocabulary.json's carriers, never typed here)
+
+A job that reads `vars.CI_OVERFLOW_LINUX_XL` is held to the XL shapes, `_L` to the L shapes, a bare
+`vars.CI_OVERFLOW_LINUX` to the smallest shape the variable has named (the 4x8). need > cap fails. A job with no
+measurement is skipped (a cmux-ci run records one).
+
+Usage: overflow_memory_floor.py   exit 1, one line per job that does not fit.
 """
-import argparse
 import json
 import re
 import sys
@@ -21,11 +25,41 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# The shapes each overflow variable can name: the Namespace and Blacksmith shapes the pool writer and the operators
+# have set it to. A shape added here must exist in runner-vocabulary.json.
+OVERFLOW_SHAPES = {
+    "": ["nscloud-ubuntu-24.04-amd64-4x8", "blacksmith-4vcpu-ubuntu-2404"],
+    "_L": ["nscloud-ubuntu-24.04-amd64-16x32", "blacksmith-16vcpu-ubuntu-2404"],
+    "_XL": ["nscloud-ubuntu-24.04-amd64-32x64", "blacksmith-32vcpu-ubuntu-2404"],
+}
 
-def offenders(floor):
-    sizes = json.loads((ROOT / ".github/job-size-classes.json").read_text())["jobs"]
+
+def shape_memory(vocab):
+    mem = {}
+    for carrier in vocab["carriers"].values():
+        for shape in carrier.get("shapes", []):
+            mem[shape["label"]] = shape["mem_gib"]
+    return mem
+
+
+def caps(vocab):
+    mem = shape_memory(vocab)
+    return {tier: min(mem[label] for label in labels) for tier, labels in OVERFLOW_SHAPES.items()}
+
+
+def tier_of(runs_on):
+    if not re.search(r"CI_OVERFLOW_LINUX\b", runs_on):
+        return None
+    return "_XL" if "CI_OVERFLOW_LINUX_XL" in runs_on else "_L" if "CI_OVERFLOW_LINUX_L" in runs_on else ""
+
+
+def misfits(root=ROOT):
+    sizes = json.loads((root / ".github/job-size-classes.json").read_text())["jobs"]
+    vocab = json.loads((root / ".github/runner-vocabulary.json").read_text())
+    headroom = vocab["headroom"]["mem"]
+    cap = caps(vocab)
     out = []
-    for f in sorted((ROOT / ".github/workflows").glob("*.yml")):
+    for f in sorted((root / ".github/workflows").glob("*.yml")):
         try:
             doc = yaml.safe_load(f.read_text())
         except yaml.YAMLError:
@@ -33,21 +67,25 @@ def offenders(floor):
         for jid, job in ((doc or {}).get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
-            ro = str(job.get("runs-on", ""))
-            if "CI_OVERFLOW_LINUX" not in ro or re.search(r"CI_OVERFLOW_LINUX_(L|XL)", ro):
+            tier = tier_of(str(job.get("runs-on", "")))
+            if tier is None:
                 continue
             s = sizes.get(f".github/workflows/{f.name}|{job.get('name', jid)}")
-            if s and s["mem_gib"] >= floor:
-                out.append((f.name, jid, s["mem_gib"], s.get("oom", 0)))
+            if not s:
+                continue
+            need = round(s["mem_gib"] * headroom, 1)
+            if need > cap[tier]:
+                out.append((f.name, jid, s["mem_gib"], need, tier, cap[tier], s.get("oom", 0)))
     return out
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--floor", type=float, default=12.0)
-    bad = offenders(ap.parse_args().floor)
-    for name, jid, mem, oom in bad:
-        print(f"{name}: job {jid} measured {mem} GiB (oom {oom}) reads bare vars.CI_OVERFLOW_LINUX; add CI_OVERFLOW_LINUX_L")
+    bad = misfits()
+    for name, jid, mem, need, tier, cap, oom in bad:
+        label = "CI_OVERFLOW_LINUX" + tier
+        nxt = "CI_OVERFLOW_LINUX_XL" if tier == "_L" or need > 32 else "CI_OVERFLOW_LINUX_L"
+        print(f"{name}: job {jid} measured {mem} GiB (need {need} with headroom, oom {oom}) reads {label}, "
+              f"whose smallest shape holds {cap} GiB; read {nxt} first")
     return 1 if bad else 0
 
 
