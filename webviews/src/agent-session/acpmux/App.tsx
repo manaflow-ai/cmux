@@ -73,6 +73,7 @@ import { afterLatestFooter } from "./afterLatestFooter";
 import { setCloudPreviewContext, useCloudPreviewPorts } from "./cloudPreviewPorts";
 import { useChatCloudEnvironment } from "./chatCloudEnvironment";
 import { useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
+import { useDefaultCloudSize } from "./cloudOptions/defaultSize";
 import { NativeError } from "./nativeError";
 import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "./transportErrors";
 import { pageHostClient } from "./pageHost";
@@ -5007,6 +5008,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     `${snapshot.sessionId ?? ""}:${newTabGeneration}`,
     snapshot.sessionId ? undefined : newTabProject?.page === newTabGeneration ? newTabProject.project : projectDraft,
   );
+  const hostDefaultCloudSize = useDefaultCloudSize();
   /// Run mode set for this new chat by the person (`sandboxModeRows.onMode`) or an automation.
   const applyRunMode = (mode: RunMode) => {
     if (mode === "cloud") cloudHint.used();
@@ -5278,7 +5280,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   cloudV2DraftTarget.current =
     cloudPicked && cloudOfferable && !cloudV2MachinePick()
       ? (() => {
-          const { size } = cloudOptions.forSend();
+          const size = cloudOptions.forSend().size ?? hostDefaultCloudSize;
           const harness = cloudAgentPicked?.harness ?? heldPick(snapshot).harness ?? switchView.intent?.harness;
           const agent = cloudV2Agent(
             cloudV2Model(
