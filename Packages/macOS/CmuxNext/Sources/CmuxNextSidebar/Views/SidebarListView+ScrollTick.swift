@@ -32,4 +32,40 @@ extension SidebarListViewComponents {
         if let prepared, prepared == enclosingScrollView?.contentView.bounds { return }
         realizeVisibleRows()
     }
+
+    // MARK: - A leaving row's view goes straight to an entering row
+
+    /// The view a scroll gives row `key`, which has none. A workspace row takes the view of a workspace row this move
+    /// pushed out of the keep rect, shown as it is: the leaving row gives its view up and the entering one is set in
+    /// it, with no park between. Parking hides the view and taking a parked one shows it, and each flip of `isHidden`
+    /// walks the row's whole subtree twice in AppKit, stops and restarts its spinner and reads every hover button's
+    /// icon side again: 98 of 185 realize samples while scrolling 1,450 workspaces (sample-scroll 2026-12-07), more
+    /// than setting the rows' content (46). A steady scroll frees a row for each one it brings in, so it flips none.
+    ///
+    /// The row's own parked view still wins (a scroll that turns back shows it with its content), and with no leaving
+    /// row the pool serves as before (`dequeue`). Not during a drag or a drop: their rows are lifted, suppressed or
+    /// springing, and the pool's path already handles each of those.
+    func scrollView(for key: SidebarRowKey, leavers: inout [WorkspaceRowView]?) -> SidebarRowView {
+        guard case .workspace = key, !rowPool.parks(key), drag == nil, settling == nil, landing == nil, external == nil else {
+            return dequeue(key, rebinding: true)
+        }
+        if leavers == nil { leavers = scrollLeavers() }
+        guard let view = leavers?.popLast() else { return dequeue(key, rebinding: true) }
+        rowViews[view.key] = nil
+        release(view)
+        view.prepareForReuse(key: key)
+        if view.isHidden { view.isHidden = false } // a row a lift had suppressed
+        wire(view, key: key)
+        return view
+    }
+
+    /// The realized workspace rows a scroll to the clip's bounds now pushes out of the keep rect, in this list: the
+    /// views `pruneOffscreen` would park at the end of this pass.
+    private func scrollLeavers() -> [WorkspaceRowView] {
+        let keepRect = realizationRect().insetBy(dx: 0, dy: -SidebarStyle.pruneMargin)
+        return rowViews.compactMap { key, view in
+            guard let view = view as? WorkspaceRowView, view.superview === self, leaves(key, keepRect) else { return nil }
+            return view
+        }
+    }
 }
