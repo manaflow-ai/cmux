@@ -251,6 +251,13 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
                 state.model.computerUse.personAllows(.accessibility)
             }
         case "handoffReturn": state.model.handoff.returnToStage()
+        // The Cloud and Pricing Wall screens (flags `cloud`, `pricingWall`): cmux.com in the browser, through the hand-off.
+        case "cmuxSignIn":
+            state.sound.play(.interact)
+            state.model.account.signInToCmux()
+        case "openBilling":
+            state.sound.play(.interact)
+            state.model.account.openBilling(plan: params["plan"]?.stringValue)
         case "simGrant":
             state.simulatePermissionGrant()
         case "importDetect":
