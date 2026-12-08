@@ -561,7 +561,7 @@ public final class AgentPaneView: NSView {
         } else { webView.frame = shown }
         placeChromiumMove(at: frame)
         ground.place(in: frame, of: self)
-        if loadingView.superview === self { loadingView.frame = topBar.contentFrame(in: bounds) }
+        if loadingView.superview === self { loadingView.frame = AgentPaneTabRow.belowTabRowFrame(topBar.contentFrame(in: bounds), in: bounds, cover: tabRowCoverHeight, isFlipped: isFlipped) }
         layOutDocumentCover(frame)
         layoutSessionInfo()
         layoutHostGlass()
@@ -793,7 +793,7 @@ public final class AgentPaneView: NSView {
         themeFollower.rebind()
         let tokens = themeTokens
         let surface = surfaceKind
-        webKitViewIfLoaded?.underPageBackgroundColor = AgentPaneTheme.underPageColor(tokens, surface: surface).nsColor
+        webKitViewIfLoaded?.underPageBackgroundColor = tabRowCoverHeight > 0 ? .clear : AgentPaneTheme.underPageColor(tokens, surface: surface).nsColor
         ground.paint(AgentPaneTheme.pageBackground(tokens, surface: surface, backgrounds: themeScope.surfaceBackgrounds))
         themeCrashNotice(tokens)
         themeSessionInfo(tokens)

@@ -255,6 +255,8 @@ fn keys_to_unset_in_child_from(
 ) -> Vec<&'static str> {
     let mut keys = inherited_keys_to_unset_from(env, inherited);
     keys.extend(CALL_BOUND_ENV);
+    #[cfg(unix)]
+    keys.push(cmux_holder::TEST_OPENPTY_FAILURES_ENV);
     keys
 }
 
