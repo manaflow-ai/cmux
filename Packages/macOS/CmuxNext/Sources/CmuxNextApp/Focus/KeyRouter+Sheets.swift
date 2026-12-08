@@ -5,9 +5,10 @@ import CmuxNextDesign
 // the window under them (the app was not active when one opened, the person clicked the window, or automation sent
 // the key there): Escape cancels them, and a dialog answers any other key that is not a chord.
 extension KeyRouter {
-    /// Escape with no modifier that missed the sheet or the dialog blocking where the key landed: cancels it.
+    /// Escape with no modifier that missed the sheet or the dialog blocking where the key landed: cancels it,
+    /// or closes Full Window Settings when the keyboard is outside the Settings web view.
     func cancelsMissedModal(_ event: NSEvent, in window: NSWindow?) -> Bool {
-        cancelsAttachedSheet(event, in: window) || cancelsBlockingDialog(event, in: window)
+        cancelsAttachedSheet(event, in: window) || cancelsBlockingDialog(event, in: window) || closesFullWindowSettingsOnEscape(event, in: window)
     }
 
     /// Escape with no modifier in a window that shows a sheet the key did not
@@ -47,6 +48,21 @@ extension KeyRouter {
         case .sidebar, .none: return (shell, pane)
         default: return (shell, nil)
         }
+    }
+
+    /// Escape with no modifier while Full Window Settings is shown and the keyboard is outside the
+    /// Settings web view (for example, on the window chrome or sidebar list, never an active text field
+    /// or sidebar filter): closes Full Window Settings and returns to the workspace underneath. When
+    /// the Settings web view itself holds the keyboard, Escape reaches the page first so inner popovers,
+    /// dialogs, text drafts, and a non-empty search box handle it before the page calls `cmux.settings.close`.
+    func closesFullWindowSettingsOnEscape(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard Self.isBareEscape(event), keyRecorder == nil, let window, let services,
+              !services.linkHints.isActive, !services.windowHints.isActive else { return false }
+        let (controller, kind) = focus(for: window)
+        guard kind == .content, let controller, services.settingsWindow.isShowingTopPage(in: controller),
+              window.firstResponder?.ownsTypedText != true, controller.sidebar.model.filterText.isEmpty,
+              services.settingsWindow.topPageView(in: controller)?.holdsKeyboard != true else { return false }
+        return services.settingsWindow.closeTopPage(in: controller)
     }
 
     private static func isBareEscape(_ event: NSEvent) -> Bool {

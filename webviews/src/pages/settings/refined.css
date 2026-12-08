@@ -88,6 +88,88 @@
   overflow: hidden;
 }
 
+/* Full Window Settings (`window.settingsPresentation: "page"`): a visible Back button at the top
+   of the Settings sidebar and a pinned Close button at the top-right corner of the page, so the
+   user can always return to the workspace underneath. Hidden in Tab mode. */
+:root[data-settings-look="refined"] .settings .full-window-nav {
+  display: flex;
+  align-items: center;
+}
+
+:root[data-settings-look="refined"] .settings .full-window-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-height: var(--ds-control-primary);
+  width: 100%;
+  padding: 0 var(--ds-space-2);
+  border: 0;
+  border-radius: var(--look-nav-radius, var(--ds-radius-lg));
+  background: transparent;
+  color: var(--polish-muted);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  text-align: start;
+  cursor: default;
+  transition:
+    color var(--polish-duration) var(--motion-ease),
+    background-color var(--polish-duration) var(--motion-ease);
+}
+
+:root[data-settings-look="refined"] .settings .full-window-back svg {
+  width: var(--settings-nav-icon);
+  height: var(--settings-nav-icon);
+  flex: none;
+}
+
+:root[data-settings-look="refined"] .settings .full-window-back:hover {
+  background: var(--polish-hover);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .full-window-back:active {
+  background: var(--polish-pressed);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .full-window-close {
+  position: absolute;
+  top: calc(var(--settings-page-top) + (var(--text-heading--line-height) - var(--ds-control-primary)) / 2);
+  inset-inline-end: var(--ds-space-4);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-control-primary);
+  height: var(--ds-control-primary);
+  padding: 0;
+  border: 1px solid var(--polish-edge);
+  border-radius: var(--ds-radius-lg);
+  background: var(--polish-content);
+  color: var(--polish-muted);
+  cursor: default;
+  transition:
+    color var(--polish-duration) var(--motion-ease),
+    background-color var(--polish-duration) var(--motion-ease),
+    border-color var(--polish-duration) var(--motion-ease);
+}
+
+:root[data-settings-look="refined"] .settings .full-window-close svg {
+  width: var(--settings-nav-icon);
+  height: var(--settings-nav-icon);
+  flex: none;
+}
+
+:root[data-settings-look="refined"] .settings .full-window-close:hover {
+  background: var(--polish-hover);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .full-window-close:active {
+  background: var(--polish-pressed);
+  color: var(--polish-ink);
+}
+
 /* The categories' scroll area (ui/ScrollArea, SettingsApp) takes the room under the search field and
    reaches the sidebar's right and bottom edges, so its thin thumb runs at the edge as the New Tab
    folder menu's does; the viewport gives the rows back the sidebar's padding. */
@@ -351,6 +433,15 @@
 
   :root[data-settings-look="refined"] .settings > .content {
     margin: 0;
+  }
+
+  :root[data-settings-look="refined"] .settings .full-window-nav {
+    padding-inline-end: calc(var(--ds-control-primary) + var(--ds-space-2));
+  }
+
+  :root[data-settings-look="refined"] .settings .full-window-close {
+    top: var(--ds-space-3);
+    inset-inline-end: var(--ds-space-3);
   }
 
 }

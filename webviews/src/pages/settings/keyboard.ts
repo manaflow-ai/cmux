@@ -22,6 +22,8 @@ export type KeyboardActions = {
   forward(): void;
   reveal(key: string): void;
   reset(key: string): void;
+  /** Closes Full Window Settings when presented as a top page; absent in tab mode. */
+  close?: () => void;
 };
 
 /** Commands the app's key dispatcher sends to the focused page. */
@@ -113,6 +115,17 @@ export function installKeyboard(root: HTMLElement, actions: KeyboardActions): ()
       }
     }
     if (event.metaKey || event.altKey || event.ctrlKey) return;
+    if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && !event.shiftKey && actions.close) {
+      if (onSearch) return;
+      if (isTextField(target)) {
+        (target as HTMLElement).blur();
+        event.preventDefault();
+        return;
+      }
+      actions.close();
+      event.preventDefault();
+      return;
+    }
     // Only Up and Down read the rows: a letter typed into the search field reads none (every row
     // of a search's results, each one's ancestors walked, on each key).
     const list = event.key === "ArrowDown" || event.key === "ArrowUp" ? rows() : [];

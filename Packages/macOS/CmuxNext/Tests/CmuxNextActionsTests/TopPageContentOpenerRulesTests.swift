@@ -15,6 +15,8 @@ struct TopPageContentOpenerRulesTests {
         var leftInsideTiming: [Bool] = []
         /// Classic Home: leaving shows the Home page again in place of the hidden home workspace.
         var staysAfterLeave = false
+        /// Full Window Settings: a person's Cmd-W closes the page.
+        var closable = false
         var leaves = 0
     }
 
@@ -36,7 +38,7 @@ struct TopPageContentOpenerRulesTests {
         let registry = ActionRegistry(catalog: ActionCatalog.all, aliases: ActionCatalog.legacyAliases, runTiming: timing)
         registry.context = ActionContext(rawValue: .max)
         var ran: [ActionID] = []
-        for id in ["newTab.default", "newSurface", "splitRight", "closeTab"] as [ActionID] {
+        for id in ["newTab.default", "newSurface", "splitRight", "closeTab", "renameTab"] as [ActionID] {
             registry.bind(id, invoke: { _ in ran.append(id) })
         }
         registry.install(ActionTopPageRules(isShowing: { page.shown }, canLeave: { !page.staysAfterLeave },
@@ -45,6 +47,7 @@ struct TopPageContentOpenerRulesTests {
                                                 page.leftInsideTiming.append(timing.isTiming)
                                                 if !page.staysAfterLeave { page.shown = false }
                                             },
+                                            canClose: { page.closable },
                                             noTabs: { "This page has no tabs." }, noPanes: { "This page has no panes." }))
         return (registry, { ran })
     }
@@ -136,6 +139,33 @@ struct TopPageContentOpenerRulesTests {
             let (registry, ran) = Self.registry(page)
             #expect(!registry.perform("closeTab", invocation: ActionInvocation(origin: origin)))
             #expect(page.shown && ran().isEmpty)
+        }
+    }
+
+    /// A closable top page (Full Window Settings) lets a person run `closeTab` (Cmd-W) without
+    /// leaving the page before the handler (so the handler closes only the page, never a tab
+    /// underneath). Automation and other tab-only actions stay refused.
+    @Test func aPersonsCloseTabRunsOverAClosableTopPageWhileAutomationStaysRefused() {
+        let page = Page()
+        page.closable = true
+        let (registry, ran) = Self.registry(page)
+        #expect(ActionTargetReasons.reason(for: "closeTab", invocation: ActionInvocation(), in: registry) == nil)
+        #expect(registry.perform("closeTab", invocation: ActionInvocation()))
+        #expect(ran() == ["closeTab"])
+        #expect(page.leaves == 0, "closeTab must close the top page itself, not leave first and close an underlying tab")
+
+        // Other tab-only actions still refuse over a closable top page.
+        #expect(ActionTargetReasons.reason(for: "renameTab", invocation: ActionInvocation(), in: registry) == "This page has no tabs.")
+        #expect(!registry.perform("renameTab", invocation: ActionInvocation()))
+
+        // Automation (no target) stays refused even over a closable top page.
+        for origin in [ActionOrigin.cli, .mcp, .script, .page, .remote] {
+            let autoPage = Page()
+            autoPage.closable = true
+            let (autoRegistry, autoRan) = Self.registry(autoPage)
+            #expect(ActionTargetReasons.reason(for: "closeTab", invocation: ActionInvocation(origin: origin), in: autoRegistry) == "This page has no tabs.")
+            #expect(!autoRegistry.perform("closeTab", invocation: ActionInvocation(origin: origin)))
+            #expect(autoRan().isEmpty)
         }
     }
 }

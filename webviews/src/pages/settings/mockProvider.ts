@@ -143,6 +143,8 @@ export type MockOptions = {
   actionRan?: boolean;
   /** The loaded settings file's path (the host lists' `settings_file`). */
   settingsFile?: string;
+  /** Presents Settings as a Full Window top page (`host.full_window`). */
+  fullWindow?: boolean;
   /** The theme file the mock picker returns for `cmux.settings.theme.import`. */
   importable?: GhosttyTheme;
   /** What `cmux.settings.art.search` finds (Browse More Art). */
@@ -418,6 +420,7 @@ export class MockSettingsProvider {
     this.previousBuild = options.previousBuild ?? null;
     this.previousBuildRefusal = options.previousBuildRefusal ?? null;
     if (options.settingsFile !== undefined) this.host = { ...this.host, settings_file: options.settingsFile };
+    if (options.fullWindow !== undefined) this.host = { ...this.host, full_window: options.fullWindow };
     if (options.themeOverrides) this.host = { ...this.host, theme_overrides: options.themeOverrides };
     if (options.devicesJoin) this.host = { ...this.host, devices_join: options.devicesJoin };
     if (options.library) this.library = options.library;
@@ -465,6 +468,7 @@ export class MockSettingsProvider {
         if (this.holdHost) await this.holdHost;
         return this.host;
       },
+      "cmux.settings.close": () => ({ closed: Boolean(this.host.full_window) }),
       "cmux.settings.accounts.state": () => this.accountsState(),
       "cmux.settings.slack.request": (params) => {
         if (params.method === "POST") return { url: "https://platform.example/v1/slack/install?ticket=example" };

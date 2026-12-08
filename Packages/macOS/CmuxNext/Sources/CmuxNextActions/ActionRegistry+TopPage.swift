@@ -15,16 +15,21 @@ public struct ActionTopPageRules {
     public var canLeave: @MainActor () -> Bool
     /// Leaves the active window's top page for its workspace, in the same turn.
     public var leave: @MainActor () -> Void
+    /// Whether a person's `closeTab` (Cmd-W) closes the shown top page and returns to the workspace underneath
+    /// (Full Window Settings; persistent top pages such as Home or History stay unclosable).
+    public var canClose: @MainActor () -> Bool
     /// The refusal of a run on an existing tab while a page shows ("This page has no tabs.").
     public var noTabs: @MainActor () -> String
     /// The refusal of a new tab or pane while a page shows ("This page has no panes.").
     public var noPanes: @MainActor () -> String
 
     public init(isShowing: @escaping @MainActor () -> Bool, canLeave: @escaping @MainActor () -> Bool, leave: @escaping @MainActor () -> Void,
+                canClose: @escaping @MainActor () -> Bool = { false },
                 noTabs: @escaping @MainActor () -> String, noPanes: @escaping @MainActor () -> String) {
         self.isShowing = isShowing
         self.canLeave = canLeave
         self.leave = leave
+        self.canClose = canClose
         self.noTabs = noTabs
         self.noPanes = noPanes
     }
@@ -33,7 +38,8 @@ public struct ActionTopPageRules {
 extension ActionRegistry {
     /// Installs `rules` (after the actions are bound), so menus, the palette, the keys and the CLI
     /// agree: while a page shows and the run names no tab, every action whose only target is a tab
-    /// and that opens no content refuses ("no tabs"), and so does an action that opens content
+    /// and that opens no content refuses ("no tabs") unless it is a person's `closeTab` over a
+    /// closable top page (`canClose`), and so does an action that opens content
     /// ("no panes") when automation runs it (a script, an agent, the CLI, another client:
     /// automation never changes what the person sees) or when leaving the page would show no
     /// workspace (classic Home): refused before any window change.
@@ -49,10 +55,12 @@ extension ActionRegistry {
         guard topPageRules != nil else { return }
         for descriptor in ids.compactMap(descriptor(for:)) where descriptor.opensWorkspaceContent || descriptor.targets == [.tab] {
             let opens = descriptor.opensWorkspaceContent
+            let isCloseTab = descriptor.id == "closeTab"
             let previous = action(for: descriptor.id)?.targetUnavailableReason
             ActionTargetReasons.set(descriptor.id, in: self) { [weak self] invocation in
                 if let reason = previous?(invocation) { return reason }
                 guard Self.namesNoObject(invocation), let rules = self?.topPageRules, rules.isShowing() else { return nil }
+                if isCloseTab, Self.isPersonsRun(invocation), rules.canClose() { return nil }
                 guard opens else { return rules.noTabs() }
                 return Self.isPersonsRun(invocation) && rules.canLeave() ? nil : rules.noPanes()
             }

@@ -558,6 +558,12 @@ export class SettingsStore {
     void this.request("cmux.settings.theme.overrides.open", {});
   }
 
+  /** Closes Full Window Settings and returns to the workspace underneath. */
+  async closeFullWindow(): Promise<boolean> {
+    const reply = await this.request("cmux.settings.close", {});
+    return reply.ok && reply.value.closed;
+  }
+
   /** Open Theme File: the host opens the active theme file, first making one from the current
    * look. A failure shows on the Theme File row as "Could not open the theme file." ("could not be
    * changed" would be wrong), with the CLI's reason as detail. */
