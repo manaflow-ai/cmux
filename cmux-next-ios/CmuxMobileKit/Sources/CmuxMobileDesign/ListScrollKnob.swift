@@ -20,8 +20,6 @@ import UIKit
 /// owner's `refreshMode`).
 @MainActor
 public final class ListScrollKnob: NSObject {
-    public override init() { super.init() }
-
     private weak var list: UICollectionView?
     private let view = UIView()
     private let bar = UIView()
@@ -44,7 +42,7 @@ public final class ListScrollKnob: NSObject {
     /// A fade is waiting for its moment (`fadeLater`); a new reason to stay on screen calls it off.
     private var fadeWaits = false
     /// A finger holds the indicator: where on it, and where its top is.
-    private var drag: (grab: CGFloat, top: CGFloat)?
+    fileprivate var drag: (grab: CGFloat, top: CGFloat)?
     public var isDragged: Bool { drag != nil }
     /// A finger at `point` (in the list's space) is the indicator's: it holds it, or it is on it
     /// while it shows.
@@ -165,7 +163,7 @@ public final class ListScrollKnob: NSObject {
         return true
     }
 
-    private func show() {
+    fileprivate func show() {
         stay()
         guard !isShown, geometry?()?.scrolls == true else { return }
         isShown = true
@@ -175,13 +173,13 @@ public final class ListScrollKnob: NSObject {
         UIView.animate(withDuration: 0.1, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.view.alpha = 1 }
     }
 
-    private func stay() {
+    fileprivate func stay() {
         guard fadeWaits else { return }
         fadeWaits = false
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(fadeNow), object: nil)
     }
 
-    private func fadeLater() {
+    fileprivate func fadeLater() {
         stay()
         fadeWaits = true
         perform(#selector(fadeNow), with: nil, afterDelay: Self.rest, inModes: [.common])
@@ -246,6 +244,32 @@ public final class ListScrollKnob: NSObject {
         }
     }
 }
+
+#if DEBUG
+extension ListScrollKnob {
+    /// A bench's finger takes the indicator and puts it at `share` of its travel (0 the top, 1 the
+    /// end), as `pressed` does for a finger held on it and moved there, with no touch.
+    public func holdForBench(at share: CGFloat) {
+        guard isOn, let geometry = geometry?(), geometry.scrolls else { return }
+        let top = ListPlaceGeometry.pad + min(max(share, 0), 1) * geometry.travel
+        show()
+        drag = (0, top)
+        stay()
+        grabbed?()
+        seek?(geometry.place(barTop: top))
+        place()
+    }
+
+    /// That finger lifts.
+    public func releaseForBench() {
+        guard drag != nil else { return }
+        drag = nil
+        released?()
+        place()
+        fadeLater()
+    }
+}
+#endif
 
 extension ListScrollKnob: UIGestureRecognizerDelegate {
     /// A finger that lands on the indicator while the list coasts catches the list, and the list's

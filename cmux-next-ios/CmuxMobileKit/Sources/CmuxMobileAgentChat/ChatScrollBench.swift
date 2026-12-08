@@ -755,11 +755,10 @@ final class ChatScrollBench: NSObject {
                 landAt = nil
                 checksAnchors = false
                 beginDrag(scrollView, list)
-                if list.knob?.isOn == true {
-                    // The indicator cmux draws sends the list where a finger on it does
-                    // (`ListScrollKnob.pressed`), and the bench's finger holds it there.
-                    list.placeGrabbed?()
-                    list.seek(toPlace: place)
+                if let knob = list.knob, knob.isOn {
+                    // The indicator cmux draws: the bench's finger takes it and holds it at the
+                    // place, and the list goes where a finger on it sends it (`ListScrollKnob.pressed`).
+                    knob.holdForBench(at: place)
                 } else {
                     let target = minOffset + (maxOffset - minOffset) * place
                     UIView.performWithoutAnimation { scrollView.contentOffset.y = target }
@@ -782,6 +781,7 @@ final class ChatScrollBench: NSObject {
                 }
             }
             if done {
+                list.knob?.releaseForBench()
                 // The indicator's place on its track, and the place of the turn at the top of the
                 // screen among all the chat's turns.
                 // The system's is at the list's place in its own scroll range. The one cmux draws

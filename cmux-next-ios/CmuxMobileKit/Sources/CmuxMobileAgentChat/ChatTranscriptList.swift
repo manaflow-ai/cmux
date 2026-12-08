@@ -773,6 +773,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     var wantedPlace: CGFloat?
     /// A seek that indicator started is on its way: the rows on screen stay until its page lands.
     var placeSeeks = false
+    /// The list is at the place asked for (false: at the end of the rows held on the way there,
+    /// and the pages read toward it move it on).
+    var placeReached = false
     /// A finger took the app's indicator (the transcript controller stops following).
     var placeGrabbed: (() -> Void)?
     /// Steady: the turns in the list, always the newest ones (a turn above them goes in once every

@@ -90,42 +90,43 @@ extension ChatTranscriptList {
         guard knob != nil, let measure = placeMeasure, let geometry = placeGeometry(), geometry.scrolls, geometry.row > 0 else { return }
         let place = min(max(asked, 0), 1)
         wantedPlace = place
+        placeReached = false
         // A reload or a seek's page is on its way: the place is gone to when it is in (`placeApplied`).
         guard loaded, !reloading, !placeSeeks else { return }
         let turn = geometry.row
-        // The top of the screen, from the top of the whole chat, and the rows held in the same measure.
+        // The top of the screen from the top of the whole chat, and from the top of the rows held.
         let top = place * geometry.range
-        let rowsTop = turn * CGFloat(geometry.before)
-        let rowsEnd = rowsTop + geometry.content
+        let scrolled = top - turn * CGFloat(geometry.before)
         let page = CGFloat(Self.seekPageTurns) * turn
-        if geometry.before > 0, top < rowsTop - page {
+        if scrolled >= -0.5, scrolled <= max(0, geometry.content - geometry.visible) + 0.5 {
+            placeReached = true
+            return show(rowsFrom: scrolled)
+        }
+        if scrolled < 0 {
             // Turns before the screen's top, less those on the Mac: the place among the turns held.
             // A place among the Mac's turns is reached from the oldest turn on this phone.
             let held = max(0, Int(top / turn) - measure.onMac)
-            if held < store.turnsOnDisk - Self.seekPageTurns {
+            if scrolled < -page, held < store.turnsOnDisk - Self.seekPageTurns {
                 switch startSeek(toHeld: held) {
                 case .started, .busy: return
                 case .refused: break
                 }
             }
-            show(rowsFrom: 0)
-        } else if geometry.after > 0, top + geometry.visible > rowsEnd + page {
-            let into = Int((top - rowsEnd) / turn)
-            if top >= rowsEnd, into >= store.newerOnDisk, endsBeforeNewest {
-                // Past every turn on disk: the newest turns, which never left memory.
-                showNewest()
-                return
-            }
-            if top >= rowsEnd, into >= Self.seekPageTurns, into < store.newerOnDisk {
-                switch startSeek(toHeld: store.turnsOnDisk + store.shownTurns.count + into) {
-                case .started, .busy: return
-                case .refused: break
-                }
-            }
-            show(rowsFrom: geometry.content)
-        } else {
-            show(rowsFrom: top - rowsTop)
+            // The rows' first: the pages before them are read toward the place (`readAheadIfNear`).
+            return show(rowsFrom: 0)
         }
+        let into = Int(max(0, scrolled - geometry.content) / turn)
+        if scrolled >= geometry.content, endsBeforeNewest, into >= store.newerOnDisk {
+            // Past every turn on disk: the newest turns, which never left memory.
+            return showNewest()
+        }
+        if into >= Self.seekPageTurns, into < store.newerOnDisk {
+            switch startSeek(toHeld: store.turnsOnDisk + store.shownTurns.count + into) {
+            case .started, .busy: return
+            case .refused: break
+            }
+        }
+        show(rowsFrom: geometry.content)
     }
 
     private enum SeekStart { case started, busy, refused }
@@ -148,18 +149,21 @@ extension ChatTranscriptList {
         guard placeSeeks else { return }
         placeSeeks = false
         guard let wanted = wantedPlace, let geometry = placeGeometry(), geometry.row > 0 else { return show(rowsFrom: 0) }
-        show(rowsFrom: wanted * geometry.range - geometry.row * CGFloat(geometry.before))
+        let scrolled = wanted * geometry.range - geometry.row * CGFloat(geometry.before)
+        placeReached = scrolled >= -0.5 && scrolled <= max(0, geometry.content - geometry.visible) + 0.5
+        show(rowsFrom: scrolled)
     }
 
-    /// After a reload: a place still asked for is gone to with the rows now held, while a finger
-    /// holds it there. Without one the list is where it got to.
+    /// After a reload: a place the list has not reached yet is gone to with the rows now held,
+    /// while a finger holds it there. A place reached is left alone (the reload held the reader's
+    /// rows where they were), and without a finger the list is where it got to.
     func placeApplied() {
         guard let wanted = wantedPlace, !placeSeeks else { return }
         guard placeIsHeld else {
             wantedPlace = nil
             return
         }
-        seek(toPlace: wanted)
+        if !placeReached { seek(toPlace: wanted) }
     }
 }
 #endif

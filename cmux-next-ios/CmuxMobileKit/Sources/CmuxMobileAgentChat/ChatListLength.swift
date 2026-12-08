@@ -15,6 +15,8 @@ enum ChatIndicatorMode: String {
     case pages
 
     static let standard: Self = .app
+    /// The developer switch's name (`DevSwitch.chatIndicator`).
+    static let switchName = "chat.indicator"
 
     /// What was chosen, whatever VoiceOver says: a bench's launch environment
     /// (`CMUX_MOBILE_CHAT_INDICATOR`, DEBUG and Demo builds), the developer switch where a build
@@ -26,7 +28,7 @@ enum ChatIndicatorMode: String {
         #if DEBUG
         if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_INDICATOR"].flatMap(Self.init(rawValue:)) { return asked }
         #endif
-        if let mode = UserDefaults.standard.string(forKey: DevSwitches.key(ChatListLength.switchName)).flatMap(Self.init(rawValue:)) {
+        if let mode = UserDefaults.standard.string(forKey: DevSwitches.key(switchName)).flatMap(Self.init(rawValue:)) {
             return mode
         }
         return InternalSettings.chatIndicator().flatMap(Self.init(rawValue:)) ?? standard
@@ -66,7 +68,7 @@ enum ChatIndicatorMode: String {
 /// (`AgentSessionSource.earlierShare`), once, and counted down as pages are read.
 @MainActor
 final class ChatListLength {
-    static let switchName = "chat.indicator"
+    static let switchName = ChatIndicatorMode.switchName
 
     /// A turn's height until turns were measured: a prompt and a short answer.
     static let guess: CGFloat = 400
