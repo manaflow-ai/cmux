@@ -69,7 +69,7 @@ test("Cloud models sits alongside Cloud Workspaces; Cloud environments moved to 
 test.each([
   ["claude", "Shared Claude key"],
   ["codex", "Shared Codex key"],
-] as const)("Cloud Models shows a member's shared %s key without a personal connection", async (agent, label) => {
+] as const)("Cloud Models excludes team shared %s key", async (agent, label) => {
   const models: ModelsState = {
     ...mockModels.empty,
     organization: {
@@ -79,15 +79,6 @@ test.each([
     },
   };
   const rendered = await render(models);
-  expect(card(rendered).textContent).toContain(label);
-  expect(card(rendered).textContent).not.toContain("No connections yet");
-
-  await act(async () =>
-    rendered.provider.setModels({
-      ...models,
-      organization: { ...models.organization, keys: [{ agent, set: false, last4: null }] },
-    }),
-  );
   expect(card(rendered).textContent).not.toContain(label);
   expect(card(rendered).textContent).toContain("No connections yet");
 });
