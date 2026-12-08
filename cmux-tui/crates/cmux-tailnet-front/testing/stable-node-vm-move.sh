@@ -203,10 +203,23 @@ relay_pinggy() {
   url=${url#tcp://}
   RELAY_HOST=${url%:*} PORT=${url##*:}
 }
+# Pinggy sometimes hands out a server with only an IPv6 address (a name like `x-2607-5300-..--.run.
+# pinggy-free.link`, no A record); the staging VMs have no IPv6 (run 48074646980: "no such host"). Take
+# a server the VMs can resolve.
+relay_pinggy_v4() {
+  local try
+  for try in 1 2 3 4 5; do
+    relay_pinggy || return 1
+    getent ahostsv4 "$RELAY_HOST" >/dev/null 2>&1 && return 0
+    log "pinggy gave $RELAY_HOST, which has no IPv4 address; asking again ($try)"
+    kill "$BORE_PID" 2>/dev/null || true; BORE_PID="" PORT="" RELAY_HOST=""
+  done
+  return 1
+}
 case ${RELAY:-auto} in
   bore) relay_bore || true ;;
-  pinggy) relay_pinggy || true ;;
-  *) relay_bore || relay_pinggy || true ;;
+  pinggy) relay_pinggy_v4 || true ;;
+  *) relay_bore || relay_pinggy_v4 || true ;;
 esac
 [[ -n $PORT ]] || { cat "$WORK/bore/log"; result FAIL setup "no TCP relay gave a port (bore.pub, pinggy)"; exit 1; }
 CONTROL="http://$RELAY_HOST:$PORT"
