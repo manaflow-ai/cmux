@@ -121,18 +121,29 @@ nonisolated extension AgentPaneDisplaySettingsSchema {
 
     /// `agentPane.display.minimap`, the Chat Minimap row.
     static let minimapKey = minimapPath.joined(separator: ".")
+    /// The Chat Minimap's rail (`compact`), what an old on switch reads as.
+    static let minimapRail = AgentChatMinimapChoice.compact.rawValue
 
     /// A stored value as the chat page and schema readers read it. `agentPane.display.minimap` was an on/off toggle
-    /// before it was the Rail / Full Map / Off choice: on (`true`) was the full map, and off (`false`)
-    /// left the chat to the thread minimap experiment, which no value means now. Every other value
-    /// is returned as stored; the row still checks it.
+    /// before it was the Rail / Off choice: on (`true`) was the full map, and off (`false`) left the
+    /// chat to the thread minimap experiment, which no value means now. Full Map (`"full"`) was a
+    /// choice until it was removed (Leo, 2026-12-08: "the chat minimap option "full map" is not
+    /// good let's get rid of it for now as a setting"): `true` and `"full"` read as the rail
+    /// (`"compact"`). Every other value is returned as stored; the row still checks it. cmux-config
+    /// app_ops/schema.rs `page_value` reads them the same.
     ///
     /// - Parameters:
     ///   - id: The dotted key.
     ///   - value: The value cmux-next.json holds.
     /// - Returns: The value to check against the row, or nil for none.
     static func pageValue(_ id: String, _ value: JSONValue) -> JSONValue? {
-        guard id == minimapKey, case .bool(let on) = value else { return value }
-        return on ? .string("full") : nil
+        guard id == minimapKey else { return value }
+        switch value {
+        case .bool(let on): return on ? .string(minimapRail) : nil
+        case .string(let old):
+            // The removed Full Map (`full`): the row's `aliases` (AgentChatMinimapChoice.legacyValues).
+            return .string(AgentChatMinimapChoice.legacyValues[old]?.rawValue ?? old)
+        default: return value
+        }
     }
 }

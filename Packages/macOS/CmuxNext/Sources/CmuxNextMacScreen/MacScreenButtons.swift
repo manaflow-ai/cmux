@@ -287,7 +287,8 @@ final class MacScreenMenuButton: NSButton, MacScreenInked {
         let menu = makeMenu()
         menu.appearance = effectiveAppearance
         menu.font = MacScreenType.body
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: isFlipped ? bounds.height + 4 : -4), in: self)
+        let gap = PopupPlacement.defaultGap
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: isFlipped ? bounds.height + gap : -gap), in: self)
     }
 }
 

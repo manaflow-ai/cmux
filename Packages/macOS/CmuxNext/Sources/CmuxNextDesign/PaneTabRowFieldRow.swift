@@ -70,7 +70,7 @@ public final class PaneTabRowFieldRow {
         if content != nil, placement != .separate, frame.height > 0 {
             offer = PaneTabRowFieldOffer(
                 height: frame.height, tabTop: tabs.top, tabHeight: PaneChromeMetrics.current.tabHeight,
-                leading: Self.leading(of: frame, in: pane, inset: tabs.inset), tabInset: tabs.inset, width: pane.bounds.width - tools,
+                leading: Self.leading(of: frame, in: pane, inset: tabs.inset), tabInset: tabs.inset, width: min(frame.width, pane.bounds.width - tools),
                 trailingInset: tools, gap: Self.gap(after: frame, in: pane, inset: tabs.inset), dims: pane.window.map { !$0.isMainWindow } ?? false)
         }
         let next = content == nil ? nil : field
@@ -137,6 +137,12 @@ public final class PaneTabRowFieldRow {
     /// (``PaneLeadingLineHosting``), on the display's pixels. Beside the sidebar's border the field showed 4.5 pt
     /// from the line and 5 pt from the first tab (Lucas 2026-12-05: "we need this to be pixel perfect").
     private static func gap(after frame: NSRect, in pane: NSView, inset: CGFloat) -> CGFloat {
+        // In Shell and Connected Tab Sheet, give the inline compact omnibar clear breathing room before
+        // the first tab (including the leading concave fillet width in Connected Tab Sheet).
+        if CornerFlush.isShellActive {
+            let layout = TabLayoutStyle.current
+            return max(inset, layout.bezelInset + layout.feetRadius + Metrics.scale(3))
+        }
         guard let window = pane.window, let host = sequence(first: pane.superview, next: { $0?.superview }).lazy.compactMap({ $0 as? any PaneLeadingLineHosting }).first else { return inset }
         let scale = max(window.backingScaleFactor, 1)
         let cover = (host.leadingLineCover(of: pane.convert(frame, to: nil)) * scale).rounded(.down) / scale
@@ -147,7 +153,10 @@ public final class PaneTabRowFieldRow {
     /// traffic lights and titlebar accessory where they lie over the row (a pane at the window's top left with the
     /// sidebar hidden), as the strip's first tab does (`TabStripView.windowControlsInset`).
     private static func leading(of frame: NSRect, in pane: NSView, inset: CGFloat) -> CGFloat {
-        guard let window = pane.window else { return inset }
+        // In Shell and Connected Tab Sheet, align the inline omnibar flush with the card's leading edge
+        // (matching Tab 1 in Separate mode), while still clearing traffic lights when they overlap.
+        let base = CornerFlush.isShellActive ? 0 : inset
+        guard let window = pane.window else { return base }
         let row = pane.convert(frame, to: nil)
         var shown = CGRect.infinite
         var ancestor = pane.superview
@@ -156,8 +165,8 @@ public final class PaneTabRowFieldRow {
             ancestor = view.superview
         }
         guard let right = WindowTitlebar.windowControlsMaxX(over: row, shown: shown, lights: WindowTitlebar.trafficLightsFrame(in: window),
-                                                            accessory: (window as? TitlebarAccessoryHosting)?.titlebarAccessoryFrame) else { return inset }
-        return max(inset, ((right + Metrics.space3 - row.minX) * 2).rounded(.up) / 2)
+                                                            accessory: (window as? TitlebarAccessoryHosting)?.titlebarAccessoryFrame) else { return base }
+        return max(base, ((right + Metrics.space3 - row.minX) * 2).rounded(.up) / 2)
     }
 }
 
