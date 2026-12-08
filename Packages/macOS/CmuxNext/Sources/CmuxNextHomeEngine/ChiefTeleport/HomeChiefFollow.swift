@@ -17,6 +17,9 @@ public nonisolated struct HomeChiefFollow: Equatable, Sendable {
     }
 
     public let target: Target
+    /// The cloud Chief this Mac's Chief moved into, when it moved to cmux Cloud and the account lists it: Home keeps
+    /// it while Cloud Chiefs are off (``HomeDirectory/hiddenChiefs(keeping:)``).
+    public let cloudAgent: String?
 
     /// - Parameters:
     ///   - whereabouts: Where this Mac's Chief went.
@@ -24,11 +27,13 @@ public nonisolated struct HomeChiefFollow: Equatable, Sendable {
     ///   - reachableHost: The host whose Chief Home can open (a Chief placed on a paired server):
     ///     its host name and that Chief's main conversation; nil when there is none.
     public init(whereabouts: ChiefWhereabouts, chiefs: [HomeChiefRecord], reachableHost: (host: String, conversation: String)?) {
+        var cloudAgent: String?
         switch whereabouts.location {
         case .thisMac:
             target = .unchanged
         case .cloud:
             let moved = whereabouts.cloudAgentID.flatMap { agent in chiefs.first { $0.id == agent } }
+            cloudAgent = moved?.id
             target = moved?.mainConversation.map(Target.conversation) ?? .waiting
         case .host(let host):
             if let reachableHost, ChiefLocation.hostName(reachableHost.host) == host {
@@ -37,6 +42,7 @@ public nonisolated struct HomeChiefFollow: Equatable, Sendable {
                 target = .away(host)
             }
         }
+        self.cloudAgent = cloudAgent
     }
 
     /// The conversation Home opens as the Chief, when the Chief moved somewhere Home reaches.

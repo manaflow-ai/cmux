@@ -64,6 +64,12 @@ pub(super) struct ActionTool {
     descriptor: Value,
 }
 
+/// App actions kept out of MCP whatever the app says, with the reason.
+// Chief computers are out of scope for now (local chiefs only); revisit later: the Chief must not
+// drive its own computer, so the app's `cloud.chiefComputer` (`cmux cloud chief-computer`) is no tool.
+pub(super) const OUT_OF_SCOPE_ACTIONS: &[(&str, &str)] =
+    &[("cloud.chiefComputer", "Chief computers are out of scope for now: Chiefs stay local.")];
+
 /// The tools for an `action.list` result, and the CLI actions left out.
 pub(super) fn from_list(list: &Value) -> (Vec<ActionTool>, Vec<Exclusion>) {
     let mut tools: Vec<ActionTool> = Vec::new();
@@ -88,6 +94,10 @@ pub(super) fn from_list(list: &Value) -> (Vec<ActionTool>, Vec<Exclusion>) {
                 reason: reason.to_owned(),
             });
         };
+        if let Some((_, reason)) = OUT_OF_SCOPE_ACTIONS.iter().find(|(out, _)| *out == id) {
+            exclude(reason);
+            continue;
+        }
         // Fail closed: an app that does not say whether MCP may run the
         // action does not get it run.
         match surface("mcp") {

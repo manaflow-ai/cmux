@@ -170,7 +170,7 @@ final class TopHomePageView: NSView {
             var picturedChiefs: Set<String>?
             // Each Chief's pet character is its avatar when it has none of its own: a new pick redraws the list.
             for await (all, _, _, _, _, _, owned, _, _, _, _, _, _, _) in ObservationStream({
-                (store.rows, home.directory.archivedChiefs, sidebar.query, sidebar.pins, sidebar.unreadMarks, home.chiefFaces,
+                (store.rows, home.directory.hiddenChiefs(keeping: home.chiefFollow.cloudAgent), sidebar.query, sidebar.pins, sidebar.unreadMarks, home.chiefFaces,
                  sidebar.ownerRows, home.directory.chiefHarnesses, home.chiefRoster, home.services.settings?.snapshot.homeChiefPetMascot,
                  home.directory.teamMembers, home.chiefNames,
                  HomeTunables.multipleChiefs.value, HomeTunables.peopleMessaging.value)
@@ -313,7 +313,7 @@ final class TopHomePageView: NSView {
 
     /// The preferred Chief's conversation, unless Archive Chief hid it (``HomeArchivedChiefs/openable(_:listed:)``).
     static func chief(_ home: HomeService) -> String? {
-        HomeArchivedChiefs(home.directory.archivedChiefs, me: home.homeStore.me?.id)
+        HomeArchivedChiefs(home.directory.hiddenChiefs(keeping: home.chiefFollow.cloudAgent), me: home.homeStore.me?.id)
             .openable(home.defaultChiefConversation, listed: home.homeStore.rows,
                       participants: { home.participants(of: $0).map(\.id) })
     }
@@ -535,8 +535,7 @@ final class TopHomePageView: NSView {
         guard let services else { return }; guard HomeTunables.multipleChiefs.value else { return services.registry.refuse(HomeMessagingPolicy.multipleChiefsDisabledMessage) }
         let home = services.home, sheet = HomeNewChiefSheet()
         sheet.onCreate = { name, backend in await home.createChief(named: name, backend: backend) }
-        sheet.onCreateOnMachine = HomeMachineChiefStart(cli: services.bundledCLI, auth: services.cloud.auth, socket: { [weak services] in await services?.machines.local.connection?.endpoint?.socketPath }).create(opened: { [weak home] in home?.pendingSelection = $0 })
-        sheet.onCreateOnThisMac = { name, backend in await home.createChief(named: name, backend: backend, onThisMac: true) }
+        // sheet.onCreateOnMachine = HomeMachineChiefStart(cli: services.bundledCLI, auth: services.cloud.auth, socket: { [weak services] in await services?.machines.local.connection?.endpoint?.socketPath }).create(opened: { [weak home] in home?.pendingSelection = $0 }); sheet.onCreateOnThisMac = { name, backend in await home.createChief(named: name, backend: backend, onThisMac: true) }  // Create always makes the Chief on this Mac. Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
         present(sheet)
     }
 

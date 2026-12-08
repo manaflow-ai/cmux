@@ -12,7 +12,7 @@ extension CloudHandlers {
         _ = registry.bindEffect("cloud.computerControl", requires: nil) { invocation in
             store.effect(invocation, knows: { _ in false })
         }
-        _ = registry.bindEffect("cloud.chiefComputer", requires: nil) { ChiefComputerControlClient(send: services.home.hostedChief.brainRoute).actEffect($0) }
+        // _ = registry.bindEffect("cloud.chiefComputer", requires: nil) { ChiefComputerControlClient(send: services.home.hostedChief.brainRoute).actEffect($0) }  // `cmux cloud chief-computer` (ChiefComputerControlClient+Act.swift). Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
     }
 
     private static func postComputerAsk(_ services: AppServices, machine: String, reason: String?) {
