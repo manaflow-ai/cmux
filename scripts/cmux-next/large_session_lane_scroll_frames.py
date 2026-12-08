@@ -39,6 +39,9 @@ Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
   stress_flick, stress_slow      (600 pt/s), idle and under the same load
   stress_burst                   the suite's sidebar burst steps (flings, jumps, short scrolls; `debug.sidebar_wheel`,
                                  many events per call, sent back to back) under the same load, with frames
+  stress_still                   the control: 15 s under the same load with no scroll event, the list untouched. What
+                                 the load alone costs in frames (it runs last: the load grows over its window, so it
+                                 is compared with the scenarios beside it, not with the first)
   collapsed_flick                every group collapsed (`workspaceGroup.collapseAll`), then expanded again
   pinned_flick                   five workspaces pinned (`palette.toggleWorkspacePin`), then unpinned
   after_relaunch.launch_flick    the flick as soon as the relaunched app lists the session (the relaunch phase)
@@ -293,9 +296,9 @@ def measured(arm, name: str, body, points: float | None = None) -> dict:
     # scroll and the scenario is an error (a phased gesture handed to `scrollWheel(with:)` went to the sidebar's swipe
     # tracker and moved nothing: smoke run 20261208T015415Z-80285, 0 moves for 1,184 events). Fewer than one move per
     # four events is told as a warning: a short list stops at its ends, a long one should not.
-    if not error and name != "stress_burst" and moves == 0:
+    if not error and name not in UNPACED and moves == 0:
         error = f"the list's clip view never moved for {len(times)} scroll events: the events did not scroll it, nothing was measured"
-    elif name != "stress_burst" and times and moves < len(times) * MIN_MOVES_PER_EVENT:
+    elif name not in UNPACED and times and moves < len(times) * MIN_MOVES_PER_EVENT:
         row["warning"] = f"the list's clip view moved {moves:g} times for {len(times)} scroll events (a list too short to travel stops at its ends)"
     if error:
         row["error"] = error
@@ -391,6 +394,16 @@ def burst(times, delivered, arm, seconds=10.0):
     while time.monotonic() - began < seconds:
         for dy, count in steps:
             wheel(dy, count)
+
+
+def still(times, delivered, arm, seconds=15.0):
+    """No scroll event at all: the frames of the same window under the same load, the list untouched. What the load
+    alone costs, beside the scenarios that scroll."""
+    time.sleep(seconds)  # the length of the window: nothing is sent
+
+
+# Scenarios whose events are not one-per-call wheel events: no clip move is asked of them.
+UNPACED = ("stress_burst", "stress_still")
 
 
 class Load:
@@ -504,7 +517,7 @@ def run(arm) -> dict:
             try:
                 time.sleep(4)  # the first turns have started
                 for name, body in (("stress_wheel_fling", wheel_fling), ("stress_wheel_fling_pointer", wheel_fling_pointer),
-                                   ("stress_flick", flick), ("stress_slow", slow), ("stress_burst", burst)):
+                                   ("stress_flick", flick), ("stress_slow", slow), ("stress_burst", burst), ("stress_still", still)):
                     scenario(name, body)
                     rows[name]["turns_still_running"] = load.driver.poll() is None  # the chats were taking turns to its end
             finally:
