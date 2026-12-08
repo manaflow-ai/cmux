@@ -91,7 +91,7 @@ extension SidebarListViewComponents {
     }
 
     /// A drop right after (or before) `block`: first in a section after its header, beside a top-level row's item,
-    /// before the first or after the last item of a band's block, never above a block's own title (`SidebarGroupDrag.side`).
+    /// before the first or after the last item of a band's block; a block's own title is no item (`SidebarGroupDrag.side`).
     /// On the document, only where the acceptance table takes it; without one, only in the group's own section
     /// (the model's reorder moves a group among its section's nodes).
     private func groupDrop(beside block: SidebarGroupDragPlan.Block, after: Bool, geometry: SidebarDocDragGeometry?,
@@ -100,8 +100,7 @@ extension SidebarListViewComponents {
         // A block row's items in the block's own order: the row's slots, made for this row alone. The slot of the
         // section's header (a titled section's block draws it first) is no item.
         guard let side = SidebarGroupDrag.side(beside: block, after: after, doc: model.docDrag, blockItems: { row in
-            let slots = geometry?.entries(at: row).map(\.slot) ?? []
-            return (slots.filter { $0.kind != .section }.map(\.key), slots.contains { $0.kind == .section })
+            SidebarGroupDrag.itemKeys(of: geometry?.entries(at: row).map(\.slot) ?? [])
         }) else { return nil }
         let position = DropPosition(section: head.section, index: side.index)
         guard let geometry else { return head.section == section ? SidebarGroupDrag.Drop(position: position) : nil }
