@@ -75,8 +75,8 @@ def shape_for(vocab: dict, carrier: str, key: str, traits: set[str] | frozenset 
 
 
 def overflow_members(vocab: dict, key: str, route: str = "plain") -> list[str]:
-    """(pure) The vendor members of a class's overflow pool, in the route's order (Namespace first: a fresh VM per job,
-    then Blacksmith), each the smallest shape holding the class."""
+    """(pure) The vendor members of a class's overflow pool, in the route's order (Blacksmith first, then Namespace,
+    the second sponsor: scripts/ci/runner_pools.py NAMESPACE_LINUX), each the smallest shape holding the class."""
     out = []
     for carrier in vocab["routes"][route]:
         if carrier == "owned":
@@ -87,14 +87,25 @@ def overflow_members(vocab: dict, key: str, route: str = "plain") -> list[str]:
     return out
 
 
+# runner_pools.MEMORY_FLOOR_REQUIRED_FROM: a pool led by this many vCPU or more declares min_vcpu.
+MEMORY_FLOOR_FROM = 16
+
+
 def pools(vocab: dict) -> dict[str, dict]:
-    """(pure) The runners.json pools the overflow reads: overflow_linux_<key> per size."""
-    return {f"overflow_linux_{s['key']}": {
-        "why": f"Overflow for a {s['word']} job ({s['cores']} cores, {s['mem_gib']} GiB): the smallest vendor shape "
-               "holding it, Namespace first (a fresh VM per job), then Blacksmith; derived by "
-               "scripts/ci/runner_vocabulary.py pools from .github/runner-vocabulary.json, never hand-picked.",
-        "ephemeral_only": True,
-        "members": overflow_members(vocab, s["key"])} for s in sizes(vocab)}
+    """(pure) The runners.json pools the overflow reads: overflow_linux_<key> per size. A class of 16 cores or more
+    declares min_vcpu (its own cores), so the release valve never sends its jobs below the class."""
+    out = {}
+    for s in sizes(vocab):
+        pool = {
+            "why": f"Overflow for a {s['word']} job ({s['cores']} cores, {s['mem_gib']} GiB): the smallest vendor shape "
+                   "holding it, Blacksmith first, then Namespace (the second sponsor); derived by "
+                   "scripts/ci/runner_vocabulary.py pools from .github/runner-vocabulary.json, never hand-picked.",
+            "ephemeral_only": True,
+            "members": overflow_members(vocab, s["key"])}
+        if s["cores"] >= MEMORY_FLOOR_FROM:
+            pool["min_vcpu"] = s["cores"]
+        out[f"overflow_linux_{s['key']}"] = pool
+    return out
 
 
 # -- measurement -------------------------------------------------------------------------------------------------------
