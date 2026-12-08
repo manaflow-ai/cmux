@@ -13,7 +13,9 @@ source_url="${CMUX_SOURCE_CACHE_URL:-https://ci-cache-next.cmux.com/source-cas/v
 registry_dir=""
 for candidate in "$cache/registry/src"/index.crates.io-*; do
   [[ -d "$candidate" ]] || continue
-  registry_dir="${candidate##*/}"
+  name="${candidate##*/}"
+  [[ "$name" =~ ^index\.crates\.io-[0-9a-f]{16}$ ]] || continue
+  registry_dir="$name"
   break
 done
 registry_dir="${registry_dir:-index.crates.io-1949cf8c6b5b557f}"
