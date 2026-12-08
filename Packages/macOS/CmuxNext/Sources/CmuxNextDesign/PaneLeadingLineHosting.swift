@@ -15,7 +15,8 @@ public extension PaneLeadingLineHosting {
 }
 
 /// Pixel-snapped leading and trailing chrome-line overlap for a pane strip view.
-@MainActor public enum PaneEdgeLineCover {
+@MainActor public struct PaneEdgeLineCover {
+    public init() {}
     public struct Insets: Equatable, Sendable {
         public var leading: CGFloat = 0, trailing: CGFloat = 0
         public static let zero = Insets()
