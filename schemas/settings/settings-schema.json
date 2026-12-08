@@ -238,7 +238,6 @@
               "appearance.metrics.chromeFontSize",
               "appearance.fontSmoothing",
               "appearance.appFont",
-              "appearance.borders",
               "appearance.liquidGlass",
               "appearance.focusIndicator",
               "focus.inactiveTabStyle",
@@ -777,7 +776,8 @@
             "rows" : [
               "layout.newPanePlacement",
               "layout.tileBrowsers",
-              "layout.linkPlacement"
+              "layout.linkPlacement",
+              "appearance.borders"
             ],
             "title" : {
               "key" : "settings.pageGroup.newPanes",
@@ -33907,6 +33907,13 @@
       "key" : "appearance.theme",
       "keywords" : [
         "theme",
+        "default",
+        "global",
+        "change",
+        "switch",
+        "choose",
+        "pick",
+        "select",
         "color",
         "colors",
         "color scheme",

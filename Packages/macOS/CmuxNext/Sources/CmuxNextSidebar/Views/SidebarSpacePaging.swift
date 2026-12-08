@@ -134,9 +134,11 @@ import QuartzCore
         }
     }
 
-    /// `sidebar.showSpaces` off (the default, https://github.com/manaflow-ai/cmux/issues/48355): no swipe or
-    /// wheel pages to another space, so the list stays on the space the window shows.
-    var pagesSpaces: Bool { host.design.sidebarSections.showSpaces }
+    /// Swipes page spaces and the pull past the last space makes one, also with `sidebar.showSpaces` off (the
+    /// default, https://github.com/manaflow-ai/cmux/issues/48355): that setting hides the strip, not the gesture
+    /// (Lucas 2026-12-07: "we shouldn't show spaces by default on sidebar ... i cant scroll horizontally to create
+    /// spaces anymore").
+    var pagesSpaces: Bool { true }
 
     /// The fingers take the pages. A glide still running (a release's settle, or a turn the live list took over
     /// at the switch) is caught where it shows, so a swipe right after another one goes on from there: before, a swipe
