@@ -222,7 +222,7 @@ jobs:
     concurrency:
       group: merge-freeze-expire
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-secret-jit-x64' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: trusted issue-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-secret-jit-x64' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted issue-write token
     timeout-minutes: 5
     permissions:
       contents: read

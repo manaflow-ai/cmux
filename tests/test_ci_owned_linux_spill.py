@@ -12,6 +12,7 @@ backlog pass (hosted_light_rescue.py) moves a job queued there OWNED_LINUX_STALL
 from __future__ import annotations
 
 import datetime as dt
+import re
 import sys
 import tempfile
 import unittest
@@ -135,6 +136,8 @@ EXCEPTIONS = {
                "reviewed pin of its own",
     "cla-policy-guard.yml": "parses attacker-controlled YAML with a trusted token; validate-cla-policy.rb and "
                             "test_ci_self_hosted_guard.sh check_cla_guard_runner hold its exact runner allowlist",
+    "web-complexity-trusted.yml": "a trusted policy file: the complexity gate refuses a pull request that changes it; "
+                                  "its rung lands as a separate reviewed update",
 }
 
 
@@ -153,8 +156,39 @@ class Detector(unittest.TestCase):
     def test_release_and_deploy_jobs_keep_their_owned_label_on_every_attempt(self) -> None:
         release = kept_owned()
         spilled = [f"{name} {job_id}" for name, job_id, runs_on in runs_on_lines()
-                   if (name, job_id) in release and spill.SPILL in runs_on]
+                   if (name, job_id) in release and spill.NAMESPACE_LABEL.search(runs_on)]
         self.assertEqual(spilled, [])
+
+
+SIZE_CLASSES = ROOT / ".github" / "job-size-classes.json"
+
+
+class SizeClass(unittest.TestCase):
+    def test_the_spill_is_the_namespace_shape_of_the_class(self) -> None:
+        self.assertEqual(spill.spill_for("s"), "nscloud-ubuntu-24.04-amd64-2x4")
+        self.assertEqual(spill.spill_for("m"), spill.SPILL)
+        self.assertEqual(spill.spill_for(None), spill.SPILL)
+        self.assertEqual(spill.spill_for("xl"), spill.SPILL)
+        for label in spill.NAMESPACE_SHAPE.values():
+            self.assertRegex(label, spill.NAMESPACE_LABEL)
+
+    def test_each_rung_spills_to_its_jobs_measured_class(self) -> None:
+        if not SIZE_CLASSES.exists():
+            self.skipTest("job-size-classes.json lands with cmux#77053")
+        import json
+        measured = json.loads(SIZE_CLASSES.read_text())["jobs"]
+        wrong = []
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            for job_id, body in ((yaml.safe_load(path.read_text()) or {}).get("jobs") or {}).items():
+                runs_on = str(body.get("runs-on", ""))
+                shapes = set(re.findall(r"run_attempt == 1 && '(?:" + spill.ONE_JOB_LABEL.pattern + r")' \|\| '("
+                                        + spill.NAMESPACE_LABEL.pattern + r")'", runs_on))
+                row = (measured.get(f".github/workflows/{path.name}|{body.get('name', job_id)}")
+                       or measured.get(f".github/workflows/{path.name}|{job_id}"))
+                want = spill.spill_for(row and row.get("class"))
+                if shapes and shapes != {want}:
+                    wrong.append(f"{path.name} {job_id}: {sorted(shapes)} != {want}")
+        self.assertEqual(wrong, [])
 
 
 class BacklogPass(unittest.TestCase):
