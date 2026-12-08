@@ -159,7 +159,7 @@ import Testing
         let headerRow = try #require(list.view(at: 0) as? PopupRowView)
         #expect(!headerRow.isInteractive)
         #expect(headerRow.titleLabel.ink == .primary)
-        #expect(headerRow.accessibilityRole() == .group)
+        #expect(headerRow.accessibilityRole() == .staticText)
         let workRow = try #require(list.view(at: 2) as? PopupRowView)
         #expect(workRow.isInteractive)
         list.highlightFirst()

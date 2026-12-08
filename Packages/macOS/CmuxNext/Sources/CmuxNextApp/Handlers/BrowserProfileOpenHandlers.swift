@@ -25,6 +25,7 @@ enum BrowserProfileOpenHandlers {
                 throw ActionFailure.invalidTarget(BrowserProfileAppStrings.urlRequired)
             }
             guard let pane = context.paneController(invocation) else { return }
+            context.services.palette.model.recordUse("browserProfile:\(record.id)")
             pane.newBrowserTab(url: url, profile: record.id)
         }
         bind("browserProfile.openLinkInNew") { invocation in
@@ -88,6 +89,7 @@ enum BrowserProfileOpenHandlers {
             let record = try context.requiredBrowserProfile(invocation)
             guard let (tab, pane) = context.daemonTab(invocation) else { return }
             try profiles.requireMovable(tab, to: record.id, allowSame: true)
+            context.services.palette.model.recordUse("browserProfile:\(record.id)")
             profiles.reopen(tab, in: pane, profile: record.id, closingOriginal: false,
                             notice: BrowserProfileAppStrings.duplicatedNotice(record.name))
         }

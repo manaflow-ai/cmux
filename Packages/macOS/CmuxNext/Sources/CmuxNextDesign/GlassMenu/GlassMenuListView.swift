@@ -85,7 +85,8 @@ final class GlassMenuListView: NSView {
         }
         var subtitle: String?
         if #available(macOS 14.4, *) { subtitle = item.subtitle }
-        let isHeader = !item.isEnabled && item.action == nil && item.submenu == nil && (subtitle != nil || item.image != nil)
+        let isHeader = !item.isEnabled && item.action == nil && item.submenu == nil
+            && (subtitle != nil || item.image != nil || item.identifier?.rawValue.hasSuffix(".header") == true)
         let destructive = look.destructiveInk == .standard && item.isEnabled && Self.isDestructive(item)
         let row = PopupRowView(leading: iconColumn ? icon(item.image, destructive: destructive) : nil, title: item.title, subtitle: subtitle,
                                trailing: trailing(item), layout: layout, interactive: !isHeader)
@@ -93,7 +94,7 @@ final class GlassMenuListView: NSView {
         if destructive { row.titleLabel.ink = .danger }
         if look.subtitle == .muted { row.subtitleLabel.ink = .tertiary }
         if let identifier = item.identifier { row.setAccessibilityIdentifier(identifier.rawValue) }
-        row.setAccessibilityRole(isHeader ? .group : .menuItem)
+        if !isHeader { row.setAccessibilityRole(.menuItem) }
         return row
     }
 

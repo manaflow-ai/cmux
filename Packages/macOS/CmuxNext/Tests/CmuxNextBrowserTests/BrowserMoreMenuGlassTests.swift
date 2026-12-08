@@ -182,7 +182,8 @@ import Testing
         glass.host.panel.close()
     }
 
-    /// Opening Profile while More is open switches to Profile's glass menu instead of leaving both closed.
+    /// Opening Profile while More is open switches to Profile's glass menu instead of leaving both closed,
+    /// and the first menu's deferred `onClose` neither clears Profile's pressed state nor steals focus.
     @Test(.enabled("a glass menu needs a screen to show") { !NSScreen.screens.isEmpty })
     func openingProfileWhileMoreIsOpenSwitchesGlassMenu() throws {
         let fixture = Fixture()
@@ -198,6 +199,10 @@ import Testing
         #expect(!first.isShown)
         let second = try #require(fixture.buttons.shownGlassMenu)
         #expect(second.menu === profileMenu)
+        Self.turnRunLoop()
+        #expect(second.isShown)
+        #expect(fixture.more?.isMenuOpen == false)
+        #expect((fixture.buttons.button(.profile) as? ChromeIconButton)?.isMenuOpen == true)
         second.close()
         second.host.panel.close()
     }

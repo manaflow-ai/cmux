@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextActions
-import CmuxNextDesign
+public import CmuxNextDesign
 import Foundation
 
 /// Data supplied by the host for opening native New Tab omnibar menus (Extensions, Browser Profile, More).
@@ -8,14 +8,14 @@ import Foundation
 public struct AgentPaneNewTabToolbarMenuContext {
     public var tabKey: String
     public var registry: ActionRegistry
-    public var profileMenu: () -> NSMenu
+    public var profileMenu: (ThemeScope) -> NSMenu
     public var extensions: () -> [(id: String, name: String)]
     public var showInToolbar: () -> NSMenuItem?
 
     public init(
         tabKey: String,
         registry: ActionRegistry,
-        profileMenu: @escaping () -> NSMenu,
+        profileMenu: @escaping (ThemeScope) -> NSMenu,
         extensions: @escaping () -> [(id: String, name: String)],
         showInToolbar: @escaping () -> NSMenuItem?
     ) {
@@ -59,7 +59,7 @@ final class AgentPaneNewTabToolbarPresenter {
         if toggleIfOpen(button) { return true }
         switch button {
         case .profile:
-            return showGlass(context.profileMenu(), for: button, anchor: anchor)
+            return showGlass(context.profileMenu(anchor.themeScope.fullStrength), for: button, anchor: anchor)
         case .more:
             return showGlass(Self.moreMenu(context: context), for: button, anchor: anchor)
         case .extensions:

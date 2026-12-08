@@ -64,11 +64,10 @@ extension BrowserProfileBadge {
             NSBezierPath(ovalIn: rect).fill()
             let glyphSize = max(9, (rect.height * 0.64).rounded())
             // chrome-icons: allow the incognito disc wears the window's own incognito mark (IncognitoBadgeView); Chromium's pin has none
-            if let glyph = NSImage.icon(.browserIncognito, size: glyphSize) {
-                let inked = Self.inked(glyph, Palette.textOnPrimary)
-                let box = inked.size
-                inked.draw(in: NSRect(x: rect.midX - box.width / 2, y: rect.midY - box.height / 2, width: box.width, height: box.height))
-            }
+            let glyph = NSImage.icon(.browserIncognito, size: glyphSize)
+            let inked = Self.inked(glyph, Palette.textOnPrimary)
+            let box = inked.size
+            inked.draw(in: NSRect(x: rect.midX - box.width / 2, y: rect.midY - box.height / 2, width: box.width, height: box.height))
             return
         }
 
@@ -83,7 +82,7 @@ extension BrowserProfileBadge {
                 let box = text.size()
                 text.draw(at: NSPoint(x: rect.midX - box.width / 2, y: rect.midY - box.height / 2))
             } else {
-                let font = NSFont.systemFont(ofSize: min(12, max(9, (rect.height * 0.82).rounded())))
+                let font = NSFont.systemFont(ofSize: max(9, (rect.height * 0.82).rounded()))
                 let text = NSAttributedString(string: emoji, attributes: [.font: font])
                 let box = text.size()
                 text.draw(at: NSPoint(x: rect.midX - box.width / 2, y: rect.midY - box.height / 2))
@@ -102,7 +101,7 @@ extension BrowserProfileBadge {
         }
         fill.setFill()
         NSBezierPath(ovalIn: rect).fill()
-        if color == nil { drawRim(in: rect, alpha: 0.16) }
+        drawRim(in: rect, alpha: color == nil ? 0.16 : 0.14)
 
         if let symbol = ProfileBadgeView.symbolImage(monogram) {
             let pointSize = max(8, (rect.height * 0.52).rounded())
@@ -114,7 +113,7 @@ extension BrowserProfileBadge {
             return
         }
 
-        let letter: String = if monogram.hasPrefix("image:") || monogram.hasPrefix("svg:") || monogram.isEmpty {
+        let letter: String = if monogram.count != 1 {
             name.first.map { String($0).uppercased() } ?? "?"
         } else {
             monogram

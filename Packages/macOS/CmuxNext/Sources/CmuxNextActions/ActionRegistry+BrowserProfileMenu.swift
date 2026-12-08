@@ -9,10 +9,10 @@ public nonisolated enum BrowserProfileMenuStyle: String, CaseIterable, Sendable 
 
 extension ActionRegistry {
     /// Maximum number of quick-switch profiles shown directly at the top level of the browser profile menu.
-    public static let maxQuickBrowserProfiles = 5
+    public nonisolated static let maxQuickBrowserProfiles = 5
 
     /// Fixed wire ID of cmux's built-in clean agent profile (`BrowserPageService.agentBrowserProfileID`).
-    public static let agentBrowserProfileID = "a9e70000-0000-4000-8000-00000000c0de"
+    public nonisolated static let agentBrowserProfileID = "a9e70000-0000-4000-8000-00000000c0de"
 
     /// Profiles created for internal agent automation, lab sandboxes, or test probes are tucked under
     /// **Other Profiles** so the top-level switcher stays focused on the user's real profiles.
