@@ -84,27 +84,29 @@ public nonisolated struct LayoutStyle: Hashable, Sendable {
     public var focusIndicator: FocusIndicator = .tabs
     public var inactiveTabStyle: InactiveTabStyle = .fade
     public var inactiveTabStrength: CGFloat = 0.4
-    /// Fraction of a pane's extent that counts as an edge drop zone
-    /// (DESIGN.md (c)2: a quarter, half of the half a split gives).
-    public var dropEdgeFraction: CGFloat = 0.25
-    /// Floor and cap of the edge band (drop-zones DESIGN.md): 48 pt keeps an
+    /// Fraction of a pane's extent that counts as an edge drop zone: a
+    /// third, the most the rules allow (`band` keeps a center of a third), so
+    /// a drop past the middle third of a pane splits it.
+    public var dropEdgeFraction: CGFloat = 1.0 / 3.0
+    /// Floor and cap of the edge band (drop-zones DESIGN.md): 64 pt keeps an
     /// edge easy to hit on a small pane, and there is no cap, so the outer
     /// quarter of a big pane splits as in classic cmux (a 120 pt cap made the
     /// right quarter of a 1200 pt pane join it). `band(for:)` also keeps it
     /// at most a third of the extent, so a center always remains.
-    public var dropEdgeRange: ClosedRange<CGFloat> = 48...CGFloat.greatestFiniteMagnitude
+    public var dropEdgeRange: ClosedRange<CGFloat> = 64...CGFloat.greatestFiniteMagnitude
     /// How far past a zone line the pointer goes before the drop preview
-    /// leaves the zone it shows (`DropZoneGeometry.zone`).
-    public var dropZoneHysteresis: CGFloat = 12
+    /// leaves the zone it shows (`DropZoneGeometry.zone`). It also shrinks an
+    /// edge entered from the center, so it stays small: an edge must answer early.
+    public var dropZoneHysteresis: CGFloat = 6
     /// Width of the "new column" drop zone centered on each column gap.
-    public var newColumnDropWidth: CGFloat = 36
+    public var newColumnDropWidth: CGFloat = 48
     /// Height of the band at a screen's top and bottom edge that opens a
     /// dock (layout-model.md DD1).
-    public var dockDropBand: CGFloat = 24
+    public var dockDropBand: CGFloat = 32
     /// The top dock band, below the tab bar: the tab strip takes drops 8 pt
     /// below its edge (TabDragSession providers, space4), so the top band is
-    /// 8 pt deeper to leave the same 24 pt to hit as the other bands.
-    public var dockTopDropBand: CGFloat = 32
+    /// 8 pt deeper to leave the same 32 pt to hit as the other bands.
+    public var dockTopDropBand: CGFloat = 40
     /// Which docks own the frame's corners (cmux.json `layout.frameOrientation`).
     public var frameOrientation: FrameOrientation = .columnMajor
     /// cmux.json `layout.rows` (plans/cmux-next/rows.md O1 to O3): off, a
