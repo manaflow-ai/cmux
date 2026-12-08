@@ -203,6 +203,29 @@ class ScrollFrames(unittest.TestCase):
         self.assertEqual(rule["pct"], 37.5)  # 6 of a median of 24 is 25%, times 1.5
         self.assertNotIn("large.scroll_frames.stress_wheel_fling.worst_ms", rules)  # two runs say nothing about noise
 
+    def test_one_build_over_several_runs_is_one_control_and_two_builds_are_refused(self):
+        import large_session_scroll_noise as noise
+        with tempfile.TemporaryDirectory() as root:
+            def run(name, side, values, commit):
+                for n, value in enumerate(values, 1):
+                    folder = os.path.join(root, name, f"{side}-{n}")
+                    os.makedirs(folder)
+                    with open(os.path.join(folder, "report.json"), "w") as handle:
+                        json.dump(dict(scroll_report(value), run_here={"commit": commit}), handle)
+            run("a", "base", [10.0, 12.0], "aaaa")
+            run("b", "head", [11.0, 16.0], "aaaa")
+            run("c", "head", [30.0, 31.0, 32.0], "bbbb")
+            a, b, c = (os.path.join(root, name) for name in "abc")
+            # Two runs of two are no control each (under three runs); joined they are one of four.
+            alone, _ = noise.controls([f"{a}:base", f"{b}:head"])
+            self.assertEqual(summary.scroll_noise(alone), {})
+            joined, sources = noise.controls([f"{a}:base+{b}:head"])
+            rule = summary.scroll_noise(joined)["large.scroll_frames.stress_wheel_fling.dropped_pct"]
+            self.assertEqual((rule["control_range_abs"], rule["control_runs"]), (6.0, 4))
+            self.assertEqual((sources[0]["runs"], sources[0]["commit"]), (4, "aaaa"))
+            with self.assertRaises(SystemExit):
+                noise.controls([f"{a}:base+{c}:head"])
+
     def test_a_head_inside_the_control_noise_is_not_worse(self):
         gate = summary.scroll_gate(summary.summarize(scroll_runs([10.0], [12.5]))["metrics"], self.RULES)
         self.assertTrue(gate["ran"])
@@ -293,6 +316,38 @@ class ScrollLane(unittest.TestCase):
             self.assertEqual([params["action"] for _, params in deaf.calls], ["hover", "leave"])
         finally:
             lane.time.sleep = real_sleep
+
+    def test_the_memory_taker_never_goes_past_warn_and_ends_under_the_disk_floor(self):
+        import large_session_host_load as load
+        step = lambda level, swap=0.0, disk=60.0, held=10: load.next_step(level, swap, disk, held, 40, 3.0)
+        self.assertEqual(step(1), "take")                 # normal pressure, room left: one more GiB
+        self.assertEqual(step(2), "hold")                 # warn: no more is taken
+        self.assertEqual(step(4), "give4")                # past warn: memory goes back at once
+        self.assertEqual(step(1, swap=3.0), "hold")       # the swap cap stops the taking
+        self.assertEqual(step(2, swap=5.5), "give2")      # swap 2 GiB over its cap: memory goes back
+        self.assertEqual(step(1, held=40), "hold")        # the cap is held
+        self.assertEqual(step(0), "hold")                 # a level that cannot be read takes nothing
+        self.assertEqual(step(1, disk=34.9), "quit")      # under the disk floor: everything back, whatever the level
+        self.assertEqual(step(4, disk=34.9), "quit")
+        self.assertGreaterEqual(load.DISK_FLOOR_GIB, 35)
+
+    def test_the_filmed_scenario_is_told_and_never_gated(self):
+        lane = self.lane
+        flat = lane.summary({"stress_wheel_fling": {"frames": 900, "dropped_pct": 3.0}, lane.FILMED: {"frames": 800, "dropped_pct": 9.0}})
+        self.assertEqual(sorted(flat), ["stress_wheel_fling"])
+
+    def test_a_recorder_that_fails_does_not_lose_the_scenario(self):
+        class Arm:
+            out = tempfile.gettempdir()
+
+            def call(self, method, params=None, timeout=120):
+                raise RuntimeError("unknown method")
+
+        ran = []
+        movie = self.lane.filmed(Arm(), "x", lambda: ran.append(1))
+        self.assertEqual(ran, [1])
+        self.assertIn("unknown method", movie["start_error"])
+        self.assertIn("unknown method", movie["stop_error"])
 
     def test_a_window_with_no_frame_is_unmeasured_not_zero(self):
         row = self.lane.frame_metrics({"error": "unknown method"})
