@@ -200,7 +200,8 @@ struct NewTabBootPaintUnderPictureTests {
 
     // MARK: The page in a window, as `drawLastPage` leaves it (spare-pool's case, in Chromium and in WebKit)
 
-    /// A New Tab page that has not painted, in a window: in Chromium, or in WebKit (its window shows, so it draws frames).
+    /// A New Tab page that has not painted, in a window: in Chromium, or in WebKit (its window is ordered front; whether
+    /// WebKit draws frames in it is the Mac's: with no display routed to the test it draws none).
     private func newTabPage(chromium: Bool) async throws -> (AgentPaneView, NSWindow) {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
@@ -244,13 +245,22 @@ struct NewTabBootPaintUnderPictureTests {
         let model = view.model
         try #require(!model.hasPainted && !model.hasBootPainted, "fixture: the page painted before its picture stood")
 
+        // The picture's own bound: the longest it stays once the page may show, when no frame of the page reaches the
+        // window sooner. A WebKit page draws a frame (an animation frame, then a presentation update) only in a window a
+        // display shows; on a test Mac with no display routed it draws none, and its picture goes at this bound. So the
+        // bound is short there. Its clock starts when the page may show, never before: with it the arm proves the same
+        // order, frames or none. That frames in place take the picture is `AgentPanePageShownTests`'.
+        let bound: Duration = chromium ? .seconds(30) : .seconds(1)
+        // Past the WebKit page's bound: a boot paint that had started the picture's clock would have taken it by then.
+        let quiet: Duration = chromium ? .milliseconds(400) : .milliseconds(1500)
+
         // What `AgentTabContent.drawLastPage` does once a kept picture is on the pane, in its order. The picture is a
         // flag here: clearing it is the pane's `clearLaunchImage`, which tells the page (`onLaunchImageCleared`).
         var gone = false
         var paintedWhenItWent: Bool?
         view.standOverPicture()
         view.holdChromiumPageUntilPainted()
-        let mayClear = view.clearPictureWhenShown(limit: .seconds(30)) { [weak view] in
+        let mayClear = view.clearPictureWhenShown(limit: bound) { [weak view] in
             guard !gone, let view else { return }
             gone = true
             paintedWhenItWent = view.model.hasPainted
@@ -274,7 +284,7 @@ struct NewTabBootPaintUnderPictureTests {
             let flowed = try await drew(4, framesOf: view, within: .seconds(10))
             try #require(flowed, "fixture: the page drew no frames here, so nothing was proved")
         }
-        try await waitUntil(.milliseconds(400)) { gone }
+        try await waitUntil(quiet) { gone }
         #expect(!gone, "the picture went at the boot paint, before the page painted: complete picture, empty box, complete page")
         if chromium {
             #expect(view.holdsPageAway, "the page came back into the window before it painted")
@@ -284,7 +294,7 @@ struct NewTabBootPaintUnderPictureTests {
         try #require(model.hasPainted, "fixture: the paint was not taken as one")
         #expect(!view.holdsPageAway, "the page is not back in the window in the turn it painted")
         try await waitUntil(.seconds(10)) { gone }
-        #expect(gone, "the picture stayed after the page painted and its frames reached the window")
+        #expect(gone, "the picture stayed after the page painted and its frames reached the window, or past its bound")
         #expect(paintedWhenItWent == true, "the picture went before the page painted")
     }
 
