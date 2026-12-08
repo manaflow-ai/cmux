@@ -5,6 +5,12 @@ import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccoun
 /// the chat's harness family, such as a direct subscription, an API key, or a subrouter.
 export type ChatAccount = { id: string; name: string; kind?: string };
 
+export type AccountPreview =
+  | ({ source: "route" } & ChatAccount)
+  | { source: "profile" | "unavailable" };
+
+export type AccountPreviews = ReadonlyMap<string, AccountPreview>;
+
 /// A new local account, sent only through the native host.
 export type NewChatAccount = {
   id: string;
@@ -35,6 +41,8 @@ export type ChatAccountList = {
 /// this Mac's acpmux has them: acpmux refuses routes to Web and peer connections.
 export type ChatAccounts = {
   list(sessionId: string): Promise<ChatAccountList>;
+  /// The accounts a new chat can start on, keyed by exact local harness profile.
+  preview?(): Promise<AccountPreviews>;
   /** A local native gesture adds a route; it never changes the chat or default bindings. */
   add?(account: NewChatAccount): Promise<void>;
   /// `routeId` null puts the chat back on its default (workspace, family or global binding, else
@@ -77,6 +85,27 @@ export function signInName(source: string | undefined): string | undefined {
   // "No sign-in found" on a chat that works.
   if (!text || /^no sign-in/i.test(text) || LAUNCHER_SIGN_IN.test(text)) return undefined;
   return text.replace(/\s*\(.*\)\s*$/, "") || text;
+}
+
+/// An older daemon can answer the preview request with a regular route list.
+export function readAccountPreviews(reply: unknown): AccountPreviews {
+  const raw = (reply as { accountPreviews?: unknown } | null)?.accountPreviews;
+  const previews = new Map<string, AccountPreview>();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return previews;
+  for (const [harness, value] of Object.entries(raw)) {
+    const entry = value as { source?: unknown; id?: unknown; name?: unknown; kind?: unknown } | null;
+    if (entry?.source === "profile" || entry?.source === "unavailable") {
+      previews.set(harness, { source: entry.source });
+    } else if (entry?.source === "route" && typeof entry.id === "string" && typeof entry.name === "string") {
+      previews.set(harness, {
+        source: "route",
+        id: entry.id,
+        name: entry.name,
+        ...(typeof entry.kind === "string" ? { kind: entry.kind } : {}),
+      });
+    }
+  }
+  return previews;
 }
 
 /// A `_acpmux/route/list` reply as the chat's accounts. A route that says it does not serve the

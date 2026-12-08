@@ -1674,18 +1674,12 @@ export function ComposerPickers({
             ...(reasoningSlider ? { slider: true, sliderStyle: reasoningSliderStyle } : {}),
           }
         : undefined;
-  // Accounts are this Mac's acpmux routes: another machine's chat has none here.
-  const quickAccount: QuickMenuExtras["account"] =
-    menuAccountRow &&
-    chatAccounts &&
-    summary?.sessionId &&
-    !summary.host &&
-    summary.hostKind !== "cloud" &&
-    !onCloud &&
-    // A Cloud v2 chat runs on its machine with Cloud's model connection: this Mac's accounts are not its own.
-    !isCloudV2Chat(summary)
-      ? { sessionId: summary.sessionId, accounts: chatAccounts }
+  const localAccounts =
+    menuAccountRow && !summary?.host && summary?.hostKind !== "cloud" && !onCloud && (!summary || !isCloudV2Chat(summary))
+      ? chatAccounts
       : undefined;
+  const quickAccount =
+    summary?.sessionId && localAccounts ? { sessionId: summary.sessionId, accounts: localAccounts } : undefined;
   // Fast mode is one checkbox row after Account: on is any tier past off; a click turns it off, or on
   // at the first tier.
   const quickFast: QuickMenuExtras["fast"] =
@@ -1699,6 +1693,7 @@ export function ComposerPickers({
   const quick: QuickMenuExtras = {
     ...(quickEffort ? { effort: quickEffort } : {}),
     ...(quickAccount ? { account: quickAccount } : {}),
+    ...(localAccounts?.preview ? { accountPreview: localAccounts.preview } : {}),
     // The sign-in the chat's agent runs on, this Mac or Cloud (cmux#63167).
     ...(summary?.authSource ? { signIn: summary.authSource } : {}),
     ...(quickFast ? { fast: quickFast } : {}),

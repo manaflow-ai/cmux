@@ -66,6 +66,7 @@ import {
   symbolOf,
   twinRows,
   useAccountList,
+  useAccountPreviews,
   type QuickFamily,
   type QuickMenu,
   type QuickModel,
@@ -323,6 +324,7 @@ function Columns({
   const { families, current, effort, fast, auth, search, setup } = menu;
   const account = menu.ownModel ? undefined : menu.account;
   const accounts = useAccountList(open, account);
+  const previews = useAccountPreviews(open, menu.ownModel ? undefined : menu.accountPreview);
   const [addingAccount, setAddingAccount] = useState(false);
 
   const [tab, setTab] = useState(families.current);
@@ -1250,9 +1252,13 @@ function Columns({
   const otherRoutes = otherTabRoutes(ownerTab, owner?.id);
   const hasOtherRoutes = otherRoutes.length > 0;
   const onChatTab = owner?.id === families.current;
-  const activeAccount = onChatTab
-    ? accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active)
-    : undefined;
+  const preview = owner && !(onChatTab && account) ? previews?.get(owner.id) : undefined;
+  const activeAccount =
+    onChatTab && account
+      ? accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active)
+      : preview?.source === "route"
+        ? preview
+        : undefined;
   // No route bound on the chat's own harness: show the sign-in acpmux reports (SR2, subscription, API key), never a "CLI login" a launcher harness lacks (cmux#63167).
   // Only while the chat is known to be on its default: routes read with none bound (or none to read, a Cloud chat), and no account picked in this opening, whose agent has not reported yet.
   const onDefault = !account || (!!accounts.list && !accounts.list.active && !accounts.picked);
@@ -1271,18 +1277,23 @@ function Columns({
   const signedOut = (!!owner?.note && !!owner.logIn) || (authAppliesToOwner && !!auth && canSessionLogin(auth.verdict));
   // No harness (empty Starred tab) or one this Mac lacks: no account to open. Empty Starred draws a plain person ring, not a button; a missing harness draws nothing. The corner keeps the avatar's size so nothing moves.
   const avatarShown = !!owner && !owner.setUp;
-  const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
+  const routeFace: Face | undefined =
+    owner && preview?.source !== "unavailable" && (hasOtherRoutes || preview?.source === "profile")
+      ? { id: owner.id, name: owner.name }
+      : undefined;
+  const fallbackName =
+    preview?.source === "unavailable" ? t("picker.unavailable") : t("picker.harnessLogin");
   // An entry whose models run on no login of the harness's (the plan's included models) names that, never "CLI login".
   const planAccount = owner?.accountName;
   const face: Face | undefined = planAccount
     ? faceOf(undefined, planAccount)
     : signedOut
       ? undefined
-      : onChatTab && activeAccount
+      : activeAccount
         ? faceOf(activeAccount, t("picker.harnessLogin"))
         : signIn
           ? faceOf(undefined, signIn)
-          : (routeFace ?? faceOf(undefined, t("picker.harnessLogin")));
+          : (routeFace ?? faceOf(undefined, fallbackName));
   const ownerName = ownerTab?.name ?? owner?.name ?? "";
   // The tab's brand mark when its routes are other products (Gemini for Antigravity, Lucas 2026-11-25), else the route's own.
   const badge = ownerTab?.mark ?? owner?.mark ?? owner?.id;
@@ -1294,16 +1305,16 @@ function Columns({
     ? planAccount
     : signedOut
       ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
-      : onChatTab && activeAccount
+      : activeAccount
         ? activeAccount.name
-        : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
+        : (signIn ?? routeFace?.name ?? fallbackName);
   // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
   const faceDetail = signedOut
     ? owner?.logInLabel
       ? ownerName
       : t("picker.signInToUse", { harness: ownerName })
-    : [onChatTab && activeAccount ? kindLabel(activeAccount.kind) : undefined, accountHarness]
+    : [kindLabel(activeAccount?.kind), accountHarness]
         // Never the name again under itself ("Claude Code / Claude Code", cmux#66053): a harness
         // whose default route is named as the harness has nothing more to say there.
         .filter((part) => !!part && part !== faceName)

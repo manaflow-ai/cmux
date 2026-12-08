@@ -122,8 +122,14 @@ fn reason(error: &Value) -> &str {
 
 fn hub(root: &Path) -> Arc<Hub> {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE], "family": "claude",
-                               "env": {"ANTHROPIC_API_KEY": "zzprofilekey", "FAKE_AUTH_FAIL": "1"}}},
+        "harnesses": {
+            "fake": {"argv": ["python3", FAKE], "family": "claude",
+                     "env": {"ANTHROPIC_API_KEY": "zzprofilekey", "FAKE_AUTH_FAIL": "1"}},
+            "fake-alternate": {"argv": ["python3", FAKE], "family": "claude",
+                               "env": {"ACPMUX_PROFILE_ROUTE": "proxy-b"}},
+            "fake-codex": {"argv": ["python3", FAKE], "family": "codex",
+                           "env": {"ACPMUX_PROFILE_ROUTE": "codex-login"}}
+        },
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all",
         // No automatic continuation runs behind this test's own prompts (`auto_resume.rs`).
@@ -280,6 +286,7 @@ notes = "The work account"
     app.ok("_acpmux/route/list", json!({})).await;
     let mut web = client(&hub, Origin::Web);
     web.err("_acpmux/route/list", json!({})).await;
+    web.err("_acpmux/route/list", json!({"accountPreview": true})).await;
 
     // The default route reaches the harness; the profile's key and the
     // inherited token do not.
@@ -353,6 +360,22 @@ notes = "The work account"
     };
     assert_eq!(serves("proxy-b"), Some(json!(true)), "{listed}");
     assert_eq!(serves("codex-only"), Some(json!(false)), "{listed}");
+
+    let preview = app.ok("_acpmux/route/list", json!({"accountPreview": true})).await;
+    assert_eq!(
+        preview["accountPreviews"]["fake"],
+        json!({"source": "route", "id": "proxy-a", "name": "Proxy A", "kind": "subrouter"}),
+        "{preview}"
+    );
+    assert_eq!(
+        preview["accountPreviews"]["fake-alternate"]["id"], "proxy-b", "{preview}"
+    );
+    assert_eq!(
+        preview["accountPreviews"]["fake-codex"]["id"], "codex-login", "{preview}"
+    );
+    assert!(preview.get("bindings").is_none(), "{preview}");
+    assert!(!preview.to_string().contains("ROUTES_TEST_KEY"), "{preview}");
+    assert_eq!(listed["active"], json!({"routeId": "proxy-b", "scope": "chat"}), "{listed}");
     let bare = local.ok("_acpmux/route/list", json!({})).await;
     assert!(bare["routes"][0].get("serves").is_none(), "no session, no serves: {bare}");
 

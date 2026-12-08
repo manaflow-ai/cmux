@@ -705,7 +705,7 @@ import { turnPhase } from "./turnPhase";
 import { type ForumRule, forumRules } from "./rulesNoticeModel";
 import { type SignIn, SignInContext, signedOutHarnesses } from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
-import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
+import { type ChatAccounts, ChatAccountsContext, readAccountPreviews, readChatAccounts } from "./chatAccounts";
 import { ModelSwitchCatalog } from "./modelSwitch";
 import { localAccountSignIn, loginFor } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
@@ -2382,6 +2382,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               const client = directClient.current;
               if (!client) throw new Error("acpmux.notConnected");
               return readChatAccounts(await client.routes(sessionId));
+            },
+            preview: async () => {
+              const client = directClient.current;
+              if (!client) throw new Error("acpmux.notConnected");
+              return readAccountPreviews(await client.routeAccountPreviews());
             },
             set: switchRoute,
             setDefault: async (family, routeId) => {
