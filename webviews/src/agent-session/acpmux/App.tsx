@@ -2169,6 +2169,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Every harness this Mac's acpmux last found signed out, for the model picker's rail (cx-ae9eb):
   // read once the direct client connects (a restored pane connects after first render) and after a Log In.
   const [signedOut, setSignedOut] = useState<Record<string, string>>({});
+  // A model probe refused since the last read (agy's "Authentication required"): acpmux now reports that harness
+  // signed out, so the rows are read again and its tab offers Log In (Leo Int 2026-12-08: a bare "Unavailable").
+  const probeRefusals = catalog
+    .flatMap((entry) => (entry.unavailable && entry.probeFailed ? [`${entry.id}:${entry.unavailable}`] : []))
+    .join("\n");
   // The same rows, for Harness updates available (harnessUpdateList.ts): every outdated agent CLI.
   const [healthRows, setHealthRows] = useState<readonly unknown[]>([]);
   const healthRowsRef = useRef(healthRows);
@@ -2202,7 +2207,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => {
       live = false;
     };
-  }, [connected, agentLocal, healthRecheck, catalogSource]);
+  }, [connected, agentLocal, healthRecheck, catalogSource, probeRefusals]);
   // Every outdated agent CLI on this Mac for the model menus (Leo 2026-11-12, ask-3fdf0982ec): the
   // chat's own via its offer (Restart Chat follows), others updated in place.
   const harnessName = useCallback(
