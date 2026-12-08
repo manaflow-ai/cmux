@@ -29,7 +29,9 @@ public import CmuxNextDesign
     public func show(themes: SidebarStatesPlaygroundThemes) {
         let window = window ?? SidebarStatesPlaygroundView.makeWindow(
             renderer: SidebarStatesPlaygroundRenderer(design: design, themes: themes),
-            sections: [GroupBackgroundPlaygroundSection().section(), WorkspaceColorPlaygroundSection().section()] + sections(),
+            sections: [BusyUnreadPlaygroundSection().section(),
+                       GroupBackgroundPlaygroundSection().section(),
+                       WorkspaceColorPlaygroundSection().section()] + sections(),
             cardsView: cardsView?(themes),
             initialTab: cardsView == nil ? 1 : 0
         )
