@@ -1,6 +1,7 @@
 import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextAppCore
 import CmuxNextChiefPetWiring
 import CmuxNextCloud
 import CmuxNextCompat
@@ -203,13 +204,15 @@ extension AgentTabStore {
             // Without the palette's actions: they fill in after the page shows (``NewTabPage/fillPaletteActions(_:)``).
             var page = NewTabPage.page(services, selected: tab, paletteActions: false)
             page.cwd = cwd ?? page.cwd
+            let pageCwd = tab == nil ? NewTerminalFolderPolicy.localPageFolder(page.cwd) : page.cwd
             NewTabPage.fillPaletteActions(services)
             // Keys typed since Cmd-N wait for this page's field (NewTabInputCoordinator, cx-kql5h);
             // the token comes per workspace (``firstPage(cwd:token:)``).
             let input = services.keyRouter.newTabInputCoordinator
-            var handler = NewTabPage.handler(services, cwd: cwd) { [weak services] key, request in
+            var handler = NewTabPage.handler(services, cwd: pageCwd) { [weak services] key, request in
                 guard let services, let (tab, pane) = services.locateTab(key, onMachine: beside?.machine ?? services.machines.local.machineID), let controller = services.paneController(for: pane) else { return }
-                NewTabPage.replace(key, with: request, cwd: request.cwd ?? tab.cwd, in: controller)
+                let resolved = NewTerminalFolderPolicy.resolvedFirstPageCwd(explicit: request.cwd, pageCwd: pageCwd, pickedAgentHome: services.agentTabs.pickedAgentHome(of: tab.id, machine: services.agentTabs.daemonListing(tab)?.machineID), uninherited: { NewTerminalStart.uninherited(.tab, services: services, daemon: controller.daemon, besides: tab) }, inherited: { NewTerminalStart.inherited(besides: tab, in: pane, services: services) }, tabCwd: tab.cwd)
+                NewTabPage.replace(key, with: request, cwd: resolved, in: controller)
             }
             handler.inputReady = { [weak input] key, token in input?.pageReady(token, key: key) }
             return (page, handler)
