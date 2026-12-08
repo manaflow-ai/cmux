@@ -36,7 +36,7 @@
     "agentPane.display.transcriptView": "normal",
     "agentPane.display.font.preset": "system",
     "agentPane.display.modelPickerStyle": "menu",
-    "agentPane.composerLook": "auto",
+    "agentPane.composerLook": "claude-code",
     "agentPane.composerPlaceholder": "",
     "tabs.newTabApp": "local/customize",
     "notifications.delivery.permissionRequest": "banner",

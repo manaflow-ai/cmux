@@ -130,6 +130,18 @@ fn the_claude_code_look_tucks_the_transcript_to_the_composers_plus() {
     );
 }
 
+/// The Claude Code app's composer: the prompt alone in the box over one row of +, access, model and
+/// effort, the mic and a round Send (composerLook.ts `claude-code`), not cmux's own (customize-app-profiles
+/// parity r31: "+, / and a return-arrow send sit inside the field").
+#[test]
+fn the_claude_code_look_draws_the_claude_code_composer() {
+    let profile = find("claude-code-app").expect("no claude-code-app recipe").profile().unwrap();
+    assert_eq!(
+        profile.settings.get("agentPane.composerLook"),
+        Some(&serde_json::json!("claude-code"))
+    );
+}
+
 #[test]
 fn every_shortcut_a_recipe_binds_is_an_action_cmux_has() {
     for recipe in RECIPES {
