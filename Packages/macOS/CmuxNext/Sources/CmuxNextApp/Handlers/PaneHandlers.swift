@@ -82,8 +82,8 @@ enum PaneHandlers {
         // Tab page as from any chat, its chips on that chat's agent and Cloud (NewTabPage.startAs; Austin, 2026-12-02:
         // "it should open the gui chat with whatever is selected's settings").
         let splitDirection: SplitDirection = (direction == .down || direction == .up) ? .down : .right
-        if !page, CloudFrontedChats.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
-                                                cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
+        if !page, CloudChatFocus.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
+                                             cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
         // The pane's own daemon: a CLI run can target a pane of a machine
         // other than the active window's.
         let daemon = ctx.services.daemon(for: pane)
@@ -117,7 +117,7 @@ enum PaneHandlers {
                                                                     page: page, shown: controller != nil)) else {
             return ctx.refuse(MiscHandlerStrings.daemonOffline)
         }
-        let cwd = plan.cwd
+        let cwd = plan.cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon)
         let planEdge = PaneEdge(rawValue: plan.edge) ?? edge(direction)
         switch (plan.action, tool) {
         case ("pageSplit", _):
@@ -134,18 +134,21 @@ enum PaneHandlers {
             NewTabPage.split(dock, edge: planEdge, startAs: NewTabPage.startAs(from: dock))
             return
         case ("dockColumn", .besideDock(let dock)):
-            dock.workspace?.newColumn(after: dock.layoutPaneID, options: SpawnOptions(cwd: cwd, workspace: workspace, keep: keep))
+            let size = dock.workspace.flatMap { workspaceProjectedNewColumnTerminalSize($0, after: dock.layoutPaneID) }
+            dock.workspace?.newColumn(after: dock.layoutPaneID, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace, keep: keep))
             return
         default:
             break
         }
         let axis: SplitAxis = plan.horizontal ? .horizontal : .vertical
-        let sizing = insertion?.sizing ?? controller.flatMap { content?.layoutModel.splitSizingChanges(splitting: $0.layoutPaneID, axis: axis) } ?? []
+        let sizingPolicy = insertion == nil ? LayoutSizingCoordinator.splitPolicy(daemon: daemon, layoutModel: content?.layoutModel) : nil
+        let sizing = sizingPolicy != nil ? [] : (insertion?.sizing ?? controller.flatMap { content?.layoutModel.splitSizingChanges(splitting: $0.layoutPaneID, axis: axis) } ?? [])
         let daemonDirection = SplitDirection(rawValue: plan.daemonDirection) ?? .right
         let swapTowards = plan.swapTowards.flatMap(PaneDirection.init(rawValue:))
         let intent = content?.beginFocusIntent()
+        let splitSize = controller.flatMap { paneProjectedSplitTerminalSize($0, axis: axis, insertFirst: swapTowards != nil) }
         let command = PaneSplitCommand(pane: handle, direction: daemonDirection,
-                                       options: SpawnOptions(cwd: cwd, workspace: workspace, keep: keep), swapTowards: swapTowards, around: insertion?.around)
+                                       options: SpawnOptions(cwd: cwd, size: splitSize, workspace: workspace, keep: keep, sizing: sizingPolicy), swapTowards: swapTowards, around: insertion?.around)
         // Cmd+D (and Split Left/Up with `split-before-v1`) on a daemon with client keys: the new pane shows and takes focus
         // in this frame (plans/cmux-next/remote-state-ownership.md S3); otherwise after the reply.
         let provisional = command.isOptimistic(on: daemon) ? ProvisionalPane() : nil
@@ -157,12 +160,9 @@ enum PaneHandlers {
         let keys = ctx.services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, earlyTab: daemon.queuesCreatingInput ? provisional?.tabID : nil, tab: provisional?.tabID, machine: daemon.machineID)
         // The provisional pane is in the store now, and the window lays it out and mounts it in this
         // turn, so it draws in the key's frame (instant-new-surfaces), not after a main-actor hop.
-        // The split and the even sizing of its chain are one gesture: hold the chain's target
-        // before waiting for the daemon even on the compatibility path. Optimistic splits also
-        // show their provisional pane in this frame; older daemons cannot show that pane until
-        // the reply, but their existing chain must not wait for a second sizing phase. The ratio
-        // intents go once the daemon made the split.
-        let shownSizing = content?.layoutModel.showSplitSizing(sizing)
+        // On daemons with `split-sizing-policy-v1` (non-divider splits), `ProvisionalSplit` equalizes the
+        // optimistic tree and the daemon commits the sizing atomically, skipping the 2-RPC dance entirely.
+        let shownSizing = sizing.isEmpty ? nil : content?.layoutModel.showSplitSizing(sizing)
         if provisional == nil { content?.layoutView.syncWithModel() }
         let intended = provisional.map { provisional in
             defer { BenchSpans.measure("split.layout") { content?.applyCurrent() } }

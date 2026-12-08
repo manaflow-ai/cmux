@@ -344,9 +344,13 @@ final class PageFloatingOverlays {
     /// Whether a click at `view`'s center goes to the overlay host
     /// (diagnostics); nil when it is not presented.
     func takesMouse(_ view: NSView) -> Bool? {
-        guard let window = view.window?.parent, view.superview != nil,
-              let host = WindowOverlayHost.existingHost(for: window) else { return nil }
-        let frame = view.convert(view.bounds, to: nil)
+        guard let viewWindow = view.window, view.superview != nil else { return nil }
+        let host = viewWindow.parent.flatMap(WindowOverlayHost.existingHost(for:)).flatMap { $0.panel === viewWindow ? $0 : nil }
+            ?? WindowOverlayHost.existingHost(for: viewWindow).flatMap { host in
+                host.isRootInWindow && host.panel.planeContainer.superview.map { view.isDescendant(of: $0) } == true ? host : nil
+            }
+        guard let host, let root = host.panel.planeContainer.superview else { return nil }
+        let frame = view.convert(view.bounds, to: root)
         return host.acceptsMouse(at: NSPoint(x: frame.midX, y: frame.midY))
     }
 

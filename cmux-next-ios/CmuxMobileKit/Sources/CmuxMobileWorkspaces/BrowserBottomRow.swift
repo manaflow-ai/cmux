@@ -133,7 +133,8 @@ struct BrowserBottomRow: View {
         .accessibilityIdentifier("browser.bottomRow")
     }
 
-    /// ‹ › in one glass capsule, the old bottom bar's back | forward.
+    /// ‹ › in one glass capsule, the old bottom bar's back | forward. A side with nowhere to go keeps
+    /// its chevron in the system's disabled tint on the glass, as Safari's do (`tabsKitHistoryGlyph`).
     private func history(_ m: Metrics) -> some View {
         let half = m.historyWidth / 2
         let back = tab.navigation.canGoBackInPage, forward = tab.navigation.canGoForward
@@ -143,14 +144,14 @@ struct BrowserBottomRow: View {
                     .frame(width: half, height: m.control).contentShape(.rect)
             }
             .disabled(!back)
-            .foregroundStyle(back ? theme.colors.label : theme.colors.glyphDisabled)
+            .tabsKitHistoryGlyph(enabled: back)
             .accessibilityLabel("Page Back")
             Button(action: onForward) {
                 Image(systemName: "chevron.right").font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
                     .frame(width: half, height: m.control).contentShape(.rect)
             }
             .disabled(!forward)
-            .foregroundStyle(forward ? theme.colors.label : theme.colors.glyphDisabled)
+            .tabsKitHistoryGlyph(enabled: forward)
             .accessibilityLabel("Page Forward")
         }
         .buttonStyle(.cmuxPressGlass)

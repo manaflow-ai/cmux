@@ -8,6 +8,7 @@ import CmuxNextDesign
 import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding
+import CmuxNextPalette
 
 /// Import and default-app actions. Import from Browser and Make cmux Yours (on the current settings; Skip restores them) open
 /// the tool window (`OnboardingService`); Make cmux the Default Terminal asks macOS directly
@@ -18,6 +19,14 @@ enum OnboardingHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services; registry.bindEffect("home.showSetup") { invocation in services.onboarding.setup.reopen(); _ = registry.perform("home.show", invocation: invocation); _ = registry.perform("home.openChief", invocation: invocation); return .done }
         registry.bind("importFromBrowser", run: { _ in services.onboarding.show(step: .importData) }); registry.bindEffect("home.makeItYours") { _ in services.onboarding.show(step: .makeItYours); return .done }
+        services.palette.sources.extraProviders.append(AsyncPaletteProvider(id: "onboarding.immersive", showsItemsForEmptyQuery: false) { [weak services] in
+            guard let services else { return [] }
+            var item = PaletteItem(id: "onboarding.immersive", title: "Immersive Onboarding", symbol: "sparkles", section: RegistryPaletteProvider.section(for: .window),
+                keywords: ["onboarding", "immersive", "welcome", "tour", "intro", "replay", "getting started", "first run", "splash"],
+                primary: PaletteCommand(id: "run", title: "Immersive Onboarding", symbol: "return", effect: .perform { [weak services] in services?.onboarding.showImmersiveOnboarding() }),
+                frecencyKey: "onboarding.immersive")
+            item.aliases = ["replay immersive onboarding", "start immersive onboarding", "welcome tour", "onboarding tour"]; return [item]
+        })
         BrowserImportGate(host: services).install(into: registry) { BrowserImportOfferStrings.turnedOff }
         registry.bind("browserProfile.removeImportedData", run: { invocation in
             let record = try context.browserProfile(invocation), sync = services.onboarding.historySync
@@ -113,7 +122,7 @@ enum OnboardingHandlers {
                 guard let reply = try? await AppOnboardingServices(owner: services.onboarding).classicImportClient().probe(.manual),
                       reply.available else { return .unavailable }
                 return reply.alreadyImported ? .alreadyImported : .available
-            }, autoCloud: AutoCloudMove(cli: services.bundledCLI, settings: { services.settings }))
+            })
     }
 
     /// Import Workspaces from Classic cmux as every entrypoint runs it (the action, the cmux

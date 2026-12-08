@@ -2,12 +2,23 @@
 import SwiftUI
 
 /// A horizontal scroll view's affordance: a 16 pt trailing fade while more content is
-/// off screen to the right (code, tables, chips). Apply to the `ScrollView(.horizontal)`.
+/// off screen to the right (code, tables, chips). Apply to the `ScrollView(.horizontal)` or
+/// `HorizontalScroll`.
 struct TrailingOverflowFade: ViewModifier {
     var width: CGFloat
     @State private var more = false
+    @Environment(\.stillDrawing) private var still
 
     func body(content: Content) -> some View {
+        if still != nil {
+            // A still runs no scroll callbacks: its `HorizontalScroll` draws the fade it would show.
+            content.environment(\.stillOverflowFade, width)
+        } else {
+            live(content)
+        }
+    }
+
+    private func live(_ content: Content) -> some View {
         content
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.x + geometry.containerSize.width < geometry.contentSize.width - 1

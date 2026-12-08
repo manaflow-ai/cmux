@@ -1,5 +1,5 @@
-// Text on glass keeps its floor (glass.css "TEXT ON GLASS KEEPS ITS FLOOR"; Leo, 2026-11-20: "WHERE IS
-// THE GLASS EVERYWHERE ALL THESE STUPID F***ING HOVER TOOLTIPS AND HOVER PREVIEW SHIT"; hq#15378: the
+// Text on glass keeps its floor (glass.css "Text on glass keeps its floor"; Leo, 2026-11-20: "WHERE IS
+// the glass everywhere all these stupid hover tooltips and hover preview stuff"; hq#15378: the
 // composer's Model menu let the chat read through its list). In a see-through Chromium page a popup,
 // tooltip or hover card that nothing blurs under (over the composer, or before the App draws its glass)
 // lays the theme surface under its tint at no less than --surface-text-min, whatever the

@@ -1,5 +1,5 @@
-// Leo, 2026-11-22: "FUCKING RECONNECTING JUST LET ME SEND WHY WOULD IT FUCKING BLOCK SENDS IN THE
-// FIRST PLACE STUPID STUPID FUCKING DESIGN". Prompts sent while the pane has no link are taken at
+// Leo, 2026-11-22: "Reconnecting just let me send why would it block sends in the
+// first place stupid stupid design". Prompts sent while the pane has no link are taken at
 // once, drawn as pending rows, kept on disk, and go once each, in order, when the link is back.
 import { expect, test } from "bun:test";
 import type { AcpmuxSnapshot } from "./model";

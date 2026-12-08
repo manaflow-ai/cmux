@@ -1,0 +1,24 @@
+{
+  "id": "mac-start-from-phone",
+  "title": "A Mac whose cmux is quit, with Let Your Phone Start cmux on, shows Start cmux in Workspaces; a tap signs a wake with the phone's identity key, says \"Starting cmux on <Mac>…\" until the Mac comes online, and says why it did not start, offering Start cmux again only where that can help (never a bare Try Again); a Mac with no standby helper shows the plain offline state with no button",
+  "source": ["aziz:cold-mac-warmup-2026-12-04"],
+  "kit": [
+    "CmuxMobileModelTests/MacStartsTests",
+    "CmuxMobileLiveTests/MacWakeTests"
+  ],
+  "ui": [
+    "StartMacFromPhoneUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacStarts.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MacWake.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+MacStart.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/OfflineMacEmptyState.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/MockMacStandby.swift",
+    "cmux-next-ios/UITests/StartMacFromPhoneUITests.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/standby.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/standby_helper.rs",
+    "cmux-next-ios/backend/src/standby.ts"
+  ]
+}

@@ -1,4 +1,4 @@
-import CmuxNextActions
+public import CmuxNextActions
 import CmuxNextCompat
 public import CmuxNextDaemon
 import Foundation
@@ -49,6 +49,10 @@ public final class ReopenCoordinator {
     private var closesByMachine: [String: MachineCloseState] = [:]
     private var closeWaiters: [CheckedContinuation<Void, Never>] = []
     private var reopenLanes: [String: Task<Void, Never>] = [:]
+    var nextCloseSizingWaiterID: UInt64 = 0
+    var activeCloseSizing: [String: Int] = [:]
+    var activeTabReopens: [String: Int] = [:]
+    var closeSizingWaiters: [String: [(id: UInt64, continuation: CheckedContinuation<Void, Never>)]] = [:]
     private var queuedReopenCount: Int = 0
     private var queuedReopenTail: Task<Void, Never>?
 
@@ -185,7 +189,7 @@ public final class ReopenCoordinator {
     public func endClose(
         _ token: CloseToken,
         succeeded: Bool,
-        currentClosedIDs: @MainActor () -> Set<String>,
+        currentClosedIDs: @escaping @MainActor () -> Set<String>,
         waitForClosedChange: @MainActor (@escaping @MainActor () -> Bool) async -> Void
     ) async {
         guard var state = closesByMachine[token.machineID], state.activeTokens.contains(token.id) else { return }
@@ -263,7 +267,7 @@ public final class ReopenCoordinator {
         on daemon: DaemonService,
         label: String,
         expectRecord: Bool = true,
-        run: @escaping @Sendable (DaemonConnection) async throws -> Void
+        run: @escaping DaemonCommandBody
     ) -> ActionWork {
         let token = beginClose(on: daemon, expectRecord: expectRecord)
         // task-owner: caller tracks returned ActionWork in ActionRegistry

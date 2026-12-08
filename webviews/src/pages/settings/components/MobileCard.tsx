@@ -49,6 +49,20 @@ export function MobileCard() {
         <ActionRow title={state.how_title} help={state.how}>
           {null}
         </ActionRow>
+        {state.standby?.line && (
+          <div data-mobile-standby={state.standby.state ?? ""}>
+            <ActionRow title={state.standby.title} help={state.standby.line}>
+              {null}
+            </ActionRow>
+          </div>
+        )}
+        {state.standby?.sleep && (
+          <div data-mobile-sleep="">
+            <ActionRow title={state.standby.sleep_title} help={state.standby.sleep}>
+              {null}
+            </ActionRow>
+          </div>
+        )}
       </div>
       {state.allowed && (state.pending?.length ?? 0) > 0 && (
         <>

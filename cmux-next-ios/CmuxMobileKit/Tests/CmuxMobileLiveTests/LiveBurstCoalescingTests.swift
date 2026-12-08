@@ -46,6 +46,124 @@ import Testing
         await sync.unbind()
     }
 
+    /// Titles that wait for the drain while newer ones arrive for the same terminals are dropped:
+    /// the queue holds one title a terminal, however far behind the drain is. It held every one
+    /// (a 10,000-row list being read while 500 agents' spinners turned: the list then ran minutes
+    /// behind the Mac, and the queue grew without end).
+    @Test(.timeLimit(.minutes(1))) func aWaitingTitleIsDroppedForANewerOneOfItsTerminal() async throws {
+        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 30))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
+        await sync.refresh()
+        await sync.waitForUpdates()
+        var frames: [@MainActor () -> Void] = []
+        sync.nextFrame = { frames.append($0) }
+        var rows: Set<String> = []
+        sync.onRows = { _, ids, _ in rows.formUnion(ids) }
+        let dropped = sync.supersededTitles
+        // 100 rounds over 30 terminals before the drain runs once.
+        for round in 0..<3000 {
+            sync.handle(.titleChanged(surface: round % 30 + 1, title: "t\(round)"))
+        }
+        #expect(sync.backlog <= 30, "\(sync.backlog) events wait: one title a terminal at most")
+        #expect(sync.supersededTitles - dropped >= 2940)
+        await sync.waitForUpdates()
+        #expect(sync.backlog == 0)
+        for frame in frames { frame() }
+        // Every terminal's row, at its newest title.
+        #expect(rows.count == 30)
+        for surface in [1, 15, 30] {
+            let row = sync.tree?.workspaces.first { $0.id == "rig-ws-\(surface)" }
+            #expect(row?.tabs.first?.title == "t\(2970 + surface - 1)")
+        }
+        await sync.daemon?.close()
+        await sync.unbind()
+    }
+
+    /// The wait between two whole-tree publications grows with the list: none under 1,000
+    /// workspaces, a second at 10,000 and beyond.
+    @Test func aLongListsWholeTreesWaitLongerTheLongerItIs() {
+        #expect(WorkspaceSync.topologyInterval(rows: 0) == 0)
+        #expect(WorkspaceSync.topologyInterval(rows: 999) == 0)
+        #expect(WorkspaceSync.topologyInterval(rows: 1_000) == 0.1)
+        #expect(WorkspaceSync.topologyInterval(rows: 5_000) == 0.5)
+        #expect(WorkspaceSync.topologyInterval(rows: 10_000) == 1)
+        #expect(WorkspaceSync.topologyInterval(rows: 50_000) == 1)
+    }
+
+    /// A workspace added on the fake Mac, as its daemon announces one (`LiveFloodDaemon.addWorkspace`).
+    private func added(_ surface: Int, revision: Int) throws -> DaemonEvent {
+        let row: [String: Any] = [
+            "id": surface, "key": "rig-ws-\(surface)", "name": "Agent \(surface)",
+            "screens": [["id": surface, "active": true, "active_pane": surface,
+                         "panes": [["id": surface, "active_tab": 0,
+                                    "tabs": [["surface": surface, "kind": "pty", "title": "zsh", "cwd": "/tmp"]]]]]],
+        ]
+        let event: [String: Any] = ["event": "workspace-added", "workspace": surface, "index": 0,
+                                    "workspace_revision": revision, "entity": row]
+        return DaemonEvent.parse(try JSONSerialization.data(withJSONObject: event))
+    }
+
+    /// A long list's whole tree (a workspace came, went or moved) goes out at once after a quiet
+    /// interval, then waits for the interval: the rows the store holds take their changes
+    /// meanwhile, and one tree with everything since follows. Each one published on its own was a
+    /// pass over every row of the store, the inbox and the Feed, several times a second.
+    @Test(.timeLimit(.minutes(1))) func aLongListsWholeTreeWaitsForItsInterval() async throws {
+        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5, rows: 1_200))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
+        await sync.refresh()
+        await sync.waitForUpdates()
+        #expect(sync.tree?.workspaces.count == 1_200)
+        var frames: [@MainActor () -> Void] = []
+        sync.nextFrame = { frames.append($0) }
+        var now: TimeInterval = 1_000
+        sync.clock = { now }
+        var timers: [@MainActor () -> Void] = []
+        sync.after = { _, work in timers.append(work) }
+        var trees: [Int] = []
+        var rows: [Set<String>] = []
+        sync.onTree = { trees.append($0.workspaces.count) }
+        sync.onRows = { _, ids, _ in rows.append(ids) }
+        func frame() {
+            let due = frames
+            frames = []
+            for run in due { run() }
+        }
+        // The first after a quiet interval: at once.
+        sync.handle(try added(1_201, revision: 2))
+        await sync.waitForUpdates()
+        frame()
+        #expect(trees == [1_201])
+        // Inside the interval (0.12 s at 1,200 rows): the tree waits, the rows held go on.
+        now += 0.01
+        sync.handle(try added(1_202, revision: 3))
+        sync.handle(.titleChanged(surface: 1, title: "one"))
+        await sync.waitForUpdates()
+        frame()
+        #expect(trees == [1_201])
+        #expect(timers.count == 1)
+        #expect(sync.heldTopologies == 1)
+        #expect(rows.last?.contains("rig-ws-1") == true)
+        sync.handle(try added(1_203, revision: 4))
+        await sync.waitForUpdates()
+        frame()
+        #expect(trees == [1_201])
+        #expect(timers.count == 1, "one wait for the trees held")
+        // The interval ends: one tree, with both.
+        now += 1
+        for timer in timers { timer() }
+        #expect(trees == [1_201, 1_203])
+        // Quiet again: the next one goes out at once.
+        now += 1
+        sync.handle(try added(1_204, revision: 5))
+        await sync.waitForUpdates()
+        frame()
+        #expect(trees == [1_201, 1_203, 1_204])
+        await sync.daemon?.close()
+        await sync.unbind()
+    }
+
     /// An agent's change and a title after it, in one frame: the frame's one publication still says
     /// an agent changed, so the coordinator hands the rows to the Feed's agent check (an ask the
     /// person answered in the Mac's terminal resolves, `TerminalFeed.treeChanged`). A frame that

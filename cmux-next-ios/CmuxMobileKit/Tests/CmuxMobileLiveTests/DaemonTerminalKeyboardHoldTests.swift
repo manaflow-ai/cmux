@@ -52,7 +52,7 @@ import Testing
     }
 
     private func session() -> (DaemonTerminalSession, () -> [TerminalSessionEvent]) {
-        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
         var seen: [TerminalSessionEvent] = []
         session.start { seen.append($0) }
         session.handle(FakeTerminalDaemon.line(["event": "vt-state", "surface": 7, "cols": 53, "rows": 40,

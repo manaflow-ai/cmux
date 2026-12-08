@@ -1,6 +1,6 @@
 """Chat row parity flows (feat-cmux-next-ios-chat-rows-parity, cmux#25834 slices A and C):
 cmux slash commands (/status, /fork, /continue), Edit and Resend of an earlier prompt,
-Resume of a paused queue, video and PDF attachments, Send Message… to the Chief about a
+Resume of a paused queue, video and PDF attachments, Mention in Chief… to the Chief about a
 workspace or a tab, and the New Agent Chat shortcut.
 
 Same rig as pq.py, pq_tabs.py and pq_rows.py: the phone app in ONE headless simulator, the
@@ -496,7 +496,7 @@ def chief_messages(limit=6):
 
 
 def message(j, label):
-    """A workspace row's menu and a tab's page menu. After: Send Message…: a message to the Chief
+    """A workspace row's menu and a tab's page menu. After: Mention in Chief…: a message to the Chief
     starting with the workspace's (then the tab's) cmux link, read back from the Mac's Chief
     conversation."""
     ws = t.seed("crows-msg", terminals=1)
@@ -506,18 +506,18 @@ def message(j, label):
     out["row_menu"] = labels(j)
     pq.shot(f"message-{label}-row-menu")
     if label == "before":
-        out["row_has"] = "Send Message…" in out["row_menu"]
+        out["row_has"] = "Mention in Chief…" in out["row_menu"]
         dismiss(j)
         t.open_ws(j, ws["name"])
         pq.open_grid(j)
         j.sim.tap_el(t.card(j, "p2tabs-t1"))
         time.sleep(2)
         out["page_menu"] = page_menu(j)
-        out["page_has"] = "Send Message…" in out["page_menu"]
+        out["page_has"] = "Mention in Chief…" in out["page_menu"]
         pq.shot("message-before-page-menu")
         dismiss(j)
         return out
-    r.tap(j, "Send Message…")
+    r.tap(j, "Mention in Chief…")
     # No sheet (I37): the Chief opens with the workspace's link in its message box.
     field = j.sim.wait(ident="conversation.composer.text", timeout=8)
     check(field, "no Chief message box")
@@ -535,7 +535,7 @@ def message(j, label):
     time.sleep(2)
     out["page_menu"] = page_menu(j)
     pq.shot("message-after-page-menu")
-    page_row(j, "Send Message…")
+    page_row(j, "Mention in Chief…")
     field = j.sim.wait(ident="conversation.composer.text", timeout=8)
     check(field, "no Chief message box from the tab")
     check("cmux://tab/" in (field.value or ""), f"no tab link in the message box: {field.value!r}")
@@ -594,8 +594,7 @@ def shortcut(j, label):
 def stopall(j, label):
     """Two chats working on the Mac at once: one the phone started (a long turn sent from the
     phone) and one the Mac started (rig setup, over its local acpmux socket). The Agent Chats
-    list's Filter menu (only Chats and Archived) and Stop All Agents, the top bar's own button
-    beside it. After: Stop All Agents, confirmed: acpmux ends the phone's chat's turn
+    list's Filter menu. After: Stop All Agents, confirmed: acpmux ends the phone's chat's turn
     (`turn_result` cancelled) and keeps the Mac's running (only its owner stops it), and the
     phone says so."""
     st = chat_seed(j, key="crows_stop", turns=("ONE",))
@@ -620,25 +619,21 @@ def stopall(j, label):
     time.sleep(3)
     f = j.sim.wait(ident="agentChats.filter", timeout=10) or j.sim.wait(label="Filter", timeout=5)
     check(f, "no Agent Chats filter")
-    out["top_bar_stop_all"] = bool(j.sim.find(ident="agentChats.stopAll"))
     j.sim.tap_el(f)
     time.sleep(1.2)
     out["filter_menu"] = labels(j)
     pq.shot(f"stopall-{label}-menu")
-    dismiss(j)
     if label == "before":
-        out["has_stop_all"] = out["top_bar_stop_all"] or "Stop All Agents" in out["filter_menu"]
+        out["has_stop_all"] = "Stop All Agents" in out["filter_menu"]
+        dismiss(j)
         r.acpmux("session/cancel", {"sessionId": mac_sid})
         r.acpmux("session/cancel", {"sessionId": st["session"]})
         return out
-    time.sleep(0.6)
-    stop = j.sim.wait(ident="agentChats.stopAll", timeout=5) or j.sim.wait(label="Stop All Agents", kind="Button", timeout=3)
-    check(stop, "no Stop All Agents in the top bar")
-    j.sim.tap_el(stop)
+    r.tap(j, "Stop All Agents")
     time.sleep(1)
     pq.shot("stopall-after-confirm")
     out["confirm"] = labels(j)
-    # The confirmation (a popover from the top bar's button): its Stop All Agents.
+    # The confirmation (a popover from the menu's button): its Stop All Agents.
     check(j.sim.find(contains="Each agent stops its current turn"), "no confirmation")
     buttons = j.sim.find(label="Stop All Agents", kind="Button")
     check(buttons, "no confirmation button")

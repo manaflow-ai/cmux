@@ -77,27 +77,36 @@ class FakeScroller extends FakeNode {
   /// Not shown (`display: none`): no box, an offset that reads 0 and takes no write. The offset it had
   /// is back when it shows again.
   hidden = false;
+  /// A DOM without layout (a test's JSDOM): the content reads no height, and an offset stays as set.
+  layoutless = false;
   writes = 0;
+  /// The px the offset is held in: 2 for a chat too tall for a browser's scroller to hold each px.
+  coarse = 1;
   private top = 0;
   private view = 400;
   get clientHeight() {
     return this.hidden ? 0 : this.view;
   }
+  getBoundingClientRect() {
+    return { height: this.clientHeight, top: 0, bottom: this.clientHeight, left: 0, width: 0 };
+  }
   set clientHeight(value: number) {
     this.view = value;
   }
   get scrollHeight() {
-    return this.hidden ? 0 : Math.round(parseFloat(this.spacer.style.height ?? "0") || 0);
+    if (this.hidden || this.layoutless) return 0;
+    return Math.round(parseFloat(this.spacer.style.height ?? "0") || 0);
   }
   get scrollTop() {
     if (this.hidden) return 0;
+    if (this.layoutless) return this.top;
     this.top = Math.max(0, Math.min(this.top, this.scrollHeight - this.clientHeight));
     return this.top;
   }
   set scrollTop(value: number) {
     if (this.hidden) return;
     this.writes += 1;
-    this.top = value;
+    this.top = Math.round(value / this.coarse) * this.coarse;
   }
   /// The reader's own scroll: the offset moves and the scroll event follows.
   readerScroll(delta: number) {
@@ -130,6 +139,8 @@ export function estimateOf(rows: readonly AcpmuxRow[], height = 50, gap = 8): Co
 export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[] }) {
   let now = 0;
   const frames = new Map<number, () => void>();
+  /// Frames cancelled since the last animation frame began.
+  const cancelled = new Set<number>();
   let frameIds = 0;
   const timers: { run: () => void; at: number }[] = [];
   const engine = new ListEngine({
@@ -139,7 +150,10 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
       frames.set(frameIds, run);
       return frameIds;
     },
-    cancelFrame: (id) => void frames.delete(id),
+    cancelFrame: (id) => {
+      frames.delete(id);
+      cancelled.add(id);
+    },
     timer: (run, ms) => {
       const timer = { run, at: now + ms };
       timers.push(timer);
@@ -169,13 +183,20 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
   };
   let frame: ListFrame | undefined;
   let renders = 0;
-  const events = { nearTop: [] as boolean[], placed: [] as number[] };
-  /// What an ask for older history returns: a read that settles, or nothing.
+  /// Run once between the next render and its commit (`update`'s `midRender`).
+  let midRender: (() => void) | undefined;
+  const events = { nearTop: [] as boolean[], nearEnd: 0, placed: [] as number[] };
+  /// What an ask for older history returns: a read that settles, or nothing. `newer`: the same for newer history.
   const older: { read?: () => Promise<void> } = {};
+  const newer: { read?: () => Promise<void> } = {};
   engine.listen({
     nearTop: (rising) => {
       events.nearTop.push(rising);
       return older.read?.();
+    },
+    nearEnd: () => {
+      events.nearEnd += 1;
+      return newer.read?.();
     },
     placed: (top) => events.placed.push(top),
   });
@@ -185,17 +206,22 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
   const commit = () => {
     renders += 1;
     const next = engine.plan({ ...input, revision: engine.getRevision() });
+    const between = midRender;
+    midRender = undefined;
+    between?.();
     const { rows } = next.input;
     // React writes what it rendered: the spacer's height and each drawn row's top.
     scroller.spacer.style.height = `${next.layout.totalHeight}px`;
     const wanted = new Set<string>();
-    for (let index = next.window.first; index < next.window.last; index += 1) wanted.add(rows[index]!.id);
+    // The window, and each row kept mounted outside it (`ListEngine.keep`).
+    const drawn = next.ranges.flatMap(({ first, last }) => Array.from({ length: last - first }, (_, at) => first + at));
+    for (const index of drawn) wanted.add(rows[index]!.id);
     for (const [id, row] of mounted)
       if (!wanted.has(id)) {
         row.release();
         mounted.delete(id);
       }
-    for (let index = next.window.first; index < next.window.last; index += 1) {
+    for (const index of drawn) {
       const row = rows[index]!;
       const before = mounted.get(row.id);
       // A row frame reports on its mount and when its row's version changes, not on every commit.
@@ -247,8 +273,10 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
       return frames.size;
     },
     render,
-    /// New rows or a new view, rendered.
-    update(change: Partial<Omit<ListInput, "revision">>) {
+    /// New rows or a new view, rendered. `between`: what happens on the page after React rendered
+    /// them and before it commits (a row's observer reporting).
+    update(change: Partial<Omit<ListInput, "revision">>, between?: () => void) {
+      midRender = between;
       const rows = change.rows ?? input.rows;
       input = { ...input, ...change, estimate: change.estimate ?? (change.rows ? estimateOf(rows) : input.estimate) };
       render();
@@ -269,6 +297,13 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
       if (engine.getRevision() !== revision) render();
     },
     older,
+    newer,
+    /// A mounted row is drawn at another height and no observer reports it yet (a new look restyles every row).
+    redraw(id: string, height: number) {
+      heights.set(id, height);
+      const row = mounted.get(id);
+      if (row) row.node.height = height;
+    },
     setHeight(id: string, height: number) {
       heights.set(id, height);
     },
@@ -288,17 +323,44 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
       return top + parseFloat(scroller.thread.style.top ?? "0") - scroller.scrollTop;
     },
     mountedIds: () => [...mounted.keys()],
-    /// Time passes: due timers run, then one animation frame.
-    advance(ms: number) {
+    /// A part drawn inside mounted row `id` (a Find match): `within` px under the row's top, `height`
+    /// px high. Its box and its row's are read where the row is drawn now.
+    part(id: string, within: number, height = 20) {
+      const row = mounted.get(id)!.node;
+      const top = () => this.screenY(id)!;
+      row.getBoundingClientRect = () => ({
+        height: row.height,
+        top: top(),
+        bottom: top() + row.height,
+        left: 0,
+        width: 0,
+      });
+      return {
+        parentNode: row,
+        getBoundingClientRect: () => ({ height, top: top() + within, bottom: top() + within + height }) as DOMRect,
+      };
+    },
+    /// Time passes: due timers run, then one animation frame. `each`: a render the engine asks for in
+    /// one of the frame's callbacks is drawn before the next callback runs, as on the page (React draws
+    /// a store's change in a microtask).
+    advance(ms: number, each = false) {
       now += ms;
-      const revision = engine.getRevision();
+      let revision = engine.getRevision();
       for (const timer of timers.filter((each) => each.at <= now)) {
         timers.splice(timers.indexOf(timer), 1);
         timer.run();
       }
-      const due = [...frames.values()];
+      const due = [...frames.entries()];
       frames.clear();
-      for (const run of due) run();
+      cancelled.clear();
+      for (const [id, run] of due) {
+        // A callback of this frame that an earlier one cancelled does not run, as on the page.
+        if (cancelled.has(id)) continue;
+        run();
+        if (!each || engine.getRevision() === revision) continue;
+        render();
+        revision = engine.getRevision();
+      }
       if (engine.getRevision() !== revision) render();
     },
   };

@@ -112,7 +112,7 @@ import Testing
         store.apply(.userMessage(text: "hi", promptId: "p", turnId: "t", attachments: [], at: Date()))
         store.apply(.turnStarted(turnId: "t", at: Date()))
         store.apply(.retrying(attempt: 2, maxAttempts: 10, status: 503))
-        #expect(store.turns.last?.retry?.label == "Retrying (2 of 10, error 503)")
+        #expect(store.turns.last?.retry?.label == "Model API unavailable, retrying\u{2026}")
         store.apply(.turnResult(turnId: "t", status: .failed, errorText: Self.routerForbidden, at: Date()))
         #expect(store.turns.last?.retry == nil && store.turns.last?.status == .failed)
         // A retry after the turn ended changes nothing.

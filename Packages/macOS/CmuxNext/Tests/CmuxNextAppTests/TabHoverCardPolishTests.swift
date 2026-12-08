@@ -5,7 +5,7 @@ import CmuxNextResources
 import Foundation
 import Testing
 
-/// The #64979 readback of Leo's "this hover preview is a bit shit" (ask-41ab071a20): an agent chat's status keeps its
+/// The #64979 readback of Leo's "this hover preview is a bit stuff" (ask-41ab071a20): an agent chat's status keeps its
 /// model whole (on a second line when the row is too narrow, never "Needs input · 40s · O…"), and a quiet tab's memory
 /// row draws no 1 pt bar specks at its trailing edge.
 @MainActor @Suite(.serialized) struct TabHoverCardPolishTests {

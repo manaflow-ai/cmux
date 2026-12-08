@@ -60,7 +60,7 @@ describe("icon pack geometry", () => {
     for (const name of Object.keys(OFF_CENTER)) expect(Object.hasOwn(pack.icons, name)).toBe(true);
   });
 
-  // Leo, 2026-11-07: "Why is the puzzle icon so damn big?" #37608 fitted the browser toolbar's puzzle to
+  // Leo, 2026-11-07: "Why is the puzzle icon so big?" #37608 fitted the browser toolbar's puzzle to
   // the back arrow; the pack's own puzzle (palette, sidebar app sections, Settings) still filled 19.3 of
   // the 24 grid. A full-square glyph reads bigger than an open one at one extent (SPEC coverage trim),
   // so the puzzle draws no larger than the magnifier it sits beside.

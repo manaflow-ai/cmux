@@ -66,6 +66,12 @@ const DAEMON_REASON_TEXT: Record<string, StringKey> = {
   // A remote link's folder outside the machine's webRoots and known projects
   // (server/remote_guard.rs `outside_roots`): a save that can never pass reads as one.
   "remote.cwd_outside_roots": "error.cwdOutsideRoots",
+  // Switch to Chat on a terminal whose conversation one process runs (hub/terminal_owner.rs): the
+  // terminal's agent did not quit, or the program in front there is not the agent.
+  "terminal.still_runs": "error.terminalStillRuns",
+  "terminal.not_agent": "error.terminalNotAgent",
+  // The terminal's idle agent still runs a process it started, and nobody agreed to end it.
+  "terminal.works_below": "error.terminalWorksBelow",
 };
 
 // What a malformed-request refusal blocked, by the method the host names (`data.method`): the
@@ -150,6 +156,15 @@ export function switchFailedText(kind: "mode" | "model", name: string, error: un
   return reason
     ? translate("switch.modelFailed", { model: name, reason })
     : translate("switch.modelFailedPlain", { model: name });
+}
+
+/// "Couldn't set {option} to {value}: {reason}" for a held pick of a start (its level, its machine size) the host
+/// refused: the option and the choice by the names the menu showed, so the person knows which pick to make again.
+/// Before, the line was the bare reason ("Click the choice again to apply it.") and named no choice. A pick whose
+/// option the chat does not name (`option` undefined) keeps the bare reason.
+export function optionFailedText(option: string | undefined, value: string, error: unknown): string {
+  const reason = errorMessage(error);
+  return option ? translate("switch.optionFailed", { option, value, reason }) : reason;
 }
 
 /// A New Tab start that ended because it was cancelled, not because it failed: Not now on the

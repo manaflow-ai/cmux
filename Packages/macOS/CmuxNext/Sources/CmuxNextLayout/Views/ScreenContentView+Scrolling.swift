@@ -26,15 +26,30 @@ extension ScreenContentView {
         // Inner first (scroll-areas-DESIGN.md K2): areas, then rows, then the strip.
         let areasNeedFrames = syncAreas(focused: focused, source: source, animated: animate, reveals: reveals)
         let rowsNeedFrames = syncRows(focused: focused, source: source, animated: animate, glides: !structural, reveals: reveals) || areasNeedFrames
+        scrollState.mode = mode
         guard let strip else {
-            scrollState = ColumnScrollState()
+            if !zoomed, bounds.width > 0, bounds.height > 0 {
+                if scrollState.isGestureActive {
+                    scrollState = ColumnScrollState()
+                    scrollState.mode = mode
+                }
+                let implicit = ColumnStrip(
+                    columns: [.init(id: ColumnID("implicit:\(screenID.rawValue)"), frame: CGRect(origin: .zero, size: bounds.size),
+                                    panes: layout.panes, paneFrames: geometry.panes)],
+                    viewportWidth: bounds.width, contentWidth: bounds.width, gap: context.style.stripGap
+                )
+                _ = scrollState.reduce(.sync(implicit, focused: focused, source: source, animated: false, reveals: false))
+                scrollState.spring.snap(to: 0)
+            } else {
+                scrollState = ColumnScrollState()
+                scrollState.mode = mode
+            }
             settleCarried()
             applyPresentation()
             // Resetting the camera can start a carried pane off screen. Keep its spring
             // ticking while this workspace stays visible (Lucas 2026-10-19).
             return hasMotion || rowsNeedFrames
         }
-        scrollState.mode = mode
         let effects = scrollState.reduce(.sync(strip, focused: focused, source: source, animated: animate, reveals: reveals,
                                                anchor: ScreenDividers(screen: self).dragAnchorColumn))
         settleCarried()

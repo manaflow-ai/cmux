@@ -251,7 +251,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     /// No events known yet and the Mac has not answered: not "Nothing yet".
     private var connectingState: some View {
         VStack(spacing: 10) {
-            CmuxSpinner()
+            CmuxSpinner(role: .connecting)
             Text("Connecting to your Mac…")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)

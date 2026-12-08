@@ -56,9 +56,10 @@ SIGNING = ("holds a release signing, notary or App Store key; an owned Mac takes
 PAID_ONLY_JOBS: dict[tuple[str, str], str] = {
     ("auto-resume-nightly-notarization.yml", "wait-and-staple"): SIGNING,
     ("auto-resume-nightly-notarization.yml", "staple-outer"): SIGNING,
-    ("ios-app-store.yml", "upload-and-validate"): SIGNING,
     ("resume-nightly-notarization.yml", "resume"): SIGNING,
     ("ios-internal-nightly.yml", "upload"): SIGNING + " (App Store Connect key and iOS distribution certificate)",
+    ("ios-beta-testflight.yml", "upload"): SIGNING + " (App Store Connect key and iOS distribution certificate)",
+    ("ios-cmux-testflight.yml", "upload"): SIGNING + " (App Store Connect key and iOS distribution certificate)",
 }
 
 

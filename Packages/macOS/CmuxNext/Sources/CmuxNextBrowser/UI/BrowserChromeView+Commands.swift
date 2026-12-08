@@ -5,7 +5,7 @@ import AppKit
 extension BrowserChromeView {
     /// The find pill on the current tab, made on first use (#32909); `shownFindBar` while it shows.
     var findBar: FindBarView { pageBars.findBar(on: tab) }
-    var shownFindBar: FindBarView? { pageBars.findBarIfMade.flatMap { $0.isHidden ? nil : $0 } }
+    var shownFindBar: FindBarView? { findBarFadingOut ? nil : pageBars.findBarIfMade.flatMap { $0.isHidden ? nil : $0 } }
 
     public func perform(_ command: BrowserChromeCommand) {
         switch command {
@@ -13,10 +13,10 @@ extension BrowserChromeView {
         case .findInPage: showFindBar()
         case .findNext: if let shown = shownFindBar { shown.findNext() } else { showFindBar() }
         case .findPrevious: if let shown = shownFindBar { shown.findPrevious() } else { showFindBar() }
-        case .reload: tab.reload()
+        case .reload: addressBar.revert(); tab.reload()
         case .stop: tab.stop()
-        case .goBack: tab.goBack()
-        case .goForward: tab.goForward()
+        case .goBack: addressBar.revert(); tab.goBack()
+        case .goForward: addressBar.revert(); tab.goForward()
         case .zoomIn: tab.zoomIn(); siteZoom.userDidZoom()
         case .zoomOut: tab.zoomOut(); siteZoom.userDidZoom()
         case .resetZoom: tab.resetZoom(); siteZoom.userDidZoom()

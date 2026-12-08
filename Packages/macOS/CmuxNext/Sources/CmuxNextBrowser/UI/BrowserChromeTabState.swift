@@ -59,6 +59,13 @@ public final class BrowserChromeTabState: Sendable {
     /// The tab's browser profile as the toolbar's profile button draws it (nil: its plain glyph, an incognito tab).
     public var profileBadge: BrowserProfileBadge? { didSet { chrome?.toolbarButtons.profileBadge = profileBadge } }
     public var machineBadgeMenu: (() -> NSMenu?)? { didSet { chrome?.addressBar.machineBadgeMenu = machineBadgeMenu } }
+    /// A Cloud browser tab's egress switch for the page at a URL (https://github.com/manaflow-ai/cmux/issues/76303);
+    /// nil, or nil returned, hides it.
+    public var egressSwitch: ((URL?) -> BrowserEgressSwitch?)? { didSet { chrome?.updateMachineBadge() } }
+    /// A choice made with the egress switch.
+    public var onEgressChoice: ((BrowserEgressSwitch.Choice) -> Void)? { didSet { chrome?.addressBar.onEgressChoice = onEgressChoice } }
+    /// Reads the egress switch again (its machine's choice changed).
+    public func refreshEgressSwitch() { chrome?.updateMachineBadge() }
     public var bookmarkStar: BookmarkStarState = .hidden { didSet { chrome?.addressBar.setBookmarkStar(bookmarkStar) } }
     public var onBookmarkStar: ((NSView) -> Void)? { didSet { chrome?.addressBar.onBookmarkStar = onBookmarkStar } }
     public var onPageURLChange: ((URL?) -> Void)? { didSet { chrome?.addressBar.onPageURLChange = onPageURLChange } }
@@ -114,6 +121,20 @@ public final class BrowserChromeTabState: Sendable {
     var find: (query: String, matchCase: Bool)?
     var isOmnibarHidden = false
     var wakingAddress: BrowserTabState?
+    /// Last website chrome color and host shown for this tab so hibernation, wakes, and tab switches never flash.
+    public private(set) var lastSiteChromeARGB: UInt32?
+    private var lastSiteChromeHost: String?
+
+    public func rememberSiteChrome(_ argb: UInt32, for url: URL?) {
+        lastSiteChromeARGB = argb
+        lastSiteChromeHost = url?.host()?.lowercased()
+    }
+
+    func carriedSiteChromeARGB(for url: URL?) -> UInt32? {
+        guard let argb = lastSiteChromeARGB else { return nil }
+        guard let host = url?.host()?.lowercased(), let remembered = lastSiteChromeHost else { return argb }
+        return host == remembered ? argb : nil
+    }
     /// Whether this tab has the keyboard in its window: its page, address bar, find bar or docked DevTools.
     /// The host writes it from the window's focus (``BrowserEntry/followKeyboard(focusedTab:key:window:)``);
     /// the cookie import card shows only while it is true, never over a terminal, chat or Home.
@@ -155,6 +176,7 @@ struct BrowserChromeTabSwitch {
                 // The same tab again (the new tab went before its page came): what it showed comes back.
                 restore(from: state)
                 BrowserPageArea(container: chrome.contentContainer).show(chrome.tab.contentView)
+                chrome.syncToolbarChromeTheme(animated: false)
             }
             if tab !== chrome.tab { chrome.tab = tab }
             return

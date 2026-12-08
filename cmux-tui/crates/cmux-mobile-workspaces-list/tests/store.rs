@@ -411,7 +411,7 @@ fn sign_out_empties_the_store_and_its_disk() {
         send_rows(&store, &mac);
         store.prepare();
         store.clear();
-        assert!(store.shown().plan.sections.is_empty());
+        assert!(shown(&store).is_empty());
     }
     let store = WorkspacesList::open(dir.path()).unwrap();
     assert!(store.shown().plan.sections.is_empty());
@@ -454,4 +454,79 @@ fn a_group_sorted_by_name_lists_its_members_by_name() {
     assert_eq!(&shown(&store)[1..], ["Group 0 (3)", "  m1-k2", "  m1-k1", "  m1-k3"]);
     screen.assert_fresh(&store);
     let _ = RowKind::Title { section: cmux_mobile_workspaces_list::plan::SectionKind::NeedsYou };
+}
+
+#[test]
+fn a_row_that_closes_and_comes_back_between_frames_redraws_its_new_value() {
+    // Review finding: the row never left the list on screen, so no insert
+    // drew it fresh, and the value lane did not name it: the cell kept its
+    // old value.
+    let mut mac = FakeMac::new("m1", "S1", 4, 0, 0, 0);
+    let store = live_store(&[&mac]);
+    let mut screen = Screen::start(&store);
+    // Closed and back with a new value, no plan between.
+    let key = mac.live[1].key.clone();
+    store.remove_rows("m1", vec![key]);
+    let ws = mac.ws_mut(1).unwrap();
+    ws.title = "back".into();
+    ws.shape = 2;
+    ws.rev += 1;
+    store.upsert_rows("m1", vec![ws.input()]);
+    store.prepare();
+    screen.sync(&store);
+    screen.assert_fresh(&store);
+    // Left out of a reset, planned (no frame taken), then listed again.
+    let key = mac.live[2].key.clone();
+    let rest: Vec<_> = mac.live.iter().filter(|ws| ws.key != key).map(|ws| ws.input()).collect();
+    store.reset_rows("m1", rest);
+    store.prepare();
+    let ws = mac.ws_mut(2).unwrap();
+    ws.title = "again".into();
+    ws.rev += 1;
+    send_rows(&store, &mac);
+    store.prepare();
+    screen.sync(&store);
+    screen.assert_fresh(&store);
+    expect(&store, &[&mac], &mut OracleFolds::new());
+}
+
+#[test]
+fn sign_out_empties_the_list_on_the_next_frame_and_keeps_keys_stable() {
+    // Review finding: clear() changed what the list shows with no frame,
+    // dropped the values of rows still on screen, and reused keys.
+    let mac = FakeMac::new("m1", "S1", 3, 1, 2, 0);
+    let store = live_store(&[&mac]);
+    let mut screen = Screen::start(&store);
+    let before = store.shown();
+    let ids: std::collections::HashMap<_, _> = before
+        .plan
+        .sections
+        .iter()
+        .flat_map(|section| section.rows.iter().map(|row| (row.key, row.id.clone())))
+        .collect();
+    store.clear();
+    // Until the main thread takes the frame, every row on screen keeps its value.
+    screen.assert_fresh(&store);
+    let frame = store.take_frame().expect("sign-out is a frame");
+    assert_eq!(frame.base, before.plan.version, "worked out from what the list shows");
+    assert_eq!(frame.structure.deleted_sections.len(), before.plan.sections.len());
+    screen.apply(&store, &frame);
+    assert!(screen.plan.sections.is_empty());
+    store.prepare();
+    assert!(ids.keys().all(|key| store.value(*key).is_none()), "nothing outlives sign-out");
+    // Signed in again: the same rows take the same keys; no key names another row.
+    store.set_macs(vec![mac.info(MacState::Live)]);
+    assert!(store.load_doc("m1", &mac.sidebar_get()).ok);
+    send_rows(&store, &mac);
+    store.prepare();
+    screen.sync(&store);
+    screen.assert_fresh(&store);
+    for section in &screen.plan.sections {
+        for row in &section.rows {
+            if let Some(id) = ids.get(&row.key) {
+                assert_eq!(id, &row.id, "a key never names another row");
+            }
+        }
+    }
+    expect(&store, &[&mac], &mut OracleFolds::new());
 }

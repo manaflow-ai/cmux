@@ -145,23 +145,53 @@ impl ChatService {
                 if let Some(service) = service.upgrade() {
                     service.text.load();
                 }
+                let mut batch: Option<TextBatch> = None;
                 loop {
                     let Some(live) = service.upgrade() else { return };
-                    live.index_text();
+                    match batch.take() {
+                        Some(batch) => live.index_text_changes(batch),
+                        None => live.index_text(),
+                    }
                     drop(live);
+                    let mut next = TextBatch::default();
                     match changes.blocking_recv() {
-                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Ok(changed) => next.add(&changed),
+                        Err(broadcast::error::RecvError::Lagged(_)) => next.lagged = true,
                         Err(broadcast::error::RecvError::Closed) => return,
                     }
                     std::thread::sleep(TEXT_SETTLE);
-                    while matches!(
-                        changes.try_recv(),
-                        Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_))
-                    ) {}
+                    loop {
+                        match changes.try_recv() {
+                            Ok(changed) => next.add(&changed),
+                            Err(broadcast::error::TryRecvError::Lagged(_)) => next.lagged = true,
+                            Err(_) => break,
+                        }
+                    }
+                    batch = Some(next);
                 }
             });
         if let Err(error) = started {
             tracing::warn!(%error, "chat text: thread not started");
+        }
+    }
+
+    /// The text thread after a batch of index changes: only the chats it names are read
+    /// (`ChatText::follow_changes`), not every chat on the machine. A lost change, chats off, or a
+    /// batch the text cannot take alone runs the whole pass.
+    fn index_text_changes(&self, batch: TextBatch) {
+        if batch.lagged || !self.enabled() {
+            return self.index_text();
+        }
+        let (mut upserted, mut removed) = (Vec::new(), Vec::new());
+        for (key, chat) in batch.chats {
+            match chat {
+                Some(chat) => upserted.push(chat),
+                None => removed.push(key),
+            }
+        }
+        let read = |entry: &cmux_chat_index::ChatEntry| transcript_turns(entry).ok();
+        if !self.text.follow_changes(&upserted, &removed, &read) {
+            self.index_text();
         }
     }
 
@@ -581,6 +611,29 @@ fn cache_path(sources: &ChatSources) -> PathBuf {
 
 fn text_path(sources: &ChatSources) -> PathBuf {
     sources.acpmux_home.join("chat-index/text-v2.bin")
+}
+
+/// The index changes one text pass takes: each chat's last change by key (None: removed), and
+/// whether changes were lost (the pass then reads every chat).
+#[derive(Default)]
+struct TextBatch {
+    chats: HashMap<String, Option<IndexedChat>>,
+    lagged: bool,
+}
+
+impl TextBatch {
+    fn add(&mut self, changes: &[SeqChange]) {
+        for numbered in changes {
+            match &numbered.change {
+                ChatChange::Upsert { chat } => {
+                    self.chats.insert(key_text(&chat.entry.key()), Some((**chat).clone()));
+                }
+                ChatChange::Removed { key } => {
+                    self.chats.insert(key_text(key), None);
+                }
+            }
+        }
+    }
 }
 
 /// The text thread reads changed chats this long after a change, so a chat being written is read
