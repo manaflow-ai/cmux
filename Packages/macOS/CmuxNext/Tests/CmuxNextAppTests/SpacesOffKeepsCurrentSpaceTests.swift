@@ -30,8 +30,8 @@ struct SpacesOffKeepsCurrentSpaceTests {
         #expect(fixture.services.windowHomeMembers(fixture.state.id) == ["k2", "k3"],
                 "Home lookup received workspaces hidden by the current space")
 
-        // cmux.json loses the key (an upgrade to the default-off build): Spaces turns off.
-        try await fixture.write("{}")
+        // Explicit hide (`sidebar.showSpaces: false`): Spaces turns off (unset auto-enables with >1 space).
+        try await fixture.write(#"{"sidebar":{"showSpaces":false}}"#)
         #expect(!windows.spacesShown)
         #expect(fixture.state.profileID == Fixture.work, "Spaces off moved the window to \(fixture.state.profileID.rawValue)")
         #expect(fixture.state.workspaceID == "k3", "the selected workspace changed")
@@ -76,7 +76,7 @@ struct SpacesOffKeepsCurrentSpaceTests {
         defer { fixture.close() }
         let windows = fixture.services.windows
         windows.switchProfile(Fixture.work, in: fixture.state)
-        try await fixture.write("{}")
+        try await fixture.write(#"{"sidebar":{"showSpaces":false}}"#)
 
         windows.select("k1", in: fixture.state)
         #expect(fixture.state.profileID == Fixture.work, "a pick swapped this window's sidebar")
@@ -102,7 +102,7 @@ struct SpacesOffKeepsCurrentSpaceTests {
         defer { fixture.close() }
         let windows = fixture.services.windows
         windows.switchProfile(Fixture.work, in: fixture.state)
-        try await fixture.write("{}")
+        try await fixture.write(#"{"sidebar":{"showSpaces":false}}"#)
         #expect(fixture.state.workspaceID == "k2")
 
         // A banner click on k1's chat: the window lists k1 (its own, in the default space) and shows it now.
@@ -128,7 +128,7 @@ struct SpacesOffKeepsCurrentSpaceTests {
         defer { fixture.close() }
         let windows = fixture.services.windows
         windows.switchProfile(Fixture.work, in: fixture.state)
-        try await fixture.write("{}")
+        try await fixture.write(#"{"sidebar":{"showSpaces":false}}"#)
         // k4 joins this window's list in the default space (a daemon-made workspace reconcile filed here).
         let id = fixture.state.id
         windows.transition { $0.move(["k4"], to: id) }
@@ -155,7 +155,7 @@ struct SpacesOffKeepsCurrentSpaceTests {
         defer { fixture.close() }
         let windows = fixture.services.windows
         windows.switchProfile(Fixture.work, in: fixture.state)
-        try await fixture.write("{}")
+        try await fixture.write(#"{"sidebar":{"showSpaces":false}}"#)
         windows.select("k2", in: fixture.state)
 
         _ = windows.reveal(workspaceID: "k1")
@@ -178,7 +178,7 @@ struct SpacesOffKeepsCurrentSpaceTests {
         let other = try #require(windows.openWindow(workspaces: ["k4"], frame: CGRect(x: 200, y: 200, width: 900, height: 600)))
         defer { other.teardown(); other.window?.close() }
         #expect(other.state.profileID == .defaultProfile)
-        try await fixture.write("{}")
+        try await fixture.write(#"{"sidebar":{"showSpaces":false}}"#)
 
         try windows.mergeWindows(into: fixture.state)
         #expect(fixture.state.profileID == Fixture.work, "Merge All swapped this window's sidebar")
@@ -188,13 +188,13 @@ struct SpacesOffKeepsCurrentSpaceTests {
         #expect(fixture.shown == ["k2", "k3", "k4"], "a merged workspace is hidden in this window's space")
     }
 
-    /// The switcher hidden (the default): Cmd-Shift-P still lists every space action and runs it. Switch to Space and
-    /// Previous Space show the space the person names; the menus leave the space rows out, even with two spaces.
+    /// The switcher explicitly hidden with two spaces: Cmd-Shift-P still lists every space action and runs it.
+    /// Switch to Space and Previous Space show the space the person names; the menus leave the space rows out.
     @Test func aHiddenSwitcherKeepsEverySpaceActionInThePalette() async throws {
-        let fixture = try await Fixture(settings: "{}")
+        let fixture = try await Fixture(settings: #"{"sidebar":{"showSpaces":false}}"#)
         defer { fixture.close() }
         let windows = fixture.services.windows, registry = fixture.services.registry
-        #expect(!windows.spacesShown, "the switcher is hidden by default")
+        #expect(!windows.spacesShown, "the switcher is hidden")
 
         let listed = Set(RegistryPaletteProvider(registry: registry).makeItems().compactMap(\.actionID))
         for id: ActionID in ["space.new", "space.switch", "space.next", "space.previous", "space.rename",
@@ -283,6 +283,7 @@ struct SpacesOffKeepsCurrentSpaceTests {
         }
 
         func close() {
+            services.spacesAutoShow.stop()
             controller.teardown()
             controller.window?.close()
             try? FileManager.default.removeItem(at: url.deletingLastPathComponent())

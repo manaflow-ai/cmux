@@ -8,12 +8,13 @@ fn a_reader_that_fills_the_key_keeps_its_written_default() {
     assert!(unset_is_not_default("editor.wordWrap"));
     assert!(unset_is_not_default("editor.autoClosingQuotes"));
     assert!(unset_is_not_default("agentPane.display.harnessPlacement"));
+    assert!(unset_is_not_default("sidebar.showSpaces"));
     assert!(!unset_is_not_default("editor.importFrom"));
     assert!(!unset_is_not_default("editor"));
     assert!(!unset_is_not_default("agentPane.display.harnessPlacementX"));
     assert!(!unset_is_not_default("appearance.chromeStyle"));
     let keys = call("stored_defaults.unset_is_not_default_keys", &json!({})).unwrap().unwrap();
-    assert_eq!(keys["keys"].as_object().map(|keys| keys.len()), Some(2));
+    assert_eq!(keys["keys"].as_object().map(|keys| keys.len()), Some(3));
     let answer = call("stored_defaults.unset_is_not_default", &json!({"key": "editor.tabSize"}));
     assert_eq!(answer, Some(Ok(json!({ "is": true }))));
 }

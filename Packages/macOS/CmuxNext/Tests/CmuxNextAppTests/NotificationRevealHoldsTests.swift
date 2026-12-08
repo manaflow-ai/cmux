@@ -173,7 +173,7 @@ struct NotificationRevealBeforeItsPinTests {
             directory = FileManager.default.temporaryDirectory.appending(path: "cnc-reveal-pin-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let file = directory.appending(path: "cmux.json")
-            try Data("{}".utf8).write(to: file)
+            try Data(#"{"sidebar":{"showSpaces":false}}"#.utf8).write(to: file)
             let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(),
                                               fileURL: file, managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
             services.settings = settings
@@ -214,6 +214,7 @@ struct NotificationRevealBeforeItsPinTests {
         }
 
         @MainActor func close() {
+            services.spacesAutoShow.stop()
             controller.teardown()
             controller.window?.close()
             try? FileManager.default.removeItem(at: directory)

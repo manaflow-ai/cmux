@@ -24,10 +24,10 @@ extension SidebarBridge {
         }
         let previous = state.profileID, windowID = state.id, windows = services.windows
         do {
-            try RoomHandlers.create(invocation: ActionInvocation(origin: .user), context) { [weak self] id, entered in
+            try RoomHandlers.create(invocation: ActionInvocation(origin: .user), context, draft: true) { [weak self, services] id, entered in
                 windows.switchProfile(id, in: entered, opensNewTabPage: true)
                 // A switch the window refused (an incognito window, another instance's space) shows no page.
-                guard let self, entered.id == windowID, entered.profileID == id else { return }
+                guard let self, entered.id == windowID, entered.profileID == id else { return services.spacesAutoShow.releaseDraft(id.rawValue) }
                 self.showSpaceComposer(for: id, previous: previous)
             }
         } catch {
@@ -36,7 +36,7 @@ extension SidebarBridge {
     }
 
     private func showSpaceComposer(for space: ProfileID, previous: ProfileID) {
-        let composer = SpaceComposerController(space: space, previous: previous, services: services, bridge: self)
+        spaceComposer?.dismiss(); let composer = SpaceComposerController(space: space, previous: previous, services: services, bridge: self)
         spaceComposer = composer
         container.sidebarView.spaceComposer = composer.view
         container.sidebarView.layoutSubtreeIfNeeded()
@@ -190,8 +190,8 @@ final class SpaceComposerController {
         // The space goes once the page has slid away: removed under the slide, its rows and dots reload mid-motion.
         // Through Delete Space, as a person's delete: it asks while a program runs in the space (work started in
         // it while the page showed) and offers the space back in its toast.
-        dismiss(.cancelled) {
-            _ = registry.perform("space.delete", invocation: ActionInvocation(target: ActionTargetRef(kind: .profile, id: id.rawValue), origin: .user))
+        services.spacesAutoShow.cancelDraft(id.rawValue); dismiss(.cancelled, keepingDraft: true) { [services] in
+            if !registry.perform("space.delete", invocation: ActionInvocation(target: ActionTargetRef(kind: .profile, id: id.rawValue), origin: .user)) { services.spacesAutoShow.releaseDraft(id.rawValue) }
         }
         if let state, state.profileID == id, services.machines.local.store.profile(previous) != nil {
             services.windows.switchProfile(previous, in: state, opensNewTabPage: false)
@@ -201,8 +201,8 @@ final class SpaceComposerController {
     /// Takes the page away: at once (`exit` nil: the space went elsewhere, or the window moved to another space),
     /// or with the exit's motion (``SidebarView/closeSpaceComposer(_:completion:)``). `completion` runs once the
     /// page is off screen.
-    func dismiss(_ exit: SidebarView.SpaceComposerExit? = nil, completion: (() -> Void)? = nil) {
-        observation?.cancel()
+    func dismiss(_ exit: SidebarView.SpaceComposerExit? = nil, keepingDraft: Bool = false, completion: (() -> Void)? = nil) {
+        if !keepingDraft { services.spacesAutoShow.releaseDraft(space.rawValue) }; observation?.cancel()
         observation = nil
         guard let bridge, bridge.spaceComposer === self else {
             completion?()

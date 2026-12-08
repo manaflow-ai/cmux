@@ -35,6 +35,7 @@ import Testing
         var showsProfileControl: Bool { sidebar.footerRegion.itemView(account) != nil }
 
         func tearDown() {
+            services.spacesAutoShow.stop()
             window.close()
             try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
         }
@@ -112,8 +113,8 @@ import Testing
     }
 
     /// Spaces is off by default (https://github.com/manaflow-ai/cmux/issues/48355): a cmux.json without the key
-    /// draws no dots and no "+", and the band offers Show Spaces. Showing writes the key; a dot's Hide Spaces
-    /// takes it back out, since hidden is the default.
+    /// draws no dots and no "+", and the band offers Show Spaces. Showing writes `true`; a dot's Hide Spaces
+    /// writes `false` explicitly so having >1 space does not re-enable it.
     @Test func spacesStartHiddenTheBandShowsThemAndADotHidesThemAgain() async throws {
         let h = try await make()
         defer { h.tearDown() }
@@ -131,11 +132,11 @@ import Testing
                                                scope: ThemeScope(level: .room))
         #expect(Self.titles(dotMenu).contains("Hide Spaces"))
         _ = h.services.registry.perform("sidebar.spaces.hide", invocation: ActionInvocation(target: ActionTargetRef(kind: .profile, id: "space0")))
-        // Hidden is the default: the write removes the key (#38119), so cmux.json keeps no copy.
-        await h.until { h.sidebar.profileBar.isHidden && h.fileParses() && h.saved("showSpaces") == nil }
+        // Explicit hide stays stored (`SettingsSchema.unsetIsNotDefaultKeys`), so having >1 space does not re-enable it.
+        await h.until { h.sidebar.profileBar.isHidden && h.fileParses() && h.saved("showSpaces") == false }
         #expect(h.sidebar.profileBar.isHidden)
         #expect(h.fileParses(), "cmux.json is missing or does not parse")
-        #expect(h.saved("showSpaces") == nil, "hidden is the default: sidebar.showSpaces leaves cmux.json")
+        #expect(h.saved("showSpaces") == false, "explicit hide persists so >1 space does not re-enable sidebar.showSpaces")
         #expect(!h.rightClickBand().contains("Show Profile Button"))
     }
 

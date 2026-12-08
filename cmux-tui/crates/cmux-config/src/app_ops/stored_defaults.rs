@@ -33,6 +33,9 @@ pub const UNSET_IS_NOT_DEFAULT_KEYS: &[(&str, &str)] = &[
     // webviews' `resolveHarnessPlacement`: the Debug tunable
     // `agent.harnessPlacement` fills it.
     ("agentPane.display.harnessPlacement", "the Debug tunable agent.harnessPlacement"),
+    // `SpacesAutoShow` enables `sidebar.showSpaces` once a window's instance has >1 space; an
+    // explicit `false` (Hide Spaces, Settings toggle) stays stored so it is not re-enabled.
+    ("sidebar.showSpaces", "auto-enabled when a window's instance has more than one space"),
 ];
 
 /// `editor.importFrom`, which is none of these although `editor.` names it.

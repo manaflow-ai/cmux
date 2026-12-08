@@ -185,7 +185,7 @@ final class WindowManager {
 
     /// Opens one window at once (launch snapshot or connecting state), then restores saved windows once loaded.
     func restoreWhenLoaded() {
-        registry.isLaunching = !restored
+        registry.isLaunching = !restored; registry.restoreSettled = restored
         if controllers.isEmpty, !LaunchSnapshotWindow(manager: self).show() {
             let id = UUID().uuidString.lowercased(); launchWindowID = id
             makeController(for: WindowRegistry.Window(id: id, frame: services.daemon.launchSnapshotWindows?.lastFrame?.rect,
@@ -201,7 +201,7 @@ final class WindowManager {
     private func finishRestoreIfNeeded() {
         switch restorePhase {
         case .restoring(.reading): transitionRestore(.waitingLaunch)
-        case .restoring(.givingUp): transitionRestore(.gaveUp)
+        case .restoring(.givingUp): transitionRestore(.gaveUp); registry.restoreSettled = true
         case .restoring(.applying): transitionRestore(.restored(recordsInstalled: false))
         case .waitingLaunch, .restored, .gaveUp: break
         }
@@ -230,7 +230,7 @@ final class WindowManager {
         // Incognito workspaces and spaces a crashed run left on a daemon without state resources: the app's ledger owns them, so they close, never
         // shown. A daemon with state resources closes its ephemeral workspaces at its next start; until then they show incognito only (its flags).
         if let home = services.machines.local.connection {
-            for space in await incognitoLedger.loadSpaces() { _ = try? await home.deleteProfile(ProfileID(rawValue: space), moveTo: nil) }
+            for space in await incognitoLedger.loadSpaces() { incognitoSpaceMarks.mark(ProfileID(rawValue: space)); _ = try? await home.deleteProfile(ProfileID(rawValue: space), moveTo: nil) }
         }
         let leftover = await incognitoLedger.load() + services.onboarding.consumeCrashedDemoWorkspaces()
         IncognitoLeftovers.discard(leftover, self)
@@ -291,7 +291,7 @@ final class WindowManager {
         if let adopted, controllers.count > 1, ordersWindowsIn, let window = adopted.window { WindowActivation.show(window, .raise) }
         observeMembership()
         sessionRegistrar.start()
-        registry.isLaunching = false
+        registry.isLaunching = false; registry.restoreSettled = true
         fullScreenRestoreReady = true
         enterRestoredFullScreens()
         // Its New Tab page or Home; not after the person closed a window meanwhile: revealing it

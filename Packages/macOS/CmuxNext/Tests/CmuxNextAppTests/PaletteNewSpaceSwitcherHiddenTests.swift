@@ -45,6 +45,10 @@ struct PaletteNewSpaceSwitcherHiddenTests {
                                                       report: { "window on \(window.state.profileID.rawValue), spaces \(local.store.profileIDs.map(\.rawValue))" })
             let made = window.state.profileID
             #expect(Set(local.store.profileIDs).subtracting(before) == [made], "New Space made \(Set(local.store.profileIDs).subtracting(before))")
+            try await PasswordManagerRouteTests.until({ services.windows.spacesShown }, within: .seconds(10),
+                                                      report: { "sidebar.showSpaces stayed off after creating a second space" })
+            let saved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])?["sidebar"] as? [String: Any]
+            #expect(saved?["showSpaces"] as? Bool == true, "New Space did not enable sidebar.showSpaces in cmux.json")
 
             // The new space stays reachable from the palette: back to the first one, then to it again.
             let here = ActionTargetRef(kind: .window, id: window.state.id)

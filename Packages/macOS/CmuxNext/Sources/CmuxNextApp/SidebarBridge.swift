@@ -133,7 +133,7 @@ final class SidebarBridge {
     }
 
     func teardown() {
-        sameTurn.cancel()
+        sameTurn.cancel(); spaceComposer?.dismiss()
         rowFeed.reset()
         widthObservation?.cancel()
         sectionsPass?.cancel()
