@@ -48,6 +48,9 @@ extension HomeChiefSettingsView {
         nameControl.nameBox.onEditingChange = { [weak self] editing in
             self?.nameControl.setEditing(editing)
         }
+        nameControl.onClickOutside = { [weak self] in
+            self?.commitEditing()
+        }
 
         place.font = Typography.system(size: TypeScale.caption, weight: TypeScale.regular)
         place.ink = .secondary

@@ -6,37 +6,55 @@ import CmuxNextIcons
 /// - At rest: always shows the subtle rounded pill fill behind the name + visible trailing pencil icon
 ///   inside the centered pill beneath the avatar.
 /// - On hover: brightens the pill fill (`ChromeHover.raisedHoverFill`) and lifts the pencil ink.
-/// - On click (or ``setEditing(_:)``): swaps seamlessly in place with a centered ``ThemedFieldBox``
-///   wrapping `nameField` with zero vertical layout shift.
+/// - On click (or ``setEditing(_:)``): swaps seamlessly in place with a centered continuous-rounded
+///   editor pill wrapping `nameField` with zero vertical layout shift; clicking anywhere outside the
+///   editor pill commits and exits edit mode.
 @MainActor
 final class HomeChiefNameControl: NSView {
     static let height: CGFloat = 26
     static let pillHeight: CGFloat = 24
-    static let editorWidth: CGFloat = 180
+    static let editorHeight: CGFloat = 26
+    static let editorWidth: CGFloat = 156
     static let pencilGap: CGFloat = 5
     static let pencilSide: CGFloat = 13
 
     let nameBox: ThemedFieldBox
     let displayButton: PillButton
+    var onClickOutside: () -> Void = {}
+    private let editorPill = NSView()
+    private var outsideClickMonitor: Any?
     private(set) var isEditing = false
 
     init(field: ThemedTextField, target: AnyObject? = nil, action: Selector) {
-        nameBox = ThemedFieldBox(field: field, height: Self.pillHeight)
+        nameBox = ThemedFieldBox(field: field, height: Self.pillHeight, drawsChrome: false)
         displayButton = PillButton(target: target, action: action)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        nameBox.isHidden = true
+
+        editorPill.wantsLayer = true
+        editorPill.layer?.cornerRadius = Metrics.buttonCornerRadius
+        editorPill.layer?.cornerCurve = .continuous
+        editorPill.layer?.masksToBounds = true
+        editorPill.translatesAutoresizingMaskIntoConstraints = false
+        editorPill.isHidden = true
+        editorPill.addSubview(nameBox)
+
         addSubview(displayButton)
-        addSubview(nameBox)
+        addSubview(editorPill)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: Self.height),
             displayButton.centerXAnchor.constraint(equalTo: centerXAnchor),
             displayButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             displayButton.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
-            nameBox.centerXAnchor.constraint(equalTo: centerXAnchor),
-            nameBox.centerYAnchor.constraint(equalTo: centerYAnchor),
-            nameBox.widthAnchor.constraint(equalToConstant: Self.editorWidth),
+            editorPill.centerXAnchor.constraint(equalTo: centerXAnchor),
+            editorPill.centerYAnchor.constraint(equalTo: centerYAnchor),
+            editorPill.widthAnchor.constraint(equalToConstant: Self.editorWidth),
+            editorPill.heightAnchor.constraint(equalToConstant: Self.editorHeight),
+            nameBox.leadingAnchor.constraint(equalTo: editorPill.leadingAnchor, constant: 8),
+            nameBox.trailingAnchor.constraint(equalTo: editorPill.trailingAnchor, constant: -8),
+            nameBox.centerYAnchor.constraint(equalTo: editorPill.centerYAnchor),
         ])
+        applyEditorTheme()
     }
 
     @available(*, unavailable)
@@ -50,7 +68,58 @@ final class HomeChiefNameControl: NSView {
         guard isEditing != editing else { return }
         isEditing = editing
         displayButton.isHidden = editing
-        nameBox.isHidden = !editing
+        editorPill.isHidden = !editing
+        if editing {
+            applyEditorTheme()
+            installOutsideClickMonitor()
+        } else {
+            removeOutsideClickMonitor()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            removeOutsideClickMonitor()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyEditorTheme()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyEditorTheme()
+    }
+
+    private func applyEditorTheme() {
+        editorPill.layer?.cornerRadius = Metrics.buttonCornerRadius
+        performWithTheme {
+            editorPill.layer?.backgroundColor = ChromeHover.raisedHoverFill.cgColor
+            editorPill.layer?.borderColor = Palette.textSecondary.withAlphaComponent(0.32).cgColor
+            editorPill.layer?.borderWidth = 1
+        }
+    }
+
+    private func installOutsideClickMonitor() {
+        guard outsideClickMonitor == nil else { return }
+        outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, self.isEditing, let window = self.window, event.window === window else { return event }
+            let point = self.editorPill.convert(event.locationInWindow, from: nil)
+            if !self.editorPill.bounds.contains(point) {
+                self.onClickOutside()
+            }
+            return event
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
     }
 
     /// The clickable always-highlighted name pill + trailing pencil cue.
