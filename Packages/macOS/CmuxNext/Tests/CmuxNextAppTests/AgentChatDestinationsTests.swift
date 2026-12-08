@@ -325,7 +325,9 @@ struct AgentChatDestinationActionTests {
         }
     }
 
-    @Test(arguments: ["missing", "build-box", "cloud-machine:vm-paused", "cloud-machine:vm-ready"])
+    /// A redialing peer is not in this list: a chat opened on it waits for the link (#55058), see
+    /// ``aRedialingPeerOpensItsChatOnThePeer()``.
+    @Test(arguments: ["missing", "cloud-machine:vm-paused", "cloud-machine:vm-ready"])
     func unavailableDestinationsNeverCreateALocalFallback(host: String) async throws {
         try await AgentChatActionFixture.withApp { services, _ in
             services.agentTabs.localHost = AgentSessionRef.host(installID: "destination-refusal-fixture")
@@ -339,6 +341,32 @@ struct AgentChatDestinationActionTests {
             // A stale ready Cloud row must revalidate the actual signed-in account and live
             // machine before creating anything. The fixture app has neither.
             #expect(Set(PasswordManagerRouteTests.tabs(services).map(\.id)) == before)
+        }
+    }
+
+    /// The fixture's `build-box` is redialing ("reconnecting"). Since #55058 a chat opens on such a peer and
+    /// waits for the link. What it must never be is a chat on this Mac: while the link is down the page is the
+    /// peer's, this Mac's daemon does not take its folder, and no session is started for it here.
+    @Test func aRedialingPeerOpensItsChatOnThePeer() async throws {
+        try await AgentChatActionFixture.withApp { services, _ in
+            services.agentTabs.localHost = AgentSessionRef.host(installID: "destination-redialing-fixture")
+            try #require(services.agentTabs.canHostChat, "this build has no agent page")
+            let before = Set(PasswordManagerRouteTests.tabs(services).map(\.id))
+            let invocation = ActionInvocation(
+                arguments: ["host": .string("build-box"), "cwd": .string("/tmp"),
+                            "harness": .string("fake"), "model": .string("fixture-model")], origin: .cli)
+            let result = await AgentHandlers.createOnHost("build-box", invocation: invocation,
+                destinations: AgentChatDestinationsTests.source, context: AppActionContext(services: services))
+            let created = try await AgentChatActionFixture.created(in: services, after: before, fields: result.get())
+            let view = try #require(services.agentTabs.view(for: created.id))
+            let reply = await view.model.respond(to: AgentPaneRequest(body: ["method": "ready"]))
+            let handshake = try #require(reply["value"] as? [String: Any], "\(reply)")
+            #expect(handshake["peer"] as? String == "build-box", "the chat is the peer's, not a local fallback")
+            #expect(view.model.remoteChat)
+            // A chat on this Mac reads its folder as this Mac's daemon spells it (`AgentChatActionFixture.localCwd`).
+            #expect(handshake["cwd"] as? String == "/tmp", "this Mac's daemon did not take the folder")
+            #expect(view.model.handshakeCwd == "/tmp")
+            #expect(view.model.sessionId == nil, "no session is started on this Mac while the peer's link is down")
         }
     }
 
