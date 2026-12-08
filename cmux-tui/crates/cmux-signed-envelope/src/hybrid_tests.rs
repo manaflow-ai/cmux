@@ -455,7 +455,7 @@ fn the_ratchet_file_keeps_its_keys_across_runs() {
     let mut ratchet = Ratchet::default();
     ratchet.load(path.clone());
     assert!(ratchet.armed("feedfacecafebeef"));
-    ratchet.arm("0123456789abcdef");
+    ratchet.arm("0123456789abcdef").unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("feedfacecafebeef") && text.contains("0123456789abcdef"), "{text}");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -489,4 +489,74 @@ fn shipped_partners_are_well_formed() {
         assert_eq!(key_id(&key), *id);
         assert_eq!(classical_id.len(), 16);
     }
+}
+
+#[test]
+fn ratchet_persistence_failure_symlink_and_duplicate_keys_fail_closed() {
+    let dir = std::env::temp_dir().join(format!("cmux-pq-ratchet-hardening-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let signer = Signer::new();
+    let partners = vec![signer.partner(false)];
+
+    // Blocking parent path (a regular file where a directory is expected) makes persistence fail:
+    // arming must fail closed rather than accepting without persisting.
+    let blocker = dir.join("not-a-dir");
+    std::fs::write(&blocker, b"x").unwrap();
+    let unwritable = blocker.join("ratchet.json");
+    assert!(
+        crate::open_with_partners_and_ratchet(
+            &signer.hybrid(),
+            &signer.trust(),
+            &partners,
+            Some(&unwritable),
+        )
+        .is_err()
+    );
+
+    // Duplicate JSON keys in a ratchet file must fail closed (not accept the second "armed": []).
+    let dup = dir.join("dup.json");
+    std::fs::write(
+        &dup,
+        format!(r#"{{"schema":1,"armed":["{}"],"armed":[]}}"#, signer.classical_id()),
+    )
+    .unwrap();
+    assert!(
+        crate::open_with_partners_and_ratchet(
+            &signer.classical_only(),
+            &signer.trust(),
+            &partners,
+            Some(&dup),
+        )
+        .is_err()
+    );
+
+    #[cfg(unix)]
+    {
+        let target = dir.join("real.json");
+        std::fs::write(&target, r#"{"schema":1,"armed":[]}"#).unwrap();
+        let link = dir.join("link.json");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(
+            crate::open_with_partners_and_ratchet(
+                &signer.classical_only(),
+                &signer.trust(),
+                &partners,
+                Some(&link),
+            )
+            .is_err()
+        );
+    }
+
+    // Cross-key mix-and-match: valid classical by K2 + valid PQ by P1 (partner of K1) must be
+    // refused by enforce() when K1's partner is required.
+    let s1 = Signer::new();
+    let s2 = Signer::new();
+    let mut trust = s1.trust();
+    trust.extend(s2.trust());
+    let mixed = s2.envelope(vec![s2.classical_entry(PAYLOAD), s1.pq_entry(&s1.pq_sig(PAYLOAD))]);
+    let err = open_with_partners(&mixed, &trust, &[s1.partner(true)]).unwrap_err();
+    assert!(err.contains("needs an ML-DSA-87 partner"), "{err}");
+
+    std::fs::remove_dir_all(&dir).unwrap();
 }

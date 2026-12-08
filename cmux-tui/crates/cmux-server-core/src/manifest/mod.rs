@@ -44,7 +44,7 @@ pub const ENVELOPE_PURPOSE: &str = "cmux-server-manifest";
 /// `cmux server` mount passes that crate's `CARGO_PKG_VERSION`; the
 /// standalone `cmux-server` binary reports this constant, and a cmux-tui
 /// test keeps the two equal. Nothing stamps a version at build time.
-pub const CMUX_VERSION: &str = "1.0.0";
+pub const CMUX_VERSION: &str = "2.0.0";
 pub const SIGNATURE_LEN: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,10 +171,16 @@ pub fn verify(
     let key_id = ctx
         .keys
         .iter()
-        .find(|k| UnparsedPublicKey::new(&ED25519, &k.public_key).verify(bytes, signature).is_ok())
+        .find(|k| verify_ed25519_key(&k.public_key, bytes, signature))
         .map(|k| k.id.clone())
         .ok_or(ManifestError::BadSignature)?;
     verify_payload_bytes(bytes, key_id, ctx)
+}
+
+/// Verifies one raw Ed25519 signature over `bytes` under `public_key`.
+pub fn verify_ed25519_key(public_key: &[u8; 32], bytes: &[u8], signature: &[u8]) -> bool {
+    signature.len() == SIGNATURE_LEN
+        && UnparsedPublicKey::new(&ED25519, public_key).verify(bytes, signature).is_ok()
 }
 
 /// Parses and validates manifest `bytes` whose signature was already verified under `key_id`

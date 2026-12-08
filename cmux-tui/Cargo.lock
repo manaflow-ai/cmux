@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "acpmux"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux-book",
  "acpmux-build-id",
@@ -28,7 +28,6 @@ dependencies = [
  "cmux-agent-customize",
  "cmux-agent-pane-policy",
  "cmux-api-compat",
- "cmux-auto-session",
  "cmux-bounded",
  "cmux-build-space",
  "cmux-bytes",
@@ -188,11 +187,11 @@ dependencies = [
 
 [[package]]
 name = "acpmux-build-id"
-version = "1.0.0"
+version = "2.0.0"
 
 [[package]]
 name = "acpmux-client"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux-list-types",
  "serde",
@@ -202,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-core"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux-book",
  "acpmux-client",
@@ -231,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-list-types"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -239,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-standalone"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "acpmux-build-id",
@@ -249,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-team-space"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -257,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-tui"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "anyhow",
@@ -1542,39 +1541,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-auto-session"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "cmux-autocloud"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "cmux-cloud-client",
- "cmux-cloud-config",
- "cmux-cloud-environment",
- "cmux-cloud-wire",
- "cmux-egress",
- "cmux-process",
- "cmux-scope",
- "crossterm",
- "futures-util",
- "ratatui",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "cmux-automations"
 version = "0.1.0"
 dependencies = [
@@ -1659,7 +1625,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-browser-host"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "base64",
  "chacha20poly1305",
@@ -1835,11 +1801,10 @@ dependencies = [
 
 [[package]]
 name = "cmux-cloud-api"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "base64",
  "bytes",
- "cmux-auto-session",
  "cmux-build-space",
  "cmux-cloud-client",
  "cmux-cloud-machine",
@@ -1945,15 +1910,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-cloud-phone-acp"
-version = "0.1.0"
-dependencies = [
- "cmux-deadline",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "cmux-cloud-start-core"
 version = "0.1.0"
 dependencies = [
@@ -1962,14 +1918,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
-]
-
-[[package]]
-name = "cmux-cloud-tasks"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2002,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-computer-use"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "base64",
  "block2",
@@ -2025,7 +1973,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-computer-use-ffi"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "cmux-computer-use",
  "serde_json",
@@ -2214,7 +2162,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-egress"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "cmux-egress",
@@ -2785,6 +2733,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-codex-acp",
  "serde_json",
+ "tungstenite",
 ]
 
 [[package]]
@@ -2994,7 +2943,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-pty"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "cmux-process",
@@ -3172,7 +3121,6 @@ dependencies = [
  "getrandom 0.3.4",
  "ghostty-vt",
  "hmac",
- "hpke",
  "http",
  "hyper",
  "hyper-util",
@@ -3394,7 +3342,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-shotdiff"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "png",
  "serde",
@@ -3447,7 +3395,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-source-scan"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3721,7 +3669,7 @@ version = "0.1.0"
 
 [[package]]
 name = "cmux-tui"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "acpmux-build-id",
@@ -3740,7 +3688,6 @@ dependencies = [
  "cmux-app-host",
  "cmux-app-manifest",
  "cmux-apps",
- "cmux-autocloud",
  "cmux-automations",
  "cmux-braid-path",
  "cmux-browser-host",
@@ -3757,7 +3704,6 @@ dependencies = [
  "cmux-cloud-environment",
  "cmux-cloud-handlers",
  "cmux-cloud-machine",
- "cmux-cloud-phone-acp",
  "cmux-cloud-start-core",
  "cmux-cloud-wire",
  "cmux-composer-send",
@@ -3913,7 +3859,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-tui-core"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "acpmux-client",
@@ -4062,7 +4008,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-tui-lib"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "acpmux-build-id",
@@ -4082,7 +4028,6 @@ dependencies = [
  "cmux-app-host",
  "cmux-app-manifest",
  "cmux-apps",
- "cmux-autocloud",
  "cmux-automations",
  "cmux-braid-path",
  "cmux-browser-host",
@@ -4099,7 +4044,6 @@ dependencies = [
  "cmux-cloud-environment",
  "cmux-cloud-handlers",
  "cmux-cloud-machine",
- "cmux-cloud-phone-acp",
  "cmux-cloud-start-core",
  "cmux-cloud-wire",
  "cmux-composer-send",

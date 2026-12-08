@@ -40,6 +40,20 @@ if ! command -v dpkg-query >/dev/null 2>&1; then
   fail "dpkg-query, so it cannot check for: $*; provision them on that machine"
 fi
 
+# One caller at a time on a runner, and each reads what is missing only once it holds the lock. Steps that run
+# side by side call this for the same package: cmux-next-guards.yml's tooling-tests runs 4 steps at a time, and
+# tt-remote-p10k and tt-cli-path-folder-access each install zsh. On a fresh runner without zsh, the second
+# caller's apt-get update found /var/lib/apt/lists/lock held by the first one's, its install read the runner's
+# empty lists ("Package 'zsh' has no installation candidate"), and the step failed while the other step installed
+# zsh a few seconds later (cmux#75578, jobs 146025129491 and 146079193268, 2026-12-06). Behind the lock, the
+# second caller finds zsh installed and runs no apt-get.
+if command -v flock >/dev/null 2>&1; then
+  lock="${APT_ENSURE_LOCK:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/apt-ensure.lock}"
+  if ! { exec 9>>"$lock" && flock -w 900 9; }; then
+    echo "apt-ensure: could not hold $lock within 900 s; going on without it" >&2
+  fi
+fi
+
 missing=()
 while IFS= read -r package; do missing+=("$package"); done < <(missing_packages "$@")
 if [ "${#missing[@]}" -eq 0 ]; then
@@ -57,8 +71,9 @@ fi
 
 echo "apt-ensure: installing ${missing[*]}"
 export DEBIAN_FRONTEND=noninteractive
-${as_root[@]+"${as_root[@]}"} apt-get update || echo "apt-ensure: apt-get update failed; trying the install with the current lists" >&2
-${as_root[@]+"${as_root[@]}"} apt-get install -y "${missing[@]}"
+# 9>&-: a service a package starts must not inherit the lock and hold it after this script ends.
+${as_root[@]+"${as_root[@]}"} apt-get update 9>&- || echo "apt-ensure: apt-get update failed; trying the install with the current lists" >&2
+${as_root[@]+"${as_root[@]}"} apt-get install -y "${missing[@]}" 9>&-
 
 still=()
 while IFS= read -r package; do still+=("$package"); done < <(missing_packages "${missing[@]}")

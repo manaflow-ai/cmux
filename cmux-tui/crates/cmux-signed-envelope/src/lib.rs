@@ -156,6 +156,37 @@ pub fn key_id(raw: &[u8; 32]) -> String {
     Sha256::digest(raw).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
+/// Strictly parses the trusted ed25519 keys of a keys file (`{"keys": [{"id": "…", "ed25519": "<base64 raw key>"}]}`).
+/// Fails closed on malformed JSON, missing `keys` array, non-canonical base64, wrong key length,
+/// or digest-mismatched key ids.
+pub fn parse_keys_json(json: &str) -> Result<Vec<Key>, String> {
+    #[derive(Deserialize)]
+    struct File {
+        keys: Vec<Entry>,
+    }
+    #[derive(Deserialize)]
+    struct Entry {
+        id: String,
+        ed25519: String,
+    }
+    let file: File =
+        serde_json::from_str(json).map_err(|_| "keys file is not valid JSON".to_owned())?;
+    let mut out = Vec::with_capacity(file.keys.len());
+    for entry in file.keys {
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(&entry.ed25519)
+            .map_err(|_| format!("ed25519 key {} is not canonical base64", entry.id))?;
+        let raw: [u8; 32] = raw
+            .try_into()
+            .map_err(|_| format!("ed25519 key {} is not 32 bytes", entry.id))?;
+        if !ct_eq(&key_id(&raw), &entry.id) {
+            return Err(format!("ed25519 key {} does not match its public key digest", entry.id));
+        }
+        out.push((entry.id, raw));
+    }
+    Ok(out)
+}
+
 /// The keys of a keys file (`{"keys": [{"id": "…", "ed25519": "<base64 raw key>"}]}`, the
 /// format web-ota-pointer.py `--keys` reads). An entry that is not a 32-byte key or whose id
 /// is not its [`key_id`] is left out, so no key is trusted under another key's id.

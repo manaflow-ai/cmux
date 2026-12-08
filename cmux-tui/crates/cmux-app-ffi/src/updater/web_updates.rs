@@ -14,9 +14,9 @@
 //!   A pointer whose staged `rollout` (hq RFD 0224) does not cover this Mac yet
 //!   is refused as `staged`: the app keeps the web it serves, as for one that is
 //!   not newer. `host` stands in for this Mac's id (tests); the app sends none.
-//! - `web_updates.open_envelope` `{envelope, keys, ratchet?}` → `{"ok": true}` or
-//!   `{"refusal": {"kind": "unsigned", ...}}`: the signed pointer's ed25519 signature and its
-//!   ML-DSA-87 partner's by cmux-signed-envelope's hybrid rule (the app's keys file text).
+//! - `web_updates.open_envelope` `{envelope, keys, ratchet?}` → `{"ok": true, "payload": "..."}` or
+//!   `{"refusal": {"kind": "unsigned" | "malformed", ...}}`: the signed pointer's ed25519 signature
+//!   and its ML-DSA-87 partner's by cmux-signed-envelope's hybrid rule (the app's keys file text).
 //! - `web_updates.tree_digest` `{root}` → `{"digest"}` or `{"refusal"}`:
 //!   web-bundle-key.py's `--outputs` digest of an unpacked tree. Blocking.
 //! - `web_updates.archive_digest` `{file}` → `{size, sha256}` or `{"refusal"}`:
@@ -118,7 +118,11 @@ impl Pointer {
         if !(1..=MAXIMUM_SIZE).contains(&self.size) {
             return bad(&format!("size {}", self.size));
         }
-        if !is_hex(&self.commit, 40) || self.abi <= 0 || self.committed_at <= 0 {
+        if !is_hex(&self.commit, 40)
+            || self.abi <= 0
+            || self.committed_at <= 0
+            || self.published_at <= 0
+        {
             return bad("commit or abi");
         }
         if let Some(rollout) = self.rollout {
@@ -186,13 +190,14 @@ pub fn read_pointer(payload: &str, channel: &str) -> Result<Pointer, Refusal> {
     }
     pointer.validate()?;
     if let Some(expires_at) = expires_at {
-        if expires_at < pointer.published_at {
+        if expires_at <= 0 || expires_at < pointer.published_at {
             return Err(Refusal::Malformed("pointer expires before publication".to_owned()));
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
-        if now > 0 && expires_at <= now {
+            .map_err(|_| Refusal::Malformed("system clock before unix epoch".to_owned()))?
+            .as_secs() as i64;
+        if expires_at <= now {
             return Err(Refusal::Malformed(format!("pointer expired at {expires_at}")));
         }
     }
@@ -315,9 +320,17 @@ pub fn open_envelope(
     if envelope.len() > MAX_ENVELOPE_BYTES {
         return Err(Refusal::Malformed("pointer envelope too large".to_owned()));
     }
+    if let Some(path) = ratchet.as_deref() {
+        let bytes = path.as_os_str().as_encoded_bytes();
+        let valid_name =
+            matches!(path.components().next_back(), Some(std::path::Component::Normal(_)));
+        if bytes.is_empty() || bytes.ends_with(b"/") || bytes.ends_with(b"\\") || !valid_name {
+            return Err(Refusal::Malformed("invalid ratchet path".to_owned()));
+        }
+    }
     let partners =
         cmux_signed_envelope::hybrid::parse_partners_json(keys).map_err(Refusal::Unsigned)?;
-    let trusted = cmux_signed_envelope::keys_from_json(keys);
+    let trusted = cmux_signed_envelope::parse_keys_json(keys).map_err(Refusal::Unsigned)?;
     let bytes = cmux_signed_envelope::open_with_partners_and_ratchet(
         envelope.as_bytes(),
         &trusted,

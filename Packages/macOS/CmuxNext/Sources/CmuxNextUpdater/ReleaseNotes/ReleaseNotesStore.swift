@@ -65,27 +65,35 @@ nonisolated public struct ReleaseNotesStore: Sendable {
     }
 
     /// The verified kill-switch document (`notes/flags.envelope.json`, falling back to legacy
-    /// `notes/flags.json` + `.sig` only until the one-way envelope ratchet arms), fresh or cached;
-    /// nil when neither verifies, which turns nothing off.
+    /// `notes/flags.json` + `.sig` only on HTTP 404/410 until the one-way envelope ratchet arms),
+    /// fresh or cached; nil when neither verifies, which turns nothing off.
     @concurrent
     public func flags() async -> KillSwitchDocument? {
         guard let armed = flagsEnvelopeRatchetArmed() else { return nil }
-        async let fetchedEnvelope = try? fetcher.fetch(notesBase.appending(path: "flags.envelope.json"))
-        async let fetchedData = try? fetcher.fetch(notesBase.appending(path: "flags.json"))
-        async let fetchedSignature = try? fetcher.fetch(notesBase.appending(path: "flags.json.sig"))
         let existing = cachedFlags(armed: armed)
         let seqFloor = existing ?? cachedFlags(armed: armed, now: Date(timeIntervalSince1970: 0))
-        if let envelope = await fetchedEnvelope {
+        let envelopeError: (any Error)?
+        do {
+            let envelope = try await fetcher.fetch(notesBase.appending(path: "flags.envelope.json"))
             if let (doc, _) = verifiedFlagsEnvelope(envelope),
                Self.isMonotonicSeq(candidate: doc, existing: seqFloor),
                armFlagsEnvelopeRatchet() {
-                try? FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
-                try? envelope.blockingWrite(to: cache.appending(path: "flags.envelope.json"), options: .atomic)
+                do {
+                    try FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
+                    try envelope.blockingWrite(to: cache.appending(path: "flags.envelope.json"), options: .atomic)
+                } catch {
+                    return existing
+                }
                 return doc
             }
             return existing
+        } catch {
+            envelopeError = error
         }
         if armed { return existing }
+        guard let envelopeError, Self.isNotFoundError(envelopeError) else { return existing }
+        async let fetchedData = try? fetcher.fetch(notesBase.appending(path: "flags.json"))
+        async let fetchedSignature = try? fetcher.fetch(notesBase.appending(path: "flags.json.sig"))
         if let data = await fetchedData, let sig = await fetchedSignature,
            data.count <= WebUpdatePointer.maximumEnvelopeBytes,
            let text = String(data: sig, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -101,6 +109,16 @@ nonisolated public struct ReleaseNotesStore: Sendable {
         return existing
     }
 
+    private static func isNotFoundError(_ error: any Error) -> Bool {
+        if let urlError = error as? URLError, urlError.code == .fileDoesNotExist {
+            return true
+        }
+        if let parseError = error as? AppcastParseError {
+            return parseError.message == "feed returned HTTP 404" || parseError.message == "feed returned HTTP 410"
+        }
+        return false
+    }
+
     private static let flagsEnvelopePurpose = "cmux-feature-flags"
     private static let flagsUpgradeRatchetScope = "feature-flags"
     private static let flagsUpgradeRatchetFile = "flags-envelope-ratchet.json"
@@ -112,9 +130,9 @@ nonisolated public struct ReleaseNotesStore: Sendable {
         return next >= prev
     }
 
-    /// Reads the one-way envelope upgrade ratchet; returns `nil` (fail closed) on symlink,
-    /// non-regular file, oversized file, or corrupt JSON.
-    private func flagsEnvelopeRatchetArmed() -> Bool? {
+    /// Reads all armed scopes from the one-way envelope upgrade ratchet; returns `nil` (fail closed)
+    /// on symlink, non-regular file, oversized file, or corrupt JSON.
+    private func readFlagsEnvelopeRatchetScopes() -> Set<String>? {
         let url = cache.appending(path: Self.flagsUpgradeRatchetFile)
         let path = url.path(percentEncoded: false)
         let attrs: [FileAttributeKey: Any]
@@ -123,7 +141,7 @@ nonisolated public struct ReleaseNotesStore: Sendable {
         } catch {
             let nsError = error as NSError
             if (nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError)
-                || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT)) { return false }
+                || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT)) { return [] }
             return nil
         }
         guard attrs[.type] as? FileAttributeType == .typeRegular,
@@ -134,14 +152,24 @@ nonisolated public struct ReleaseNotesStore: Sendable {
             let armed: [String]
         }
         guard let parsed = try? JSONDecoder().decode(RatchetFile.self, from: data), parsed.schema == 1 else { return nil }
-        return parsed.armed.contains(Self.flagsUpgradeRatchetScope)
+        return Set(parsed.armed)
+    }
+
+    private func flagsEnvelopeRatchetArmed() -> Bool? {
+        readFlagsEnvelopeRatchetScopes()?.contains(Self.flagsUpgradeRatchetScope)
     }
 
     private func armFlagsEnvelopeRatchet() -> Bool {
-        guard let already = flagsEnvelopeRatchetArmed() else { return false }
-        if already { return true }
+        guard var scopes = readFlagsEnvelopeRatchetScopes() else { return false }
+        if scopes.contains(Self.flagsUpgradeRatchetScope) { return true }
+        scopes.insert(Self.flagsUpgradeRatchetScope)
         let url = cache.appending(path: Self.flagsUpgradeRatchetFile)
-        let payload = Data("{\"schema\":1,\"armed\":[\"feature-flags\"]}\n".utf8)
+        nonisolated struct RatchetOut: Encodable {
+            let schema: Int
+            let armed: [String]
+        }
+        guard let payload = try? JSONEncoder().encode(RatchetOut(schema: 1, armed: scopes.sorted())),
+              payload.count <= Self.maxRatchetBytes else { return false }
         do {
             try FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
             try payload.blockingWrite(to: url, options: .atomic)
@@ -176,8 +204,9 @@ nonisolated public struct ReleaseNotesStore: Sendable {
             else { return nil }
             let pqRatchet = cache.appending(path: "pq-ratchet.json").path(percentEncoded: false)
             let opened = UpdaterRust.call(WebUpdateKeys.openOp, ["envelope": envelopeText, "keys": keysText, "ratchet": pqRatchet]) as? [String: Any]
-            guard opened?["ok"] as? Bool == true else { return nil }
-            if let rustPayload = opened?["payload"] as? String, rustPayload != payloadText { return nil }
+            guard opened?["ok"] as? Bool == true,
+                  let rustPayload = opened?["payload"] as? String,
+                  rustPayload == payloadText else { return nil }
         }
         nonisolated struct EnvelopeHeader: Decodable {
             let schema: Int

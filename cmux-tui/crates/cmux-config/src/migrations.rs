@@ -249,6 +249,7 @@ fn version(text: &str) -> Option<(u64, u64, u64)> {
 }
 
 pub mod classic;
+pub mod explicit_off;
 pub mod once;
 pub mod renamed;
 

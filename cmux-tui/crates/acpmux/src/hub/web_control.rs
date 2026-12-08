@@ -890,7 +890,7 @@ fn cloud_v2_place_option(harness: &str, id: &str) -> bool {
     harness == crate::config::CLOUD_V2_PROFILE && id.starts_with("cloud_")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod cloud_v2_place_option_tests {
     use super::cloud_v2_place_option;
 

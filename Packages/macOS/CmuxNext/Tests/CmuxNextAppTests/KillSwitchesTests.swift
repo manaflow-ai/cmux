@@ -298,7 +298,7 @@ import Testing
     @Test func aRingThatReturnsBeforeTheFirstReadFinishesStillInvalidatesTheOldResult() async throws {
         let fixture = Fixture()
         defer { fixture.tearDown() }
-        let network = Network(files: try fixture.served(#"{"version":1,"default":{"DisabledFeatures":["pr-1"]}}"#))
+        let network = Network(files: try fixture.servedEnvelope(#"{"version":1,"purpose":"cmux-feature-flags","default":{"DisabledFeatures":["pr-1"]}}"#))
         let firstGate = Gate()
         await network.hold(firstGate)
         let switches = KillSwitches()
@@ -309,15 +309,14 @@ import Testing
         _ = try #require(reader.read())
         updater.follow(ring: "nightly")
         let latest = try #require(reader.read())
-        // The first read's task runs only once this test suspends, so its fetches must be seen held
+        // The first read's task runs only once this test suspends, so its fetch must be seen held
         // at `firstGate` before the network holds the next read at `queuedGate` instead. Without
-        // this wait the first read's own fetches were held at `queuedGate`, which opens only after
+        // this wait the first read's own fetch was held at `queuedGate`, which opens only after
         // the first read ends: the test waited forever.
-        // `flags()` fetches flags.envelope.json, flags.json, and flags.json.sig concurrently.
-        try #require(await firstGate.reached(3), "the first read never reached its fetches")
+        try #require(await firstGate.reached(1), "the first read never reached its fetch")
         let queuedGate = Gate()
         await network.hold(queuedGate)
-        await network.set(try fixture.served(#"{"version":1,"default":{"DisabledFeatures":["pr-3"]}}"#))
+        await network.set(try fixture.servedEnvelope(#"{"version":1,"purpose":"cmux-feature-flags","default":{"DisabledFeatures":["pr-3"]}}"#))
         await firstGate.release()
         try #require(await Self.finishes(first), "the first read never ended")
         // Its ring is nightly again, but two later reads were asked: its list must not apply.
@@ -330,16 +329,15 @@ import Testing
     @Test func aReadAskedWhileTheSameRingsFetchIsOutReadsAgainAfterIt() async throws {
         let fixture = Fixture()
         defer { fixture.tearDown() }
-        let network = Network(files: try fixture.served(#"{"version":1,"default":{"DisabledFeatures":["pr-1"]}}"#))
+        let network = Network(files: try fixture.servedEnvelope(#"{"version":1,"purpose":"cmux-feature-flags","default":{"DisabledFeatures":["pr-1"]}}"#))
         let gate = Gate()
         await network.hold(gate)
         let switches = KillSwitches()
         let (updater, reader) = try Self.reader(store: try fixture.store(network), switches: switches)
         defer { withExtendedLifetime(updater) {} }
         let first = try #require(reader.read())
-        // `flags()` fetches flags.envelope.json, flags.json, and flags.json.sig concurrently.
-        try #require(await gate.reached(3), "the first read never reached its fetches")
-        await network.set(try fixture.served(#"{"version":1,"default":{"DisabledFeatures":["pr-2"]}}"#))
+        try #require(await gate.reached(1), "the first read never reached its fetch")
+        await network.set(try fixture.servedEnvelope(#"{"version":1,"purpose":"cmux-feature-flags","default":{"DisabledFeatures":["pr-2"]}}"#))
         let asked = try #require(reader.read())
         await gate.release()
         await first.value

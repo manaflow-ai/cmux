@@ -107,7 +107,7 @@ pub(crate) async fn plain_attach_as(
                         print!("{label}");
                     }
                     if text.len() > assistant_len {
-                        print!("{}", &text[assistant_len..]);
+                        print!("{}", text.get(assistant_len..).unwrap_or_default());
                         let _ = std::io::stdout().flush();
                         assistant_len = text.len();
                     }

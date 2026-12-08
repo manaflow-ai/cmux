@@ -169,7 +169,8 @@ describe("linux release file", () => {
   test("hybrid ML-DSA-87 partners verify, refuse downgrade and tampered PQ sigs, and enforce strict encoding", () => {
     const s1 = signer();
     const s2 = signer();
-    const pq = generateKeyPairSync("ml-dsa-87");
+    // @types/node predates Node 24's "ml-dsa-87" overload; cast via unknown so tsrs accepts it.
+    const pq = (generateKeyPairSync as unknown as (type: string) => { publicKey: KeyObject; privateKey: KeyObject })("ml-dsa-87");
     const pqRaw = pq.publicKey.export({ format: "der", type: "spki" }).subarray(-2592);
     const pqId = createHash("sha256").update(pqRaw).digest("hex").slice(0, 16);
     const partner = linuxReleasePqPartner(s1.key.id, pqId, pqRaw, true);

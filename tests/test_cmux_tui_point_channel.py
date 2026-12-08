@@ -107,6 +107,13 @@ if name == "completion-windows.json":
     body = json.dumps({"key": key, "binaries": binaries})
     open(out, "w").write(body)
     sys.exit(0)
+if url.endswith(f"/channels/{os.environ.get('CHANNEL', 'feat-cmux-next')}.signed.json"):
+    path = os.path.join(state, "signed")
+    code = os.environ.get("FAKE_SIGNED_READ_CODE") or ("200" if os.path.exists(path) else "404")
+    if code == "200":
+        open(out, "wb").write(open(path, "rb").read())
+    sys.stdout.write(code)
+    sys.exit(0)
 if url.endswith(f"/channels/{os.environ.get('CHANNEL', 'feat-cmux-next')}.json"):
     path = os.path.join(state, "object")
     code = os.environ.get("FAKE_READ_CODE") or ("200" if os.path.exists(path) else "404")
@@ -128,10 +135,12 @@ p.add_argument("--write-once", action="store_true")
 p.add_argument("--conflict-exit-code", type=int, default=1)
 a = p.parse_args()
 state = os.environ["STATE"]
-path, race = os.path.join(state, "object"), os.path.join(state, "race")
+is_signed = a.key.endswith(".signed.json")
+path = os.path.join(state, "signed" if is_signed else "object")
+race = os.path.join(state, "race")
 mode = "write-once" if a.write_once else "replace" if a.replace_sha256 else "plain"
 open(os.path.join(state, "upload.log"), "a").write(f"{mode} {a.key}\n")
-if os.path.exists(race):
+if not is_signed and os.path.exists(race):
     os.replace(race, path)
 body = open(a.file, "rb").read()
 current = open(path, "rb").read() if os.path.exists(path) else None
@@ -139,9 +148,6 @@ if a.write_once and current is not None and current != body:
     sys.exit(a.conflict_exit_code)
 if a.replace_sha256 and (current is None or hashlib.sha256(current).hexdigest() != a.replace_sha256):
     sys.exit(a.conflict_exit_code)
-if a.key.endswith(".signed.json"):
-    open(os.path.join(state, "signed"), "wb").write(body)
-    sys.exit(0)
 if mode == "plain":
     sys.exit(9)
 open(path, "wb").write(body)
@@ -152,7 +158,7 @@ def pointer(commit, key=KEY):
     return json.dumps({"key": key, "commit": commit, "binaries": {}}, indent=2, sort_keys=True)
 
 
-def run(current=None, race=None, channel="feat-cmux-next", **env):
+def run(current=None, race=None, channel="feat-cmux-next", current_signed=None, **env):
     """The script for SHA with the channel at `current` (text, or None for no
     file); its exit, output, the channel afterwards and the uploads."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -170,6 +176,8 @@ def run(current=None, race=None, channel="feat-cmux-next", **env):
         os.chmod(script, os.stat(script).st_mode | stat.S_IXUSR)
         if current is not None:
             open(os.path.join(state, "object"), "w").write(current)
+        if current_signed is not None:
+            open(os.path.join(state, "signed"), "w").write(current_signed)
         if race is not None:
             open(os.path.join(state, "race"), "w").write(race)
         full = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", STATE=state, GITHUB_SHA=SHA,
@@ -359,8 +367,8 @@ def main():
                 SIGNED_OUT=signed_out,
             )
             _check(result.returncode == 0, f"signed channel publish succeeded: {result.stdout}{result.stderr}")
-            _check("plain cmux-tui/channels/feat-cmux-next.signed.json" in uploads,
-                   f"signed channel uploaded beside legacy channel: {uploads}")
+            _check("write-once cmux-tui/channels/feat-cmux-next.signed.json" in uploads,
+                   f"signed channel uploaded via CAS beside legacy channel: {uploads}")
             _check(os.path.exists(signed_out), "signed channel file written")
             if os.path.exists(signed_out):
                 verify = subprocess.run(
@@ -376,6 +384,27 @@ def main():
                            f"signed channel carries bounded expires_at: {payload}")
                     _check("cmux-tui-x86_64-unknown-linux-musl" in payload.get("binaries", {}),
                            f"signed channel covers cmux-tui binary digest: {payload}")
+            # A classical-only ahead run must not overwrite an existing hybrid-signed .signed.json.
+            hybrid_old_payload = base64.b64encode(json.dumps({"commit": OLD}).encode()).decode()
+            hybrid_old = json.dumps({
+                "schema": 1,
+                "payload": hybrid_old_payload,
+                "signatures": [
+                    {"key_id": key_id, "sig": "AAAA"},
+                    {"key_id": "1111111111111111", "alg": "ml-dsa-87", "sig": "BBBB"},
+                ],
+            })
+            result, after, uploads = run(
+                pointer(OLD),
+                current_signed=hybrid_old,
+                SIGNING_KEY=open(ed_pem).read(),
+                CMUX_POINT_REPO_ROOT=ROOT,
+                CMUX_CHANNEL_KEYS=keys_path,
+            )
+            _check(result.returncode == 0, f"hybrid downgrade guard exited 0: {result.stdout}{result.stderr}")
+            _check("replace cmux-tui/channels/feat-cmux-next.signed.json" not in uploads
+                   and "write-once cmux-tui/channels/feat-cmux-next.signed.json" not in uploads,
+                   f"classical-only ahead run must not overwrite hybrid .signed.json: {uploads}")
 
     if FAILURES:
         for failure in FAILURES:
