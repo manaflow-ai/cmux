@@ -4489,6 +4489,36 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
             self.judge(self.split_base((SINGLE_SIZE,), {}, running=(2,)))
 
+    def test_split_base_checks_prove_headers_per_leg(self):
+        # Base run 47993878160's jobs repeat step numbers and have nested Run headers. The joined job's workflow
+        # metadata cannot prove their ownership, but the individual matrix jobs can.
+        path = ".github/workflows/cmux-next-base-linux.yml"
+        run = {"id": 40, "path": path}
+        gh = FakeGitHub()
+        jobs = []
+        for index, failure in enumerate((SINGLE_SIZE, PERSISTED), 1):
+            name = f"{BASE_LINUX} ({index}/2)"
+            leg = failed_job(40 + index, 40, PUSHED_BASE_SHA, name, LINUX_STEP)
+            leg["steps"] = [dict(leg["steps"][0], name="Set up job"), leg["steps"][-1]]
+            gh.logs[leg["id"]] = frame_legacy(leg, log(name, LINUX_STEP, "##[group]Run nested tool",
+                                                      "##[endgroup]", failure))
+            jobs.append(leg)
+        workflow = {"linux": {
+            "name": "${{ matrix.name }}",
+            "strategy": {"matrix": {"include": [{"name": job["name"]} for job in jobs]}},
+            "steps": [{"name": LINUX_STEP, "run": LINUX_STEP.removeprefix("Run ")}],
+        }}
+        seen = {("workflow-jobs", PUSHED_BASE_SHA, path): workflow}
+        joined = excuse.joined_legs(jobs, BASE_LINUX)
+        _, view, _, _ = excuse.base_evidence(REPO, "feat-cmux-next", PIPELINE_LINUX, run, joined, gh, seen)
+        self.assertEqual({line for line, _ in view.lines() if line.startswith("FAIL:")}, {SINGLE_SIZE, PERSISTED})
+
+        # Losing a real header while retaining the inner Run group must refuse the whole base comparison.
+        job_id = jobs[-1]["id"]
+        gh.logs[job_id] = gh.logs[job_id].replace(f"##[group]{LINUX_STEP}", "##[group]Run wrong command")
+        with self.assertRaises(excuse.BaseUnplaced):
+            excuse.base_evidence(REPO, "feat-cmux-next", PIPELINE_LINUX, run, joined, gh, seen)
+
     def test_a_green_base_linux_run_blocks(self):
         with self.assertRaisesRegex(excuse.Refused, "is not red on feat-cmux-next run 40 \\(success\\), workflow "
                                     "cmux-next-base-linux.yml"):

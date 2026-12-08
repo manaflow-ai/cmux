@@ -2140,7 +2140,9 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
     for part, part_log in parts:
         if not part_log.strip():
             continue
-        owned = step_owners(part, part_log, step_names=step_names)
+        part_names = (step_names.by_job.get(part.get("id"), STEP_NAMES_UNKNOWN)
+                      if isinstance(step_names, LegStepNames) else step_names)
+        owned = step_owners(part, part_log, step_names=part_names)
         if any(status == AMBIGUOUS for _, _, status in owned):
             return UNPLACED
         steps = [step for step in part.get("steps") or [] if step.get("conclusion") != "skipped"]
@@ -2155,7 +2157,7 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
         # commit: 'nope'", a missing rustfmt's warning).
         named = None if base else rollup_named(steps, owned, whole=True)
         keep = (FAILED,) if base or named is not None else (FAILED, ERRORED)
-        vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, step_names) \
+        vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, part_names) \
             if keep == (FAILED,) else frozenset()
         sections: list[tuple[int, str, list[str]]] = []
         for line, k, status in owned:
@@ -2434,6 +2436,11 @@ class StepNames(dict):
     specs: dict | None = None  # {step number: its workflow step}, None when two workflow jobs could be it
 
 
+class LegStepNames(NamedTuple):
+    """The workflow step proof of each real job in a joined base verdict, keyed by its job ID."""
+    by_job: dict[int, dict[int, bool] | StepNamesUnknown]
+
+
 # One `steps.<id>.outcome == 'failure'` test, the whole of a gate's disjunct (_failure_gates).
 FAILURE_TEST = re.compile(r"""steps\.([A-Za-z_][A-Za-z0-9_-]*)\.outcome\s*==\s*'failure'""")
 
@@ -2571,11 +2578,15 @@ def _step_headers(declared: list[dict], api: list[dict], marks: list) -> dict[in
     return found
 
 
-def job_step_names(repo: str, job: dict, github, seen: dict, path=None) -> dict[int, bool] | StepNamesUnknown:
+def job_step_names(repo: str, job: dict, github, seen: dict, path=None
+                   ) -> dict[int, bool] | StepNamesUnknown | LegStepNames:
     """workflow_step_names for JOB, its workflow's PATH read from its run's record when not given (rest_run, once per
     run in SEEN; an unread record is STEP_NAMES_UNKNOWN). Read for every job: its headers (StepNames) let step_owners
     place a log whose steps are not one header each (_aligned_starts), not only a step named "Run ..." (cmux#41001,
     hq#9191: every step named, so neither was read and both logs went unplaced)."""
+    if isinstance(legs := job.get("legs"), list):
+        # A joined base check has a synthetic name and duplicate step numbers. Read each actual matrix job.
+        return LegStepNames({leg["id"]: job_step_names(repo, leg, github, seen, path) for leg in legs})
     if path is None:
         key = ("run-record", job.get("run_id"))
         if key not in seen:
