@@ -153,14 +153,8 @@ pub(super) fn gate(hub: &Hub, conn: &Conn, m: &str, params: Value) -> Result<Val
     // A phone credential the Mac app replaced with a newer one (`Pairing::issue_phone`): its
     // connection is closing and runs nothing more, as before the replaced id read as the phone's
     // record for what it sent earlier (`Pairing::current_phone`).
-    if conn.auth == ConnAuth::Device
-        && conn.device.as_deref().is_some_and(|d| hub.pairing.replaced_phone(d))
-    {
-        return Err(RpcError::new(
-            -32003,
-            "this phone's credential on this Mac was replaced by a newer one: connect again",
-        )
-        .with_data(json!({"reason": "device.revoked"})));
+    if replaced_credential(hub, conn) {
+        return Err(replaced_refusal());
     }
     if conn.origin == Origin::LocalApp && conn.auth == ConnAuth::Device {
         // This very credential, read once: never a replaced one (`Pairing::phone_credential`).
@@ -194,6 +188,23 @@ pub(super) fn gate(hub: &Hub, conn: &Conn, m: &str, params: Value) -> Result<Val
         .with_data(json!({"reason": "read_only"})));
     }
     Ok(crate::pairing::read_only_scrub(m, params))
+}
+
+/// Whether `conn` presented a phone credential the Mac app has since replaced with a newer one
+/// (`Pairing::replaced_phone`): it is closing, and runs nothing more, its requests (`gate`) and
+/// its notifications (`requests.rs` `handle_notification`) alike.
+pub(super) fn replaced_credential(hub: &Hub, conn: &Conn) -> bool {
+    conn.auth == ConnAuth::Device
+        && conn.device.as_deref().is_some_and(|d| hub.pairing.replaced_phone(d))
+}
+
+/// The refusal of what a connection on a replaced phone credential sends ([`replaced_credential`]).
+pub(super) fn replaced_refusal() -> RpcError {
+    RpcError::new(
+        -32003,
+        "this phone's credential on this Mac was replaced by a newer one: connect again",
+    )
+    .with_data(json!({"reason": "device.revoked"}))
 }
 
 /// How long a redeeming connection may take to send its one request.
