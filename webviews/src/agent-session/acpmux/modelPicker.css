@@ -958,3 +958,6 @@
   visibility: hidden;
   pointer-events: none;
 }
+
+/* The full picker's checked row (ModelPicker ModelRow): the theme's lit accent, as every menu's check. */
+.acpmux-mp-check { color: var(--agent-lit-glyph, var(--agent-accent, var(--agent-text))); }

@@ -327,6 +327,9 @@ export class SettingsStore {
   private durableWanted = false;
   /** The newest read started; an older read finishing later is dropped. */
   private durableReads = 0;
+  /** Each card's last host answer, by the card's fixed name (`useCardMemory`): a section drawn
+   * again shows it in its first frame while the card's mount read runs. One entry per card. */
+  private readonly cardMemory = new Map<string, { account: string | null; value: unknown }>();
 
   constructor(
     private readonly client: SettingsClient,
@@ -385,9 +388,16 @@ export class SettingsStore {
     // Subscribe all at once (one round trip), before the reads, so no change lands between.
     const listening = Promise.all([
       this.listen("cmux.settings.host.changed", (host) => this.queryClient.setQueryData(settingsKeys.host, host)),
-      this.listen("cmux.settings.accounts.changed", (accounts) =>
-        this.queryClient.setQueryData(settingsKeys.accounts, accounts),
-      ),
+      this.listen("cmux.settings.accounts.changed", (accounts) => {
+        const prev = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
+        this.queryClient.setQueryData(settingsKeys.accounts, accounts);
+        const scopeOf = (state: AccountsState | undefined) =>
+          `${state?.cmux.detail ?? ""}\0${state?.teams?.options.find((option) => option.active)?.id ?? ""}`;
+        if (prev === undefined || scopeOf(prev) !== scopeOf(accounts)) {
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "cloudInference"] });
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "billing"] });
+        }
+      }),
       this.listen("cmux.settings.harnesses.changed", (harnesses) =>
         this.queryClient.setQueryData(settingsKeys.harnesses, harnesses),
       ),
@@ -910,6 +920,13 @@ export class SettingsStore {
   /** The Slack row owns its TS state; the host forwards authenticated Cloud requests only. */
   readonly slackCalls = {
     call: <R>(op: string, params: unknown): Promise<R> => this.client.call<R>(op, params),
+  };
+
+  /** Settings > Cloud's live Cloud ops (`cmux.cloud.*`, `cmux.app.action.run` for confirmed ops). */
+  readonly cloudCalls = {
+    call: <R>(op: string, params: unknown): Promise<R> => this.client.call<R>(op, params),
+    subscribe: <E>(stream: string, onEvent: (event: E) => void): Promise<() => void> =>
+      this.client.subscribe<E>(stream, onEvent),
   };
 
   /** Settings > Updates' channels, with the way back to `ring` (the Channel row's value); null
@@ -1496,8 +1513,38 @@ export class SettingsStore {
     return reply;
   }
 
+  /** Who the page's account is: its name, its address and its active team, null before the host
+   * sent its accounts. A card stamps what it remembers with the account it was drawn for. */
+  cardAccount(): string | null {
+    const accounts = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
+    if (!accounts) return null;
+    const team = accounts.teams?.options.find((option) => option.active)?.id ?? null;
+    return JSON.stringify([accounts.cmux.name ?? null, accounts.cmux.detail, team]);
+  }
+
+  /** The card's last host answer (`useCardMemory`), undefined before its first. An answer kept for
+   * another account (a sign-out, a sign-in or a team switch since) is someone else's: it is dropped,
+   * and the card waits for its own read, as on a first visit. */
+  recallCard<T>(card: string): T | undefined {
+    this.forgetOtherAccounts(this.cardAccount());
+    return this.cardMemory.get(card)?.value as T | undefined;
+  }
+
+  /** Keeps `value` for `card`, stamped with `account`: the account the card was drawn for, so an
+   * answer that lands after a switch is never kept as the new account's. */
+  rememberCard(card: string, account: string | null, value: unknown): void {
+    const now = this.cardAccount();
+    this.forgetOtherAccounts(now);
+    if (account === now) this.cardMemory.set(card, { account, value });
+  }
+
+  private forgetOtherAccounts(account: string | null): void {
+    for (const [card, kept] of this.cardMemory) if (kept.account !== account) this.cardMemory.delete(card);
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.cardMemory.clear();
     clearTimeout(this.graceTimer);
     clearTimeout(this.modelsRetryTimer);
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();

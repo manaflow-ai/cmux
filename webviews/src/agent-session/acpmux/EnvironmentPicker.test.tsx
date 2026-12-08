@@ -189,15 +189,21 @@ test("the Cloud row heads the Cloud section and picking it makes Cloud the mode 
   expect(container.querySelector(".acpmux-location-button")?.textContent).toBe("Cloud");
 });
 
-test("with no Cloud plan the Cloud row shows a lock and says cmux NEXT Plus unlocks it", async () => {
+test("with no Cloud plan the Cloud row stays one line with a lock Upgrade pill", async () => {
   setCloudPlanForTest({ state: "none", id: null, maxSize: null });
   try {
     const { container, modes } = await render("persistent");
     await open(container);
     const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
     expect(row.hasAttribute("data-plan-locked")).toBe(true);
-    expect(row.querySelector("[data-plan-lock='next_plus'] svg")).not.toBeNull();
-    expect(row.textContent).toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Plus" }));
+    const pill = row.querySelector<HTMLElement>(".acpmux-location-lock-pill[data-plan-lock='next_plus']");
+    expect(pill).not.toBeNull();
+    expect(pill!.querySelector("svg")).not.toBeNull();
+    expect(pill!.textContent).toBe(translate("computer.action.upgrade"));
+    expect(pill!.getAttribute("aria-label")).toBe(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Plus" }));
+    // Single-line row: no second-line description text under Cloud, and no empty trailing check slot.
+    expect(row.querySelector(".acpmux-menu-description")).toBeNull();
+    expect(row.querySelector(".acpmux-location-check")).toBeNull();
     // Not a pick: with no plan, Cloud opens Settings > Cloud's plans and stays unchosen (cloudGate.ts).
     const links = await linksOpened(() => choose('[data-mode="cloud"]'));
     expect(modes).toEqual([]);
@@ -207,64 +213,96 @@ test("with no Cloud plan the Cloud row shows a lock and says cmux NEXT Plus unlo
   }
 });
 
-test("signed out, the Cloud row says Sign in for Cloud and picking it signs in, never choosing Cloud", async () => {
-  const { container, modes, connects } = await render("persistent", false);
-  await open(container);
-  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
-  expect(row.textContent).toContain(translate("composer.cloudSignIn"));
-  await choose('[data-mode="cloud"]');
-  expect(modes).toEqual([]);
-  expect(connects).toEqual(["cloudSignIn"]);
+test("signed out, the Cloud row stays one line with a lock Sign in pill and picking it signs in first", async () => {
+  setCloudPlanForTest({ state: "none", id: null, maxSize: null });
+  try {
+    const { container, modes, connects } = await render("persistent", false);
+    await open(container);
+    const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+    expect(row.hasAttribute("data-sign-in-locked")).toBe(true);
+    expect(row.hasAttribute("data-plan-locked")).toBe(false);
+    const pill = row.querySelector<HTMLElement>(".acpmux-location-lock-pill[data-sign-in-lock]");
+    expect(pill).not.toBeNull();
+    expect(pill!.querySelector("svg")).not.toBeNull();
+    expect(pill!.textContent).toBe(translate("source.github.signIn"));
+    expect(pill!.getAttribute("aria-label")).toBe(translate("composer.cloudSignIn"));
+    expect(row.querySelector(".acpmux-menu-description")).toBeNull();
+    expect(row.querySelector(".acpmux-location-check")).toBeNull();
+    await choose('[data-mode="cloud"]');
+    expect(modes).toEqual([]);
+    expect(connects).toEqual(["cloudSignIn"]);
+  } finally {
+    act(() => setCloudPlanForTest());
+  }
 });
 
 test("before the app answers whether the person is signed in, a Cloud pick signs in rather than guessing", async () => {
-  const container = installDom();
-  const modes: RunMode[] = [];
-  const connects: string[] = [];
-  function Unknown() {
-    const [mode, setMode] = useState<RunMode>("persistent");
-    return (
-      <div className="nt-composer">
-        <textarea aria-label="prompt" />
-        <EnvironmentPicker
-          label="Environment"
-          menu="Computer"
-          value="This Mac"
-          face={<span>This Mac</span>}
-          environments={[{ id: "local", label: "This Mac", kind: "local", connected: true }]}
-          current="local"
-          onPick={() => undefined}
-          onConnect={(kind) => connects.push(kind)}
-          runMode={{
-            mode,
-            onMode: (next) => {
-              modes.push(next);
-              setMode(next);
-            },
-          }}
-        />
-      </div>
-    );
+  setCloudPlanForTest({ state: "none", id: null, maxSize: null });
+  try {
+    const container = installDom();
+    const modes: RunMode[] = [];
+    const connects: string[] = [];
+    function Unknown() {
+      const [mode, setMode] = useState<RunMode>("persistent");
+      return (
+        <div className="nt-composer">
+          <textarea aria-label="prompt" />
+          <EnvironmentPicker
+            label="Environment"
+            menu="Computer"
+            value="This Mac"
+            face={<span>This Mac</span>}
+            environments={[{ id: "local", label: "This Mac", kind: "local", connected: true }]}
+            current="local"
+            onPick={() => undefined}
+            onConnect={(kind) => connects.push(kind)}
+            runMode={{
+              mode,
+              onMode: (next) => {
+                modes.push(next);
+                setMode(next);
+              },
+            }}
+          />
+        </div>
+      );
+    }
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Unknown />);
+    });
+    await open(container);
+    // Nothing says the person is signed out yet, so the row reads Cloud with neither Sign in nor Upgrade pill (cmux#75337).
+    const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+    expect(row.querySelector("[data-sign-in-lock]")).toBeNull();
+    expect(row.querySelector("[data-plan-lock]")).toBeNull();
+    expect(row.querySelector(".acpmux-menu-description")).toBeNull();
+    await choose('[data-mode="cloud"]');
+    expect(modes).toEqual([]);
+    expect(connects).toEqual(["cloudSignIn"]);
+  } finally {
+    act(() => setCloudPlanForTest());
   }
-  await act(async () => {
-    root = createRoot(container);
-    root.render(<Unknown />);
-  });
-  await open(container);
-  // Nothing says the person is signed out yet, so the row reads Cloud, never Sign in for Cloud (cmux#75337).
-  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
-  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
-  expect(row.querySelector(".acpmux-menu-description")).toBeNull();
-  await choose('[data-mode="cloud"]');
-  expect(modes).toEqual([]);
-  expect(connects).toEqual(["cloudSignIn"]);
 });
 
-test("signed in, the Cloud row never says Sign in for Cloud", async () => {
+test("when Cloud is already checked while locked, the check icon stays beside the lock pill", async () => {
+  setCloudPlanForTest({ state: "none", id: null, maxSize: null });
+  try {
+    const { container } = await render("cloud");
+    await open(container);
+    const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+    expect(row.querySelector(".acpmux-location-lock-pill[data-plan-lock='next_plus']")).not.toBeNull();
+    expect(row.querySelector(".acpmux-location-check svg")).not.toBeNull();
+  } finally {
+    act(() => setCloudPlanForTest());
+  }
+});
+
+test("signed in, the Cloud row never shows a Sign in pill", async () => {
   const { container } = await render("persistent", true);
   await open(container);
   const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
-  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
+  expect(row.querySelector("[data-sign-in-lock]")).toBeNull();
 });
 
 test("an unread plan never locks the Cloud row", async () => {
@@ -501,120 +539,10 @@ test("with Auto picked, Cloud turns Auto off and makes Cloud the mode", async ()
   expect(log).toEqual(["auto:false", "mode:cloud"]);
 });
 
-// AutoCloud (Leo, 2026-11-24: "let's just use our existing dropdown and have it be able to have a
-// chevron that opens into more options"): with the hidden cloud.autoCloud key and an active plan, the
-// page marks Auto `cloud`, and Auto's row is a chevron that opens Auto ⌥⌘1, Cloud only ⌥⌘2, Machine… ⌥⌘3.
-function autoCloudChat(picked: boolean, log: string[], mode: RunMode = "persistent") {
-  const chat = autoChat(picked, log, mode);
-  return { runMode: { ...chat.runMode, auto: { ...chat.runMode.auto, cloud: true } } };
-}
-
-const autoKey = async (digit: number) => {
-  await act(async () =>
-    window.dispatchEvent(
-      new dom!.window.KeyboardEvent("keydown", { code: `Digit${digit}`, altKey: true, metaKey: true, bubbles: true }),
-    ),
-  );
-  await settle();
-};
-
-test("AutoCloud: Auto's row is a chevron that opens Auto, Cloud only and Machine… with their keys", async () => {
-  const { container } = await renderDevices(DEVICES, autoCloudChat(false, []));
-  await open(container);
-  const row = document.querySelector('.acpmux-env-popover [data-action="autoPlaces"]')!;
-  expect(row.querySelector(".acpmux-env-more-chevron")).not.toBeNull();
-  expect(optionRows().map(rowLabel)[1]).toBe(translate("composer.auto"));
-  await choose('[data-action="autoPlaces"]');
-  expect(document.querySelector(".acpmux-env-auto-places")).not.toBeNull();
-  expect(optionRows().map(rowLabel)).toEqual([
-    translate("composer.auto"),
-    translate("composer.autoCloudOnly"),
-    translate("composer.autoMachine"),
-  ]);
-  expect([...document.querySelectorAll(".acpmux-env-popover .acpmux-env-key")].map((key) => key.textContent)).toEqual([
-    "⌥⌘1",
-    "⌥⌘2",
-    "⌥⌘3",
-  ]);
-});
-
-test("AutoCloud: picking Auto in its list turns Auto on and focuses the prompt", async () => {
-  const log: string[] = [];
-  const { container } = await renderDevices(DEVICES, autoCloudChat(false, log));
-  await open(container);
-  await choose('[data-action="autoPlaces"]');
-  await choose('[data-action="autoPlace"]');
-  expect(log).toEqual(["auto:true"]);
-  expect(document.querySelector(".acpmux-env-popover")).toBeNull();
-  expect(document.activeElement).toBe(container.querySelector("textarea"));
-});
-
-test("AutoCloud: ⌥⌘1 in the open Auto list picks Auto, not This Mac", async () => {
-  const log: string[] = [];
-  const { container, picks } = await renderDevices(DEVICES, autoCloudChat(false, log));
-  await open(container);
-  await choose('[data-action="autoPlaces"]');
-  await autoKey(1);
-  expect(log).toEqual(["auto:true"]);
-  expect(picks).toEqual([]);
-});
-
-test("AutoCloud: Cloud only (⌥⌘2) turns Auto off and makes Cloud the mode", async () => {
-  const log: string[] = [];
-  const { container } = await renderDevices(DEVICES, autoCloudChat(true, log));
-  await open(container);
-  await choose('[data-action="autoPlaces"]');
-  expect(document.querySelector('.acpmux-env-popover [data-action="autoPlace"][data-current]')).not.toBeNull();
-  await autoKey(2);
-  expect(log).toEqual(["auto:false", "mode:cloud"]);
-});
-
-test("AutoCloud: with no Cloud plan the Cloud only row shows a lock and names cmux NEXT Plus", async () => {
-  setCloudPlanForTest({ state: "none", id: null, maxSize: null });
-  try {
-    const log: string[] = [];
-    const { container } = await renderDevices(DEVICES, autoCloudChat(true, log));
-    await open(container);
-    await choose('[data-action="autoPlaces"]');
-    const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-action="cloudOnly"]')!;
-    expect(row.hasAttribute("data-plan-locked")).toBe(true);
-    expect(row.querySelector("[data-plan-lock='next_plus'] svg")).not.toBeNull();
-    expect(row.textContent).toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Plus" }));
-  } finally {
-    act(() => setCloudPlanForTest());
-  }
-});
-
-test("AutoCloud: Machine… opens the person's other devices in place", async () => {
-  const { container } = await renderDevices(DEVICES, autoCloudChat(false, []));
-  await open(container);
-  await choose('[data-action="autoPlaces"]');
-  await choose('[data-action="machine"]');
-  expect(document.querySelector(".acpmux-env-devices")).not.toBeNull();
-  expect(optionRows().map(rowLabel)).toContain("studio");
-});
-
-// Leo, 2026-11-24: "i cant click back". Every list opened in place heads with a row back to the list
-// it opened from; ← with no search typed does the same.
-test("AutoCloud: the Auto list's heading goes back to the main list, and Machine…'s back to Auto", async () => {
-  const { container } = await renderDevices(DEVICES, autoCloudChat(false, []));
-  await open(container);
-  await choose('[data-action="autoPlaces"]');
-  await choose('[data-action="machine"]');
-  expect(document.querySelector(".acpmux-env-devices")).not.toBeNull();
-  await choose('[data-action="back"]');
-  expect(document.querySelector(".acpmux-env-auto-places")).not.toBeNull();
-  expect(optionRows().map(rowLabel)[1]).toBe(translate("composer.autoCloudOnly"));
-  await choose('[data-action="back"]');
-  expect(document.querySelector(".acpmux-env-auto-places")).toBeNull();
-  expect(document.querySelector('.acpmux-env-popover [data-action="back"]')).toBeNull();
-  expect(document.querySelector('.acpmux-env-popover [data-action="autoPlaces"]')).not.toBeNull();
-});
-
 test("← in a list opened in place goes back to the one it opened from", async () => {
-  const { container } = await renderDevices(DEVICES, autoCloudChat(false, []));
+  const { container } = await renderDevices(DEVICES);
   await open(container);
-  await choose('[data-action="autoPlaces"]');
+  await choose('[data-action="otherDevices"]');
   const field = document.querySelector<HTMLElement>(".acpmux-env-popover .acpmux-location-search")!;
   await act(async () =>
     field.dispatchEvent(
@@ -622,8 +550,8 @@ test("← in a list opened in place goes back to the one it opened from", async 
     ),
   );
   await settle();
-  expect(document.querySelector(".acpmux-env-auto-places")).toBeNull();
-  expect(document.querySelector('.acpmux-env-popover [data-action="autoPlaces"]')).not.toBeNull();
+  expect(document.querySelector(".acpmux-env-devices")).toBeNull();
+  expect(document.querySelector('.acpmux-env-popover [data-action="otherDevices"]')).not.toBeNull();
 });
 
 test("Other devices heads with a way back to the main list", async () => {
@@ -743,8 +671,8 @@ const WITH_AGENTS = [
   { id: "lane-2", label: "lane-2", kind: "ssh" as const, connected: true, group: "agent" as const },
 ];
 
-test("AutoCloud keeps its own row and agent machines sit behind Other devices, not inline", async () => {
-  const { container } = await renderDevices(WITH_AGENTS, autoCloudChat(false, []));
+test("Auto keeps its own row and agent machines sit behind Other devices, not inline", async () => {
+  const { container } = await renderDevices(WITH_AGENTS, autoChat(false, []));
   await open(container);
   expect(optionRows().map(rowLabel)).toEqual([
     translate("composer.thisMac"),
@@ -752,7 +680,6 @@ test("AutoCloud keeps its own row and agent machines sit behind Other devices, n
     translate("composer.cloud"),
     translate("composer.otherDevices"),
   ]);
-  expect(document.querySelector('.acpmux-env-popover [data-action="autoPlaces"]')).not.toBeNull();
   expect(document.querySelector(".acpmux-env-popover [data-indent]")).toBeNull();
   await choose('[data-action="otherDevices"]');
   expect(optionRows().map(rowLabel)).toEqual([
@@ -791,7 +718,7 @@ test("Other devices puts the person's devices first and Cloud machines in their 
     "cloud-chats-11",
   ].map((name) => ({ id: name, label: name, kind: "cloud" as const, connected: true }));
   const { container } = await renderDevices([...clouds, ...DEVICES], {
-    ...autoCloudChat(false, []),
+    ...autoChat(false, []),
     cloudDevices: true,
   });
   await open(container);
@@ -832,7 +759,7 @@ test("Other devices lists Cloud machines inline, agent machines behind their row
     cloudMachine: { id: "m-1", name: "my-cloud-box", stage: "running" },
   } as ComponentProps<typeof EnvironmentPicker>["environments"][number];
   const { container } = await renderDevices([...WITH_AGENTS, cloud], {
-    ...autoCloudChat(false, []),
+    ...autoChat(false, []),
     cloudDevices: true,
     cloudLastSeenAt: Date.now() - 60_000,
   });
