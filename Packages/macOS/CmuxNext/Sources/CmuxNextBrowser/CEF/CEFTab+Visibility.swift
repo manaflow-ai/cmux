@@ -42,7 +42,8 @@ extension CEFTab: BrowserContentVisibilityReporting {
 /// Starts Chromium browser creation and loading for an explicitly opened background tab
 /// without showing it or taking focus (e.g. Cmd-Return, Cmd-click, middle-click).
 /// Restored and hibernated tabs stay lazy until first shown.
-public enum CEFBackgroundLoad {
+public struct CEFBackgroundLoad {
+    public init() {}
     public static func start(_ tab: CEFTab, inPane pane: BrowserPaneID? = nil) {
         guard !tab.isClosed, tab.browserID == nil, !tab.isCreationPending,
               tab.pendingURL != nil || tab.pendingRestore != nil else { return }
