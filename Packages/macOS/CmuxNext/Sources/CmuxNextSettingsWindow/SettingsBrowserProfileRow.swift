@@ -1,4 +1,4 @@
-public import CmuxNextActions
+public import CmuxNextSettings
 import Foundation
 
 /// One browser profile in Settings > Browser Profiles.
