@@ -58,7 +58,7 @@ extension SidebarSpacePaging {
     }
     func place(offset: CGFloat, animated spring: Glide?, completion: (() -> Void)? = nil) {
         CATransaction.begin()
-        CATransaction.setCompletionBlock { MainActor.assumeIsolated { [weak self] in if self?.liveHost != nil { completion?() } } } // main-proof: CATransaction.h: the completion block is called on the main thread
+        CommitCompletion.set { [weak self] in if self?.liveHost != nil { completion?() } }
         translate(page, -offset * width, animated: spring)
         if let neighbor, let current = pager?.index ?? profiles.firstIndex(where: { $0 == host.model.activeProfileID }) {
             let side: CGFloat = neighbor.index > current ? 1 : -1

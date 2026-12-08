@@ -27,7 +27,7 @@ extension SidebarSpacePaging {
 
     /// One frame of the "+" going back with the band after a release: the pull the band shows on screen now.
     func settleCue() -> Bool {
-        guard cueSettles, let cue = createCue else { return false }
+        guard liveHost != nil, cueSettles, let cue = createCue else { return false }
         let band = max(0, -shift(of: page) / width)
         guard band * width >= 0.25 else {
             hideCreateCue()

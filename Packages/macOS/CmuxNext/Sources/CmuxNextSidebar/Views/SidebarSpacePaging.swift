@@ -211,6 +211,7 @@ import QuartzCore
 
     /// One display frame of a gesture: the pages go part of the way to the fingers, by the time since the last frame.
     func follow(_ tick: FrameTick) -> Bool {
+        guard liveHost != nil else { return false }
         guard let pager else { return settleCue() }
         let target = pager.offset, pull = pager.index == pager.count - 1 ? max(0, pager.raw) : 0
         let step = CGFloat(1 - exp(-tick.frameElapsed / Self.followTime))
