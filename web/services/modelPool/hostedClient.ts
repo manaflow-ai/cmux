@@ -509,13 +509,13 @@ function parseCredentialLease(value: unknown): ModelPoolCredentialLease {
     provider,
     authMode,
     token,
-    ...(providerAccountId ? { providerAccountId } : {}),
+    ...(typeof providerAccountId === "string" && providerAccountId ? { providerAccountId } : {}),
     label,
-    ...(email ? { email } : {}),
+    ...(typeof email === "string" && email ? { email } : {}),
     credentialGeneration,
     issuedAt,
     expiresAt,
-    ...(credentialExpiresAt ? { credentialExpiresAt } : {}),
+    ...(typeof credentialExpiresAt === "string" && credentialExpiresAt ? { credentialExpiresAt } : {}),
   };
 }
 
