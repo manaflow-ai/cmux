@@ -51,3 +51,5 @@ xcode-27.2
 cmux-has-docker
 # The elastic pool's name for the old GCP highmem one-job VM (owned_elastic_runners.py's label map), 32 GiB floor.
 cmux-need-build-highmem
+# A Namespace shape a runs-on names (tests/test_ci_runs_on_routing_order.py).
+nscloud-ubuntu-24.04-amd64-16x32

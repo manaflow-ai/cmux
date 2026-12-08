@@ -144,8 +144,11 @@ def rewrite_runs_on(runs_on: str, spill: str, labels: Iterable[str] | None = Non
     return "".join(out)
 
 
+# An owned label set (a Docker job's `fromJSON('["cmux-linux","cmux-has-docker"]')`) takes the same rung: our Docker
+# hosts on attempt 1, a fresh Namespace VM on a re-run (tests/test_ci_runs_on_routing_order.py).
+OWNED_SET = r"fromJSON\('\[\"cmux-[a-z0-9-]+\"(?:,\"cmux-[a-z0-9-]+\")*\]'\)"
 _RUNG = re.compile(r"\(?github\.run_attempt == 1 && (?:" + re.escape(SWITCH) + r" && )?('(?:" + ONE_JOB_LABEL.pattern
-                   + r")') \|\| '"
+                   + r")'|" + OWNED_SET + r") \|\| '"
                    + NAMESPACE_LABEL.pattern + r"'\)?")
 
 
