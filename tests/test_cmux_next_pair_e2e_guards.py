@@ -523,6 +523,32 @@ class ReadOnPhoneAgentServiceEvidence(unittest.TestCase):
             self.assertTrue(calls[1].endswith("--until ready"))
 
 
+class ReadOnPhoneProjectFolder(unittest.TestCase):
+    """A chat New Agent Chat makes in a new workspace started with no folder (path.no_start_folder, step 3f585f92):
+    the leg picks a project folder of the run, trusted in the run HOME's agent files as a person trusts one."""
+
+    def test_the_folder_is_made_and_trusted_in_both_agents_files_of_the_run_home(self):
+        import os
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as rig:
+            Path(home, ".claude.json").write_text(json.dumps({"projects": {"/other": {"x": 1}}, "keep": True}))
+            folder = PAIR.trust_project_folder(os.path.join(rig, "read-on-phone"), {"HOME": home})
+            self.assertEqual(folder, os.path.realpath(os.path.join(rig, "read-on-phone")))
+            self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
+            claude = json.loads(Path(home, ".claude.json").read_text())
+            self.assertTrue(claude["projects"][folder]["hasTrustDialogAccepted"])
+            self.assertEqual(claude["projects"]["/other"], {"x": 1})
+            self.assertTrue(claude["keep"])
+            codex = Path(home, ".codex/config.toml").read_text()
+            self.assertIn(f"[projects.{json.dumps(folder)}]\ntrust_level = \"trusted\"", codex)
+
+    def test_the_leg_picks_it_on_the_chat_before_the_first_send(self):
+        source = inspect.getsource(PAIR.read_on_phone_leg)
+        pick = source.index('pane("pick_folder", pane=pane_id, cwd=trust_project_folder(project))')
+        self.assertLess(source.index("pane_id = keyed"), pick)
+        self.assertLess(pick, source.index('text="ticking:3:50"'))
+        self.assertIn('project=os.path.join(rig, "read-on-phone")', inspect.getsource(PAIR.main))
+
+
 class PrivateAcpmuxRoot(unittest.TestCase):
     """acpmux refuses a state folder with a writable extended ACL; an owned worker's step HOME passed one down
     (cmux28, step aead92fb: "it stopped too often"). The rig makes the root 0700 and removes every ACL below it."""

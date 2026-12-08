@@ -1026,7 +1026,8 @@ def main():
             if read_on_phone and paired:
                 try:
                     read_on_phone_ok = read_on_phone_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc,
-                                                         a.out, phone_shot, note, mac_app=a.mac_app)
+                                                         a.out, phone_shot, note, mac_app=a.mac_app,
+                                                         project=os.path.join(rig, "read-on-phone"))
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     read_on_phone_ok = False
                     note(f"- read-on-phone: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
@@ -1871,7 +1872,33 @@ def remove_test_agent_harness(environ=None):
         pass
 
 
-def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, phone_shot, note, mac_app=None):
+def trust_project_folder(folder, environ=None):
+    """Makes `folder` (0700) and trusts it as a person does, in the run HOME's agent files: `~/.claude.json`
+    `projects[folder].hasTrustDialogAccepted` and `~/.codex/config.toml` `trust_level = "trusted"` (acpmux trust.rs
+    takes the stricter of the two for any other agent). Only these two keys of this run's HOME; returns the folder,
+    canonical (acpmux compares canonical paths)."""
+    environ = os.environ if environ is None else environ
+    home = environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    folder = os.path.realpath(folder)
+    claude = os.path.join(home, ".claude.json")
+    try:
+        doc = json.load(open(claude))
+    except (OSError, ValueError):
+        doc = {}
+    doc = doc if isinstance(doc, dict) else {}
+    doc.setdefault("projects", {}).setdefault(folder, {})["hasTrustDialogAccepted"] = True
+    with open(claude, "w") as f:
+        json.dump(doc, f)
+    codex = os.path.join(home, ".codex", "config.toml")
+    os.makedirs(os.path.dirname(codex), exist_ok=True)
+    with open(codex, "a") as f:
+        f.write(f'\n[projects.{json.dumps(folder)}]\ntrust_level = "trusted"\n')
+    return folder
+
+
+def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, phone_shot, note, mac_app=None,
+                      project=None):
     """A reply the Mac never showed is read on the phone; then the Mac comes back to the chat. The phone tells
     the Mac's acpmux it saw it (`_acpmux/seen`), so the Mac's `_acpmux/view` answer on return names no turns
     since (`lastReturn`) and the page draws no "New since you looked" line. Before the fix the phone sent no
@@ -1942,6 +1969,11 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
              f"({redact(json.dumps(pane('chat_state')))[:200]}) -> FAIL")
         return False
     pane_id = keyed
+    # The chat's folder, picked as a person picks one on the folder chip. A chat New Agent Chat makes in a new
+    # workspace is not in that workspace's list yet when it starts, so it got no agent-home folder:
+    # path.no_start_folder ("no workspace holds the chat"), and each send was "Refused by the cmux host" (step
+    # 3f585f92). A trusted project folder of the run starts it with no question, as the #76176 Mac proof did.
+    picked = pane("pick_folder", pane=pane_id, cwd=trust_project_folder(project)) if project else None
 
     # The app's own acpmux (`agent.acpmux`: its socket and home), for its daemon log and for `acpmux wait`.
     where = rpc("agent.acpmux")
@@ -1963,7 +1995,7 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
     if not rest or not link_id:
         st = chat()
         note(f"- read-on-phone: first reply not at rest in 120 s (link id {'yes' if link_id else 'NO'}; "
-             f"new chat {redact(json.dumps(made))[:200]}; send {redact(json.dumps(sent))[:200]}; "
+             f"new chat {redact(json.dumps(made))[:200]}; folder {redact(json.dumps(picked))[:160]}; send {redact(json.dumps(sent))[:200]}; "
              f"state {redact(json.dumps({k: st.get(k) for k in ('connection', 'isWorking', 'sessionId', 'error', 'lastAssistant')}))[:300]}; "
              f"acpmux daemon.log: {acpmux_daemon_tail(home=where.get('home'))[:1500]}) -> FAIL")
         return False
