@@ -45,6 +45,9 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// In-tree pages are on for this launch (`InTreePages.isRequested`, latched before Chromium starts): the engine
     /// gets the in-tree frame-path switches its fork API has (``inTreeFrameSwitches``).
     var inTreePages = false
+    /// With `useMockKeychain`, reports the mock keychain unavailable so existing cookies stay untouched on disk.
+    var mockKeychainUnavailable = false
+    static let mockKeychainUnavailableSwitch = "cmux-mock-keychain-unavailable"
 
     /// Chromium's switch for page accessibility on from launch, in every renderer.
     static let forceRendererAccessibility = "force-renderer-accessibility"
@@ -214,6 +217,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         if !keepsCodeSignClone { result.append("disable-features=MacAppCodeSignClone") }
         if useMockKeychain {
             result.append("use-mock-keychain")
+            if mockKeychainUnavailable { result.append(Self.mockKeychainUnavailableSwitch) }
         }
         let loaded = builtInExtensions + loadExtensions
         if !loaded.isEmpty {
