@@ -1542,12 +1542,15 @@ extension LiveWorkspaceCreationBackend {
         let folder = pending?.cwd ?? Self.absoluteFolder(cwd) ?? sync.tree?.directories[tabID]
         // The Mac's own record of the tab's agent, never the phone's stand-in name for a tab with
         // none ("agent", DaemonTree), which no harness is called.
-        let params = Self.appTabStartParams(surface: surface, harness: start?.harness ?? sync.tree?.agentTabs[tabID]?.harness,
-                                            model: start?.model, cwd: folder, homeConfirmed: homeConfirmed)
+        let harness = start?.harness ?? sync.tree?.agentTabs[tabID]?.harness
+        let model = start?.model
         let reply: Data
         do {
+            // Each try sends params of its own (a request takes the dictionary it is sent).
             reply = try await Self.askedWhilePending(pauses: Self.pendingPauses, sleep: { try await Task.sleep(for: $0) }) {
-                try await client.request("agent-session-start", params: params)
+                let params = Self.appTabStartParams(surface: surface, harness: harness, model: model, cwd: folder,
+                                                    homeConfirmed: homeConfirmed)
+                return try await client.request("agent-session-start", params: params)
             }
         } catch {
             // The link dropped under the request: the start waits for the Mac and asks again
