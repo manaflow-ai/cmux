@@ -8727,5 +8727,57 @@
   "pageTab.title.disambiguated": {
     "class": "format",
     "source": "%1$@ — %2$@"
+  },
+  "settingsWindow.models.place.local": {
+    "source": "Local",
+    "identityLocales": {
+      "es": {
+        "reason": "Local is the standard Spanish word for something on this computer.",
+        "values": [
+          "Local"
+        ]
+      },
+      "fr": {
+        "reason": "Local is the standard French word for something on this computer.",
+        "values": [
+          "Local"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Local is the standard Brazilian Portuguese word for something on this computer.",
+        "values": [
+          "Local"
+        ]
+      }
+    }
+  },
+  "settingsWindow.models.place.cloud": {
+    "source": "Cloud",
+    "identityLocales": {
+      "da": {
+        "reason": "Cloud is the standard Danish word for the cloud service.",
+        "values": [
+          "Cloud"
+        ]
+      },
+      "de": {
+        "reason": "Cloud is the standard German word for the cloud service.",
+        "values": [
+          "Cloud"
+        ]
+      },
+      "fr": {
+        "reason": "Cloud is the standard French word for the cloud service.",
+        "values": [
+          "Cloud"
+        ]
+      },
+      "it": {
+        "reason": "Cloud is the standard Italian word for the cloud service.",
+        "values": [
+          "Cloud"
+        ]
+      }
+    }
   }
 }
