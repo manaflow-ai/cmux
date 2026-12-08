@@ -9,7 +9,8 @@ public import Foundation
 /// never adopts the tab. Cancelling Chromium's menu callback and asking the
 /// host to open `view-source:<url>` in a new foreground tab matches Chrome and
 /// `devtools.viewPageSource`.
-public nonisolated enum BrowserViewSource {
+public nonisolated struct BrowserViewSource {
+    public nonisolated init() {}
     /// Chromium's `IDC_VIEW_SOURCE` (`chrome/app/chrome_command_ids.h`).
     public static let viewPageSourceCommandID = 35002
     /// Chromium's `IDC_CONTENT_CONTEXT_VIEWFRAMESOURCE` (`chrome/app/chrome_command_ids.h`).
