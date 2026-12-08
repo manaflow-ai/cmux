@@ -553,32 +553,14 @@ impl LinkGroup for WebSocketLinkGroup {
     }
 }
 
-/// The `wss` trust of a connection with none of its own: the platform's roots (and
-/// `SSL_CERT_FILE`/`SSL_CERT_DIR`), read once per process. Given no connector, tokio-tungstenite
-/// reads them again at every connect (`load_native_certs`: on macOS, every keychain's trust
-/// settings, through trustd), which kept a reconnecting relay's daemon and trustd busy (NIGHTLY
-/// acpmux, 2026-11-28: a quarter to 40% of its on-CPU samples). None while no root is found: the
-/// connect fails as before, and the next one looks again.
+/// The `wss` trust of a connection with none of its own: routed through
+/// `cmux_proxy::tls::client_config(&TlsTrust::System)` (cached once per process),
+/// which enforces OS roots, inspected-TLS detection, emergency SPKI revocation,
+/// and embedded RFC 6962 CT SCTs on cmux-owned domains (CMUX-2529).
 pub(crate) fn native_tls() -> Option<tokio_tungstenite::Connector> {
-    static CONFIG: std::sync::OnceLock<Arc<rustls::ClientConfig>> = std::sync::OnceLock::new();
-    if let Some(config) = CONFIG.get() {
-        return Some(tokio_tungstenite::Connector::Rustls(Arc::clone(config)));
-    }
-    let mut roots = rustls::RootCertStore::empty();
-    let (added, _) =
-        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-    if added == 0 {
-        return None;
-    }
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .ok()?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
-    let config = CONFIG.get_or_init(|| Arc::new(config));
-    Some(tokio_tungstenite::Connector::Rustls(Arc::clone(config)))
+    cmux_proxy::tls::client_config(&cmux_proxy::TlsTrust::System)
+        .ok()
+        .map(tokio_tungstenite::Connector::Rustls)
 }
 
 #[cfg(test)]
