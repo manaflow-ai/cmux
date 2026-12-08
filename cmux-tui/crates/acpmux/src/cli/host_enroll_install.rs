@@ -27,7 +27,7 @@ pub(super) fn bootstrap(r: &dyn Remote, bin: &str, target: &str) -> StepResult {
 acpmux_manifest=$(mktemp)
 trap 'rm -f "$acpmux_manifest"' EXIT
 trap 'exit 130' HUP INT TERM
-acpmux_code=$(ulimit -f 128; curl --proto '=https' --tlsv1.2 -sS --max-time 30 --max-filesize 65536 -o "$acpmux_manifest" -w '%{http_code}' {signed})
+acpmux_code=$(ulimit -f 128; curl --proto '=https' --tlsv1.2 -sS --max-time 30 --max-filesize 65536 -o "$acpmux_manifest" -w '%{{http_code}}' {signed})
 if [ "$acpmux_code" = "200" ]; then
     printf 'signed\n'
 elif [ "$acpmux_code" = "404" ] || [ "$acpmux_code" = "410" ]; then

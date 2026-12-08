@@ -347,6 +347,39 @@ class HybridSignTest(unittest.TestCase):
         self.assertEqual(replace.returncode, 0, replace.stderr)
         self.assertIn("replacing the published pointer", replace.stderr)
 
+    def test_config_ring_keys_verifies_published_seq(self) -> None:
+        ring_script = ROOT / "scripts/ci/cmux-config-ring.py"
+        src = self.tmp / "ring-source.json"
+        src.write_text(json.dumps({"flags": {"chat.fast-send": False}}))
+        p7 = self.tmp / "ring-p7.json"
+        p6 = self.tmp / "ring-p6.json"
+        for seq, dst in ((7, p7), (6, p6)):
+            r = subprocess.run([sys.executable, str(ring_script), "payload", "--source", str(src),
+                                "--ring", "feat-cmux-next", "--seq", str(seq), "--now", "1000", "--out", str(dst)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        keys = self.keys(required=True)
+        signed = self.tmp / "ring-signed.json"
+        res = self.script("sign", "--payload", str(p7), "--key", str(self.ed), "--pq-key", str(self.pq),
+                          "--keys", str(keys), "--out", str(signed))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertLessEqual(signed.stat().st_size, 64 * 1024)
+        forged = self.tmp / "ring-forged.json"
+        forged_body = json.dumps({"purpose": "cmux-config-ring", "seq": 999_999_999_999}).encode()
+        forged.write_text(json.dumps({"schema": 1, "payload": base64.b64encode(forged_body).decode(), "signatures": []}))
+        # With --keys: an unsigned or forged high-seq file is ignored (0) instead of blocking publishes.
+        r_seq = subprocess.run([sys.executable, str(ring_script), "seq", "--published", str(forged), "--keys", str(keys)],
+                               capture_output=True, text=True)
+        self.assertEqual(r_seq.returncode, 0, r_seq.stderr)
+        self.assertEqual(r_seq.stdout.strip(), "0")
+        r_new = subprocess.run([sys.executable, str(ring_script), "newer", "--published", str(forged),
+                                "--payload", str(p7), "--keys", str(keys)], capture_output=True, text=True)
+        self.assertEqual(r_new.returncode, 0, r_new.stderr)
+        # A legitimately signed higher-seq file still blocks a lower seq.
+        r_old = subprocess.run([sys.executable, str(ring_script), "newer", "--published", str(signed),
+                                "--payload", str(p6), "--keys", str(keys)], capture_output=True, text=True)
+        self.assertEqual(r_old.returncode, 3, r_old.stdout + r_old.stderr)
+
 
 class WorkflowPqSecretWiringTest(unittest.TestCase):
     def test_reusable_workflows_using_pq_signing_key_declare_and_receive_it(self) -> None:

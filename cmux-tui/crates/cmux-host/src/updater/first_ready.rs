@@ -429,7 +429,7 @@ fn step(
 }
 
 /// The machine's own effects.
-pub(super) struct Machine<'a>(&'a Paths);
+pub(super) struct Machine<'a>(pub(super) &'a Paths);
 
 impl Io for Machine<'_> {
     fn read_channel(&mut self) -> Result<Payload, String> {

@@ -810,7 +810,7 @@ fn adopt_before_bind(paths: &Paths) -> Option<Duration> {
                 paths,
                 target,
                 deadline,
-                &mut super::first_ready::Machine,
+                &mut super::first_ready::Machine(paths),
                 // As [`check`]: commit from the last [`stopped`] look on; a stop flips nothing.
                 || {
                     let commit = Committing::enter();
@@ -1385,6 +1385,7 @@ const HEAD_MAX_BYTES: u64 = 32 << 10;
 
 /// Conditional GET over `proto`; [`channel::Cache::take`] verifies a file or
 /// 304. Cache unlocked during GET.
+#[cfg(test)]
 pub(super) fn read_channel_from(
     cache: &Mutex<channel::Cache>,
     url: &str,
