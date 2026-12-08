@@ -5,7 +5,7 @@ import type { HybridBlocked, HybridBlockedWhy, SlotHolder } from "../hybrid/hybr
 import type { StringKey } from "../i18n";
 import { hybridStartOf, type HybridStart } from "../hybrid/hybridModel";
 import { computerStatusOf, type ComputerStatus } from "../auto/computerStatus";
-import { autoSizeRowsOf, type AutoSizeRow } from "../autosize/autosizeModel";
+import { autoSizeRowsOf, type AutoSizeRow } from "../autoSize/autosizeModel";
 
 export type PlaceMode = "local" | "cloud" | "auto";
 export type PlaceAt = "local" | "cloud";

@@ -31,8 +31,8 @@ import {
 } from "./placeModel";
 import { evacuateActions, placeActions } from "./usePlace";
 import { ComputerStatusLine, MoveDock, PlaceChip, AutoSizeDock } from "./PlaceMounts";
-import { autoSizeRowsOf } from "../autosize/autosizeModel";
-import { GREW_FOR_MEMORY, HELD_AT_PLAN_LIMIT, SHRANK_IDLE } from "../autosize/autosizeModel.fixtures";
+import { autoSizeRowsOf } from "../autoSize/autosizeModel";
+import { GREW_FOR_MEMORY, HELD_AT_PLAN_LIMIT, SHRANK_IDLE } from "../autoSize/autosizeModel.fixtures";
 import { HybridChip } from "../hybrid/HybridMounts";
 import { setExperimentSwitches } from "../../../experiments/switches";
 import { setChatDisplay } from "../chatDisplay";

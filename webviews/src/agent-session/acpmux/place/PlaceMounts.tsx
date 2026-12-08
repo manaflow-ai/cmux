@@ -11,7 +11,7 @@ import { placeActions, type PlaceClaims } from "./usePlace";
 import { useHeaderState } from "../header/headerState";
 import { AutoStatusLine } from "../auto/AutoStatusLine";
 import { statusTicks, type StatusActionId } from "../auto/computerStatus";
-import { AutoSizeFold } from "../autosize/AutoSizeRow";
+import { AutoSizeFold } from "../autoSize/AutoSizeRow";
 import { callNative } from "../callNative";
 import { translate } from "../i18n";
 import { errorMessage } from "../transportErrors";

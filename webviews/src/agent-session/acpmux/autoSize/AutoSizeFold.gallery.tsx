@@ -13,7 +13,7 @@ export default componentEntry<Props>({
   pane: true,
   height: 160,
   widths: { narrow: 320, normal: 720, wide: 900 },
-  covers: ["agent-session/acpmux/autosize/AutoSizeRow.tsx", "agent-session/acpmux/place/PlaceMounts.tsx"],
+  covers: ["agent-session/acpmux/autoSize/AutoSizeRow.tsx", "agent-session/acpmux/place/PlaceMounts.tsx"],
   load: async () => {
     const { AutoSizeFold } = await import("./AutoSizeRow");
     return function GalleryAutoSizeFold({ rows, open }: Props) {

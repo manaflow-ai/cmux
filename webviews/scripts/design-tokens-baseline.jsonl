@@ -21,12 +21,12 @@
 {"file":"agent-session/acpmux/auto/AutoComputer.gallery.css","kind":"spacing","property":"gap","values":{"6px":1}}
 {"file":"agent-session/acpmux/auto/AutoComputer.gallery.css","kind":"spacing","property":"margin","values":{"6px 12px":1}}
 {"file":"agent-session/acpmux/auto/computerAuto.css","kind":"spacing","property":"gap","values":{"6px":1}}
-{"file":"agent-session/acpmux/autosize/autosize.css","kind":"font-weight","property":"font-weight","values":{"500":2}}
-{"file":"agent-session/acpmux/autosize/autosize.css","kind":"height","property":"height","values":{"6px":1}}
-{"file":"agent-session/acpmux/autosize/autosize.css","kind":"spacing","property":"gap","values":{"6px":1,"0 6px":1}}
-{"file":"agent-session/acpmux/autosize/autosize.css","kind":"spacing","property":"margin-right","values":{"6px":1}}
-{"file":"agent-session/acpmux/autosize/autosize.css","kind":"spacing","property":"margin-top","values":{"5px":1}}
-{"file":"agent-session/acpmux/autosize/autosize.css","kind":"spacing","property":"padding","values":{"var(--grid-half-step) 10px":1,"3px 10px":1,"10px 12px":1}}
+{"file":"agent-session/acpmux/autoSize/autosize.css","kind":"font-weight","property":"font-weight","values":{"500":2}}
+{"file":"agent-session/acpmux/autoSize/autosize.css","kind":"height","property":"height","values":{"6px":1}}
+{"file":"agent-session/acpmux/autoSize/autosize.css","kind":"spacing","property":"gap","values":{"6px":1,"0 6px":1}}
+{"file":"agent-session/acpmux/autoSize/autosize.css","kind":"spacing","property":"margin-right","values":{"6px":1}}
+{"file":"agent-session/acpmux/autoSize/autosize.css","kind":"spacing","property":"margin-top","values":{"5px":1}}
+{"file":"agent-session/acpmux/autoSize/autosize.css","kind":"spacing","property":"padding","values":{"var(--grid-half-step) 10px":1,"3px 10px":1,"10px 12px":1}}
 {"file":"agent-session/acpmux/avatars/avatars.css","kind":"spacing","property":"margin","values":{"0 0 6px":1}}
 {"file":"agent-session/acpmux/bottomStack.css","kind":"height","property":"min-height","values":{"calc(44px + var(--acpmux-transcript-min, 96px))":1,"var(--acpmux-stack-row-min, 34px)":1}}
 {"file":"agent-session/acpmux/changes/changes.css","kind":"height","property":"height","values":{"1px":1}}
