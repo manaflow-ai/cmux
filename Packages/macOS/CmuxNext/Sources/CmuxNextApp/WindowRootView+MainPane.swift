@@ -26,12 +26,7 @@ extension WindowRootView {
     // @intent familiar first (Lawrence 2026-10-14): a margin on every side of the main pane, as in
     // Helium, the sidebar's side too.
     func applyMainPane() {
-        let gutter = Metrics.mainPaneGutter, top = mainPaneTopInset
-        // Shell / Connected Tab Sheet starts the top tab strip under the window's 1 pt lit rim (`WindowTitlebar.topRowRim`),
-        // so add that same rim to the other window edges for equal clear padding on every side (and 0 extra in fullscreen).
-        let shellRim = CornerFlush.isShellActive && DesignSettings.shared.tabBarPosition != .bottom
-            ? (window.map(WindowTitlebar.topRowRim(in:)) ?? 0) : 0
-        let edge = shellRim > 0 ? gutter + shellRim : Metrics.windowEdgeInset(gutter, in: window)
+        let gutter = Metrics.mainPaneGutter, top = mainPaneTopInset, edge = Metrics.windowEdgeInset(gutter, in: window)
         for constraints in sidePins.values {
             for constraint in constraints where constraint.firstItem === contentHost {
                 switch constraint.firstAttribute {
