@@ -41,8 +41,10 @@ public struct WindowRecordPatch {
         var new = new
         new.workspaceKeys = new.workspaceKeys.filter { seen.insert($0).inserted }
         var set: [String: JSONValue] = [:]
-        for (field, value) in new.head where old.head[field] != value { set[field] = value }
-        let unset = old.head.keys.filter { new.head[$0] == nil }.sorted()
+        let oldFields: [String: JSONValue] = old.head
+        let newFields: [String: JSONValue] = new.head
+        for (field, value) in newFields where oldFields[field] != value { set[field] = value }
+        let unset = oldFields.keys.filter { newFields[$0] == nil }.sorted()
 
         var operations: [Operation] = []
         let listed = Set(new.workspaceKeys)
