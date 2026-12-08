@@ -700,7 +700,7 @@ def ensure_history(base: str, tip: str) -> None:
             since = (_dt.datetime.fromisoformat(when) - _dt.timedelta(days=2)).strftime("%Y-%m-%d")
             git("fetch", "--no-tags", "--filter=blob:none", f"--shallow-since={since}", "origin", f"+refs/heads/{SOURCE}:refs/remotes/origin/{SOURCE}", tip, check=False)
         else:
-            git("fetch", "--no-tags", "--filter=blob:none", "--unshallow", "origin", check=False)
+            git("fetch", "--no-tags", "--filter=blob:none", "--unshallow", "origin", base, tip, check=False)
 
 
 def resolve_base(args: argparse.Namespace, api: Callable[..., object] = gh_api) -> dict:
