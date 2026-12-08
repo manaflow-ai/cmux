@@ -115,14 +115,14 @@ extension CMUXCLI {
         // skipped to its newline, never buffered whole or sent.
         var reader = BrowserReplMCPLineReader(maximumLineBytes: Self.maximumEncodedTextBytes)
         while true {
-            FileHandle.standardError.write(Data("> ".utf8))
+            cliWriteStderr("> ")
             guard let next = reader.nextLine() else { break }
             guard case .text(var line) = next else {
                 let message = String(
                     localized: "cli.browser.repl.error.inputTooLarge",
                     defaultValue: "REPL input is too large"
                 )
-                FileHandle.standardError.write(Data((message + "\n").utf8))
+                cliWriteStderr(message + "\n")
                 continue
             }
             if line.hasSuffix("\r") { line.removeLast() }
@@ -340,7 +340,10 @@ extension CMUXCLI {
                 reply = BrowserReplMCPServer.oversizedLineReply(maximumBytes: Self.maximumEncodedTextBytes)
             }
             guard let reply else { continue }
-            FileHandle.standardOutput.write(Data((reply + "\n").utf8))
+            // A reply that cannot be written means the client is gone or its
+            // stdout is unusable. Stop here so the session below is still
+            // reset on the way out.
+            guard cliWrite(reply + "\n", to: FileHandle.standardOutput, onBrokenPipe: .ignore) else { break }
         }
         // No other client can name this server's own session, so its tabs
         // and variables end with the server instead of idling for 30 minutes.

@@ -18,6 +18,9 @@ from test_cli_socket_operation_deadline import FakeUnixServer
 # Darwin exposes this socket option in sys/socket.h, but Python does not.
 DARWIN_SO_NOSIGPIPE = 0x1022
 
+WORKSPACE_ID = "11111111-1111-1111-1111-111111111111"
+SURFACE_ID = "22222222-2222-2222-2222-222222222222"
+
 
 class BrokenPipeWritesTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -107,6 +110,119 @@ class BrokenPipeWritesTests(unittest.TestCase):
             closed = self.run_cli(*args, closed="stderr")
             self.assertEqual(closed.returncode, 0, closed.stdout)
             self.assertEqual(closed.stdout, normal.stdout)
+
+    @staticmethod
+    def recording_responder(results: dict[str, dict], seen: list[str]):
+        def serve(conn: socket.socket, _stop: threading.Event) -> None:
+            conn.settimeout(5)
+            with conn.makefile("rb") as stream:
+                for line in stream:
+                    request = json.loads(line)
+                    seen.append(request["method"])
+                    response = {"id": request["id"], "ok": True, "result": results.get(request["method"], {})}
+                    conn.sendall(json.dumps(response).encode() + b"\n")
+        return serve
+
+    def assert_notice_survives_closed_stderr(
+        self, method: str, result: dict, args: tuple[str, ...], notice: bytes,
+    ) -> None:
+        """The command prints `notice` on stderr after `method` has succeeded.
+
+        With the reader of stderr gone it must still finish the same way: the
+        request has been delivered, so a signal exit would tell the caller to
+        retry something that already happened.
+        """
+        seen: list[str] = []
+        with FakeUnixServer(self.recording_responder({method: result}, seen)) as server:
+            normal = self.run_cli("--socket", server.path, *args)
+            self.assertEqual(normal.returncode, 0, normal.stderr)
+            self.assertIn(notice, normal.stderr)
+            self.assertEqual(seen.count(method), 1, seen)
+            closed = self.run_cli("--socket", server.path, *args, closed="stderr")
+            self.assertEqual(closed.returncode, 0, closed.stdout)
+            self.assertEqual(closed.stdout, normal.stdout)
+            self.assertEqual(seen.count(method), 2, seen)
+
+    def test_send_paste_hint_survives_closed_stderr(self) -> None:
+        self.assert_notice_survives_closed_stderr(
+            "surface.send_text", {},
+            ("send", "--workspace", WORKSPACE_ID, "--surface", SURFACE_ID, "--force", "line\\n" * 1024),
+            b"hint: each newline was typed as Enter",
+        )
+
+    def test_paste_submit_warning_survives_closed_stderr(self) -> None:
+        self.assert_notice_survives_closed_stderr(
+            "terminal.paste", {"submitted": False, "submit_error": "test_reason"},
+            ("paste", "--workspace", WORKSPACE_ID, "--surface", SURFACE_ID, "--submit", "--force", "text"),
+            b"warning: text was pasted but the submit key was not sent (test_reason)",
+        )
+
+    def test_agent_message_notice_survives_closed_stderr(self) -> None:
+        self.assert_notice_survives_closed_stderr(
+            "agent.message.send",
+            {"id": "m1", "recipient_workspace_title": "w", "recipient_surface_ref": "surface:1", "recipient_has_agent": False},
+            ("agent", "message", "surface:1", "hello"),
+            b"No agent activity seen on that surface yet.",
+        )
+
+    def test_vm_agent_updates_note_survives_closed_stderr(self) -> None:
+        self.assert_notice_survives_closed_stderr(
+            "vm.agent_updates_get", {"agent_updates": "image", "note": "test note"},
+            ("vm", "agent-updates", "vm-test"),
+            b"test note\n",
+        )
+
+    def run_cli_with_input(self, *args: str, data: bytes, closed: str | None = None) -> subprocess.CompletedProcess:
+        outputs = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+        write_fd = None
+        if closed:
+            read_fd, write_fd = os.pipe()
+            os.close(read_fd)
+            outputs[closed] = write_fd
+        try:
+            return subprocess.run(
+                [self.cli, *args], cwd=self.root.name, env=self.env, input=data, timeout=15, **outputs,
+            )
+        finally:
+            if write_fd is not None:
+                os.close(write_fd)
+
+    def test_browser_repl_mcp_ends_its_session_when_stdout_closes(self) -> None:
+        request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}).encode() + b"\n"
+        seen: list[str] = []
+        with FakeUnixServer(self.recording_responder({}, seen)) as server:
+            args = ("--socket", server.path, "browser", "repl", "mcp")
+            normal = self.run_cli_with_input(*args, data=request)
+            self.assertEqual(normal.returncode, 0, normal.stderr)
+            self.assertEqual(json.loads(normal.stdout)["id"], 1)
+            self.assertEqual(seen.count("browser.repl.reset"), 1, seen)
+            # The client is gone before the first reply. The server still has
+            # to reset its private session instead of leaving it to time out.
+            closed = self.run_cli_with_input(*args, data=request, closed="stdout")
+            self.assertEqual(closed.returncode, 0, closed.stderr)
+            self.assertEqual(seen.count("browser.repl.reset"), 2, seen)
+
+    def test_claude_inbox_wait_keeps_the_message_when_stderr_is_closed(self) -> None:
+        results = {
+            "agent.message.poll": {"queued": 1},
+            "agent.message.claim": {"text": "test message", "lease_id": "lease-1"},
+        }
+        hook_input = json.dumps({"hook_event_name": "Stop"}).encode()
+        self.env["CMUX_SURFACE_ID"] = SURFACE_ID
+        seen: list[str] = []
+        with FakeUnixServer(self.recording_responder(results, seen)) as server:
+            args = ("--socket", server.path, "hooks", "claude", "inbox-wait")
+            normal = self.run_cli_with_input(*args, data=hook_input)
+            self.assertEqual(normal.returncode, 2, normal.stderr)
+            self.assertEqual(normal.stderr, b"test message\n")
+            self.assertEqual(seen.count("agent.message.ack"), 1, seen)
+            # Nobody read the message, so the claim must not be acknowledged:
+            # the app gives it to the next poller once the claim's lease expires.
+            del seen[:]
+            closed = self.run_cli_with_input(*args, data=hook_input, closed="stderr")
+            self.assertEqual(closed.returncode, 0, closed.stdout)
+            self.assertEqual(seen.count("agent.message.claim"), 1, seen)
+            self.assertEqual(seen.count("agent.message.ack"), 0, seen)
 
     def test_closed_stderr_preserves_command_failure(self) -> None:
         args = ("--socket", str(Path(self.root.name) / "missing.sock"), "ping")

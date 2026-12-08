@@ -54,7 +54,7 @@ extension CMUXCLI {
         }
         print("\(vmId)  agent-updates=\(response["agent_updates"] as? String ?? "image")")
         if let note = response["note"] as? String, !note.isEmpty {
-            FileHandle.standardError.write(Data("\(note)\n".utf8))
+            cliWriteStderr("\(note)\n")
         }
     }
 }

@@ -27,7 +27,7 @@ extension CMUXCLI {
                     executable
                 )
             }
-            FileHandle.standardError.write(Data((message + "\n").utf8))
+            cliWriteStderr(message + "\n")
         }
     }
 
