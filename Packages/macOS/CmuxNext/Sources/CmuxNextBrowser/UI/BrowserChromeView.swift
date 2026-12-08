@@ -520,13 +520,13 @@ public final class BrowserChromeView: NSView {
     /// the toolbar takes `appearance.surfaces.browserChrome` over that (R55).
     func updateColors() {
         performWithTheme {
-            // In this view's scope: its workspace's picture decides, not the app's (#28867).
-            let paints = WindowBackdrop.current(themeTokens).panesPaintBackground
-            let surface = paints ? Palette.surfaceBackground.cgColor : nil
-            layer?.backgroundColor = surface
-            toolbar.layer?.backgroundColor = Palette.surfaceOverride(.browserChrome)?.cgColor ?? surface
-            // The bar under the toolbar (the bookmarks bar) is the same band: it takes the toolbar's fill.
-            accessoryBar.layer?.backgroundColor = toolbar.layer?.backgroundColor
+            let surface = WindowBackdrop.current(themeTokens).panesPaintBackground ? Palette.surfaceBackground.cgColor : nil
+            let inShellRow = hosted.rowField.inRow && CornerFlush.isShellActive
+            let toolbarSurface = Palette.surfaceOverride(.browserChrome)?.cgColor ?? surface
+            layer?.backgroundColor = inShellRow ? nil : surface
+            contentContainer.layer?.backgroundColor = inShellRow ? surface : nil
+            toolbar.layer?.backgroundColor = inShellRow ? nil : toolbarSurface
+            accessoryBar.layer?.backgroundColor = toolbarSurface
             separator.layer?.backgroundColor = themeTokens.textPrimary.withAlpha(0.08).cgColor
             contentContainer.layer?.borderColor = Palette.separator.cgColor
         }

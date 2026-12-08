@@ -397,23 +397,14 @@ final class TabCell {
             let floatingHoverPill = CornerFlush.isShellActive && !fillsSelection && !multi && !isLifted
                 && isHovered && DesignSettings.shared.showsHoverFills
             if shellActivePill {
-                let tokens = themeScope.tokens
-                let dark = tokens.isDark
-                let frosted = !WindowBackdrop.current(tokens, reduceTransparency: ReduceTransparency.shared.isEnabled).panesPaintBackground
-                    && !ReduceTransparency.shared.isEnabled
-                let highlighted = isWindowMain || isLifted
-                let fg = tokens.textPrimary.withAlpha(1).nsColor
-                let pillFill = Palette.shellActiveTabFill(highlighted: highlighted)
-                let pillBorder: NSColor = dark
-                    ? fg.withAlphaComponent(highlighted ? (frosted ? 0.12 : 0.09) : 0.05)
-                    : fg.withAlphaComponent(highlighted ? 0.08 : 0.05)
-                backgroundLayer.backgroundColor = pillFill.cgColor
-                backgroundLayer.borderWidth = Metrics.lineWidth(0.5)
-                backgroundLayer.borderColor = pillBorder.cgColor
+                let pill = ShellActiveTabPill.current(highlighted: isWindowMain || isLifted)
+                backgroundLayer.backgroundColor = pill.fill.cgColor
+                backgroundLayer.borderWidth = pill.borderWidth
+                backgroundLayer.borderColor = pill.border.cgColor
                 if !isLifted {
-                    backgroundLayer.shadowRadius = dark ? 2 : 1.5
+                    backgroundLayer.shadowRadius = pill.shadowRadius
                     backgroundLayer.shadowOffset = CGSize(width: 0, height: 1)
-                    backgroundLayer.shadowOpacity = Float(dark ? (isWindowMain ? 0.24 : 0.10) : (isWindowMain ? 0.07 : 0.035))
+                    backgroundLayer.shadowOpacity = pill.shadowOpacity
                 }
             } else if floatingHoverPill {
                 let tokens = themeScope.tokens

@@ -132,7 +132,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
             in: bounds,
             chrome: PaneTargetGeometry.PaneChrome(hidesStrip: hidesStrip, barOnBottom: !onTop, verticalTabWidth: listWidth, fillsPane: isBandActive || rowTools > 0 || rowField.liesUnderRow, stripHeightOverride: stripHeight),
             chromeMetrics: .current, scale: targetBackingScale)
-        contentHost.paintsRestingGround = rowTools <= 0
+        contentHost.paintsRestingGround = rowTools <= 0 && !rowField.liesUnderRow
         let hostChanged = contentHost.frame != hostFrame
         if hostChanged { contentHost.frame = hostFrame; paintHold.placeKept() } // a kept outgoing view stays where it shows until the swap
         reportHeaderIfChanged() // after the host's frame: its leading edge is the list's width
