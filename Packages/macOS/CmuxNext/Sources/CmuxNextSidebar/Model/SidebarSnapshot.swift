@@ -91,7 +91,7 @@ package nonisolated struct SidebarSnapshot: Codable, Hashable, Sendable {
     }
 
     /// `CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN=1` in the app's environment; anything else is off.
-    package static let defersConversion = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN"] == "1"
+    package static let defersConversion = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN"] != "0" // BENCH ONLY: on by default, never for a PR
 
     /// One window's snapshot on its way to the store that saves it: converted already on the main actor (the
     /// default, as before), or the list handed over as it is, for the store's actor to convert (`deferred`).
