@@ -439,13 +439,13 @@ extension PaneController {
             // Reload, Mute and Picture in Picture are a page's rows (Chrome's Reload, Mute Site).
             var pageRows: Set<ActionID> = ["hibernateTab", "wakeTab", "neverHibernateSite", "reloadTab", PictureInPictureHandlers.actionID]
             if !ActionInvocation(arguments: arguments).actsOnTabSelection { pageRows.insert(BrowserTabAudio.toggleActionID) }
-            let entries = registry.contextMenuEntries(for: .tab, removing: kept.union(pageRows).union(TabRestart.hiddenMenuItems(tab)).union(CloudMove.hiddenMenuItems(tab)))
+            let entries = registry.contextMenuEntries(for: .tab, removing: kept.union(pageRows).union(TabRestart.hiddenMenuItems(tab)))
             return registry.makeContextMenu(for: .tab, target: target, entries: entries, arguments: arguments, customize: true, machineID: machineID)
         }
         // A browser tab offers the engine it is not on.
         let other: ActionID = tab.browserEngine == BrowserEngineTag.cef.rawValue ? "browser.openInChromium" : "browser.openInWebKit"
         // Keep-running does not apply to a page.
-        let entries = registry.contextMenuEntries(for: .tab, removing: kept.union([other, "terminal.keep", TabRestart.action, CloudMove.action, CloudBringBack.action]))
+        let entries = registry.contextMenuEntries(for: .tab, removing: kept.union([other, "terminal.keep", TabRestart.action]))
         return registry.makeContextMenu(for: .tab, target: target, entries: entries, implied: .browserFocused, arguments: arguments, customize: true, machineID: machineID)
     }
 

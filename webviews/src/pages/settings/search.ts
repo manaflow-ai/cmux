@@ -3,7 +3,6 @@
 // exact words, camelCase/dot-key tokens, semantic synonyms, and a 1-edit typo fallback when exact
 // matching finds nothing) so short queries never spam unrelated mid-word substrings ("tes" never
 // matches "updates" or "latest").
-import { cloudV1Only } from "./cloudBackendGates";
 import { categoryById, homes, shownSidebarSections, type Category, type CategoryGroup } from "./categories";
 import { CLOUD_MODELS_FOCUS } from "./router";
 import { valueText } from "./format";
@@ -58,9 +57,8 @@ function visibleSearchCategories(devBuild: boolean): Category[] {
 // Rows the page never lists: appearance.themeEdits is the theme pickers' "(custom)" themes and
 // appearance.favoriteThemes their stars.
 const UNLISTED = new Set(["appearance.themeEdits", "appearance.favoriteThemes"]);
-/** A row search never offers: one the page never lists, or one only the first Cloud read, which the page no
- * longer draws (cloudBackendGates.ts): its result opened Settings > Cloud on a row that is not there. */
-const unlisted = (key: string) => UNLISTED.has(key) || cloudV1Only(key);
+/** A row search never offers: one the page never lists. */
+const unlisted = (key: string) => UNLISTED.has(key);
 
 /** Maps every visible schema row key to the sidebar category and group that actually renders it. */
 const visibleSectionByKey = new Map<string, string>();

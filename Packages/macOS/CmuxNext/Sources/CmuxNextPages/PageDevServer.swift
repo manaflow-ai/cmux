@@ -35,7 +35,6 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
         "cmux.chief-usage",
         "cmux.chief-views",
         "cmux.cloud",
-        "cmux.cloud-progress",
         "cmux.debug-settings",
         "cmux.diff",
         "cmux.editor",

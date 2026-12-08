@@ -432,7 +432,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 services?.browserStores.pageCapture.appBecameActive() // a page's screen share waiting on the helper's grant reads it again
                 await services?.paidPlanReturned() // an upgrade's payment page sends the person back here
                 await services?.joinConsent.refresh() // a consent refusal acpmux recorded meanwhile; reads nothing with Labs off
-                if let services { CloudStartChat.warmSpare(services) } // intent, never awaited: the next activation runs at once
             }
         }
         services.configActions.start(settings: settings)
@@ -500,7 +499,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ])
                 #endif
                 DebugBrowserExternal.register(on: control.service?.router, services: services)
-                DebugCloudMove.register(on: control.service?.router, services: services)
                 DebugTerminalLinks.register(on: control.service?.router, services: services)
                 if let router = control.service?.router {
                     // The passkey hand-off: an agent's request waits for the person's banner click.
@@ -594,7 +592,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.crashReporting.reporter.stallSummary.close()  // the open hour's stall counts
         // The release push's socket closes and nothing reconnects (ReleasePushListener).
         services?.updater.stopReleasePush()
-        services?.agentTabs.pageChats.stopNotices()
         AppProcessRoot.shared.hangReports?.applicationWillTerminate()
         services?.viewers.diffPages.terminate()
         services?.viewers.markdownPages.terminate()
@@ -605,7 +602,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.vscodeServeWeb.terminateForAppExit()
         cloudContext?.cancel()
         services?.cloud.stop()
-        for session in services.map({ Array($0.machines.cloud) }) ?? [] { session.disconnect() }
         services?.ssh.stop()
         services?.serverReach.stop()
         control.stop()
