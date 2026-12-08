@@ -218,8 +218,7 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y binutils clang libclang-dev musl-tools pkg-config
+          bash scripts/ci/apt-ensure.sh binutils clang libclang-dev musl-tools pkg-config
 
       - name: Resolve Ghostty Zig version
         id: ghostty-zig-version
