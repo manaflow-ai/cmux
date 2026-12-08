@@ -2431,3 +2431,50 @@ pub fn compact_route(choice: Option<&str>, config: &Config) -> Result<CompactRou
         }
     }
 }
+
+#[cfg(test)]
+mod over_budget_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    /// 2026-12-07: 16 compactor sessions on a machine at load 66-370; 90 of
+    /// 244 nodes timed out with no prompt. Over budget, two work; when the
+    /// load falls, the waiting nodes go on without a slot freeing.
+    #[test]
+    fn an_over_budget_machine_runs_at_most_two_compactor_sessions_and_widens_when_it_has_room() {
+        let over = Arc::new(AtomicBool::new(true));
+        let read = over.clone();
+        let slots = Slots::with_budget(16, 0, Box::new(move || read.load(Ordering::SeqCst)));
+        let holding = Arc::new(AtomicUsize::new(0));
+        let workers: Vec<_> = (0..6)
+            .map(|_| {
+                let slots = slots.clone();
+                let holding = holding.clone();
+                std::thread::spawn(move || {
+                    let _got = slots.acquire(None, true);
+                    holding.fetch_add(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(holding.load(Ordering::SeqCst), OVER_BUDGET_SESSIONS);
+        assert!(!slots.rewarm(4), "no warm session starts over budget");
+
+        over.store(false, Ordering::SeqCst);
+        let deadline = Instant::now() + BUDGET_RECHECK + Duration::from_secs(5);
+        while holding.load(Ordering::SeqCst) < 6 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(holding.load(Ordering::SeqCst), 6, "the width is 16 again");
+        for w in workers {
+            w.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn the_session_width_is_the_setting_unless_the_machine_is_over_budget() {
+        assert_eq!(session_width(16, false), 16);
+        assert_eq!(session_width(16, true), OVER_BUDGET_SESSIONS);
+        assert_eq!(session_width(1, true), 1);
+    }
+}
