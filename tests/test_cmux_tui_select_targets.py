@@ -101,7 +101,7 @@ class SelectTargets(unittest.TestCase):
         with self.assertRaises(SystemExit):
             sel.plan({**CHANNEL_ENV, "PACKAGE_NPM": "true"})
         out = subprocess.run([sys.executable, "-I", str(SCRIPT)], env={**CHANNEL_ENV, "ARTIFACT_PREFIX": ""},
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.returncode, 1)
         self.assertIn("lto=thin needs", out.stderr)
 

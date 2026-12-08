@@ -45,7 +45,7 @@ class AppCompileDeferredTest(unittest.TestCase):
             script = "set -euo pipefail\nlabels=%s\nhead_tier=%s\n%s\n%s" % (repr(labels), head_tier, route, fast_tier_block())
             base = {"PATH": os.environ["PATH"], "EVENT_NAME": "pull_request", "PR_BASE_REF": "feat-cmux-next",
                     "PR_FAST_ONLY": "true", "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary)}
-            subprocess.run(["bash", "-c", script], check=True, env={**base, **env}, capture_output=True)
+            subprocess.run(["bash", "-c", script], check=True, env={**base, **env}, capture_output=True, stdin=subprocess.DEVNULL)
             pairs = (line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
             return dict(pairs)
 

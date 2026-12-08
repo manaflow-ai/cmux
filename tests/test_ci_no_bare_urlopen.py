@@ -509,10 +509,12 @@ class Transport(unittest.TestCase):
 
     def test_a_stream_error_status_is_an_answer_or_with_raise_errors_an_http_error(self):
         server = self.serve(b"HTTP/1.1 503 Busy\r\nRetry-After: 3\r\nContent-Length: 4\r\n\r\nbusy")
-        with deadline_http.stream(server.url, self.BOUND) as answer:
+        # Exercise both status modes without depending on subsecond loopback scheduling.
+        status_timeout = 2.0
+        with deadline_http.stream(server.url, status_timeout) as answer:
             self.assertEqual((answer.status, answer.headers.get("Retry-After"), answer.read()), (503, "3", b"busy"))
         with self.assertRaises(urllib.error.HTTPError) as raised:
-            with deadline_http.stream(server.url, self.BOUND, raise_errors=True):
+            with deadline_http.stream(server.url, status_timeout, raise_errors=True):
                 self.fail("an error status entered the block")
         self.assertEqual((raised.exception.code, raised.exception.headers.get("Retry-After")), (503, "3"))
         self.assertEqual(raised.exception.read(), b"busy")

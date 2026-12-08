@@ -114,7 +114,7 @@ class Classify(unittest.TestCase):
             [sys.executable, "-I", str(SCRIPT), "--verdict-dir", str(self.dir)],
             check=True,
             capture_output=True,
-            text=True,
+            text=True, stdin=subprocess.DEVNULL
         ).stdout.splitlines()
         self.assertEqual(out, ["infra=5 10 12", "fail=1"])
 
@@ -163,7 +163,7 @@ class GateRerunStep(unittest.TestCase):
             **{k: str(v) for k, v in self.step.get("env", {}).items()},
         }
         proc = subprocess.run(
-            ["bash", "-e", "-c", self.step["run"]], cwd=self.tmp, env=env, capture_output=True, text=True
+            ["bash", "-e", "-c", self.step["run"]], cwd=self.tmp, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         ran = self.ran.read_text().split() if self.ran.exists() else []
@@ -240,7 +240,7 @@ class ShardScript(unittest.TestCase):
             env["API_WORKERD_NO_VERDICT_FILE"] = str(self.marker)
         proc = subprocess.run(
             ["bash", str(ROOT / "scripts" / "ci" / "api-workerd-shard.sh"), "10", "12"],
-            cwd=self.tmp, env=env, capture_output=True, text=True,
+            cwd=self.tmp, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
         )
         return proc.returncode, self.calls.read_text().splitlines() if self.calls.exists() else []
 

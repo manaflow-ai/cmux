@@ -9619,6 +9619,26 @@ def checkout_death(repo: str, base: str, sha: str, job: dict, log: str | None, g
     return f"actions/checkout step, which died before any step of this change ran ({error[:300]})"
 
 
+# The test runner's own verdict of a changed test file (release/run_tests.py, cmux-infra): `tools/test_x.py: FAILED: 1 new
+# failing test(s) (failing at head, not at the merge base): Class.test_name; ...`. A log step_owners cannot place still
+# carries these lines, and they name the PR's own red plainly. 2026-12-08, cmux-infra#2226: the refusal said only that
+# the log "does not map one to one onto its steps", with the sweeps' ten notice-only reds around the one real failure.
+OWN_RED = re.compile(r"^\s*(?:##\[error\])?(?P<file>[\w./-]+\.py): FAILED: (?P<said>\d+ new failing test\(s\) "
+                     r"\(failing at head, not at the merge base\):.*)$")
+OWN_RED_HINTS = "own-red-hints"
+
+
+def own_red_hint(log: str) -> str | None:
+    """What a head log's own test runner says it fails that its merge base passes (OWN_RED), or None. Said in a refusal
+    only; it excuses nothing."""
+    found = []
+    for line in lines_of(log):
+        m = OWN_RED.match(line)
+        if m and f"{m['file']}: {m['said']}"[:400] not in found:
+            found.append(f"{m['file']}: {m['said']}"[:400])
+    return "; ".join(found[:5]) or None
+
+
 def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_reads: dict,
               evidence: "Evidence") -> Head:
     """The one reader of red head JOB's raw log for judge(), which reads only its failed_view. Raw, it is read only
@@ -9631,6 +9651,8 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
     head_log = lost_runner_log(repo, name, job, github)
     # Which steps the workflow names (step_owners), read before any reader places this log's lines.
     names = job_step_names(repo, job, github, run_reads)
+    if isinstance(run_reads, dict) and (hint := own_red_hint(head_log)) is not None:
+        run_reads.setdefault(OWN_RED_HINTS, {})[name] = hint
     if refused_at_setup(job, head_log):
         raise Refused(f"'{name}' was refused at setup by its runner; it gets re-run, never excused")
     if (fault := machine_fault(head_log)) is not None:
@@ -10164,6 +10186,11 @@ def one_judgement(function):
         token = JUDGEMENT_READS.set({})
         try:
             return function(*args, **kwargs)
+        except Refused as refusal:
+            if UNPLACED_WHY in str(refusal) and (hints := (JUDGEMENT_READS.get() or {}).get(OWN_RED_HINTS)):
+                raise Refused(f"{refusal}; the log's own test runner names the red: "
+                              + "; ".join(f"'{name}': {hint}" for name, hint in sorted(hints.items()))) from None
+            raise
         except JobBudgetCut as cut:  # a read that never happened, from any path: the timed retry (job_budget)
             base = args[1] if len(args) > 1 else kwargs.get("base", "the base")
             raise Refused(cut_refusal(cut.name or "the base search", base, cut.reads)) from None
