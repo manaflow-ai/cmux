@@ -7297,13 +7297,13 @@ jobs:
         with: {name: cmux-nightly-variant-arm64, path: variant/, if-no-files-found: error, retention-days: 3, compression-level: 0, overwrite: true}  # retention-class: report
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-hedge.md
-  # The hedge goes where nightly-next-one is not, once it has a runner. Why: docs/ci/nightly-workflow-notes/2026-12-04-nightly-next-hedge-placed.md
+  # A failed or stalled primary may hedge on another signer. Why: docs/ci/nightly-workflow-notes/2026-12-04-nightly-next-hedge-placed.md
   place-nightly-next-hedge:
     needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-next-signer]
     if: "!cancelled() && vars.NIGHTLY_NEXT_HEDGE != 'off' && needs.pick-nightly-next-signer.result == 'success' && needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.hedge_pin != '' && needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
-    timeout-minutes: 13
+    timeout-minutes: 50
     permissions:
       actions: read
       contents: read

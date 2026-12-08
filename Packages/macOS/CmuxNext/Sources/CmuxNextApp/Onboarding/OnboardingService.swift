@@ -7,6 +7,7 @@ import CmuxNextAgentPane
 import CmuxNextAppCore
 import CmuxNextBrowser
 import CmuxNextBrowserImport
+import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextCookieImport
 import CmuxNextDaemon
@@ -34,6 +35,7 @@ final class OnboardingService {
     var controller: OnboardingWindowController? { presenter.controller }
     private(set) var immersiveController: ImmersiveOnboardingController?
     private var immersiveHost: ImmersiveOnboardingHostImpl?; private var immersivePostRestoreTask: Task<Void, Never>?
+    private var immersiveFlagsUnsubscribe: (@MainActor () -> Void)?
     /// Whether the launch's immersive onboarding already finished or was skipped during this process.
     private(set) var immersiveFinishedThisLaunch = false
     /// Waiters paused until the active immersive onboarding finishes (`untilImmersiveOnboardingFinished()`).
@@ -248,6 +250,17 @@ final class OnboardingService {
         let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry, defaults: firstLaunchDefaults)
         let controller = ImmersiveOnboardingController(host: host, opticalRegistry: opticalScalerRegistry, showDevBar: showDevBar)
         immersiveHost = host; immersiveController = controller
+        let syncFlags: @MainActor () -> Void = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            controller.state.featureFlags = OnboardingFeatureFlags(
+                pricingWall: self.services.featureFlags.peekBool(.onboardingPricingWall),
+                mobileQR: self.services.featureFlags.peekBool(.onboardingMobileQR),
+                cloud: self.services.featureFlags.peekBool(.onboardingCloud)
+            )
+        }
+        syncFlags()
+        immersiveFlagsUnsubscribe?()
+        immersiveFlagsUnsubscribe = services.featureFlags.observeUpdates(syncFlags)
         controller.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha, savedPresentationOptions: savedPresentationOptions)
     }
 
@@ -283,8 +296,8 @@ final class OnboardingService {
     func immersiveOnboardingDidFinish(completed: Bool) {
         FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished()
         immersiveFinishedThisLaunch = true
-        immersiveController = nil
-        immersiveHost = nil
+        immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
+        immersiveController = nil; immersiveHost = nil
         let waiters = immersiveFinishWaiters
         immersiveFinishWaiters.removeAll()
         for waiter in waiters { waiter.resume() }

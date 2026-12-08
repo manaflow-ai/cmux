@@ -152,7 +152,8 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             background: state.model.makeItYours.choices.background,
             backgrounds: backdropPayloads,
             cues: OnboardingSoundEngine.Cue.allCases.map { .init(id: $0.rawValue, label: $0.label) },
-            completedShortcuts: Array(state.completedShortcuts).sorted()
+            completedShortcuts: Array(state.completedShortcuts).sorted(),
+            featureFlags: state.featureFlags
         )
     }
 
@@ -500,4 +501,5 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var backgrounds: [BackdropItem]
     var cues: [CueItem]
     var completedShortcuts: [String]
+    var featureFlags: OnboardingFeatureFlags
 }

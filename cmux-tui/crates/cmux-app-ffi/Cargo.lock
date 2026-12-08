@@ -440,14 +440,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-cloud-tasks"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "cmux-config"
 version = "0.1.0"
 dependencies = [
@@ -683,7 +675,6 @@ dependencies = [
  "cmux-cloud-handlers",
  "cmux-cloud-machine",
  "cmux-cloud-start-core",
- "cmux-cloud-tasks",
  "cmux-error-journal",
  "cmux-feed-push-core",
  "cmux-focus-core",
