@@ -113118,13 +113118,10 @@
 
         ],
         [
-          "devTools",
-          "theme",
           "profile",
-          "designMode",
+          "devTools",
           "downloads",
           "favorites",
-          "zoom",
           "media"
         ]
       ],
@@ -113137,13 +113134,6 @@
             "text" : "Media Controls"
           },
           "value" : "media"
-        },
-        {
-          "title" : {
-            "key" : "settings.browser.toolbarButtons.zoom",
-            "text" : "Zoom Level"
-          },
-          "value" : "zoom"
         },
         {
           "title" : {
@@ -113161,10 +113151,10 @@
         },
         {
           "title" : {
-            "key" : "settings.browser.toolbarButtons.designMode",
-            "text" : "Design Mode"
+            "key" : "settings.browser.toolbarButtons.devTools",
+            "text" : "Developer Tools"
           },
-          "value" : "designMode"
+          "value" : "devTools"
         },
         {
           "title" : {
@@ -113172,29 +113162,12 @@
             "text" : "Browser Profile"
           },
           "value" : "profile"
-        },
-        {
-          "title" : {
-            "key" : "settings.browser.toolbarButtons.theme",
-            "text" : "Browser Theme"
-          },
-          "value" : "theme"
-        },
-        {
-          "title" : {
-            "key" : "settings.browser.toolbarButtons.devTools",
-            "text" : "Developer Tools"
-          },
-          "value" : "devTools"
         }
       ],
       "consumers" : [
         "cmux-next"
       ],
       "default" : [
-        "media",
-        "zoom",
-        "downloads",
         "profile"
       ],
       "default_label" : null,

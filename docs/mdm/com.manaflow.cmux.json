@@ -3992,22 +3992,16 @@
     },
     "browser.toolbarButtons" : {
       "default" : [
-        "media",
-        "zoom",
-        "downloads",
         "profile"
       ],
       "description" : "The rest are in the More menu.",
       "items" : {
         "enum" : [
           "media",
-          "zoom",
           "favorites",
           "downloads",
-          "designMode",
-          "profile",
-          "theme",
-          "devTools"
+          "devTools",
+          "profile"
         ],
         "type" : "string"
       },
