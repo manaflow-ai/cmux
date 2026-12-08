@@ -705,9 +705,7 @@ final class NotificationCenterService {
         services?.daemon.send("record-notification-delivery") { try await $0.recordNotificationDelivery(id, desktop: receipt.desktop, reason: receipt.reason?.rawValue) }
     }
 
-    func note(_ line: String) {
-        FileHandle.standardError.write(Data("notification note: \(line)\n".utf8)); log.append(line); if log.count > Self.logLimit { log.removeFirst(log.count - Self.logLimit) } // stderr: the probes read the app's output log
-    }
+    func note(_ line: String) { services?.environment.output.write("notification note: \(line)"); log.append(line); if log.count > Self.logLimit { log.removeFirst(log.count - Self.logLimit) } } // the line also goes to standard error (the probes read the app's output log), handed to its writer: no write on this thread
 }
 
 /// The app's half of the Needs you banners (``AttentionBanners``): its machines, windows and marked-tab list.
