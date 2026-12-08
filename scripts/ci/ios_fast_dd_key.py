@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R2 key of the ios fast verdict's warm DerivedData (ios-fast-verdict-seed.yml saves it, pr-pipeline.yml's
+"""R2 key of the ios fast verdict's warm DerivedData (ios-link-ffi-cache-seed.yml's seed saves it, pr-pipeline.yml's
 `ios-fast` job restores it on a hosted Mac).
 
 A hosted Mac (the picker's overflow when every owned simulator Mac is busy) built the kit and the app from empty

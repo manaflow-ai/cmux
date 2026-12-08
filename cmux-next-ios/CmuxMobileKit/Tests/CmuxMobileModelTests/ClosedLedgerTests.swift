@@ -54,6 +54,21 @@ import Testing
         #expect(nameless.text == "A workspace was closed on Mac Studio")
     }
 
+    /// T64 (Aziz, 2026-12-07: "better off being a triangle /!\ as it's simpler and more familiar"):
+    /// every close notice leads with the warning triangle, whatever closed and why.
+    @Test func everyNoticeLeadsWithTheWarningTriangle() {
+        for subject in [CloseNotice.Subject.tab, .workspace] {
+            for reason in [CloseNotice.Reason.closed(.closed), .closed(.processExited), .gone] {
+                for title in ["server", ""] {
+                    for draft in [nil, "npm run deploy"] {
+                        let notice = CloseNotice(subject: subject, title: title, macName: "Mac Studio", reason: reason, draft: draft)
+                        #expect(notice.symbol == "exclamationmark.triangle", "\(subject) \(reason) \(title) \(draft ?? "-")")
+                    }
+                }
+            }
+        }
+    }
+
     @Test func unsentTextIsOfferedAndKeptUntilDismissed() {
         let plain = CloseNotice(subject: .tab, title: "zsh", macName: "Mac", reason: .closed(.closed))
         #expect(plain.draft == nil && plain.actionTitle == nil && plain.detail == nil)

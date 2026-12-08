@@ -21,8 +21,8 @@ import Testing
     private func load(radius: Double? = nil) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }
-        // The curved main pane (the `card` style): the card a window corner holds.
-        let snapshot = CmuxConfigSnapshot.parse(.object(["appearance": .object(["chromeStyle": .string(ChromeStyle.card.rawValue)]),
+        // The curved main pane (the `shell` style): the card a window corner holds.
+        let snapshot = CmuxConfigSnapshot.parse(.object(["appearance": .object(["chromeStyle": .string(ChromeStyle.shell.rawValue)]),
                                                          "layout": .object(layout)]),
                                                 validDensities: SettingsApplier.validDensities, validMetrics: SettingsApplier.validMetrics)
         _ = SettingsApplier(registry: ActionRegistry.standard()).apply(snapshot)

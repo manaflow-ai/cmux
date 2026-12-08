@@ -785,12 +785,6 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/review_brief",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
       "name": "_acpmux/review_verdict",
       "params": true,
       "result": true
@@ -11367,6 +11361,15 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "readThrough": {
+          "description": "The person's seen cursor (`_acpmux/seen`) when this view shows the chat to them: a read on\nanother of their clients moved it past what this one sent, and a line drawn from this one's\nown cursor goes over replies they read there.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
           ]
         }
       },

@@ -75,7 +75,7 @@ const routerModelInfo = (doc: Json) => {
   }
 }
 
-/** Marks every killed model `disabled` (the picker hides it; the models.dev overlay never re-adds it). */
+/** Marks every killed model `disabled` (the picker hides it; the models.dev overlay of acpmux builds before 2026-12-06 never re-adds it). */
 export const applyKills = (doc: Json, kills: ReadonlyArray<Kill>) => {
   for (const h of doc.harnesses as Array<Json>) {
     for (const m of h.models as Array<Json>) {
@@ -209,8 +209,20 @@ export const checkPublished = (text: string): string | null => {
     const h = (doc.harnesses as Array<Json>).find((x) => x.id === need)
     if (!h || h.models.length === 0) return `the catalog has no ${need} models`
   }
+  if (doc.searchWords !== undefined) {
+    const words = doc.searchWords as Json
+    if (!words || typeof words !== "object" || Array.isArray(words)) return "searchWords must be an object"
+    for (const [table, entries] of Object.entries(words as Record<string, Json>)) {
+      if (!["efforts", "modes", "models"].includes(table) || !entries || typeof entries !== "object") return `searchWords.${table} is malformed`
+      for (const [id, list] of Object.entries(entries as Record<string, Json>))
+        if (!Array.isArray(list) || !list.every((w) => typeof w === "string" && SPELLING.test(w))) return `searchWords.${table}.${id} is malformed`
+    }
+  }
   return null
 }
+
+/** One word of searchWords (web/services/model-catalog/schema.ts SPELLING, acpmux schema.rs `spelling_ok`). */
+const SPELLING = /^[\p{Ll}\p{Lo}\p{N}][\p{Ll}\p{Lo}\p{N}.+-]{0,31}$/u
 
 const body = async (request: Request): Promise<Json | null> => {
   const text = await request.text()

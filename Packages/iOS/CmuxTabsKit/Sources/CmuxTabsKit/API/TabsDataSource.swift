@@ -115,6 +115,13 @@ public protocol TabsDataSource: AnyObject, Observable {
     func reloadOrStop(_ id: TabsKitTab.ID)
     /// The page menu's groups (`TabsKitTabFeatures.pageMenu`).
     func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]]
+    /// The tab's menu where it opens: the drawer out of its chip, or the page menu (beside the
+    /// drawer or not). A row with `children` is a submenu in the page menu; the drawer lists its
+    /// rows inline. Default: `pageMenu(for:)` in both places.
+    func pageMenu(for tab: TabsKitTab, from surface: TabsKitMenuSurface) -> [[TabsKitMenuItem]]
+    /// True when the page menu, opened while the tab's drawer is one tap away (the paged strip),
+    /// opens that drawer instead: one menu with two ways in. Default false.
+    func pageMenuOpensTabDrawer(for tab: TabsKitTab) -> Bool
     /// False while a tab's live content would show nothing yet (a terminal
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
@@ -213,6 +220,8 @@ extension TabsDataSource {
     public func navigate(_ id: TabsKitTab.ID, to text: String) {}
     public func reloadOrStop(_ id: TabsKitTab.ID) {}
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
+    public func pageMenu(for tab: TabsKitTab, from surface: TabsKitMenuSurface) -> [[TabsKitMenuItem]] { pageMenu(for: tab) }
+    public func pageMenuOpensTabDrawer(for tab: TabsKitTab) -> Bool { false }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
     public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}

@@ -82,6 +82,7 @@ import {
 } from "./conversation/scrollCoordinates";
 import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scrollController";
 import { AnchoredList } from "./list/AnchoredList";
+import { heightLook } from "./list/listEstimate";
 import { TanStackTranscript } from "./list/TanStackTranscript";
 import { anchoredListEnabled, tanStackVirtualEnabled } from "./list/listFlag";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
@@ -3754,7 +3755,7 @@ function TranscriptView({
       sameSession
         ? keptLayouts.seed(sessionId, rows, rowHeights.current.heights, gridScale(), {
             width: rowWidth,
-            lookKey: `${String(chatLook)}:${String(attachmentView)}`,
+            lookKey: heightLook({ look: chatLook, attachments: attachmentView }),
           })
         : undefined,
       kept,
@@ -3808,7 +3809,7 @@ function TranscriptView({
       rowHeights.current.heights,
       last.width,
       gridScale(),
-      `${String(chatLook)}:${String(attachmentView)}`,
+      heightLook({ look: chatLook, attachments: attachmentView }),
     );
   }, [sessionId, drawn, estimated, chatLook, attachmentView]);
   // Batch-hydrate finished turns' parsed markdown and measured heights from IndexedDB on chat open / older page.
@@ -3818,7 +3819,7 @@ function TranscriptView({
       rows,
       scaledRowWidth,
       gridScale(),
-      `${String(chatLook)}:${String(attachmentView)}`,
+      heightLook({ look: chatLook, attachments: attachmentView }),
     );
   }, [sessionId, rows, scaledRowWidth, chatLook, attachmentView]);
   // Chats offered ahead (`layoutAhead`) are measured here, one per idle slot, with the current look, so a

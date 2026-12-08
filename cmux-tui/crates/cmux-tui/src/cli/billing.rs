@@ -216,10 +216,13 @@ pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
     }
 }
 
-/// A plan id's name in the CLI's text. The app's own product names (`BillingStrings.planName`, "cmux
-/// NEXT Pro") are what its pages show; `cmux billing usage` text uses this too.
+/// A plan id's name in the CLI's text and the Settings Billing card. NEXT plans use their product
+/// names, the same as the app's `BillingStrings.planName` and web `NEXT_PLAN_NAMES` ("cmux NEXT Pro").
 pub(super) fn plan_name(id: &str) -> String {
     match id {
+        "next_plus" => "cmux NEXT Plus".into(),
+        "next_pro" => "cmux NEXT Pro".into(),
+        "next_max" => "cmux NEXT Max".into(),
         "pro" => "Pro".into(),
         "max" => "Max".into(),
         "team" => "Team".into(),

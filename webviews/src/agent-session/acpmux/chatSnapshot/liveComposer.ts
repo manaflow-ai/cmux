@@ -110,8 +110,9 @@ export function fitLiveComposer(doc: Document = document): boolean {
   const copy = host?.shadowRoot?.querySelector<HTMLElement>(BOX);
   const box = root?.querySelector<HTMLElement>(BOX);
   if (!view || !host || !root || !copy || !box || !box.querySelector(EDITOR)) return false;
-  // The copy is laid out hidden until its sheets load (paint.ts): no hole in a copy that does not show.
-  if (host.style.visibility === "hidden") return false;
+  // The copy is laid out hidden until its sheets load (paint.ts hides with opacity: 0): no hole in
+  // a copy that does not show.
+  if (host.style.opacity === "0" || host.style.visibility === "hidden") return false;
   const at = box.getBoundingClientRect();
   if (at.width <= 0 || at.height <= 0) return false;
   const fresh = { doc, box, host, copy };

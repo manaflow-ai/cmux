@@ -325,6 +325,9 @@ pub struct Holder {
     /// [`UNADOPTABLE_GRACE`], or shorter for a test.
     unadoptable_grace: Duration,
     sigchld: OwnedFd,
+    /// The holder reached its login session's services when it started
+    /// ([`session_services_reachable`]).
+    session_services: bool,
 }
 
 /// Unadoptable orphan's grace (token file gone/foreign). CI deletes
@@ -346,6 +349,53 @@ pub(crate) fn token_file_adopts(path: &Path, token: &[u8; 32]) -> bool {
 static SIGNAL_WRITE: AtomicI32 = AtomicI32::new(-1);
 /// launchd (or init) asked the holder to end: logout or shutdown.
 static TERMINATE: AtomicBool = AtomicBool::new(false);
+
+/// Whether this process reaches its login session's services, through which
+/// user lookups go. A process that outlives its login session keeps a dead
+/// bootstrap port, and every child it starts gets that port.
+#[cfg(target_vendor = "apple")]
+pub fn session_services_reachable() -> bool {
+    unsafe extern "C" {
+        static mach_task_self_: libc::mach_port_t;
+        fn task_get_special_port(
+            task: libc::mach_port_t,
+            which: libc::c_int,
+            port: *mut libc::mach_port_t,
+        ) -> libc::kern_return_t;
+        fn bootstrap_look_up(
+            bootstrap: libc::mach_port_t,
+            name: *const libc::c_char,
+            service: *mut libc::mach_port_t,
+        ) -> libc::kern_return_t;
+        fn mach_port_deallocate(
+            task: libc::mach_port_t,
+            name: libc::mach_port_t,
+        ) -> libc::kern_return_t;
+    }
+    const TASK_BOOTSTRAP_PORT: libc::c_int = 4;
+    // SAFETY: each call writes only the port it is given; both send rights
+    // it returns are released here.
+    unsafe {
+        let task = mach_task_self_;
+        let mut bootstrap = 0;
+        if task_get_special_port(task, TASK_BOOTSTRAP_PORT, &mut bootstrap) != 0 || bootstrap == 0 {
+            return false;
+        }
+        let mut service = 0;
+        let name = c"com.apple.system.opendirectoryd.libinfo";
+        let found = bootstrap_look_up(bootstrap, name.as_ptr(), &mut service) == 0;
+        if found {
+            mach_port_deallocate(task, service);
+        }
+        mach_port_deallocate(task, bootstrap);
+        found
+    }
+}
+
+#[cfg(not(target_vendor = "apple"))]
+pub fn session_services_reachable() -> bool {
+    true
+}
 
 fn wake_loop() {
     let fd = SIGNAL_WRITE.load(Ordering::Relaxed);
@@ -438,6 +488,7 @@ impl Holder {
             unadoptable_since: None,
             unadoptable_grace: UNADOPTABLE_GRACE,
             sigchld,
+            session_services: session_services_reachable(),
         })
     }
 
@@ -716,6 +767,17 @@ impl Holder {
             };
             if !same_user(&stream) {
                 continue;
+            }
+            if self.session_services && !session_services_reachable() {
+                // The login session ended and its SIGTERM missed the holder:
+                // every new shell would start without user lookups (login(1):
+                // "Login incorrect"). End as on logout. The socket goes first,
+                // so this daemon's relaunch never meets it.
+                if let Some(socket) = self.socket.take() {
+                    let _ = std::fs::remove_file(socket);
+                }
+                TERMINATE.store(true, Ordering::Relaxed);
+                return;
             }
             if stream.set_nonblocking(true).is_err() {
                 continue;
