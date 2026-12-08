@@ -38,7 +38,8 @@ nonisolated enum CEFSafeStorageKeyTag {
 /// Each launch first looks, read-only, for a "v11" value (one `LIMIT 1` query per encrypted column); the usual launch
 /// finds none and reads nothing from the keychain. There is no "done" marker: a CEF 159 build without the switch that
 /// runs on the same root later (a rollback, an older dev build) writes "v11" again, and the next launch moves it.
-/// Only cmux's own item's password is used, read without a prompt. A value that does not decrypt with the "v11" key,
+/// Only cmux's own item's password is used, read without a prompt. The databases it changes are copied first
+/// (``CEFStoreBackup``), and every store is copied on the first launch of each new version, before this runs. A value that does not decrypt with the "v11" key,
 /// or whose plaintext fails its column's check, stays as it is. Each database is changed in one transaction; one that
 /// cannot be read or written to the end is tried again next launch.
 nonisolated enum CEFKeyTagMigration {
@@ -97,9 +98,13 @@ nonisolated enum CEFKeyTagMigration {
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cef.key-tag")
 
-    /// The keychain step before `CefInitialize`: ``CEFKeychainMigration/prepare(item:profileRoot:keychain:fileManager:)``,
-    /// then ``runIfNeeded(item:outcome:root:keychain:)``.
-    static func prepareKeychain(item: CEFKeychainItem, root: URL, keychain: any CEFKeychainAccess) -> CEFKeychainMigration.Outcome {
+    /// The keychain step before `CefInitialize`: a copy of every store on a new version (``CEFStoreBackup``), then
+    /// ``CEFKeychainMigration/prepare(item:profileRoot:keychain:fileManager:)``, then
+    /// ``runIfNeeded(item:outcome:root:keychain:)``.
+    static func prepareKeychain(item: CEFKeychainItem, root: URL, version: String,
+                                keychain: any CEFKeychainAccess) -> CEFKeychainMigration.Outcome {
+        let backup = CEFStoreBackup.takeOnVersionChange(root: root, version: version)
+        if backup == .failed { logger.error("key tag: no store backup for \(version, privacy: .public)") }
         let outcome = CEFKeychainMigration.prepare(item: item, profileRoot: root, keychain: keychain)
         runIfNeeded(item: item, outcome: outcome, root: root, keychain: keychain)
         return outcome
@@ -114,13 +119,17 @@ nonisolated enum CEFKeyTagMigration {
         case .ownItemExists, .copiedSharedKey: break
         case .noKeychain, .freshProfile, .sharedKeyNotReadable, .addFailed: return nil
         }
-        let result = run(root: root, password: keychain.readWithoutUI(service: item.service, account: item.account))
+        let result = run(root: root, password: keychain.readWithoutUI(service: item.service, account: item.account),
+                         beforeWrite: { _ = CEFStoreBackup.take(root: root, label: "before-key-tag", databases: $0) })
         if result != .done { logger.notice("key tag: \(String(describing: result), privacy: .public)") }
         return result
     }
 
-    /// Moves the "v11" values of every profile in `root`. `password` is read only when a "v11" value was found.
-    static func run(root: URL, password readPassword: @autoclosure () -> Data?) -> Outcome {
+    /// Moves the "v11" values of every profile in `root`. `password` is read only when a "v11" value was found;
+    /// `beforeWrite` gets the databases about to change first (a copy of them: ``CEFStoreBackup``). A failed copy does
+    /// not stop the move: without it, Chromium deletes those values at launch.
+    static func run(root: URL, password readPassword: @autoclosure () -> Data?,
+                    beforeWrite: ([URL]) -> Void = { _ in }) -> Outcome {
         let files = FileManager.checked
         guard files.fileExists(atPath: root.appending(path: "Local State").path) else { return .freshProfile }
         guard let profiles = try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else {
@@ -141,6 +150,7 @@ nonisolated enum CEFKeyTagMigration {
         let to = deriveKey(password, salt: CEFSafeStorageKeyTag.currentSalt)
         password.resetBytes(in: 0 ..< password.count)
         guard !from.isEmpty, !to.isEmpty else { return .incomplete(rekeyed: 0) }
+        beforeWrite(pending.map(\.database))
         var rekeyed = 0
         var failed = false
         for (database, targets) in pending {

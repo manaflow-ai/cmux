@@ -318,10 +318,11 @@ final class CEFRuntime {
         let item = CEFKeychainItem.forApplication(bundleIdentifier: bundle)
         let mock = CEFSwitches.current(forkAPIVersion: 0, bundleIdentifier: bundle, environment: environment).useMockKeychain
         let root = storage.root
+        let version = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         let loginKeychain = stores.loginKeychain
         let task = Task.detached(priority: .userInitiated) { () -> CEFKeychainMigration.Outcome? in
             guard !mock, let loginKeychain else { return nil }
-            return CEFKeyTagMigration.prepareKeychain(item: item, root: root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
+            return CEFKeyTagMigration.prepareKeychain(item: item, root: root, version: version, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
         }
         keychainTask = task
         return task
