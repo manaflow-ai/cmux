@@ -36,7 +36,7 @@ export default async function PrivacyPolicyPage({ params }: PageProps) {
   return (
     <>
       <h1>{content.title}</h1>
-      <p>{lastUpdatedForLocale(locale)}</p>
+      <p>{content.lastUpdated}</p>
       {sections.map((section, index) => (
         <PolicySection key={index} section={section} />
       ))}
@@ -45,33 +45,6 @@ export default async function PrivacyPolicyPage({ params }: PageProps) {
       </section>
     </>
   );
-}
-
-const lastUpdatedByLocale = {
-  en: "Last updated: November 24, 2026",
-  ja: "最終更新日: 2026 年 11 月 24 日",
-  "zh-CN": "最后更新：2026 年 11 月 24 日",
-  "zh-TW": "最後更新：2026 年 11 月 24 日",
-  ko: "최종 업데이트: 2026년 11월 24일",
-  de: "Zuletzt aktualisiert: 24. November 2026",
-  es: "Última actualización: 24 de noviembre de 2026",
-  fr: "Dernière mise à jour : 24 novembre 2026",
-  it: "Ultimo aggiornamento: 24 novembre 2026",
-  da: "Senest opdateret: 24. november 2026",
-  pl: "Ostatnia aktualizacja: 24 listopada 2026 r.",
-  ru: "Последнее обновление: 24 ноября 2026 г.",
-  bs: "Posljednje ažuriranje: 24. novembar 2026.",
-  ar: "آخر تحديث: 24 نوفمبر 2026",
-  no: "Sist oppdatert: 24. november 2026",
-  "pt-BR": "Última atualização: 24 de novembro de 2026",
-  th: "อัปเดตล่าสุด: 24 พฤศจิกายน 2026",
-  tr: "Son güncelleme: 24 Kasım 2026",
-  km: "បានធ្វើបច្ចុប្បន្នភាពចុងក្រោយ៖ 24 វិច្ឆិកា 2026",
-  uk: "Останнє оновлення: 24 листопада 2026 р.",
-} satisfies Record<Locale, string>;
-
-function lastUpdatedForLocale(locale: string): string {
-  return lastUpdatedByLocale[locale as Locale] ?? lastUpdatedByLocale.en;
 }
 
 const irohDisclosures = {
