@@ -56,6 +56,9 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         case whoElse(String, WhoElseCall)
         /// A note acpmux wrote where it happened (``AgentNotice``): an icon and its words, one quiet line.
         case notice(AgentNotice)
+        /// A turn the agent ran for a background command's end (``AgentBackgroundEnd``), in the
+        /// prompt's place: "Background task finished: <task>", the line that stands for the turn.
+        case backgroundLine(BackgroundLine)
         /// A subagent transcript's first row: "Subagent of <its parent>".
         case subagentOf(String)
         /// A subagent transcript's last row: its state, or the Mac being offline.
@@ -67,6 +70,21 @@ struct ChatRow: Equatable, Identifiable, Sendable {
     static func sessionLine(_ date: Date, earlier: Bool) -> String {
         let when = date.formatted(date: .abbreviated, time: .shortened)
         return earlier ? "Showing messages since \(when)" : "Session started \(when)"
+    }
+
+    /// A background command's end's line (the Mac's `BackgroundTurnLine`): its words, and whether
+    /// it holds the turn's rows (an acknowledgement, or a turn still running) and is open.
+    struct BackgroundLine: Equatable, Sendable {
+        /// The disclosure key: `bgturn-` and the turn's id.
+        var id: String
+        var end: AgentBackgroundEnd
+        /// The turn still runs: its words shimmer, as the Mac's do.
+        var running: Bool
+        /// It holds rows to open to: a chevron, and a tap opens them under it.
+        var opens: Bool
+        var open: Bool
+
+        static func key(turnID: String) -> String { "bgturn-\(turnID)" }
     }
 
     /// The answer action row draws 6 pt into the gaps around it (its 44 pt targets).
@@ -185,6 +203,10 @@ final class ChatTranscriptBuilder {
             var turnFolds: [String: Bool] = [:]
             if mode == .chat, turn.status != .running {
                 for key in MacTurnFold.keys(turn) { turnFolds[key] = folds(key) }
+            }
+            if mode == .chat, turn.backgroundEnd != nil {
+                let key = ChatRow.BackgroundLine.key(turnID: turn.id)
+                turnFolds[key] = folds(key)
             }
             let context = ChatTurnContext(isFirst: index == 0, isLast: isLast, earlierHistory: index == 0 && earlierHistory,
                                           followsActions: followsActions, askOpen: isLast && askOpen,
@@ -308,11 +330,27 @@ final class ChatTranscriptBuilder {
         }
         // Notes written before the prompt (a policy the harness can't keep) sit above it.
         for notice in turn.leadNotices { add("n-\(notice.id)", .notice(notice), gap: context.isFirst ? 8 : nil) }
-        if !promptFolds { addPrompt() }
         // A turn's rows as the source keeps them (a subagent's long transcript, `SubagentRowsMemo`),
         // else grouped here.
         let turnRows = self.turnRows?(turn) ?? turn.rows
         let running = turn.status == .running
+        // A background command's end's turn opens on its one line, in the prompt's place (the Mac's
+        // `bgDoneStarted`). While it runs, and once it ended on an acknowledgement, the line stands
+        // for the turn: a tap opens its rows under it. Otherwise (a failure, a reply with more to
+        // say, the person's message steered in) the turn draws under the line as any turn does.
+        // The line holds the turn's rows (nil: no line, or one the turn draws under).
+        var backgroundOpen: Bool?
+        if chat, let end = turn.backgroundEnd {
+            let key = ChatRow.BackgroundLine.key(turnID: turnID)
+            let holds = turn.holdsUnderBackgroundLine
+            let opens = holds && turnRows.contains { !MacTurnFold.staysOut($0) }
+            let open = opens && context.folds[key] == true
+            add("u-\(turnID)", .backgroundLine(ChatRow.BackgroundLine(id: key, end: end, running: running, opens: opens, open: open)),
+                gap: promptGap)
+            if holds { backgroundOpen = open }
+        } else if !promptFolds {
+            addPrompt()
+        }
         // The agent's own wrap-up call (WrapUp.swift) is the card, not a row of its work, and goes
         // before a tagged ask in its prose. Where nothing can answer it, it keeps its recap alone.
         let wrote = turn.status == .completed && chat ? NextStepAsk.lastWrapUp(turnRows) : nil
@@ -399,6 +437,15 @@ final class ChatTranscriptBuilder {
                 // (the Mac's `Thinking.tsx` folds it into the line).
                 if !(running && notice.isRunningCompaction) { add(row.id, .notice(notice)) }
             }
+        }
+        if let open = backgroundOpen {
+            // Under the line, closed: only an ask still waiting; opened: the turn's rows as they ran.
+            for (index, row) in turnRows.enumerated() where open || MacTurnFold.staysOut(row) {
+                addRow(row, isLastRow: index == turnRows.count - 1)
+            }
+            for notice in turn.trailNotices { add("n-\(notice.id)", .notice(notice)) }
+            rowsMade += rows.count - reused
+            return (rows, waits)
         }
         if folds {
             let entries = MacTurnFold.entries(turn, rows: turnRows, open: { context.folds[$0] })

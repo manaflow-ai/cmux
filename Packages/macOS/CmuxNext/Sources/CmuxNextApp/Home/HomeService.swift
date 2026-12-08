@@ -248,7 +248,7 @@ final class HomeService {
             if self?.settleNotice != text { self?.settleNotice = text }
         }
         watchReplies()
-        DebugTimings.markLaunch("home.chief_owner_start"); chief.start()
+        DebugTimings.markLaunch("home.chief_owner_start"); chief.start(debugTunablesFile: services.debugSettings.fileURL)
         let local = services.machines.local
         let auth = services.cloud.auth
         let chief = chief
@@ -288,9 +288,9 @@ final class HomeService {
                 homeInbox.connectionChanged(connection)
                 guard let connection else { continue }; DebugTimings.markLaunch("home.chief_owner_connected")
                 reloadList(connection)
-                // Home opened before the owner answered, or the owner came back
-                // after a stop: start the host now if it does not run.
-                if homeWasOpened { homeDidOpen(asked: false) }
+                // Home opened before the owner answered, or the owner came back after a stop: start the host now if it does
+                // not run. Without Home, adopt and watch a host that runs or ran here, so one an update hands off restarts.
+                if homeWasOpened { homeDidOpen(asked: false) } else { brain.ownerConnected(homeOpened: false) }
                 // The Chief tab may wait on this owner (a local Chief with history
                 // takes it back from a placed chief): check it again now, unless the running ensure waits for this owner (CMUX-571).
                 if let local = services.machines.local.connection, !ensureOwner.follows(current: ensure.generation, connected: connection),

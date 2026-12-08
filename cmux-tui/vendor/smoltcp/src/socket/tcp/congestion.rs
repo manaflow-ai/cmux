@@ -46,6 +46,13 @@ pub(super) trait Controller {
 
     /// Set the maximum segment size.
     fn set_mss(&mut self, mss: usize) {}
+
+    /// cmux patch: the route under the connection changed
+    /// ([`super::Socket::path_changed`]). A controller that models the path
+    /// (its round trip, its rate) forgets the model: it described the old
+    /// route. The loss-based ones keep their window; the resend that follows
+    /// is their timeout.
+    fn on_path_change(&mut self) {}
 }
 
 #[derive(Debug, Clone)]

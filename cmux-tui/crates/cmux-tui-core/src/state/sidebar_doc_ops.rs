@@ -322,80 +322,81 @@ impl Mux {
             fingerprint,
             None,
             StateEffects::EVENTS_ONLY,
-            |transaction, _| {
-                // Old writes first (normally none are pending).
-                crate::state::sidebar_doc_sync::sync_from_legacy(transaction)?;
-                // A migration that failed at open (logged, retried at the
-                // next open) leaves no document to change.
-                anyhow::ensure!(
-                    store::is_migrated(transaction)?,
-                    "sidebar document unavailable: its migration did not complete"
-                );
-                store::with_doc_mut(transaction, |doc| {
-                    let mut ops = ops_for(transaction, doc)?;
-                    drop_closed_adopts(transaction, doc, &mut ops)?;
-                    place_remote_adopts(
-                        transaction,
-                        doc,
-                        &mut ops,
-                        NewWorkspacePlacement::current(),
-                    )?;
-                    closes_for_reset(transaction, doc, &mut ops)?;
-                    anyhow::ensure!(
-                        !reduce::changes_app_kind(doc, &ops),
-                        "bad request: {}",
-                        cmux_layout_reducer::sidebar_doc::Refusal::InvalidValue.as_str()
-                    );
-                    let previous_revision = doc.revision;
-                    let mut mint = mint_item_id;
-                    let applied =
-                        reduce::apply_in_place(doc, &ops, &mut mint).map_err(|refusal| {
-                            // The app shows this only for the person's own change; the log keeps every
-                            // refusal with its key and op kinds, so one can be read back after the fact.
-                            let kinds: Vec<String> = ops.iter().map(op_kind).collect();
-                            eprintln!(
-                                "cmux-tui: sidebar change {key} refused: {} (ops {kinds:?})",
-                                refusal.as_str()
-                            );
-                            anyhow::anyhow!("bad request: {}", refusal.as_str())
-                        })?;
-                    let result = json!({
-                        "revision": doc.revision.to_string(),
-                        "inverse": applied.inverse,
-                    });
-                    if applied.changes.is_empty() {
-                        return Ok(StateChanges::new(result, Vec::new()));
-                    }
-                    let mut events = store::write_changes(
-                        transaction,
-                        previous_revision,
-                        doc.revision,
-                        &applied.changes,
-                        Some(&key),
-                    )?;
-                    let pinned = touches_pinned(&applied);
-                    if pinned {
-                        let layout = project_layout(&layout_store::document(transaction)?, doc);
-                        let value = layout_store::snapshot_value(&layout)?;
-                        events.push(state_upsert(layout_store::RESOURCE, layout_store::ID, value));
-                    }
-                    // Old readers (the TUI, iOS) follow through the personal
-                    // rows and `personal-changed`.
-                    let wrote =
-                        crate::state::sidebar_doc_sync::write_back(transaction, doc, &applied)?;
-                    if wrote || pinned {
-                        commit_personal(
-                            transaction,
-                            "personal.sidebar_doc.updated",
-                            Vec::new(),
-                            &json!({"revision": doc.revision}),
-                        )?;
-                    }
-                    Ok(StateChanges::new(result, events))
-                })
-            },
+            |transaction, _| apply_ops(transaction, &key, ops_for),
         )
     }
+}
+
+/// Apply sidebar operations inside an existing state transaction. Workspace pin updates use
+/// this same reducer, projection events and legacy write-back as palette sidebar operations.
+pub(crate) fn apply_ops(
+    transaction: &rusqlite::Transaction<'_>,
+    key: &str,
+    ops_for: impl FnOnce(&rusqlite::Transaction<'_>, &Doc) -> anyhow::Result<Vec<Op>>,
+) -> anyhow::Result<StateChanges> {
+    // Old writes first (normally none are pending).
+    crate::state::sidebar_doc_sync::sync_from_legacy(transaction)?;
+    // A migration that failed at open (logged, retried at the
+    // next open) leaves no document to change.
+    anyhow::ensure!(
+        store::is_migrated(transaction)?,
+        "sidebar document unavailable: its migration did not complete"
+    );
+    store::with_doc_mut(transaction, |doc| {
+        let mut ops = ops_for(transaction, doc)?;
+        drop_closed_adopts(transaction, doc, &mut ops)?;
+        place_remote_adopts(transaction, doc, &mut ops, NewWorkspacePlacement::current())?;
+        closes_for_reset(transaction, doc, &mut ops)?;
+        anyhow::ensure!(
+            !reduce::changes_app_kind(doc, &ops),
+            "bad request: {}",
+            cmux_layout_reducer::sidebar_doc::Refusal::InvalidValue.as_str()
+        );
+        let previous_revision = doc.revision;
+        let mut mint = mint_item_id;
+        let applied = reduce::apply_in_place(doc, &ops, &mut mint).map_err(|refusal| {
+            // The app shows this only for the person's own change; the log keeps every
+            // refusal with its key and op kinds, so one can be read back after the fact.
+            let kinds: Vec<String> = ops.iter().map(op_kind).collect();
+            eprintln!(
+                "cmux-tui: sidebar change {key} refused: {} (ops {kinds:?})",
+                refusal.as_str()
+            );
+            anyhow::anyhow!("bad request: {}", refusal.as_str())
+        })?;
+        let result = json!({
+            "revision": doc.revision.to_string(),
+            "inverse": applied.inverse,
+        });
+        if applied.changes.is_empty() {
+            return Ok(StateChanges::new(result, Vec::new()));
+        }
+        let mut events = store::write_changes(
+            transaction,
+            previous_revision,
+            doc.revision,
+            &applied.changes,
+            Some(key),
+        )?;
+        let pinned = touches_pinned(&applied);
+        if pinned {
+            let layout = project_layout(&layout_store::document(transaction)?, doc);
+            let value = layout_store::snapshot_value(&layout)?;
+            events.push(state_upsert(layout_store::RESOURCE, layout_store::ID, value));
+        }
+        // Old readers (the TUI, iOS) follow through the personal
+        // rows and `personal-changed`.
+        let wrote = crate::state::sidebar_doc_sync::write_back(transaction, doc, &applied)?;
+        if wrote || pinned {
+            commit_personal(
+                transaction,
+                "personal.sidebar_doc.updated",
+                Vec::new(),
+                &json!({"revision": doc.revision}),
+            )?;
+        }
+        Ok(StateChanges::new(result, events))
+    })
 }
 
 #[cfg(test)]

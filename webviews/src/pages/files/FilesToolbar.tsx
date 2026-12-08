@@ -180,7 +180,7 @@ function ToolbarQuickOpen({
           ref={inputRef}
           type="text"
           className="fv-quick-input"
-          placeholder="Files, Folders..."
+          placeholder="Search for files, folders..."
           value={searchQuery}
           onChange={(event) => onSearchChange(event.target.value)}
           onKeyDown={onSearchKeyDown}
@@ -354,7 +354,19 @@ export function FilesToolbar({
           </Button>
           {activeFile ? (
             <Tooltip label={activeFile.path}>
-              <span className="fv-tb-title">{activeFile.name}</span>
+              <span className="fv-tb-title">
+                {activeFile.path.includes("/") ? (
+                  <>
+                    <span className="fv-tb-crumb-dir">{activeFile.path.slice(0, activeFile.path.lastIndexOf("/"))}</span>
+                    <span className="fv-tb-crumb-sep" aria-hidden="true">
+                      ›
+                    </span>
+                    <span className="fv-tb-crumb-file">{activeFile.name}</span>
+                  </>
+                ) : (
+                  activeFile.name
+                )}
+              </span>
             </Tooltip>
           ) : null}
           <SaveStatusChip file={activeFile} onSave={onSave} />

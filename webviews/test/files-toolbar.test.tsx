@@ -256,7 +256,9 @@ test("the toolbar: Back, Forward, the file's name, Save and the sidebar toggle a
     expect(button(doc, name).getAttribute("type")).toBe("button");
   expect(button(doc, "Back").disabled).toBe(false);
   expect(button(doc, "Forward").disabled).toBe(true);
-  expect(doc.querySelector(".fv-tb-title")?.textContent).toBe("main.ts");
+  // The title is the breadcrumb: the folder, a separator and the file's name.
+  expect(doc.querySelector(".fv-tb-crumb-file")?.textContent).toBe("main.ts");
+  expect(doc.querySelector(".fv-tb-title")?.textContent).toBe("src›main.ts");
   // A source file has no Preview | Source toggle.
   expect(doc.querySelector('[role="tablist"]')).toBeNull();
   expect(button(doc, "Hide file sidebar").getAttribute("aria-pressed")).toBe("true");

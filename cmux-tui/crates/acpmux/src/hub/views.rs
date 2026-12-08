@@ -816,6 +816,12 @@ impl Hub {
         let heard_at = session.last_model_at.load(Ordering::Relaxed);
         // After `turn`: a retry's turn that started since is seen there (`retry_row`).
         let (retry, retry_deciding) = self.retry_row(session, m.last_turn.as_ref());
+        // The running turn's model answered (`Session::prompt_heard`), and since that turn began
+        // (`prompt_heard` is set only once its prompt is written, so between its start and then it
+        // still holds the turn before's): whatever cut the turn before it (capacity, a rate limit)
+        // is gone (`capacity_wait::of`).
+        let answered = turn.as_ref().is_some_and(|t| heard_at >= t.started_at)
+            && session.heard.load(Ordering::SeqCst) != session.prompt_heard.load(Ordering::SeqCst);
         let loop_episode = if m.status == SessionStatus::Closed
             || turn.as_ref().is_none_or(|current| {
                 session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()).as_deref()
@@ -1053,6 +1059,7 @@ impl Hub {
                 retry.as_ref(),
                 retry_deciding,
                 session.rate_hold.until(),
+                answered,
             ),
             // A retry of its failed last turn waits, or is being decided (`auto_resume.rs`).
             retry,
@@ -1104,12 +1111,6 @@ impl Hub {
         if let Some(cold) = &m.cold {
             extras.push(("coldArchive", json!(cold)));
         }
-        // Auto mode (`auto_session/record.rs`): where the chat runs and what the person can do.
-        // On every row, so the pane tells Auto off from a daemon without Auto.
-        extras.push((
-            "autoSession",
-            crate::auto_session::record::AutoRecord::row_of(m.auto_session.as_ref()),
-        ));
         // Who closed it, why, and how its work ended (`close_why.rs`): a fleet tool lists the
         // unfinished closes from `ls --closed --json`.
         if m.status == SessionStatus::Closed
@@ -1693,7 +1694,7 @@ fn cloud_v2_agent_brand(model: &str) -> Option<&'static str> {
     ["claude", "codex"].into_iter().find(|known| *known == agent)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod cloud_v2_agent_icon_tests {
     use super::cloud_v2_agent_brand;
 

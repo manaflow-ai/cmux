@@ -1,4 +1,5 @@
 import CmuxNextBridge
+import CmuxNextDaemonService
 import CmuxNextTabs
 
 /// Draws the outline of a tab drag's current preview in the winner
