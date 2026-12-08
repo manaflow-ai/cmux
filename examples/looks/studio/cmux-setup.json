@@ -50,6 +50,8 @@
     "sidebar.sections.hidden": ["sec_top"],
     "sidebar.density": "comfortable",
     "sidebar.groupBy": "folder",
+    "sidebar.folderHeader.badge": true,
+    "sidebar.footerIcons": true,
     "sidebar.settleFinished": true,
     "sidebar.drawnMenus": true,
     "sidebar.showTimestamps": true,

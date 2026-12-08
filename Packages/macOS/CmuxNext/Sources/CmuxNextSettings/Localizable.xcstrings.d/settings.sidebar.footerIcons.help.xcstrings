@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sidebar.footerIcons.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings, source control and usage buttons at the bottom of the sidebar."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "أزرار الإعدادات والتحكم بالمصدر والاستخدام أسفل الشريط الجانبي."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dugmad za postavke, kontrolu izvora i korištenje na dnu bočne trake."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Knapper til indstillinger, versionsstyring og forbrug nederst i sidepanelet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Schaltflächen für Einstellungen, Quellcodeverwaltung und Nutzung unten in der Seitenleiste."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Botones de ajustes, control de código fuente y uso al pie de la barra lateral."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Boutons Réglages, contrôle de source et utilisation en bas de la barre latérale."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Pulsanti per impostazioni, controllo del codice sorgente e utilizzo in fondo alla barra laterale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "サイドバー下部の設定、ソース管理、使用状況のボタン。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ប៊ូតុងការកំណត់ ការគ្រប់គ្រងកូដប្រភព និងការប្រើប្រាស់ នៅបាតរបារចំហៀង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "사이드바 하단의 설정, 소스 제어, 사용량 버튼."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Knapper for innstillinger, kildekontroll og bruk nederst i sidepanelet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Przyciski ustawień, kontroli źródła i użycia na dole paska bocznego."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Botões de ajustes, controle de código-fonte e uso na parte inferior da barra lateral."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Кнопки настроек, контроля версий и использования внизу боковой панели."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ปุ่มการตั้งค่า การควบคุมซอร์ส และการใช้งานที่ด้านล่างของแถบด้านข้าง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kenar çubuğunun altında ayarlar, kaynak denetimi ve kullanım düğmeleri."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Кнопки налаштувань, керування джерелом і використання внизу бічної панелі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Các nút cài đặt, quản lý mã nguồn và mức sử dụng ở cuối thanh bên."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "边栏底部的设置、源代码管理和用量按钮。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "側邊欄底部的設定、原始碼控制和用量按鈕。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
