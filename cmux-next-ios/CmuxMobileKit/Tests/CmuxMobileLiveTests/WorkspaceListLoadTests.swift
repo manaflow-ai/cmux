@@ -135,7 +135,7 @@ import Testing
 
     static func read(_ daemon: SyncDaemon, from seed: WorkspaceListLoad = WorkspaceListLoad(), shown: Shown? = nil) async throws
         -> (Data, WorkspaceListLoad) {
-        let result = try await WorkspaceSync.syncList(from: seed, prefix: shown.map { shown in { shown.add($0) } }) { daemon.answer($0) }
+        let result = try await WorkspaceSync.syncList(from: seed, prefix: shown.map { shown in { @Sendable part in shown.add(part) } }) { daemon.answer($0) }
         guard case .synced(let list, let load) = result else {
             Issue.record("not synced")
             throw WorkspaceListLoad.Malformed()
