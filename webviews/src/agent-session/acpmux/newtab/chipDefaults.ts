@@ -14,6 +14,7 @@ import { type LastPick, lastPick, useLastModelLookup } from "../lastPick";
 import type { AcpmuxSnapshot } from "../model";
 import { buildPickerCatalog, type PickerCatalog } from "../modelCatalogData";
 import { useModelCatalogState } from "../modelCatalogHost";
+import { isAntigravityRoute } from "../quickModelMenuModel";
 import { defaultHarness, type ScreenAgent } from "./screenModel";
 
 /// The New Tab page's agent and model before a pick: the chip's pick (drawn into the summary), else
@@ -42,22 +43,40 @@ export function newTabStart(
   const picked = remembered?.harness;
   // An empty list acpmux answered is a listing too: the remembered harness is gone (Add harness shows).
   const listed = harnessesListed || snapshot.catalog.some((candidate) => !candidate.folder);
-  const entry = snapshot.catalog.find((candidate) => candidate.id === picked);
-  const runs = entry !== undefined && (!entry.unavailable || entry.probeFailed === true);
+  const canRun = (id: string | undefined): boolean => {
+    if (!id || !agents.some((agent) => agent.id === id)) return false;
+    const candidate = snapshot.catalog.find((item) => item.id === id);
+    return candidate !== undefined && (!candidate.unavailable || candidate.probeFailed === true);
+  };
+  // When a working Antigravity route is installed, the model picker hides legacy Gemini CLI
+  // (`gemini`). A persisted `gemini` pick in `lastPicks` or `lastAgent` carried over from an older
+  // version or an earlier fallback would otherwise keep reopening every New Tab on legacy Gemini
+  // CLI (missing reasoning levels and `YOLO` / `Auto Edit` modes) forever. Heal it onto the
+  // working Antigravity route.
+  const workingAntigravity = listed
+    ? snapshot.catalog.find(
+        (candidate) => isAntigravityRoute(candidate.id) && !candidate.folder && canRun(candidate.id),
+      )?.id
+    : undefined;
+  const healedPicked = picked === "gemini" && workingAntigravity ? workingAntigravity : picked;
+  const healedLastAgent = lastAgent === "gemini" && workingAntigravity ? workingAntigravity : lastAgent;
   const kept = picked !== undefined && !listed;
   const harness =
-    picked && ((runs && agents.some((agent) => agent.id === picked)) || kept)
-      ? picked
-      : listedNoDefault(snapshot.catalog) && !agents.some((agent) => agent.id === lastAgent)
+    healedPicked && (canRun(healedPicked) || kept)
+      ? healedPicked
+      : listedNoDefault(snapshot.catalog) && !agents.some((agent) => agent.id === healedLastAgent)
         ? undefined
-        : defaultHarness(agents, lastAgent);
+        : defaultHarness(agents, healedLastAgent);
   if (!harness) return { harness, snapshot };
+  const healedFromLegacyGemini = picked === "gemini" && harness === workingAntigravity;
   const rememberedModel =
     harness === picked && remembered
       ? remembered.model
       : rememberedModelFor
-        ? (rememberedModelFor(harness, folder) ?? null)
-        : undefined;
+        ? (rememberedModelFor(harness, folder) ?? (healedFromLegacyGemini ? remembered?.model : undefined) ?? null)
+        : healedFromLegacyGemini
+          ? remembered?.model
+          : undefined;
   return {
     harness,
     snapshot: {

@@ -339,12 +339,18 @@ impl Hub {
         let chosen = crate::model_settings::ChatDefaults::current(&family);
         let own_unlisted =
             || own().model.clone().filter(|m| codex && !m.is_empty() && own_model().is_none());
+        let curated_ids = c_ids(curated.as_ref());
         let start_model = match model {
             Some(_) => None,
             None => chosen
                 .model
                 .clone()
-                .or_else(|| saved.model.clone())
+                .or_else(|| {
+                    // A saved chat pick the harness's reported model list no longer offers (e.g. a
+                    // stale cross-harness or retired model left in config.json `defaults` from an
+                    // older version) gives way to the harness's own config or catalog default.
+                    saved.model.clone().filter(|m| offers(&reported, &curated_ids, m))
+                })
                 .map(|value| StartValue { value, source: StartSource::Saved })
                 .or_else(|| {
                     own_model()
@@ -357,10 +363,7 @@ impl Hub {
                     curated
                         .as_ref()
                         .and_then(|c| c.default_model.clone())
-                        .filter(|m| {
-                            let ids: Vec<String> = c_ids(curated.as_ref());
-                            offers(&reported, &ids, m)
-                        })
+                        .filter(|m| offers(&reported, &curated_ids, m))
                         .map(|value| StartValue { value, source: StartSource::Catalog })
                 }),
         };
@@ -484,6 +487,7 @@ impl Hub {
                     v.set("newTab", json!({"model": m.value, "modelSource": m.source.as_str()}));
                 }
                 // Nothing below the saved pick names a model: New Tab names none either.
+                None if shown.is_none() => {}
                 None => {
                     v.set("newTab", json!({}));
                 }

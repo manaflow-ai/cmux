@@ -65,3 +65,64 @@ test("New Tab's model is its own start, not the one a chat's pick saved", () => 
   const shown = newTabStart(snapshot, agents, undefined, undefined, { harness: "", model: "" }, true);
   expect(shown.snapshot.summary?.model).toBe("gpt-6.2-sol");
 });
+
+test("heals a persisted legacy gemini New Tab pick onto installed Antigravity", () => {
+  const listing = {
+    harnesses: {
+      gemini: {
+        kind: "acp",
+        models: [
+          { id: "auto", name: "Auto" },
+          { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" },
+        ],
+      },
+      antigravity: {
+        kind: "acp",
+        models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] }],
+      },
+    },
+    defaultHarness: "claude",
+  };
+  const snapshot = { ...emptySnapshot(), catalog: normalizeCatalog(listing) };
+  const agents = snapshot.catalog.map((entry) => ({ id: entry.id, name: entry.name }));
+
+  // Persisted folder/global pick from an older version or fallback: `{ harness: "gemini", model: "auto" }`.
+  const healed = newTabStart(
+    snapshot,
+    agents,
+    "gemini",
+    "/tmp/project",
+    { harness: "gemini", model: "auto" },
+    true,
+    (harness) => (harness === "antigravity" ? "gemini-4-neon" : undefined),
+  );
+  expect(healed.harness).toBe("antigravity");
+  expect(healed.snapshot.summary?.harness).toBe("antigravity");
+  expect(healed.snapshot.summary?.model).toBe("gemini-4-neon");
+
+  // Also heals `lastAgent: "gemini"` when there is no remembered pick.
+  const healedLastAgent = newTabStart(snapshot, agents, "gemini", "/tmp/project", undefined, true);
+  expect(healedLastAgent.harness).toBe("antigravity");
+  expect(healedLastAgent.snapshot.summary?.model).toBe("gemini-4-neon");
+});
+
+test("keeps a persisted gemini New Tab pick when Antigravity is not installed", () => {
+  const listing = {
+    harnesses: {
+      gemini: {
+        kind: "acp",
+        models: [
+          { id: "auto", name: "Auto" },
+          { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" },
+        ],
+      },
+    },
+    defaultHarness: "gemini",
+  };
+  const snapshot = { ...emptySnapshot(), catalog: normalizeCatalog(listing) };
+  const agents = snapshot.catalog.map((entry) => ({ id: entry.id, name: entry.name }));
+
+  const kept = newTabStart(snapshot, agents, "gemini", "/tmp/project", { harness: "gemini", model: "auto" }, true);
+  expect(kept.harness).toBe("gemini");
+  expect(kept.snapshot.summary?.model).toBe("auto");
+});
