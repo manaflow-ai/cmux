@@ -36,6 +36,9 @@ from collections.abc import Iterable
 # that (highmem, build, l, xl, quiet: a whole quiet host) and is not in the class.
 ONE_JOB_LABEL = re.compile(r"cmux-gcp-[a-z0-9-]+-jit-x64|cmux-need-[a-z0-9-]+")
 SIZED_WORD = re.compile(r"-(?:highmem|build|l|xl|quiet)(?=-|$)")
+# Labels for nightly, deploy, release and signing work are not in the class: their jobs keep the owned label on every
+# attempt (Leo's approval covers CI test and gate secrets only; signing and release keys stay on our one-job VMs).
+KEPT_WORD = re.compile(r"-(?:nightly|deploy|release|sign)(?=-|$)")
 NAMESPACE_LABEL = re.compile(r"nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+")
 # The size the one-job labels themselves are: a fresh 4 vCPU, 16 GiB VM (the m class of
 # .github/runner-vocabulary.json). An unmeasured job spills at its label's size.
@@ -72,7 +75,8 @@ def spill_for(workflow: str, job_id: str, name: object = None, *, vocab: dict | 
 def one_job(label: object) -> bool:
     """`label` is a one-job owned Linux label of the 4 vCPU class."""
     value = str(label or "")
-    return bool(ONE_JOB_LABEL.fullmatch(value)) and not SIZED_WORD.search(value.removesuffix("-jit-x64"))
+    return (bool(ONE_JOB_LABEL.fullmatch(value)) and not SIZED_WORD.search(value.removesuffix("-jit-x64"))
+            and not KEPT_WORD.search(value.removesuffix("-jit-x64")))
 
 
 # Queue-time routing is not here: on main no Linux runs-on reads a variable (#53905,

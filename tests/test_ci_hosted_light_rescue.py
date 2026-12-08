@@ -1628,9 +1628,8 @@ class BacklogMovedJit(unittest.TestCase):
         # 10 min alone on a one-job owned Linux label is stalled (OWNED_LINUX_STALL); 5 min is not.
         self.assertFalse(rescue.backlog_stalled(job("x", labels=(PR_CONTROL_JIT,), waited=300), NOW))
         self.assertTrue(rescue.backlog_stalled(job("x", labels=(PR_CONTROL_JIT,), waited=600), NOW))
-        # The nightly JIT label is in the one-job class now: its re-run spills when its runs-on has the rung, which
-        # backlog_rerun_moves() judges; nightly.yml itself stays EXCLUDED_WORKFLOWS.
-        self.assertTrue(rescue.backlog_stalled(job("x", labels=("cmux-gcp-nightly-jit-x64",), waited=6000), NOW))
+        # The nightly JIT label is not in the one-job class: nightly work keeps its owned label (owned_linux_spill).
+        self.assertFalse(rescue.backlog_stalled(job("x", labels=("cmux-gcp-nightly-jit-x64",), waited=6000), NOW))
         self.assertTrue(rescue.backlog_stalled(job("x", labels=(GATE_JIT,), waited=6000), NOW))
 
     def test_push_and_nightly_runs_on_the_label_are_never_touched(self):

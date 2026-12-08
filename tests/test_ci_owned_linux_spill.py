@@ -45,15 +45,17 @@ def job(name: str, label: str, waited_min: float, *, status: str = "queued") -> 
 class LabelClass(unittest.TestCase):
     def test_the_one_job_class_is_a_pattern(self) -> None:
         for label in ("cmux-gcp-secret-jit-x64", "cmux-gcp-gate-jit-x64", "cmux-gcp-pr-control-jit-x64",
-                      "cmux-gcp-nightly-jit-x64", "cmux-need-gate", "cmux-need-secret", "cmux-need-gate-queue",
-                      "cmux-need-secret-nightly", "cmux-gcp-brand-new-role-jit-x64", "cmux-need-brand-new-role"):
+                      "cmux-need-gate", "cmux-need-secret", "cmux-need-gate-queue", "cmux-gcp-brand-new-role-jit-x64", "cmux-need-brand-new-role"):
             self.assertTrue(spill.one_job(label), label)
 
     def test_sized_and_other_labels_are_not_in_it(self) -> None:
         for label in ("cmux-gcp-highmem-jit-x64", "cmux-need-xl", "cmux-need-l", "cmux-need-build-l",
                       "cmux-need-build-highmem", "cmux-need-quiet-m", "cmux-fleet-linux-x64", "cmux-linux",
                       "cmux-linux-4vcpu", "cmux-gcp-nightly-x64", "blacksmith-4vcpu-ubuntu-2404", "ubuntu-24.04",
-                      "nscloud-ubuntu-24.04-amd64-4x16", "glaeda-linux-arm64", ""):
+                      "nscloud-ubuntu-24.04-amd64-4x16", "glaeda-linux-arm64", "",
+                      # nightly, deploy, release and signing labels keep their jobs owned on every attempt
+                      "cmux-gcp-nightly-jit-x64", "cmux-need-secret-nightly", "cmux-need-secret-deploy",
+                      "cmux-need-secret-release", "cmux-need-sign"):
             self.assertFalse(spill.one_job(label), label)
 
     def test_deploy_and_release_credentials_keep_the_owned_label(self) -> None:
