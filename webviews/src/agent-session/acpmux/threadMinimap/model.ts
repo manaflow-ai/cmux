@@ -998,7 +998,7 @@ export function currentTurn(
 /// `lit` is past `end`.
 export type TurnBand = { first: number; last: number; lit: number; end: number };
 export function visibleTurns(
-  turns: Pick<ReadonlyArray<MinimapTurn>, "length" | "at">,
+  turns: Pick<ReadonlyArray<MinimapTurn>, "length" | "at"> & { readonly boundIndices?: readonly number[] },
   tops: RowTops,
   totalHeight: number,
   scrollTop: number,
@@ -1007,6 +1007,54 @@ export function visibleTurns(
   cover = 0,
   seen = viewportHeight,
 ): TurnBand {
+  // Single-source backbone mode: binary-search only the sorted mounted indices in O(log(loaded))
+  // so unloaded ticks before, between, or after mounted rows never distort the lit band.
+  const bound = turns.boundIndices;
+  if (bound !== undefined) {
+    if (bound.length === 0) return { first: 0, last: 0, lit: 0, end: -1 };
+    const anchor = scrollTop + LANDING_OFFSET;
+    let lo = 0;
+    let hi = bound.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const turn = turns.at(bound[mid]!)!;
+      if ((tops(turn.index) ?? 0) <= anchor) lo = mid + 1;
+      else hi = mid;
+    }
+    const firstPos = Math.max(0, lo - 1);
+    const bottom = scrollTop + viewportHeight - THREAD_PADDING_TOP;
+    const topOfPos = (pos: number) => tops(turns.at(bound[pos]!)!.index) ?? totalHeight;
+    let lastPos = firstPos;
+    while (lastPos + 1 < bound.length && topOfPos(lastPos + 1) < bottom) lastPos += 1;
+    const foot = scrollTop + seen - THREAD_PADDING_TOP;
+    let endPos = lastPos;
+    while (endPos + 1 < bound.length && topOfPos(endPos + 1) < foot) endPos += 1;
+    while (endPos > firstPos && topOfPos(endPos) >= foot) endPos -= 1;
+    const first = bound[firstPos]!;
+    const last = bound[lastPos]!;
+    const firstRow = turns.at(first)!.index;
+    const top = tops(firstRow) ?? 0;
+    const edge = scrollTop + cover - THREAD_PADDING_TOP;
+    const endsInView = (pos: number) => {
+      const index = turns.at(bound[pos]!)!.index;
+      return ((index < 0 ? undefined : (tops.end?.(index) ?? tops(index + 1))) ?? totalHeight) > edge;
+    };
+    if (top >= foot || !endsInView(firstPos)) {
+      if (top >= foot && first > 0) {
+        return { first, last, lit: first - 1, end: first };
+      }
+      const nextBelow = Math.min(turns.length - 1, first + 1);
+      return { first, last, lit: first, end: Math.max(bound[endPos]!, nextBelow) };
+    }
+    let litPos = firstPos;
+    while (litPos > 0 && endsInView(litPos - 1)) litPos -= 1;
+    const lit = bound[litPos]!;
+    let end = bound[endPos]!;
+    if (lit === end && end + 1 < turns.length && (endPos + 1 >= bound.length || topOfPos(endPos + 1) >= foot)) {
+      end += 1;
+    }
+    return { first, last, lit, end };
+  }
   // No turn is loaded: no prompt is in the view, so no tick is lit.
   if (firstLoaded >= turns.length) return { first: 0, last: 0, lit: 0, end: -1 };
   const bottom = scrollTop + viewportHeight - THREAD_PADDING_TOP;
@@ -1120,7 +1168,12 @@ export function replyPreview(markdown: string, limits: PreviewLimits = PREVIEW):
 
 function inlineSpans(text: string): ReplySpan[] {
   const plain = (value: string) =>
-    value.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|[^\w*])[*_]([^*_\s][^*_]*?)[*_](?=[^\w*]|$)/g, "$1$2");
+    value
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/(^|[^\w*])[*_]([^*_\s][^*_]*?)[*_](?=[^\w*]|$)/g, "$1$2")
+      // Truncated reply heads can cut inside a bold span, leaving a dangling `**` or `__`.
+      .replace(/(^|\s)(?:\*\*|__)(?=\S)/g, "$1")
+      .replace(/(?:\*\*|__)$/g, "");
   const spans: ReplySpan[] = [];
   const add = (value: string, bold: boolean, code = false) => {
     const clean = code ? value : plain(value);

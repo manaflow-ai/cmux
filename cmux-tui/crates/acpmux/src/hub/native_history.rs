@@ -256,6 +256,14 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
         Some(_) => return Err(stale()),
     };
     let meta = session.meta();
+    // O(1) direct seek from `_acpmux/prompt_index` (`j1:<family>:<depth>:<offset>`): resolves the
+    // transcript strictly through the session's own authorized native chain.
+    if let Some(seek) =
+        mark.as_deref().and_then(super::prompt_index_service::sources::parse_seek_mark)
+    {
+        let _turn = READS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
+        return super::prompt_index_service::sources::handle_seek(hub, &session, &meta, seek).await;
+    }
     let home = super::subagent_transcript::claude_home(hub, &meta).await;
     let (file, depth, seed, mark) =
         which_transcript(hub, &session, &meta, home.clone(), mark).await?;

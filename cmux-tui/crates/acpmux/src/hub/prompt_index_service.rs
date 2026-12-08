@@ -22,7 +22,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -32,22 +32,24 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, watch};
 
-use super::native_history::{file_identity, transcript};
 use super::native_history_chain as chain;
 #[path = "prompt_index_scan.rs"]
 mod prompt_index_scan;
-use super::{Hub, Session};
+#[path = "prompt_index_sources.rs"]
+pub(super) mod sources;
+use super::Hub;
 use crate::adopt_replay::PAGE_MAX_BYTES;
 use crate::rpc::RpcError;
 use prompt_index_scan::{
-    NativePromptEntry, TranscriptFamily, read_codex_forked_from_id, scan_claude_range,
-    scan_codex_range, scan_codex_zst, scan_pi_range,
+    NativePromptEntry, TranscriptFamily, scan_claude_range, scan_codex_range, scan_codex_zst,
+    scan_pi_range,
 };
 #[cfg(test)]
 use prompt_index_scan::{
-    read_pi_parent_session, scan_claude_range_with_workers, scan_codex_range_with_workers,
-    scan_pi_range_with_workers,
+    read_codex_forked_from_id, read_pi_parent_session, scan_claude_range_with_workers,
+    scan_codex_range_with_workers, scan_pi_range_with_workers,
 };
+use sources::{NativeSourceSpec, resolve_native_sources};
 
 /// The `initialize` feature advertised by daemons that serve `_acpmux/prompt_index`.
 pub const FEATURE: &str = "promptIndexEndpoint";
@@ -308,16 +310,10 @@ impl PromptIndexService {
     }
 }
 
-/// One native transcript file segment to index (`[0 .. target_len)`).
-#[derive(Debug, Clone)]
-struct NativeSourceSpec {
-    family: TranscriptFamily,
-    cache_key: String,
-    depth: u32,
-    path: PathBuf,
-    dev: u64,
-    ino: u64,
-    target_len: u64,
+/// Deterministic promptId shared between `_acpmux/prompt_index` and O(1) `j1:` native seeks so
+/// clicked native ticks bind 1-to-1 with zero fuzzy matching.
+pub(super) fn native_prompt_id(family: TranscriptFamily, depth: u32, offset: u64) -> String {
+    format!("native-prompt-{}-{depth}-{offset}", family.as_str())
 }
 
 #[derive(Debug)]
@@ -370,7 +366,14 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
         let _permit = INDEX_SCANS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
         let sid = session_id.clone();
         let value = tokio::task::spawn_blocking(move || {
-            build_prompt_index(&hub_ref, &sid, session_dir.as_deref(), &native_sources, true)
+            build_prompt_index(
+                &hub_ref,
+                &sid,
+                last_seq,
+                session_dir.as_deref(),
+                &native_sources,
+                true,
+            )
         })
         .await
         .map_err(|e| RpcError::internal(e.to_string()))??;
@@ -395,6 +398,7 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
                 build_prompt_index(
                     &hub_ref,
                     &session_id,
+                    last_seq,
                     session_dir.as_deref(),
                     &native_sources,
                     false,
@@ -410,7 +414,7 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
 
 /// Reads the session's `native_history` seed cursor in O(1) via `kind_index` (no seq limit, so
 /// sessions with >64 setup/command records before their seed still resolve their full native log).
-fn find_native_seed_before(hub: &Hub, session_id: &str) -> Option<u64> {
+pub(super) fn find_native_seed_before(hub: &Hub, session_id: &str) -> Option<u64> {
     let mut found = None;
     let _ = hub.store.scan_kinds(session_id, &["native_history"], &mut |rec| {
         if rec.dir == "mux" && rec.kind == "native_history" {
@@ -422,287 +426,6 @@ fn find_native_seed_before(hub: &Hub, session_id: &str) -> Option<u64> {
         true
     });
     found
-}
-
-/// Finds a Codex rollout across `sessions/` and `archived_sessions/`, matching both `.jsonl` and
-/// `.jsonl.zst` compressed rollouts (older than 7 days).
-fn find_codex_rollout_any(root: &Path, id: &str) -> Option<PathBuf> {
-    if !crate::adopt::is_bare_id(id) {
-        return None;
-    }
-    let suffix_plain = format!("-{id}.jsonl");
-    let suffix_zst = format!("-{id}.jsonl.zst");
-    let mut dirs = vec![(root.join("sessions"), 0u8), (root.join("archived_sessions"), 3u8)];
-    while let Some((dir, depth)) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let path = entry.path();
-            let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_dir() && depth < 3 {
-                dirs.push((path, depth + 1));
-            } else if kind.is_file()
-                && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                    n.starts_with("rollout-")
-                        && (n.ends_with(&suffix_plain) || n.ends_with(&suffix_zst))
-                })
-            {
-                return Some(path);
-            }
-        }
-    }
-    None
-}
-
-/// Resolves a Codex session's full rollout chain (depth 0 newest -> depth N oldest), following
-/// `previous_agent_session_ids` and on-disk `session_meta.payload.forked_from_id` links across
-/// both `sessions/` and `archived_sessions/` (`.jsonl` and `.jsonl.zst`).
-async fn resolve_codex_chain(
-    hub: &Arc<Hub>,
-    meta: &crate::store::SessionMeta,
-) -> Vec<NativeSourceSpec> {
-    let watched = meta.watching.as_ref().filter(|w| w.family == "codex").map(|w| w.file.clone());
-    let is_codex = watched.is_some()
-        || meta.agent_session_family.as_deref() == Some("codex")
-        || meta.family.as_deref() == Some("codex")
-        || meta.harness.eq_ignore_ascii_case("codex")
-        || meta.harness.to_ascii_lowercase().starts_with("codex-");
-    if !is_codex {
-        return Vec::new();
-    }
-    let seed_id =
-        meta.agent_session_id.clone().filter(|id| super::subagent_transcript::plain_id(id));
-    let launch_codex_home = hub
-        .launch_env(meta)
-        .await
-        .and_then(|(_, env)| crate::harness_config::config_dir("CODEX_HOME", ".codex", &[&env]));
-    let fallback_codex_home =
-        hub.harness_homes.lock().unwrap_or_else(|e| e.into_inner()).codex.clone();
-    let prev_ids = meta.previous_agent_session_ids.clone();
-
-    tokio::task::spawn_blocking(move || {
-        let find_id = |id: &str| -> Option<PathBuf> {
-            if let Some(home) = launch_codex_home.as_deref()
-                && let Some(found) = find_codex_rollout_any(home, id)
-            {
-                return Some(found);
-            }
-            find_codex_rollout_any(&fallback_codex_home, id)
-        };
-
-        let mut specs = Vec::new();
-        let mut seen_ids: HashSet<String> = HashSet::new();
-        let mut seen_inos: HashSet<(u64, u64)> = HashSet::new();
-        let mut pending_ids: Vec<String> = Vec::new();
-
-        // Depth 0: current Codex rollout file.
-        let root_path = watched.or_else(|| seed_id.as_deref().and_then(find_id));
-        if let Some(path) = root_path
-            && let Ok(fs_meta) = std::fs::metadata(&path)
-            && fs_meta.len() > 0
-        {
-            let (dev, ino) = file_identity(&fs_meta);
-            seen_inos.insert((dev, ino));
-            if let Some(id) = seed_id.as_deref() {
-                seen_ids.insert(id.to_owned());
-            }
-            if let Some(parent) = read_codex_forked_from_id(&path)
-                && seen_ids.insert(parent.clone())
-            {
-                pending_ids.push(parent);
-            }
-            let cache_key = seed_id
-                .clone()
-                .map(|id| format!("codex:{id}"))
-                .unwrap_or_else(|| format!("codex-watched:{dev}:{ino}"));
-            specs.push(NativeSourceSpec {
-                family: TranscriptFamily::Codex,
-                cache_key,
-                depth: 0,
-                path,
-                dev,
-                ino,
-                target_len: fs_meta.len(),
-            });
-        }
-
-        // Queue any explicit `previous_agent_session_ids` newest-first.
-        for id in prev_ids.into_iter().rev() {
-            if super::subagent_transcript::plain_id(&id) && seen_ids.insert(id.clone()) {
-                pending_ids.push(id);
-            }
-        }
-
-        // Walk earlier chained Codex rollouts (depth 1..=MAX_DEPTH).
-        let mut idx = 0usize;
-        while idx < pending_ids.len() && specs.len() <= chain::MAX_DEPTH as usize {
-            let id = pending_ids[idx].clone();
-            idx += 1;
-            let Some(path) = find_id(&id) else {
-                continue;
-            };
-            let Ok(fs_meta) = std::fs::metadata(&path) else {
-                continue;
-            };
-            let len = fs_meta.len();
-            if len == 0 {
-                continue;
-            }
-            let (dev, ino) = file_identity(&fs_meta);
-            if !seen_inos.insert((dev, ino)) {
-                continue;
-            }
-            if let Some(parent) = read_codex_forked_from_id(&path)
-                && seen_ids.insert(parent.clone())
-            {
-                pending_ids.push(parent);
-            }
-            let depth = specs.len() as u32;
-            specs.push(NativeSourceSpec {
-                family: TranscriptFamily::Codex,
-                cache_key: format!("codex:{id}"),
-                depth,
-                path,
-                dev,
-                ino,
-                target_len: len,
-            });
-        }
-
-        // Oldest rollout first (highest depth down to depth 0).
-        specs.sort_by(|a, b| b.depth.cmp(&a.depth));
-        specs
-    })
-    .await
-    .unwrap_or_default()
-}
-
-/// Resolves multiple Claude transcript IDs in O(1) per ID in the chat's cwd project folder first,
-/// falling back to a single shared scan of `projects/` for any remaining IDs.
-fn find_claude_batch(home: &Path, cwd: &Path, ids: &[String]) -> HashMap<String, PathBuf> {
-    let mut found = HashMap::with_capacity(ids.len());
-    let mut missing: HashMap<String, String> = HashMap::new();
-    let scoped_dir = home.join("projects").join(crate::adopt::project_dir_name(cwd));
-    for id in ids {
-        if !super::subagent_transcript::plain_id(id) {
-            continue;
-        }
-        let file_name = format!("{id}.jsonl");
-        let direct = scoped_dir.join(&file_name);
-        if direct.is_file() {
-            found.insert(id.clone(), direct);
-        } else {
-            missing.insert(file_name, id.clone());
-        }
-    }
-    if missing.is_empty() {
-        return found;
-    }
-    if let Ok(projects) = std::fs::read_dir(home.join("projects")) {
-        for project in projects.flatten() {
-            if missing.is_empty() {
-                break;
-            }
-            let dir = project.path();
-            let hit_keys: Vec<String> =
-                missing.keys().filter(|name| dir.join(name.as_str()).is_file()).cloned().collect();
-            for name in hit_keys {
-                if let Some(id) = missing.remove(&name) {
-                    found.insert(id, dir.join(name));
-                }
-            }
-        }
-    }
-    found
-}
-
-/// Resolves the ordered list of native transcript segments to index, oldest first (`depth = N..0`).
-async fn resolve_native_sources(
-    hub: &Arc<Hub>,
-    session: &Session,
-    meta: &crate::store::SessionMeta,
-    seed_before: Option<u64>,
-) -> Vec<NativeSourceSpec> {
-    if let Some(seed_before) = seed_before {
-        let mut specs = Vec::new();
-        let home = super::subagent_transcript::claude_home(hub, meta).await;
-        let watched = meta.watching.as_ref().is_some_and(|w| w.family == "claude");
-        let seed_id = if watched {
-            None
-        } else {
-            meta.agent_session_id
-                .clone()
-                .filter(|_| meta.agent_session_family.as_deref().is_none_or(|f| f == "claude"))
-        };
-
-        // Depth 0: seeded Claude transcript up to `seed_before`.
-        if let Some(path) = transcript(hub, session).await
-            && let Ok(fs_meta) = std::fs::metadata(&path)
-        {
-            let (dev, ino) = file_identity(&fs_meta);
-            let target_len = seed_before.min(fs_meta.len());
-            if target_len > 0 {
-                let cache_key = seed_id.clone().unwrap_or_else(|| format!("watched:{dev}:{ino}"));
-                specs.push(NativeSourceSpec {
-                    family: TranscriptFamily::Claude,
-                    cache_key,
-                    depth: 0,
-                    path,
-                    dev,
-                    ino,
-                    target_len,
-                });
-            }
-        }
-
-        // Depth 1..N: earlier chained Claude transcripts (O(1) cwd-scoped stat + single fallback pass).
-        let older_ids = chain::older_ids(meta, seed_id.as_deref());
-        let cwd = meta.cwd.clone();
-        if let Some(home) = home
-            && !older_ids.is_empty()
-        {
-            let chained = tokio::task::spawn_blocking(move || {
-                let capped: Vec<String> =
-                    older_ids.into_iter().take(chain::MAX_DEPTH as usize).collect();
-                let resolved = find_claude_batch(&home, &cwd, &capped);
-                let mut out = Vec::with_capacity(resolved.len());
-                for (idx, id) in capped.into_iter().enumerate() {
-                    let depth = (idx + 1) as u32;
-                    let Some(path) = resolved.get(&id).cloned() else {
-                        continue;
-                    };
-                    let Ok(fs_meta) = std::fs::metadata(&path) else {
-                        continue;
-                    };
-                    let len = fs_meta.len();
-                    if len == 0 {
-                        continue;
-                    }
-                    let (dev, ino) = file_identity(&fs_meta);
-                    out.push(NativeSourceSpec {
-                        family: TranscriptFamily::Claude,
-                        cache_key: id,
-                        depth,
-                        path,
-                        dev,
-                        ino,
-                        target_len: len,
-                    });
-                }
-                out
-            })
-            .await
-            .unwrap_or_default();
-            specs.extend(chained);
-        }
-
-        // Oldest transcript first (highest depth down to depth 0).
-        specs.sort_by(|a, b| b.depth.cmp(&a.depth));
-        return specs;
-    }
-
-    // Codex sessions do not write a `native_history` cursor and `adopt_replay::read` caps at
-    // 200 turns / 64 MiB. Resolve the full multi-file Codex chain (including `archived_sessions`
-    // and `.jsonl.zst`) so every file is scanned in parallel.
-    resolve_codex_chain(hub, meta).await
 }
 
 /// Finds how many leading Codex native rollout entries are strictly older than the oldest prompt
@@ -754,6 +477,7 @@ fn codex_native_cutoff(
 fn build_prompt_index(
     hub: &Hub,
     session_id: &str,
+    last_seq: u64,
     session_dir: Option<&Path>,
     native_sources: &[NativeSourceSpec],
     cold: bool,
@@ -772,7 +496,7 @@ fn build_prompt_index(
     // Run native file scans AND `events-index` read concurrently.
     let (native_outcomes, events_res) = std::thread::scope(|scope| {
         let events_handle = scope
-            .spawn(|| hub.prompt_index_with_options(session_id, None, usize::MAX, None, false));
+            .spawn(|| hub.prompt_index_with_options(session_id, None, usize::MAX, None, true));
 
         let file_handles: Vec<_> = native_sources
             .iter()
@@ -837,17 +561,22 @@ fn build_prompt_index(
             let jump_before =
                 next_offset.min(entry.end.saturating_add(PAGE_MAX_BYTES)).min(outcome.target_len);
             let seq = chain::seq(outcome.depth, entry.end, 0);
-            let mut obj = serde_json::Map::with_capacity(7);
+            let mut obj = serde_json::Map::with_capacity(8);
             obj.insert("source".into(), json!("native"));
             obj.insert("seq".into(), json!(seq));
             obj.insert("at".into(), json!(entry.at));
             obj.insert("text".into(), json!(entry.text));
+            obj.insert(
+                "promptId".into(),
+                json!(native_prompt_id(outcome.family, outcome.depth, entry.offset)),
+            );
             if entry.after_compaction {
                 obj.insert("afterCompaction".into(), json!(true));
             }
             obj.insert(
                 "native".into(),
                 json!({
+                    "family": outcome.family.as_str(),
                     "depth": outcome.depth,
                     "offset": entry.offset,
                     "end": entry.end,
@@ -887,6 +616,10 @@ fn build_prompt_index(
         if rec.msg.get("others").and_then(Value::as_bool) == Some(true) {
             obj.insert("others".into(), json!(true));
         }
+        if let Some(reply) = rec.msg.get("reply").and_then(Value::as_str).filter(|s| !s.is_empty())
+        {
+            obj.insert("reply".into(), json!(reply));
+        }
         prompts.push(Value::Object(obj));
     }
 
@@ -894,6 +627,7 @@ fn build_prompt_index(
     Ok(json!({
         "sessionId": session_id,
         "complete": true,
+        "lastSeq": last_seq,
         "prompts": prompts,
         "stats": {
             "nativeFiles": native_sources.len(),

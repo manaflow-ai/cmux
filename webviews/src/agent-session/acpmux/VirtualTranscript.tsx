@@ -778,6 +778,7 @@ function TranscriptView({
   rows: paneRows,
   streams = false,
   earlier,
+  backbone,
   promptIndexPending = false,
   promptCount,
   loadThrough,
@@ -849,6 +850,8 @@ function TranscriptView({
   /// Prompts older than `rows` (snapshot `earlierPrompts`): the thread rail lays them out from the
   /// first frame, so it never shifts as history pages in.
   earlier?: PromptHeads;
+  /// Authoritative complete prompt backbone (`_acpmux/prompt_index` + live tail).
+  backbone?: PromptHeads;
   /// True while the full prompt index is still building; hides the rail until complete so its
   /// length never grows mid-scroll on a static chat.
   promptIndexPending?: boolean;
@@ -7937,6 +7940,7 @@ function TranscriptView({
     height,
     rowsChange,
     earlier,
+    backbone,
     promptIndexPending,
     canLoadNewer,
     canLoadOlder,

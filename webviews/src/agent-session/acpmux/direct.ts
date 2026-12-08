@@ -648,6 +648,9 @@ type PromptIndexRead = {
   generation: number;
   /// As columns (promptHeads.ts).
   heads?: PromptHeads;
+  /// Session `last_seq` at the moment `_acpmux/prompt_index` answered (used to append only live
+  /// post-index prompts onto the authoritative backbone without duplicating historical rows).
+  lastSeq?: number;
   /// Surviving steer heads' `promptId -> seq` in `heads` (empty on steer-free chats): lets
   /// `shownEarlierPrompts`/`shownLaterPrompts` drop a carried steer across page cuts without
   /// indexing all 50k promptIds on open.
@@ -3247,6 +3250,7 @@ export class AcpmuxDirectClient {
     this.turnCompacts = false;
     this.historyExhausted = false;
     this.newerLeft = undefined;
+    this.leftStoreForJump = false;
     this.loadingNewer = undefined;
     this.shedPrompts = PromptHeads.EMPTY;
     this.shedSteerByPromptId.clear();
@@ -8825,6 +8829,10 @@ export class AcpmuxDirectClient {
       this.rebuildKeepingLiveState();
       this.emit("history");
       if (heard > this.lastSeq) this.readMissedAfterLag(sessionId, generation, this.lastSeq, 0);
+      if (this.leftStoreForJump) {
+        this.leftStoreForJump = false;
+        if (this.chatRows.asks(this.capabilities)) void this.chatRows.choose(sessionId, this.capabilities);
+      }
     })().finally(() => {
       if (this.loadingNewer === loading) this.loadingNewer = undefined;
     });
@@ -8899,13 +8907,12 @@ export class AcpmuxDirectClient {
   }
 
   /// Rail jump over a window above (`loadThrough`): the prompt's page becomes the window, newer left
-  /// (`newerLeft`). False if near, or unwindowable (replay, native history, store): merge instead.
-  private jumpWindow(page: readonly EventRecord[], seq: number): boolean {
+  /// (`newerLeft`). False if near, or unwindowable (replay, store): merge instead.
+  private jumpWindow(page: readonly EventRecord[], seq: number, force = false): boolean {
     const first = this.firstSeq;
     const sessionId = this.selectedSessionId;
-    if (first === undefined || !sessionId || first - seq <= HELD_RECORDS) return false;
-    if (this.replayThrough !== undefined || this.chatRows.holds(sessionId) || (this.events[0]?.seq ?? 1) < 1)
-      return false;
+    if (!sessionId || this.replayThrough !== undefined || this.chatRows.holds(sessionId)) return false;
+    if (!force && (first === undefined || first - seq <= HELD_RECORDS)) return false;
     const sorted = [...page].sort((a, b) => a.seq - b.seq);
     const targetIdx = sorted.findIndex((event) => event.seq === seq);
     if (targetIdx < 0) return false;
@@ -8928,14 +8935,17 @@ export class AcpmuxDirectClient {
     for (let at = newerCut(held, minCut, () => Infinity); at > 0; at = newerCut(held, at + 1, () => Infinity)) end = at;
     const window = end > 0 ? held.slice(0, end) : held;
     const after = window.at(-1)!.seq;
-    if (after >= first) return false;
-    const heard = this.lastSeqHeard;
-    const prompts = dedupPromptHeadsByPromptId(
-      [...this.promptsHeldIn(-Infinity, Infinity), ...(this.newerLeft?.prompts ?? [])].filter(
-        (head) => head.seq > after,
-      ),
-    );
-    this.newerLeft = { after, live: heard, prompts };
+    if (!force && first !== undefined && after >= first) return false;
+    const heard = Math.max(this.lastSeqHeard, this.summary?.lastSeq ?? 0);
+    const hasNewer = after < heard || this.newerLeft !== undefined;
+    const prompts = hasNewer
+      ? dedupPromptHeadsByPromptId(
+          [...this.promptsHeldIn(-Infinity, Infinity), ...(this.newerLeft?.prompts ?? [])].filter(
+            (head) => head.seq > after,
+          ),
+        )
+      : [];
+    this.newerLeft = hasNewer ? { after, live: heard, prompts } : undefined;
     this.shedPrompts = PromptHeads.EMPTY;
     this.shedSteerByPromptId.clear();
     this.shedPromptsVersion += 1;
@@ -12579,6 +12589,7 @@ export class AcpmuxDirectClient {
       : this.seqHistoryLeft() || this.nativeBefore() !== undefined;
     const earlierPrompts = this.shownEarlierPrompts();
     const storeLaterPrompts = fromStore ? this.shownStoreLaterPrompts(fromStore.rows) : NO_EARLIER_PROMPTS;
+    const promptBackbone = this.shownPromptBackbone(shownRows);
     const promptIndexPending = this.isPromptIndexPending(this.selectedSessionId);
     const promptCount = this.promptCountAwaited();
     const noOlderTurns = this.hasNoOlderTurns(canLoadOlder, shownRows, earlierPrompts.length);
@@ -12697,6 +12708,7 @@ export class AcpmuxDirectClient {
       canLoadOlder,
       ...(noOlderTurns ? { noOlderTurns: true } : {}),
       ...(earlierPrompts.length ? { earlierPrompts } : {}),
+      ...(promptBackbone ? { promptBackbone } : {}),
       ...(promptIndexPending ? { promptIndexPending: true } : {}),
       ...(promptCount !== undefined ? { promptCount } : {}),
       historyFrom: this.firstSeq,
@@ -17650,6 +17662,14 @@ export class AcpmuxDirectClient {
     earlier: PromptHeads;
     later: PromptHeads;
   };
+  private backboneShown?: {
+    heads: PromptHeads;
+    withdrawn: number;
+    tailKey: string;
+    list: PromptHeads;
+  };
+  /// True when a far rail jump detached the session from v2 `chatRows` to mount an O(1) seek window.
+  private leftStoreForJump = false;
   private chatRowsPageWaiters: (() => void)[] = [];
   private resolveChatRowsPageWaiters(): void {
     if (this.chatRowsPageWaiters.length === 0) return;
@@ -17684,8 +17704,9 @@ export class AcpmuxDirectClient {
   }
 
   /// True until 100% of user messages for the active session have been collected via
-  /// `_acpmux/prompt_index` (or legacy fallback / exhausted retries). Keeps the timeline scrubber
-  /// hidden until the complete index settles so it fades in once at its exact final length.
+  /// `_acpmux/prompt_index` (or legacy fallback / exhausted retries) AND the live transcript
+  /// window (not a stale `chatRows` kept window) has landed. Keeps the timeline scrubber hidden
+  /// until the complete index + live window settle so it fades in once at its exact final length.
   private isPromptIndexPending(sessionId: string | undefined): boolean {
     if (!sessionId || this.replayMode || this.peerCopy?.offline) return false;
     const index = this.promptIndex;
@@ -17694,7 +17715,13 @@ export class AcpmuxDirectClient {
       if (!current) return true;
       if (index.failed) return index.tries < PROMPT_INDEX_TRIES;
       if (index.heads === undefined || index.olderCursor !== undefined) return true;
-      if (!this.chatRows.view(sessionId) && this.firstSeq === undefined && this.attachedGeneration !== this.selectionGeneration)
+      // Never release the gate on a stale kept v2 window (`drawing`) before the live store window arrives.
+      if (this.chatRows.isPending(sessionId) && !this.chatRows.isLive(sessionId)) return true;
+      if (
+        !this.chatRows.isLive(sessionId) &&
+        this.firstSeq === undefined &&
+        this.attachedGeneration !== this.selectionGeneration
+      )
         return true;
       return false;
     }
@@ -17702,6 +17729,67 @@ export class AcpmuxDirectClient {
     if (!current) return true;
     if (index.failed) return index.tries < PROMPT_INDEX_TRIES;
     return index.heads === undefined || index.olderCursor !== undefined;
+  }
+
+  /// Single authoritative prompt backbone for the active chat once `_acpmux/prompt_index` has
+  /// settled: `index.heads` (minus withdrawn steers) plus only brand-new live prompts sent after
+  /// `index.lastSeq`. Never re-partitions or changes length during scroll, pagination, or jumps.
+  private shownPromptBackbone(shownRows: readonly AcpmuxRow[]): PromptHeads | undefined {
+    const sessionId = this.selectedSessionId;
+    if (!sessionId || !this.promptIndexEndpointSupported) return undefined;
+    const index = this.promptIndex;
+    if (
+      !index ||
+      index.sessionId !== sessionId ||
+      index.generation !== this.selectionGeneration ||
+      index.failed ||
+      index.heads === undefined ||
+      index.olderCursor !== undefined
+    )
+      return undefined;
+    const baseHeads = index.heads;
+    const indexLastSeq = index.lastSeq ?? (baseHeads.length > 0 ? PromptHeads.seq(baseHeads, baseHeads.length - 1) : 0);
+    const lastHeadAt = baseHeads.length > 0 ? PromptHeads.at(baseHeads, baseHeads.length - 1) : 0;
+    const liveTail: PromptHead[] = [];
+    let synthSeq = Math.max(indexLastSeq, this.lastSeq) + 1;
+    for (let i = 0; i < shownRows.length; i += 1) {
+      const row = shownRows[i]!;
+      if (row.kind !== "user" || row.incoming?.kind === "hidden") continue;
+      if (row.promptId && PromptHeads.indexOfPromptId(baseHeads, row.promptId) >= 0) continue;
+      const rowSeq = row.id.startsWith("user-") ? Number(row.id.slice("user-".length)) : Number.NaN;
+      const isNewBySeq = Number.isFinite(rowSeq) && rowSeq > indexLastSeq;
+      const isNewOptimistic = row.pending === true;
+      const isNewStoreRow =
+        !Number.isFinite(rowSeq) &&
+        row.promptId !== undefined &&
+        row.at > lastHeadAt + 1000 &&
+        PromptHeads.indexOfPromptId(baseHeads, row.promptId) < 0;
+      if (!isNewBySeq && !isNewOptimistic && !isNewStoreRow) continue;
+      const seq = Number.isFinite(rowSeq) ? rowSeq : synthSeq++;
+      liveTail.push({
+        seq,
+        at: row.at,
+        text: (row.text ?? "").slice(0, 240),
+        ...(row.promptId ? { promptId: row.promptId } : {}),
+        ...(row.untyped ? { others: true as const } : {}),
+      });
+    }
+    const tailKey = liveTail.map((h) => `${h.seq}:${h.promptId ?? ""}`).join("|");
+    const withdrawnVersion = this.withdrawnSteerVersion;
+    const kept = this.backboneShown;
+    if (kept && kept.heads === baseHeads && kept.withdrawn === withdrawnVersion && kept.tailKey === tailKey)
+      return kept.list;
+    let list = baseHeads;
+    if (index.steerByPromptId?.size && this.withdrawnSteerIds.size > 0 && list.length > 0) {
+      const omitSeqs = new Set<number>();
+      for (const [pid, seq] of index.steerByPromptId) {
+        if (this.withdrawnSteerIds.has(pid)) omitSeqs.add(seq);
+      }
+      if (omitSeqs.size > 0) list = omitPromptSeqs(list, omitSeqs);
+    }
+    if (liveTail.length > 0) list = PromptHeads.merged(list, liveTail);
+    this.backboneShown = { heads: baseHeads, withdrawn: withdrawnVersion, tailKey, list };
+    return list;
   }
 
   private storePartitions(heads: PromptHeads, rows: readonly AcpmuxRow[]): { earlier: PromptHeads; later: PromptHeads } {
@@ -17933,9 +18021,14 @@ export class AcpmuxDirectClient {
     this.promptIndex = entry;
     const { read, settle } = settler();
     entry.read = read;
-    // The first snapshot needs only the bounded tail; promptCount (summary `turnCount`) keeps the
-    // rail's final geometry while prompt-index pages arrive. Even a local daemon's instant reply
-    // must not precede that paint.
+    // When `_acpmux/prompt_index` is supported (the rail is gated behind `promptIndexPending`),
+    // fire immediately in parallel with `_acpmux/attach` instead of stalling behind `afterPaint`.
+    if (whole && this.promptIndexEndpointSupported) {
+      entry.cancel = () => settle(false);
+      this.readPromptIndexPages(entry, before, whole, settle);
+      return read;
+    }
+    // Legacy daemons: wait until after first paint before streaming paged `_acpmux/events`.
     const cancelPaint = afterPaint(() => {
       entry.cancel = undefined;
       if (this.closed || this.promptIndex !== entry || generation !== this.selectionGeneration) {
@@ -18136,6 +18229,7 @@ export class AcpmuxDirectClient {
             readPage(cursor);
             return;
           }
+          entry.lastSeq = typeof result?.lastSeq === "number" ? result.lastSeq : undefined;
           const stats = result?.stats;
           this.lastPromptIndexStats = {
             ...(typeof stats?.durationMs === "number" ? { durationMs: stats.durationMs } : {}),
@@ -18153,6 +18247,25 @@ export class AcpmuxDirectClient {
             // Skip harness/non-person steers; keep all turn-opening prompts and person steers.
             if (item?.steer === true && item?.others === true) continue;
             const promptId = typeof item?.promptId === "string" && item.promptId ? item.promptId : undefined;
+            const rawNative = item?.native;
+            const nativeFamily =
+              rawNative?.family === "claude" || rawNative?.family === "codex" || rawNative?.family === "pi"
+                ? rawNative.family
+                : undefined;
+            const native =
+              nativeFamily &&
+              typeof rawNative?.depth === "number" &&
+              typeof rawNative?.offset === "number" &&
+              typeof rawNative?.end === "number" &&
+              typeof rawNative?.before === "number"
+                ? {
+                    family: nativeFamily as "claude" | "codex" | "pi",
+                    depth: rawNative.depth,
+                    offset: rawNative.offset,
+                    end: rawNative.end,
+                    before: rawNative.before,
+                  }
+                : undefined;
             heads.push({
               seq,
               at: Number(item?.at ?? 0) || 0,
@@ -18160,6 +18273,10 @@ export class AcpmuxDirectClient {
               ...(promptId ? { promptId } : {}),
               ...(item?.steer === true ? { steer: true as const } : {}),
               ...(item?.others === true ? { others: true as const } : {}),
+              ...(typeof item?.reply === "string" && item.reply
+                ? { reply: item.reply.slice(0, REPLY_HEAD_CHARS) }
+                : {}),
+              ...(native ? { native } : {}),
             });
           }
           finishWithHeads(heads, false, undefined);
@@ -18422,84 +18539,153 @@ export class AcpmuxDirectClient {
     return "stale";
   }
 
-  /// Pages history in until `seq` is held (a rail tick older than held rows, `earlierPrompts`), via
-  /// `loadOlder` steps through `seq`; a no-op step or another chat ends it. True once held.
+  /// O(1) direct seek into an unadopted native transcript (`claude`, `codex`, or `pi`) using a
+  /// `j1:<family>:<depth>:<offset>` cursor on `_acpmux/native_history`. Works seamlessly from
+  /// both v1 and v2 `chatRows` views in 1 RPC (~2 ms).
+  private async jumpNativeWindow(
+    sessionId: string,
+    generation: number,
+    loc: { family: "claude" | "codex" | "pi"; depth: number; offset: number; end: number; before: number },
+  ): Promise<boolean> {
+    const before = Math.max(1, loc.before || loc.end);
+    const mark = `j1:${loc.family}:${loc.depth}:${loc.offset}`;
+    let result: any;
+    try {
+      result = await this.request("_acpmux/native_history", { sessionId, before, mark }, 15_000);
+    } catch {
+      return false;
+    }
+    if (this.closed || generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
+    const page = records(result?.events).sort((a, b) => a.seq - b.seq);
+    if (page.length === 0) return false;
+    if (this.chatRows.holds(sessionId)) {
+      this.chatRows.leaveForJump(sessionId);
+      this.leftStoreForJump = true;
+    }
+    const after = page.at(-1)!.seq;
+    const heard = Math.max(this.lastSeqHeard, this.summary?.lastSeq ?? 0, this.promptIndex?.lastSeq ?? 0);
+    const prompts = dedupPromptHeadsByPromptId(
+      [...this.promptsHeldIn(-Infinity, Infinity), ...(this.newerLeft?.prompts ?? [])].filter(
+        (head) => head.seq > after,
+      ),
+    );
+    this.newerLeft = { after, live: heard, prompts };
+    this.shedPrompts = PromptHeads.EMPTY;
+    this.shedSteerByPromptId.clear();
+    this.shedPromptsVersion += 1;
+    this.events = page;
+    this.turnOpener = undefined;
+    this.historyExhausted = true;
+    this.historyEpoch += 1;
+    const nextBefore = Number(result?.before);
+    const nextMark = typeof result?.mark === "string" ? result.mark : undefined;
+    this.nativeNext = {
+      epoch: this.historyEpoch,
+      before: Number.isFinite(nextBefore) && nextBefore > 0 ? nextBefore : 0,
+      mark: nextMark,
+    };
+    this.olderCarry = undefined;
+    this.cancelOlderPaging();
+    this.clearIndexedHistory();
+    this.windowReplaced = true;
+    this.rebuildKeepingLiveState();
+    this.emit("history");
+    return true;
+  }
+
+  /// Fetches a single focused page around `seq` in `events.jsonl` (1 RPC + tight fallback when byte-capped).
+  private async fetchIndexedSeqPage(
+    sessionId: string,
+    generation: number,
+    seq: number,
+    heads: PromptHeads | undefined,
+    headAt: number,
+  ): Promise<EventRecord[]> {
+    const indexed = this.indexedPage(seq);
+    if (!indexed) return [];
+    let page = await indexed;
+    if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return [];
+    if (!page.some((event) => event.seq === seq) && page.length > 0 && page[0]!.seq > seq) {
+      const nextHeadSeq = heads && headAt + 1 < heads.length ? PromptHeads.seq(heads, headAt + 1) : undefined;
+      const focusBefore = Math.max(seq + 1, Math.min(page[0]!.seq, nextHeadSeq ?? seq + 60, seq + 60));
+      const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
+      const focused = await this.sealedEvents(
+        {
+          sessionId,
+          afterSeq: Math.max(0, seq - 4),
+          beforeSeq: focusBefore,
+          limit: INDEXED_PAGE_LIMIT,
+          maxBytes: OLDER_PAGE_BYTES,
+          kinds,
+        },
+        PROMPT_INDEX_DEADLINE_MS,
+      )
+        .then((result: any) =>
+          this.closed || generation !== this.selectionGeneration ? [] : records(result?.events),
+        )
+        .catch(() => []);
+      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return [];
+      if (focused.some((event) => event.seq === seq)) page = focused;
+    }
+    return page;
+  }
+
+  /// Jumps directly to any prompt `seq` (mounted, unpaginated `events.jsonl`, or unadopted native
+  /// transcript) in O(1) round trips across both v1 and v2 `chatRows` views. True once held.
   async loadThrough(seq: number): Promise<boolean> {
-    if (this.newerLeft && seq > this.newerLeft.after) return this.jumpNewer(seq);
     const generation = this.selectionGeneration;
     const sessionId = this.selectedSessionId;
     if (!sessionId) return false;
+    const heads = this.promptIndex?.heads;
+    const headAt = heads ? PromptHeads.indexOfSeq(heads, seq) : -1;
+
+    // 1. Native transcript prompt (`seq < 1`): O(1) direct seek via `j1:` on `_acpmux/native_history`.
+    if (seq < 1 && heads && headAt >= 0) {
+      const nativeLoc = PromptHeads.nativeAt(heads, headAt);
+      if (nativeLoc) return this.jumpNativeWindow(sessionId, generation, nativeLoc);
+    }
+
+    // 2. If we are currently viewing a historical jump window and jumping forward to a newer event:
+    if (this.newerLeft && !this.chatRows.holds(sessionId) && seq > this.newerLeft.after) {
+      return this.jumpNewer(seq);
+    }
+
+    // 3. v2 `chatRows` view: if the target is already in the mounted store window, return immediately;
+    //    otherwise perform a 1-RPC O(1) seek into `events.jsonl` instead of walking 64 pages serially.
     if (this.chatRows.holds(sessionId)) {
-      const heads = this.promptIndex?.heads;
-      if (!heads || PromptHeads.indexOfSeq(heads, seq) < 0) return false;
-      for (let steps = 0; steps < 64; steps += 1) {
-        if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
-        const view = this.chatRows.view(sessionId);
-        if (!view) return false;
+      if (!heads || headAt < 0) return false;
+      const view = this.chatRows.view(sessionId);
+      if (view) {
         const { earlier, later } = partitionStoreRows(heads, view.rows);
-        if (PromptHeads.indexOfSeq(earlier, seq) >= 0) {
-          if (!view.canLoadOlder) return false;
-          if (!this.chatRows.page(sessionId)) return false;
-          await this.waitForChatRowsPage();
-          continue;
+        if (PromptHeads.indexOfSeq(earlier, seq) < 0 && PromptHeads.indexOfSeq(later, seq) < 0) return true;
+      }
+      if (seq >= 1) {
+        const page = await this.fetchIndexedSeqPage(sessionId, generation, seq, heads, headAt);
+        if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
+        if (page.some((event) => event.seq === seq)) {
+          this.chatRows.leaveForJump(sessionId);
+          this.leftStoreForJump = true;
+          if (this.jumpWindow(page, seq, true)) return true;
         }
-        if (PromptHeads.indexOfSeq(later, seq) >= 0) {
-          if (!view.canLoadNewer) return false;
-          if (!this.chatRows.pageNewer(sessionId)) return false;
-          await this.waitForChatRowsPage();
-          continue;
-        }
-        return true;
       }
       return false;
     }
+
     const held = () => generation === this.selectionGeneration && this.firstSeq !== undefined && this.firstSeq <= seq;
-    // The prompt index gives the target's seq: fetch its window, warm a page each side; older
-    // daemons fall back to the page walker.
-    const heads = this.promptIndex?.heads;
-    const headAt = heads ? PromptHeads.indexOfSeq(heads, seq) : -1;
-    const indexed = headAt >= 0 ? this.indexedPage(seq) : undefined;
-    if (indexed) {
-      let page = await indexed;
-      if (generation !== this.selectionGeneration || this.selectedSessionId === undefined) return false;
-      // `_acpmux/events` returns newest-first backward from `beforeSeq` (`seq + INDEXED_PAGE_RADIUS + 1`).
-      // On dense chats or byte-capped mesh hubs, that wide window can fill up before reaching `seq`.
-      // Follow up with one tight window capped at the next prompt (or `seq + 60`) so far rail jumps
-      // still land in ~1 extra round trip instead of walking every page back from the tail.
-      if (!page.some((event) => event.seq === seq) && page.length > 0 && page[0]!.seq > seq) {
-        const nextHeadSeq = heads && headAt + 1 < heads.length ? PromptHeads.seq(heads, headAt + 1) : undefined;
-        const focusBefore = Math.max(seq + 1, Math.min(page[0]!.seq, nextHeadSeq ?? seq + 60, seq + 60));
-        const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
-        const focused = await this.sealedEvents(
-          {
-            sessionId: this.selectedSessionId,
-            afterSeq: Math.max(0, seq - 4),
-            beforeSeq: focusBefore,
-            limit: INDEXED_PAGE_LIMIT,
-            maxBytes: OLDER_PAGE_BYTES,
-            kinds,
-          },
-          PROMPT_INDEX_DEADLINE_MS,
-        )
-          .then((result: any) =>
-            this.closed || generation !== this.selectionGeneration ? [] : records(result?.events),
-          )
-          .catch(() => []);
-        if (generation !== this.selectionGeneration || this.selectedSessionId === undefined) return false;
-        if (focused.some((event) => event.seq === seq)) page = focused;
-      }
+    // 4. v1 view: O(1) direct seek for `events.jsonl` prompts (`seq >= 1`).
+    if (headAt >= 0 && seq >= 1) {
+      const page = await this.fetchIndexedSeqPage(sessionId, generation, seq, heads, headAt);
+      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
       if (page.some((event) => event.seq === seq)) {
-        // Far: target page becomes the held window; the gap stays unread (space, rail ticks) till
-        // scrolled to, not all read and held.
-        if (this.jumpWindow(page, seq)) return held();
+        // Far (or jumping out of a native window): mount the target page directly as the held window.
+        if (this.jumpWindow(page, seq, (this.events[0]?.seq ?? 1) < 1)) return held();
         this.mergeIndexedPage(page, seq);
         void this.indexedPage(Math.max(1, seq - INDEXED_PAGE_RADIUS));
         void this.indexedPage(seq + INDEXED_PAGE_RADIUS);
         if (held()) return true;
       }
     }
-    // Walk until held: each loadOlder publishes one page, so a fixed cap fails far jumps.
-    // ends: a step that leaves `firstSeq` where it was returns
+    // Legacy daemon fallback: walk older pages until held.
     for (;;) {
       const from = this.firstSeq;
       if (held()) return true;

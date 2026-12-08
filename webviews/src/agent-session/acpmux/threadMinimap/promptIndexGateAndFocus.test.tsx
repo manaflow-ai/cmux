@@ -45,6 +45,8 @@ const { drawWaitingTicksForTests } = await import("./ticksFrame");
 const { FOCUS_MODALITY_ATTRIBUTE } = await import("../../../ui/focusModality");
 const { PromptHeads } = await import("../promptHeads");
 const { partitionStoreRows } = await import("../direct/promptHeadDedup");
+const { indexedTurn } = await import("./railRows");
+const { replyPreview } = await import("./model");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -210,4 +212,164 @@ test("non-keyboard focus restoration never sticks a tick in active/focused magni
   await act(async () => root.unmount());
   dom.window.document.documentElement.removeAttribute(FOCUS_MODALITY_ATTRIBUTE);
   host.remove();
+});
+
+test("single-source backbone keeps tick count invariant and jumps v2 row-N ticks via backboneIndex", async () => {
+  const host = dom.window.document.createElement("div");
+  dom.window.document.body.appendChild(host);
+  const scroller = { current: host };
+
+  const backbone = PromptHeads.of(
+    Array.from({ length: 12 }, (_, i) => ({
+      seq: i < 6 ? -100000 + i * 100 : i + 1,
+      at: 1_700_000_000_000 + i * 1000,
+      text: `Prompt ${i}`,
+      promptId: i < 6 ? `native-prompt-claude-0-${i * 256}` : `pid-${i}`,
+      ...(i < 6
+        ? {
+            native: {
+              family: "claude" as const,
+              depth: 0,
+              offset: i * 256,
+              end: (i + 1) * 256,
+              before: (i + 2) * 256,
+            },
+          }
+        : {}),
+    })),
+  );
+
+  // Initially only the bottom 3 turns are mounted (with v2 `row-N` IDs).
+  const bottomRows = [9, 10, 11].flatMap((i) => [
+    {
+      id: `row-${i * 10}`,
+      version: 1,
+      at: 1_700_000_000_000 + i * 1000,
+      kind: "user" as const,
+      text: `Prompt ${i}`,
+      promptId: `pid-${i}`,
+    },
+    {
+      id: `row-${i * 10 + 1}`,
+      version: 1,
+      at: 1_700_000_000_000 + i * 1000 + 500,
+      kind: "assistant" as const,
+      text: `Reply ${i}`,
+    },
+  ]);
+
+  const jumpedToRows: string[] = [];
+  const mover = {
+    toRow(id: string) {
+      jumpedToRows.push(id);
+      return true;
+    },
+  };
+  const requestedSeqs: number[] = [];
+  let resolveLoad: ((held: boolean) => void) | undefined;
+  const loadThrough = (seq: number) => {
+    requestedSeqs.push(seq);
+    return new Promise<boolean>((resolve) => {
+      resolveLoad = resolve;
+    });
+  };
+
+  const root = createRoot(host);
+  await act(async () => {
+    root.render(
+      <ThreadMinimap
+        rows={bottomRows}
+        layout={makeLayout(bottomRows.length)}
+        scrollTop={0}
+        scrolls={true}
+        scroller={scroller}
+        viewportHeight={600}
+        width={1000}
+        sessionId="sess-backbone"
+        backbone={backbone}
+        loadThrough={loadThrough}
+        mover={mover}
+      />,
+    );
+  });
+  await act(async () => {
+    drawWaitingTicksForTests();
+  });
+
+  // Rail has exact backbone count (12), never changing across window swaps.
+  expect(host.querySelectorAll("[data-tick]").length).toBe(12);
+
+  // Click super-old native tick #1 (seq = -99900, unmounted).
+  const oldTick = host.querySelector<HTMLButtonElement>('[data-tick="1"]');
+  expect(oldTick).not.toBeNull();
+  await act(async () => {
+    oldTick!.click();
+  });
+  expect(requestedSeqs).toEqual([-99900]);
+
+  // Simulate O(1) seek landing a jumped window whose prompt matches the deterministic native promptId.
+  const jumpedRows = [1, 2].flatMap((i) => [
+    {
+      id: `user-${-100000 + i * 100 + 1}`,
+      version: 1,
+      at: 1_700_000_000_000 + i * 1000,
+      kind: "user" as const,
+      text: `Prompt ${i}`,
+      promptId: `native-prompt-claude-0-${i * 256}`,
+    },
+    {
+      id: `assistant-${i}`,
+      version: 1,
+      at: 1_700_000_000_000 + i * 1000 + 500,
+      kind: "assistant" as const,
+      text: `Native reply ${i}`,
+    },
+  ]);
+
+  await act(async () => {
+    resolveLoad?.(true);
+    root.render(
+      <ThreadMinimap
+        rows={jumpedRows}
+        layout={makeLayout(jumpedRows.length)}
+        scrollTop={0}
+        scrolls={true}
+        scroller={scroller}
+        viewportHeight={600}
+        width={1000}
+        sessionId="sess-backbone"
+        backbone={backbone}
+        loadThrough={loadThrough}
+        mover={mover}
+      />,
+    );
+  });
+
+  // Still 12 ticks (zero count drift) and mover jumped straight to the bound row ID!
+  expect(host.querySelectorAll("[data-tick]").length).toBe(12);
+  expect(jumpedToRows).toEqual([`user-${-100000 + 101}`]);
+
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+test("indexedTurn formats daemon agent-attribution wrappers and inlineSpans strips dangling bold markers", () => {
+  const heads = PromptHeads.of([
+    {
+      seq: 42,
+      at: 1_700_000_000_000,
+      text: "From another agent (x4qm), not the user: [System Notice: WARNING] Build finished",
+      reply: "**Two checks on #4325**: one real bug, **unclosed bold",
+    },
+  ]);
+  const turn = indexedTurn(heads, "sess-fmt", 0);
+  expect(turn.from).toBe("x4qm");
+  expect(turn.others).toBe(true);
+  expect(turn.prompt).toBe("[System Notice: WARNING] Build finished");
+
+  const blocks = replyPreview("**Two checks on #4325**: one real bug, **unclosed bold");
+  const joined = blocks.flatMap((b) => b.spans.map((s) => s.text)).join("");
+  expect(joined).not.toContain("**");
+  expect(joined).toContain("Two checks on #4325");
+  expect(joined).toContain("unclosed bold");
 });

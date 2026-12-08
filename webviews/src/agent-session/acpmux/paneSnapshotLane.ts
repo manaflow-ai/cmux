@@ -78,6 +78,7 @@ function olderHistoryMoved(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean
     drawn.historyFrom !== next.historyFrom ||
     drawn.promptCount !== next.promptCount ||
     drawn.promptIndexPending !== next.promptIndexPending ||
+    (drawn.promptBackbone?.length ?? 0) !== (next.promptBackbone?.length ?? 0) ||
     (drawn.earlierPrompts?.length ?? 0) !== (next.earlierPrompts?.length ?? 0)
   );
 }

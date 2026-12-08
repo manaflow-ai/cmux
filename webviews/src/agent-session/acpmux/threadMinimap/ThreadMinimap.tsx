@@ -53,7 +53,7 @@ import { useExperimentSwitch } from "../../../experiments/switches";
 import { tickRanges } from "./tickWindow";
 import { drawTicksAfterPaint } from "./ticksFrame";
 import { showsChatSnapshot } from "../chatSnapshot/live";
-import { RailRows, tickRows, turnRows } from "./railRows";
+import { bindBackbone, RailRows, tickRows, turnRows } from "./railRows";
 import { PromptHeads } from "../promptHeads";
 import { useThreadMinimapArm, setRailShow, useRailControl, useRailShow } from "../chatDisplay";
 import { RAIL_SHOWS } from "./railShow";
@@ -146,6 +146,9 @@ type Waiting = {
   key?: string;
   how: Jump;
   sessionId?: string;
+  /// In single-source backbone mode, tracks the clicked tick's exact backbone index so jump landing
+  /// never depends on `"row-N"` vs `"user-<seq>"` string matching.
+  backboneIndex?: number;
   row?: number;
   loading?: boolean;
   asked?: number;
@@ -248,9 +251,9 @@ function latestTopsOf(source: MinimapSource): RowTops {
   return tops;
 }
 
-/// The prompt's seq from its row id (`user-<seq>`, promptHeads.ts `id`), or undefined.
+/// The prompt's seq from its row id (`user-<seq>`, including negative native seqs), or undefined.
 function turnSeqOf(id: string | undefined): number | undefined {
-  const match = id === undefined ? null : /^user-(\d+)$/.exec(id);
+  const match = id === undefined ? null : /^user-(-?\d+)$/.exec(id);
   return match ? Number(match[1]) : undefined;
 }
 
@@ -285,6 +288,7 @@ export function ThreadMinimap({
 function ThreadMinimapView({
   source,
   earlier = PromptHeads.EMPTY,
+  backbone,
   promptIndexPending = false,
   later = PromptHeads.EMPTY,
   promptCount: summaryCount,
@@ -308,6 +312,10 @@ function ThreadMinimapView({
   version: number;
   /// The chat's prompts older than `rows` (VirtualTranscript `earlier`): ticks from the first frame.
   earlier?: PromptHeads;
+  /// Authoritative complete prompt backbone (`_acpmux/prompt_index` + live tail). When present,
+  /// the rail derives its fixed tick list exclusively from this backbone and overlays loaded rows
+  /// onto matching indices, making 2-state tick count changes structurally impossible.
+  backbone?: PromptHeads;
   /// True while the full prompt index is still loading: keeps the rail unmounted until the
   /// complete user-message index arrives so a static chat's rail never shifts or grows mid-scroll.
   promptIndexPending?: boolean;
@@ -451,17 +459,39 @@ function ThreadMinimapView({
   useLayoutEffect(() => {
     lastEntries.current = full ? undefined : named;
   }, [named, full]);
+  // Single source of truth: when `_acpmux/prompt_index` provided an authoritative `backbone` and
+  // we're in compact prompt mode (`prompts` or `mine`), derive the fixed rail directly from
+  // `backbone` and overlay loaded turns onto matching indices instead of splicing arrays.
+  const activeBackbone = useMemo(() => {
+    if (full || !backbone || backbone.length === 0) return undefined;
+    if (show === "prompts") return backbone;
+    if (show === "mine") {
+      const persons = PromptHeads.persons(backbone);
+      return persons.length > 0 ? persons : backbone;
+    }
+    return undefined;
+  }, [full, backbone, show]);
+  const backboneOverlay = useMemo(
+    () => (activeBackbone ? bindBackbone(activeBackbone, named.turns, named.ticks, sessionId ?? "") : undefined),
+    [activeBackbone, named.turns, named.ticks, sessionId],
+  );
   // Prompts known only by count have no sender yet: a filtered rail draws none.
-  const pendingCount = named.filtered ? 0 : (read.pendingCount ?? 0);
-  const loadedStart = pendingCount + named.earlier.length;
+  const pendingCount = backboneOverlay ? 0 : named.filtered ? 0 : (read.pendingCount ?? 0);
   const turns = useMemo(
-    () => turnRows(named.turns, pendingCount, sessionId, named.earlier, named.later),
-    [named.turns, pendingCount, sessionId, named.earlier, named.later],
+    () =>
+      backboneOverlay
+        ? turnRows(named.turns, 0, sessionId, PromptHeads.EMPTY, PromptHeads.EMPTY, backboneOverlay.turns)
+        : turnRows(named.turns, pendingCount, sessionId, named.earlier, named.later),
+    [backboneOverlay, named.turns, pendingCount, sessionId, named.earlier, named.later],
   );
   const ticks = useMemo(
-    () => tickRows(named.ticks, pendingCount, sessionId, named.earlier, named.later),
-    [named.ticks, pendingCount, sessionId, named.earlier, named.later],
+    () =>
+      backboneOverlay
+        ? tickRows(named.ticks, 0, sessionId, PromptHeads.EMPTY, PromptHeads.EMPTY, backboneOverlay.ticks)
+        : tickRows(named.ticks, pendingCount, sessionId, named.earlier, named.later),
+    [backboneOverlay, named.ticks, pendingCount, sessionId, named.earlier, named.later],
   );
+  const loadedStart = turns.heldStart;
   /// The row under the pointer, or the one a scrub is on.
   const [hovered, setHovered] = useState<number | undefined>(undefined);
   /// When the pane is too narrow for the rail beside the text, the edge strip can reveal it over the
@@ -1169,10 +1199,16 @@ function ThreadMinimapView({
         return undefined;
       }
       if (turn.index < 0) {
-        const seq = Number(turn.id.slice(turn.id.indexOf("-") + 1));
+        const seq = live.current.turns.seqAt(index) ?? Number(turn.id.slice(turn.id.indexOf("-") + 1));
         const load = loadThroughNow.current;
         if (!Number.isFinite(seq) || !load) return undefined;
-        const pending: Waiting = { id: turn.id, key: turn.key, how, sessionId: live.current.sessionId };
+        const pending: Waiting = {
+          id: turn.id,
+          key: turn.key,
+          how,
+          sessionId: live.current.sessionId,
+          ...(live.current.turns.backbone ? { backboneIndex: index } : {}),
+        };
         waiting.current = pending;
         // A read that stops short of the prompt (no history left, a failed page) drops the jump so it can't fire later.
         const drop = () => {
@@ -1188,6 +1224,11 @@ function ThreadMinimapView({
           // clear `waiting.current` so a later render cannot fire a stale jump.
           if (waiting.current === pending) {
             const { turns: now } = live.current;
+            if (pending.backboneIndex !== undefined) {
+              const bound = now.at(pending.backboneIndex);
+              if (!bound) drop();
+              return;
+            }
             const foundHeld =
               now.findHeld(
                 (item) =>
@@ -1283,18 +1324,24 @@ function ThreadMinimapView({
       advance(pending, true);
       return;
     }
-    // A message held after its page loaded may have folded into a run's tick (model.ts `foldIncoming`) or
-    // kept its steer row id under the same promptId key (`turn.key`).
-    const index = turns.findHeld(
-      (turn) =>
-        (turn.id === pending.id ||
-          (pending.key !== undefined && turn.key === pending.key) ||
-          turn.members?.includes(pending.id) === true) &&
-        turn.index >= 0,
-    );
+    const findPendingIndex = (all: RailRows<MinimapTurn>): number => {
+      if (pending.backboneIndex !== undefined) {
+        const bound = all.at(pending.backboneIndex);
+        if (bound && bound.index >= 0) return pending.backboneIndex;
+      }
+      return all.findHeld(
+        (turn) =>
+          (turn.id === pending.id ||
+            (pending.key !== undefined && turn.key === pending.key) ||
+            turn.members?.includes(pending.id) === true) &&
+          turn.index >= 0,
+      );
+    };
+    const index = findPendingIndex(turns);
     if (index < 0) {
       if (pending.held) {
         const stillUnloaded =
+          (pending.backboneIndex !== undefined && turns.at(pending.backboneIndex) !== undefined) ||
           (pending.key !== undefined && turns.keyIndex(pending.key) !== undefined) ||
           turns.keyIndex(`${pending.sessionId ?? ""}#${pending.id}`) !== undefined;
         if (!stillUnloaded) waiting.current = undefined;
@@ -1311,13 +1358,7 @@ function ThreadMinimapView({
     // Run on the next frame: the commit holding the prompt prepended rows, and the transcript's place-restore undid a jump made now, so the click stayed put. A newer jump, another chat or an unmount drops it; the row is re-found by its prompt.
     requestAnimationFrame(() => {
       if (waiting.current || !rail.current?.isConnected || live.current.sessionId !== pending.sessionId) return;
-      const at = live.current.turns.findHeld(
-        (turn) =>
-          (turn.id === pending.id ||
-            (pending.key !== undefined && turn.key === pending.key) ||
-            turn.members?.includes(pending.id) === true) &&
-          turn.index >= 0,
-      );
+      const at = findPendingIndex(live.current.turns);
       if (at >= 0) jump(at, pending.how);
     });
   }, [turns, jump, advance, sessionId]);
@@ -1635,7 +1676,11 @@ function ThreadMinimapView({
       followPointer(node);
     };
     // Place in the next frame's callback, before paint, never in the commit. A chat switch or rail click mounts new rows in the commit, so an offset write there was the first forced style/layout of the whole new chat, repeated by the transcript's anchor pass (bench/settled-page.bench.ts chat_switch: 45 ms of a 190 ms switch; rail clicks paid it on every commit while pages arrive, bench/chat-fast-scroll.bench.ts rail_click_paint). By the frame the page is laid out once and the write only moves the list; a commit moving the band again replaces the pending place. With no frames (DOM test env) the commit places it. Under a relaunch's chat copy (chatSnapshot/live.ts) it also places in the commit: the swap waits for the live rail to match the copy's, and waiting a frame held every relaunch (bench/first-load-after-restart.bench.ts).
-    if (typeof requestAnimationFrame !== "function" || showsChatSnapshot()) {
+    // When transitioning from hidden -> shown (e.g. `promptIndexPending` settling into `fadeIn`),
+    // place synchronously before paint so frame 0 is already scrolled to the active band instead of
+    // flashing at `scrollTop = 0`.
+    const justShown = !wasShown.current && shown;
+    if (typeof requestAnimationFrame !== "function" || showsChatSnapshot() || justShown) {
       place();
       return;
     }
@@ -2101,13 +2146,13 @@ function ThreadMinimapView({
                 if (hit !== undefined) actions.enter(hit);
               }
               if (!state?.moved) {
-                if (hit === undefined) {
+                if (!state && hit === undefined) {
                   setHovered(undefined);
                   setCardRow(undefined);
                   if (!within(card.current, event.relatedTarget)) intend(null);
                   return;
                 }
-                if (!state && hit !== hovered) actions.enter(hit);
+                if (!state && hit !== undefined && hit !== hovered) actions.enter(hit);
               }
               if (!state) return;
               if (!state.moved) {

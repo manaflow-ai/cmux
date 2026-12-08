@@ -1,5 +1,7 @@
+use super::super::native_history::file_identity;
 use super::*;
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 
 fn user_line(text: &str, ts: &str) -> String {
@@ -505,4 +507,112 @@ fn memory_cache_expires_idle_entries_and_reclaims_capacity() {
     assert!(cache.entries.is_empty());
     assert_eq!(cache.entries.capacity(), 0);
     assert_eq!(cache.order.capacity(), 0);
+}
+
+#[test]
+fn parse_seek_mark_validates_format_and_bounds() {
+    assert_eq!(
+        sources::parse_seek_mark("j1:claude:0:4096"),
+        Some(sources::SeekMark { family: TranscriptFamily::Claude, depth: 0, offset: 4096 })
+    );
+    assert_eq!(
+        sources::parse_seek_mark("j1:codex:3:0"),
+        Some(sources::SeekMark { family: TranscriptFamily::Codex, depth: 3, offset: 0 })
+    );
+    assert_eq!(
+        sources::parse_seek_mark("j1:pi:1:128"),
+        Some(sources::SeekMark { family: TranscriptFamily::Pi, depth: 1, offset: 128 })
+    );
+    assert_eq!(sources::parse_seek_mark("v1:1:2:3:4:abc"), None);
+    assert_eq!(sources::parse_seek_mark("j1:unknown:0:10"), None);
+    assert_eq!(sources::parse_seek_mark("j1:claude:99:10"), None);
+    assert_eq!(sources::parse_seek_mark("j1:claude:0:notanumber"), None);
+}
+
+#[test]
+fn read_seek_window_jumps_directly_to_middle_prompt_in_claude_and_codex() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Claude transcript: seek directly to prompt #15 out of 30.
+    let claude_path = dir.path().join("claude.jsonl");
+    {
+        let mut f = File::create(&claude_path).unwrap();
+        for i in 0..30 {
+            writeln!(f, "{}", user_line(&format!("claude prompt {i}"), "2026-12-07T01:00:00.000Z"))
+                .unwrap();
+            writeln!(
+                f,
+                "{}",
+                json!({
+                    "type": "assistant",
+                    "timestamp": "2026-12-07T01:00:01.000Z",
+                    "message": { "role": "assistant", "content": [{ "type": "text", "text": format!("claude reply {i}") }] }
+                })
+            )
+            .unwrap();
+        }
+    }
+    let meta = std::fs::metadata(&claude_path).unwrap();
+    let (dev, ino) = file_identity(&meta);
+    let scanned = scan_claude_range(&claude_path, 0, meta.len(), false);
+    assert_eq!(scanned.entries.len(), 30);
+    let spec = NativeSourceSpec {
+        family: TranscriptFamily::Claude,
+        cache_key: "c1".into(),
+        depth: 0,
+        path: claude_path,
+        dev,
+        ino,
+        target_len: meta.len(),
+    };
+    let (turns, _) = sources::read_seek_window(&spec, scanned.entries[15].offset).unwrap();
+    assert!(!turns.is_empty());
+    assert_eq!(turns[0].turn.prompt, "claude prompt 15");
+    assert_eq!(turns[0].turn.answer, "claude reply 15");
+    assert_eq!(turns[0].offset, scanned.entries[15].offset);
+
+    // 2. Codex `.jsonl.zst` transcript: seek directly to prompt #4 out of 10.
+    let codex_path = dir.path().join("rollout-test.jsonl.zst");
+    let mut raw = Vec::new();
+    for i in 0..10 {
+        writeln!(
+            raw,
+            "{}",
+            json!({
+                "type": "event_msg",
+                "timestamp": "2026-12-07T02:00:00.000Z",
+                "payload": { "type": "user_message", "message": format!("codex prompt {i}") }
+            })
+        )
+        .unwrap();
+        writeln!(
+            raw,
+            "{}",
+            json!({
+                "type": "event_msg",
+                "timestamp": "2026-12-07T02:00:01.000Z",
+                "payload": { "type": "agent_message", "message": format!("codex reply {i}") }
+            })
+        )
+        .unwrap();
+    }
+    std::fs::write(&codex_path, zstd::encode_all(raw.as_slice(), 3).unwrap()).unwrap();
+    let cmeta = std::fs::metadata(&codex_path).unwrap();
+    let (cdev, cino) = file_identity(&cmeta);
+    let cscan = scan_codex_zst(&codex_path);
+    assert_eq!(cscan.entries.len(), 10);
+    let cspec = NativeSourceSpec {
+        family: TranscriptFamily::Codex,
+        cache_key: "cx1".into(),
+        depth: 0,
+        path: codex_path,
+        dev: cdev,
+        ino: cino,
+        target_len: cmeta.len(),
+    };
+    let (cturns, _) = sources::read_seek_window(&cspec, cscan.entries[4].offset).unwrap();
+    assert!(!cturns.is_empty());
+    assert_eq!(cturns[0].turn.prompt, "codex prompt 4");
+    assert_eq!(cturns[0].turn.answer, "codex reply 4");
+    assert_eq!(cturns[0].offset, cscan.entries[4].offset);
 }

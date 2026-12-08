@@ -130,6 +130,8 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     topInset = 0,
     corner,
     earlier,
+    backbone,
+    promptIndexPending,
     later,
     promptCount,
     loadThrough,
@@ -574,6 +576,8 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         height={height}
         rowsChange={arrivals.rowsChange}
         earlier={earlier}
+        backbone={backbone}
+        promptIndexPending={promptIndexPending}
         canLoadNewer={canLoadNewer}
         canLoadOlder={canLoadOlder}
         footRoom={Math.max(0, frame.foot - frame.older.room)}
