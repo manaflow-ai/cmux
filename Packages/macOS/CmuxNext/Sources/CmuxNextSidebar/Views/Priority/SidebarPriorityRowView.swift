@@ -124,25 +124,9 @@ final class SidebarPriorityRowView: NSView {
         // A press answers the request it began on: a new request (or none) drops one in flight.
         answers.target = entry.answerRequest.map { "\(entry.id)\u{1F}\($0)" }
         setAccessibilityLabel([entry.title, Self.chipText(entry.state, now: Date()), entry.preview].compactMap(\.self).joined(separator: ", "))
-        paintParts()
         needsLayout = true
         needsDisplay = true
     }
-
-    /// The inks of the row's texts and of its agent glyph, set where the entry or the theme changes and on the move into
-    /// a window, never in `updateLayer()` (a view written while the layers display costs the window a second display).
-    private func paintParts() {
-        performWithTheme {
-            title.textColor = Palette.textPrimary
-            agentIcon.setTint(hasBrandMark ? Palette.textPrimary : entry.agentColor.map(SidebarStyle.color) ?? Palette.textSecondary)
-            placeLabel.textColor = entry.machine.map(Self.machineColor) ?? Palette.textTertiary
-            preview.textColor = Palette.textSecondary
-            chip.textColor = Self.chipColor(entry.state)
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); paintParts() }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { paintParts() } }
 
     /// Refreshes a working chip's elapsed time; true when its text changed. A row whose text reads the same is untouched.
     @discardableResult func tick(now: Date) -> Bool {
@@ -290,6 +274,12 @@ final class SidebarPriorityRowView: NSView {
 
     override func updateLayer() {
         performWithTheme {
+            title.textColor = Palette.textPrimary
+            agentIcon.contentTintColor = hasBrandMark ? Palette.textPrimary
+                : entry.agentColor.map(SidebarStyle.color) ?? Palette.textSecondary
+            placeLabel.textColor = entry.machine.map(Self.machineColor) ?? Palette.textTertiary
+            preview.textColor = Palette.textSecondary
+            chip.textColor = Self.chipColor(entry.state)
             unreadDot.backgroundColor = Palette.notificationBlue.cgColor
             if let layer {
                 layer.cornerRadius = SidebarStyle.rowCornerRadius
