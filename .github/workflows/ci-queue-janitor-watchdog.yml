@@ -172,6 +172,11 @@ jobs:
             # Recover first, then tell: one real sweep on the fleet label, in its own concurrency group.
             if gh workflow run ci-queue-janitor.yml --ref main -f on_fleet=true -f dry_run=false; then
               dispatched="This watchdog dispatched one real sweep with \`on_fleet=true\`, which runs on \`cmux-fleet-linux-x64\`"
+              if [ "$state" = "jit" ]; then
+                echo "::warning::Runner label recovery dispatched: $LABEL: no janitor snapshot for ${age}s; the fleet sweep is running"
+                echo "- Runner label recovery dispatched: $LABEL: no janitor snapshot for ${age}s; the fleet sweep is running" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
             else
               dispatched="This watchdog's dispatch of a sweep with \`on_fleet=true\` failed, so dispatch ci-queue-janitor.yml with \`on_fleet=true\` and \`dry_run=false\` by hand"
             fi
