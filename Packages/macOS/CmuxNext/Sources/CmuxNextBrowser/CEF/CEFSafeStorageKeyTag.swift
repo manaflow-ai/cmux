@@ -120,7 +120,7 @@ nonisolated enum CEFKeyTagMigration {
         case .noKeychain, .freshProfile, .sharedKeyNotReadable, .addFailed: return nil
         }
         let result = run(root: root, password: keychain.readWithoutUI(service: item.service, account: item.account),
-                         beforeWrite: { _ = CEFStoreBackup.take(root: root, label: "before-key-tag", databases: $0) })
+                         beforeWrite: { _ = CEFStoreBackup.take(root: root, label: CEFStoreBackup.keyTagLabel, databases: $0) })
         if result != .done { logger.notice("key tag: \(String(describing: result), privacy: .public)") }
         return result
     }

@@ -55,9 +55,7 @@ import Testing
         try Self.launch(root: root, version: "2", reads: "v12", key: unknown)
         #expect(try Self.values(cookies).isEmpty)
 
-        let copies = try Self.copies(support)
-        let copy = try #require(copies.last)
-        #expect(copy.hasSuffix("-before-2"))
+        let copy = try #require(try Self.copies(support).last { $0.hasSuffix("-before-2") })
         let kept = support.appending(path: "Chromium Backups").appending(path: copy).appending(path: "Profile-1/Cookies")
         #expect(try Self.values(kept) == before)
         #expect(try Self.readable(kept) == ["a.example": "a", "b.example": "b"])
@@ -80,7 +78,7 @@ import Testing
         let support = try Self.support()
         defer { try? FileManager.default.removeItem(at: support) }
         let root = support.appending(path: "Chromium")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.removeItem(at: root.appending(path: "Local State"))
         #expect(CEFStoreBackup.takeOnVersionChange(root: root, version: "7") == .freshProfile)
         #expect(!FileManager.default.fileExists(atPath: support.appending(path: "Chromium Backups").path))
     }
@@ -97,7 +95,7 @@ import Testing
         var given: [URL] = []
         let outcome = CEFKeyTagMigration.run(root: root, password: Self.password, beforeWrite: { databases in
             given = databases
-            _ = CEFStoreBackup.take(root: root, label: "before-key-tag", databases: databases)
+            _ = CEFStoreBackup.take(root: root, label: CEFStoreBackup.keyTagLabel, databases: databases)
         })
         #expect(outcome == .migrated(rekeyed: 1))
         #expect(given.map { $0.resolvingSymlinksInPath().path } == [cookies.resolvingSymlinksInPath().path])
@@ -123,6 +121,25 @@ import Testing
         #expect(copies.count == CEFStoreBackup.keep)
         #expect(copies.map { $0.split(separator: "-").last.map(String.init) } == ["v2", "v3", "v4"])
         #expect(FileManager.default.fileExists(atPath: mine.path))
+    }
+
+    /// A "v11" value that never decrypts makes a key tag copy on every launch; those never push out the copy from
+    /// before the last update.
+    @Test func keyTagCopiesNeverPushOutTheCopyFromBeforeAnUpdate() throws {
+        let support = try Self.support()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let root = support.appending(path: "Chromium")
+        let cookies = try Self.cookieDatabase(in: root.appending(path: "Profile-1"))
+        try Self.set(cookies, host: "a.example", value: "a", tag: "v10", key: Self.v10)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        _ = CEFStoreBackup.takeOnVersionChange(root: root, version: "9", now: start)
+        for index in 1 ... 5 {
+            _ = CEFStoreBackup.take(root: root, label: CEFStoreBackup.keyTagLabel, databases: [cookies],
+                                    now: start + Double(index) * 60)
+        }
+        let copies = try Self.copies(support)
+        #expect(copies.filter { $0.hasSuffix("-before-9") }.count == 1)
+        #expect(copies.filter { $0.hasSuffix("-" + CEFStoreBackup.keyTagLabel) }.count == CEFStoreBackup.keep)
     }
 
     /// The copies are outside the Chromium root, so the key tag move never reads them as a profile.

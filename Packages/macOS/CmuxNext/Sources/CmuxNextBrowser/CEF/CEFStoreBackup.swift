@@ -15,9 +15,10 @@ import os
 ///
 /// The copies are APFS clones (no data is copied until a file changes), in `Chromium Backups` next to the Chromium
 /// root (never in it: Chromium and ``CEFKeyTagMigration`` read the root's folders as profiles). The newest ``keep``
-/// copies are kept. Each copy holds values encrypted with cmux's own Safe Storage key, like the stores themselves.
+/// copies of each kind are kept: a key tag copy never pushes out a copy from before an update (a "v11" value that
+/// never decrypts stays "v11", so a key tag copy can be taken on every launch). Each copy holds values encrypted with cmux's own Safe Storage key, like the stores themselves.
 nonisolated enum CEFStoreBackup {
-    /// How many copies are kept.
+    /// How many copies of each kind (before an update, before a key tag move) are kept.
     static let keep = 3
 
     enum Outcome: Equatable, Sendable {
@@ -42,6 +43,9 @@ nonisolated enum CEFStoreBackup {
     static func folder(root: URL) -> URL {
         root.deletingLastPathComponent().appending(path: "Chromium Backups")
     }
+
+    /// The label of the copy ``CEFKeyTagMigration`` takes before it rewrites values.
+    static let keyTagLabel = "before-key-tag"
 
     /// The version the last launch ran, written only after its copy was finished.
     static func versionFile(root: URL) -> URL {
@@ -104,15 +108,15 @@ nonisolated enum CEFStoreBackup {
             logger.error("store backup: \(name, privacy: .public) not finished")
             return nil
         }
-        prune(parent: parent)
+        prune(parent: parent, keyTag: label == keyTagLabel)
         return (name, copied)
     }
 
-    /// Removes all but the newest ``keep`` copies. Only folders this type names (`<UTC time>-…`) are removed.
-    private static func prune(parent: URL) {
+    /// Removes all but the newest ``keep`` copies of one kind. Only folders this type names (`<UTC time>-…`) are removed.
+    private static func prune(parent: URL, keyTag: Bool) {
         let files = FileManager.checked
         guard let names = try? files.contentsOfDirectory(atPath: parent.path) else { return }
-        let copies = names.filter(isCopyName).sorted()
+        let copies = names.filter { isCopyName($0) && $0.hasSuffix("-" + keyTagLabel) == keyTag }.sorted()
         for name in copies.dropLast(keep) {
             try? files.removeItem(at: parent.appending(path: name))
         }
