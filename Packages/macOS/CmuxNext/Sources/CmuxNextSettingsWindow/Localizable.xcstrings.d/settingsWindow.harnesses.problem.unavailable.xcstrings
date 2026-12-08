@@ -7,7 +7,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This build can't list harnesses."
+            "value" : "This build can't list agents."
           }
         },
         "ar" : {

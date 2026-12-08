@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The {cli} sign-in couldn’t open a terminal here. Click Add account again."
+            "value" : "The {cli} sign-in couldn’t open a terminal here. Try again."
           }
         },
         "es" : {

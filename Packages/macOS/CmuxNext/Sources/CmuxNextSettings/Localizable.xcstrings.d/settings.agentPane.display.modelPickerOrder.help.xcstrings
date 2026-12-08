@@ -8,7 +8,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The order of the harnesses in the model picker. Drag a harness in the picker to move it."
+            "value" : "The order of the agents in the model picker. Drag an agent in the picker to move it."
           }
         },
         "ar" : {

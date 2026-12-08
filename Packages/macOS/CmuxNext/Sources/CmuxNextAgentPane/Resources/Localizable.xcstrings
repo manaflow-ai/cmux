@@ -28813,7 +28813,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enable harness %@?"
+            "value": "Enable agent %@?"
           }
         },
         "ja": {
@@ -30528,7 +30528,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enable Harness"
+            "value": "Enable Agent"
           }
         },
         "ja": {
@@ -42547,7 +42547,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Model picker harness placement"
+            "value": "Model picker agent placement"
           }
         },
         "ar": {
@@ -42678,7 +42678,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Top row of harness symbols"
+            "value": "Top row of agent symbols"
           }
         },
         "ar": {

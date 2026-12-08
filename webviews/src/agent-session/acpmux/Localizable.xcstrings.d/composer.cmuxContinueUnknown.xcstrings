@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No matching harness for /continue"
+            "value" : "No matching agent for /continue"
           }
         },
         "es" : {
