@@ -199,12 +199,23 @@ pub(super) enum Parsed {
     Run(Box<Request>),
 }
 
+/// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). `cloud start-chat` and the direct `cloud resume-machine` make and
+/// wake no machine.
+pub(in crate::cli) const CLOUD_V1_OFF: bool = !cfg!(test); // this crate's own tests still run the kept code
+
 /// `Some(exit code)` when `args` is `cloud start-chat …`.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, command_args) = super::parse_globals(args).ok()?;
     let [cloud, verb, rest @ ..] = command_args.as_slice() else { return None };
     if cloud != "cloud" || verb != "start-chat" {
         return None;
+    }
+    // Cloud v1 is off: Cloud is cloud-ts (2026-12-04).
+    if CLOUD_V1_OFF {
+        eprintln!(
+            "cmux cloud start-chat is not available: start a Cloud chat from the chat composer"
+        );
+        return Some(1);
     }
     if let Some(code) = fault::run_if_requested(&global, rest) {
         return Some(code);

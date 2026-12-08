@@ -4,6 +4,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createLiveLinePulse } from "../conversation/liveLinePulse";
+import { noteKeptPrefix } from "../conversation/prefixFlatMap";
 import { THINKING } from "../conversation/turns";
 import { drewHiddenRows } from "../hiddenReply";
 import { drewLiveLine, liveCallLineHeard } from "../liveCallLine";
@@ -23,6 +24,7 @@ export function useLiveRows(paneRows: readonly AcpmuxRow[], streams: boolean) {
       if (row.id !== live.row.id) continue;
       if (row.text !== live.drawnText) return paneRows;
       const next = paneRows.slice();
+      noteKeptPrefix(next, paneRows, index);
       const version = row.version + live.ahead;
       next[index] = { ...row, text: live.row.text, version };
       // The live line stays quiet while the reply's text moves (turns.ts `quietKey`: reply id and version);

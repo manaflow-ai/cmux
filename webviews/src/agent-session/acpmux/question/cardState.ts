@@ -207,7 +207,11 @@ const withChosen = (state: CardState, item: Item, ids: readonly string[]): CardS
 /// drops typed Other text, as a click on it does), and the Other row chooses Other (its typed text,
 /// if any) without opening the field.
 function move(state: CardState, item: Item, row: number): Step {
-  const next: CardState = { ...state, highlighted: { ...state.highlighted, [item.id]: row } };
+  const next: CardState = {
+    ...state,
+    editingOther: isOtherRow(row, item) ? state.editingOther : false,
+    highlighted: { ...state.highlighted, [item.id]: row },
+  };
   if (item.multiSelect) return { state: next, effect: NONE };
   if (isOtherRow(row, item)) return { state: withChosen(next, item, []), effect: NONE };
   return choose(next, row, item, false);

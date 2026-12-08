@@ -48,6 +48,10 @@ env:
 
 jobs:
   e2e:
+    # A name of its own: CI runners size a job's memory from the past runs of the same repo and job name, and
+    # plain "e2e" is shared with other workflows whose e2e jobs peak under 2 GiB. This job builds cmux-tui, so it
+    # got a 2 GiB limit and rustc was OOM-killed (runs 47646164914 and 47673134196, 2026-12-06).
+    name: Inference gateway E2E build and chat
     if: github.ref == 'refs/heads/feat-cmux-next'
     # The environment machine-vault-e2e suite=machine-join uses: limited to feat-cmux-next by GitHub's branch policy.
     environment:
@@ -55,7 +59,7 @@ jobs:
       deployment: false
     # An ephemeral Blacksmith VM, never LINUX_RUNNER (which may name a persistent host): this job holds the
     # stack pair.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 60
     steps:
       - name: Refuse any ref but feat-cmux-next

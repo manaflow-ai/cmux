@@ -16,7 +16,7 @@ import UIKit
     static func quoted(_ author: FeedItem.Quote.Author = .you) -> FeedItem {
         FeedItem(id: "q", kind: .response, workspaceID: "w1", tabID: "t", agentName: "Claude", harness: "claude",
                  workspaceTitle: "cmux", markdown: "Implemented both tools: 44 tests passed.",
-                 quote: .init("Write a Brainfuck-to-C compiler and an optimizing interpreter in Python", author: author),
+                 quote: .init("Write a Smalltalk-to-C compiler and an optimizing interpreter in Python", author: author),
                  createdAt: Date(timeIntervalSince1970: 1_000_000))
     }
 

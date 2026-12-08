@@ -259,6 +259,71 @@ async fn taking_over_a_watched_chat_lets_it_run_the_conversation() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A connection that presented a paired phone's own credential, as the Mac's mobile host serves
+/// it, with its Full-access setting `full` (on is a phone's default).
+pub(super) fn phone(hub: &Arc<Hub>, name: &str, full: bool) -> TestClient {
+    let (device, token) = hub.pairing.issue_phone(name).unwrap();
+    hub.pairing.set_full_access(&device.id, full).unwrap();
+    let proof = hub.pairing.device_for(&token).expect("a live credential");
+    let (in_tx, in_rx) = mpsc::channel(64);
+    let (out_tx, out_rx) = mpsc::channel(4096);
+    tokio::spawn(acpmux::server::serve_connection_device(hub.clone(), in_rx, out_tx, proof));
+    TestClient { tx: in_tx, rx: out_rx, next: 0 }
+}
+
+/// T45 (Aziz, 2026-12-06: "remove every single thing that blocks the phone from doing something
+/// on the mac"): the owner's phone with Full access takes over a watched chat and runs it, as the
+/// app does. A phone whose Full access is off is still refused.
+#[tokio::test]
+async fn the_owners_phone_takes_over_a_watched_chat_and_runs_it() {
+    let (hub, mut c, root) = watch_setup().await;
+    let id = uuid::Uuid::now_v7().to_string();
+    let rollout =
+        root.join(format!("codex/sessions/2026/10/18/rollout-2026-10-18T09-00-00-{id}.jsonl"));
+    std::fs::create_dir_all(rollout.parent().unwrap()).unwrap();
+    append(
+        &rollout,
+        &[
+            json!({"type": "session_meta", "payload": {"id": id, "cwd": root.join("project")}}),
+            codex_event("user_message", "earlier"),
+        ],
+    );
+    backdate(&rollout);
+    let s = c.request(method::SESSION_NEW, watch("fakecodex", &id)).await.unwrap();
+    let sid = s["sessionId"].as_str().unwrap().to_owned();
+    until_prompts(&hub, &sid, 1).await;
+    let mut held = phone(&hub, "phone-off", false);
+    let e = held.request("_acpmux/watch_take_over", json!({"sessionId": sid})).await.unwrap_err();
+    assert!(e.contains("taken over only on this machine"), "{e}");
+    let mut owner = phone(&hub, "phone-iphone", true);
+    let taken = owner.request("_acpmux/watch_take_over", json!({"sessionId": sid})).await.unwrap();
+    assert!(taken["watching"].is_null(), "{taken}");
+    let r = owner.request(method::SESSION_PROMPT, prompt(&sid, "carry on", None)).await.unwrap();
+    assert_eq!(r["stopReason"], "end_turn", "{r}");
+    assert_eq!(prompts(&hub, &sid), ["earlier", "carry on"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// T45: the owner's phone with Full access hands a chat this Mac runs to its terminal (Switch to
+/// Terminal), as the app does. A phone whose Full access is off is still refused.
+#[tokio::test]
+async fn the_owners_phone_hands_a_chat_to_its_terminal() {
+    let (hub, sid, file, gate, turn, _, root) = chat_mid_turn().await;
+    std::fs::write(&gate, "go").unwrap();
+    turn.await.unwrap().unwrap();
+    let mut held = phone(&hub, "phone-off", false);
+    let e = held.request("_acpmux/release_to_watch", json!({"sessionId": sid})).await.unwrap_err();
+    assert!(e.contains("handed to a terminal only on this machine"), "{e}");
+    let mut owner = phone(&hub, "phone-iphone", true);
+    let released =
+        owner.request("_acpmux/release_to_watch", json!({"sessionId": sid})).await.unwrap();
+    assert_eq!(released["session"]["watching"], "claude", "{released}");
+    let k = kinds(&hub, &sid);
+    assert!(k.iter().any(|k| k == "stopped") && !k.iter().any(|k| k == "exited"), "{k:?}");
+    let _ = (std::fs::remove_file(&gate), file);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// One tab: Switch to Chat on the terminal a chat's own hand-off opened ends that terminal's
 /// agent also for a chat that could follow it (Codex, Claude Code), so the chat is the only
 /// process on the conversation, then the chat runs it. The app names the process

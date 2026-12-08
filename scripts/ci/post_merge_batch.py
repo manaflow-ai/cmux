@@ -200,6 +200,10 @@ TEAMMATE_HOLD = ("HOLD: {login}'s merge. This revert is ready for {login} to lan
 # (scripts/ci/head_tier.py LAND_LABEL). Goal base-batch-reverts-culprit: a confirmed culprit's revert lands
 # with no person. A teammate's held revert never gets it (TEAMMATE_HOLD): it waits for them.
 LAND_LABEL = "ready-to-land"
+# A red feat-cmux-next holds the NIGHTLY, so its revert or swap-out also gets NIGHTLY_LABEL: with it, leo-workspace
+# tools/review_approve.py has an App approve the PR's head as soon as its compile is green. Leo, 2026-12-04: "we cant
+# have approval holds for these. we need to remove these in thsi case". A teammate's held revert gets neither.
+NIGHTLY_LABEL = "nightly-blocker"
 
 
 def hand_off(repo: str, number: int, author: str, api=None) -> str:
@@ -208,11 +212,12 @@ def hand_off(repo: str, number: int, author: str, api=None) -> str:
     if author:
         return f"Held for {author}: not labelled {LAND_LABEL}."
     try:
-        (api or gh_api)(f"repos/{repo}/issues/{number}/labels", method="POST", fields={"labels": [LAND_LABEL]})
+        (api or gh_api)(f"repos/{repo}/issues/{number}/labels", method="POST", fields={"labels": [LAND_LABEL, NIGHTLY_LABEL]})
     except RuntimeError as err:
         print(f"label {LAND_LABEL} on #{number}: {err}", file=sys.stderr)
         return f"Could not label it {LAND_LABEL} ({str(err)[-160:]}); it waits for normal landing."
-    return f"Labelled {LAND_LABEL}: next-autoland lands it once it is reviewed and green."
+    return (f"Labelled {LAND_LABEL} and {NIGHTLY_LABEL}: an App approves it at compile-green, next-autoland lands it "
+            "once green.")
 
 
 # ---------------------------------------------------------------------------- GitHub and git

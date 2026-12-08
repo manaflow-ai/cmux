@@ -21,9 +21,11 @@ import { decoded, keptThumb, keepThumb } from "./imagePool";
 import { imageSize, MAX_DECODE_PIXELS, thumbRatio } from "./imageWork";
 import { intakeFiles, type IntakeError } from "./intakeFiles";
 import { pastesPlaced } from "./composerCopy";
+import { plainPasteWords } from "./plainPaste";
 import { attachSources } from "./attachmentSources";
 import { ChipRetries } from "./uploadRetry";
 import { DragMemo, type DropOverlayState, HIDDEN_DROP, landDropOverlay, stepDropOverlay } from "./dropOverlayState";
+import { type DropFocusField, focusFieldForDrop } from "./dropFocus";
 import { isVideoName, useVideoInfo } from "./videoAttachments";
 import { draftShapeOf, localDraftShape, type LocalDraftShape } from "./draftMediaShape";
 import { videoShapeOf } from "./videoShape";
@@ -77,6 +79,9 @@ export type AttachmentIntakeOptions = {
   /// (dropOverlayState.ts `shownForDrop`: parked chat view, hidden page) it draws no ring and takes
   /// no drop. Unset: always shown.
   dropTarget?(): Element | null;
+  /// The message box a drop this composer takes puts the keyboard in, the caret at the end of its
+  /// text (composer/dropFocus.ts). Unset: a drop moves no focus.
+  dropField?(): DropFocusField | null;
   /// True while the field takes nothing (classic New Tab during a Cloud start, NewTabScreen
   /// `cloudStarting`): paste or drop stages no attachment.
   locked?(): boolean;
@@ -854,7 +859,7 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     for (const changed of cancellationListeners.current) changed();
     setPending((chips) => chips.filter((chip) => chip.id !== id));
   });
-  /// The person sends while dropped, pasted or picked files are still attaching (path still asked, or bytes still streaming): the send goes now, never held (Leo, 2026-11-17: "I DRAG AND DROP IT IN WTF ARE YOU FUCKING ENCODING"). Each such file leaves the strip as a stand-in chip going with the prompt (composer/sendBehind.ts), settled when the file is its chip; its read or upload continues behind.
+  /// The person sends while dropped, pasted or picked files are still attaching (path still asked, or bytes still streaming): the send goes now, never held (Leo, 2026-11-17: "I drag and drop it in what are you encoding"). Each such file leaves the strip as a stand-in chip going with the prompt (composer/sendBehind.ts), settled when the file is its chip; its read or upload continues behind.
   /// Answers the stand-ins, or undefined when the send must still wait: a capture whose original is the point (`needsOriginal`), a `bound` host-made chip, a failed one, or a gesture's files still sorted. An image still making its preview goes ahead too: its stand-in settles as the preview chip (`ready`), as the send would have waited for (a remote screenshot's decode held Send ~575 ms).
   const [goAhead] = useState(() => (): ComposerAttachment[] | undefined => {
     const scope = live.current.options.scope;
@@ -1009,6 +1014,9 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     };
     const paste = (event: ClipboardEvent) => {
       if (live.current.options.locked?.() || pastesPlaced.has(event)) return;
+      // Paste and Match Style is the copy's words only: no file or picture chips (plainPaste.ts). A copy
+      // with no words (a file alone) still attaches.
+      if (plainPasteWords(event) !== undefined) return;
       const owned = live.current.options.pasteTarget(event.target as Node);
       if (!owned) return;
       const pasted = filesFrom(event.clipboardData);
@@ -1035,6 +1043,8 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         if (hidden) return showDrop(HIDDEN_DROP);
         if (refused()) return showDrop(HIDDEN_DROP);
         showDrop(landDropOverlay(dropRef.current, files));
+        // The keyboard first, so an inline attachment lands at the caret the drop put at the end.
+        focusFieldForDrop(live.current.options.dropField?.());
         attachOnce(files, true, "drop");
       },
       (active, event) => {
@@ -1186,7 +1196,7 @@ function pasteTextInto(event: ClipboardEvent, text: string) {
 
 /// Backspace with the caret at the prompt's start (`atStart`) takes back the last staged chip, as a
 /// chat composer does. A held key's repeat does not, so holding Backspace to clear the prompt stops
-/// at its start. Inline view only: in the strip view (default) an attachment goes only by its ×
+/// at its start. Inline view only: in the strip view an attachment goes only by its ×
 /// (Lucas, 2026-11-25), so callers take none back there.
 export function backspacedAttachment(
   event: {

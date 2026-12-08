@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { profileToml } from "../apps/cmux-bridge/src/cli.ts";
-import { start } from "../server/control/src/main.ts";
+import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 
 // Move to Cloud and Bring Back through a real cmux agent daemon (acpmux), in its own home: a
 // local chat on a harness of the daemon (the fake that keeps a transcript as Claude Code does),
@@ -16,7 +16,7 @@ const BIN = process.env.CMUX_ACPMUX_BIN;
 const CLI = resolve(import.meta.dir, "../apps/cmux-bridge/src/cli.ts");
 const base = `/tmp/cv2m-${process.pid}`;
 let dir = base;
-let app: Awaited<ReturnType<typeof start>>;
+let app: Plane;
 let daemon: ReturnType<typeof Bun.spawn> | undefined;
 const kept = process.env.CLOUD_TS_CLAUDE_ACP;
 const at = (...p: string[]) => join(dir, ...p);

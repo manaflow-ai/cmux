@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 /**
  * Visible-only ratchet: a list draws the rows near its viewport, never every row it holds. Leo, 2026-11-28: "we draw
  * the visible area, right? Like, that's what we're supposed to do. ... there are so many places where I'm pretty sure
- * we're just, like, drawing the whole fucking list. And we need to be able to, like, guard against that shit."
+ * we're just, like, drawing the whole list. And we need to be able to, like, guard against that stuff."
  *
  * A JSX `.map(` over a data list (a receiver named like `reports`, `entries`, `sessions`, `rows`, `messages`: see
  * DATA_LIST) mounts one element per entry, so its cost grows with the list however little of it is on screen. Draw it

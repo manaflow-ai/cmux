@@ -48,6 +48,12 @@ extension RemoteLocalhostService {
         let daemon = known?.daemon ?? machines.daemon(forTab: tab)
         let cloudID = boundMachine(ofTab: tab.id).flatMap { isCloudMachine($0) || isProxyMachine($0) ? $0 : nil }
             ?? (isCloudMachine(daemon.machineID) ? daemon.machineID : nil)
+        // A Cloud v2 machine that carries only its own ports (an older control plane or machine): a public page of
+        // its tab loads from this Mac, so that page does not wear the cloud mark.
+        if let cloudID, isProxyMachine(cloudID), !proxyMachineCarriesEveryHost(cloudID),
+           let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), LoopbackHost(url: url)?.isLoopback != true {
+            return fallback.map { .text(text: $0.text, help: $0.help) } ?? .none
+        }
         if let cloudID, case .machine(let name) = route(for: tab, engine: engine, url: url, known: known) {
             return .cloud(machineID: cloudID, help: fallback?.help ?? machineHelp(for: name))
         }

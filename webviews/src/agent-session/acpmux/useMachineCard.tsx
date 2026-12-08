@@ -1,8 +1,7 @@
 import { useMemo } from "react";
 import { useT } from "./i18n";
 import { peerCloudMachine } from "./peerCloudMachine";
-import { runCloudMachine, useCloudMachines, type CloudMachine } from "./cloudMachines";
-import { postNative } from "./native";
+import { cloudMachinesHost, runCloudMachine, useCloudMachines, type CloudMachine } from "./cloudMachines";
 import type { MachineResources } from "./machineResources";
 import { machineCard, machineCardDot, type MachineCardModel, type PickerCard } from "./machineCardModel";
 import { MachineCard, WakeIcon } from "./MachineCard";
@@ -32,7 +31,7 @@ type Call = (method: string, params?: Record<string, unknown>) => Promise<unknow
 export function useMachineCard(
   computer: MachineCardComputer | undefined,
   enabled: boolean,
-  call: Call = postNative,
+  call: Call = cloudMachinesHost,
 ): {
   card?: PickerCard;
   dot?: { live: boolean; sleep?: "paused" | "resuming"; words: string };

@@ -48,6 +48,8 @@ type Pending = {
   operation: string;
   startedAt: number;
   timer: Timer;
+  /** Ends the hold that keeps the control plane in memory while the call waits. */
+  release: () => void;
 };
 
 const json = (v: unknown, status = 200) => Response.json(v, { status });
@@ -96,6 +98,7 @@ export function hostFeature(): Feature {
   function finish(p: Pending, status: string, error?: HostError) {
     if (!calls.delete(p.id)) return;
     clearTimeout(p.timer);
+    p.release();
     byMachineCall.delete(`${p.machineId} ${p.machineCallId}`);
     record(p.id, p.machineId, p.threadId, p.host.hostId, p.operation, status, Date.now() - p.startedAt);
     if (error) toMachine(p.machineId, "error", { callId: p.machineCallId, error } satisfies HostFailure);
@@ -119,7 +122,11 @@ export function hostFeature(): Feature {
       return refuse(machineId, b.callId, "host.denied", `${b.operation} is not an operation this host allows from Cloud`, audit);
     const timeoutMs = Math.min(Math.max(Number(b.timeoutMs) || HOST_DEFAULT_TIMEOUT_MS, 1), HOST_MAX_TIMEOUT_MS);
     const id = newId("hc");
+    // The call and its timeout live in memory: stay there until it ends (a no-op on a long-lived process).
+    let release!: () => void;
+    ctx.waitUntil(new Promise<void>((r) => (release = r)));
     const p: Pending = {
+      release,
       id,
       machineId,
       machineCallId: b.callId,
@@ -165,8 +172,8 @@ export function hostFeature(): Feature {
 
   return {
     name: "host",
-    // Bun only: a call waits in memory (with a timeout) for the host's answer.
-    runtimes: ["bun"],
+    // A host's registration is its socket's standing state: kept with the socket where memory is dropped.
+    stickyExt: { ns: HOST_NS, keep: ["register"], drop: { unregister: "register" } },
     init(c) {
       ctx = c;
       c.sql.exec(`

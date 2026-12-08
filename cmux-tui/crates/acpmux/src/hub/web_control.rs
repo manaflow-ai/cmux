@@ -518,7 +518,12 @@ impl Hub {
         }
         // The rules below keep a remote device from steering a chat that acts without asking.
         // The owner's own phone with Full access on is the person's opt-in to exactly that
-        // (`owner_phone_full_access`); only the sandbox rule still holds it.
+        // (`owner_phone_full_access`). Only the sandbox rule still holds one another daemon
+        // vouches for; the phone paired here, on its own credential, not even that (T45,
+        // `owner_phone_as_app`).
+        if self.owner_phone_as_app(device) {
+            return Ok(());
+        }
         if self.owner_phone_full_access(device) {
             return unsandboxed_refusal(session, meta).map_or(Ok(()), Err);
         }
@@ -538,9 +543,9 @@ impl Hub {
             let switch = if device == Some(crate::pairing::CLOUD_MOBILE_OWNER) {
                 "; a chat from your phone runs only in a mode that asks (default or plan)"
             } else if device.is_some_and(|d| self.pairing.own_phone(d)) {
-                "; Full access is off for this phone: turn it on on the Mac in Settings > Mobile > Phones"
+                "; Full access is off for this phone: turn it on on the Mac in Settings > Devices"
             } else {
-                "; your own phone runs it with Full access on (Mac: Settings > Mobile > Phones)"
+                "; your own phone runs it with Full access on (Mac: Settings > Devices)"
             };
             return Err(RpcError::new(
                 -32000,
@@ -612,7 +617,7 @@ impl Hub {
         proved: bool,
         device: Option<&str>,
     ) -> Result<(), RpcError> {
-        if control != Control::Web || narrows {
+        if !self.held_to_web(control, device) || narrows {
             return Ok(());
         }
         if !proved {
@@ -635,6 +640,26 @@ impl Hub {
     /// (`remote_floor_breach`).
     pub(crate) fn owner_phone_full_access(&self, device: Option<&str>) -> bool {
         device.is_some_and(|d| self.pairing.own_phone(d) && self.pairing.full_access(d))
+    }
+
+    /// T45 (Aziz, 2026-12-06: "remove every single thing that blocks the phone from doing
+    /// something on the mac"): whether `device` is the phone the person paired with this Mac, on
+    /// its own credential (`Pairing::paired_phone`: never the Cloud mobile owner nor a phone
+    /// another daemon vouches for), with its Full-access setting on (the default for a phone).
+    /// Such a request is held to what the Mac app is held to, not to the Web's rules: the
+    /// remote guard's (`server/remote_guard/owner_phone_app.rs`), the asking-mode and sandbox
+    /// rules here, the floor and the answers of its turns (`Hub::held_web_turn`), lasting grants
+    /// and the folder-trust card. Who answers a permission is still proved: an allow carries the
+    /// phone's signed approver decision (`hub/person.rs`). Read from the store on every call, so
+    /// turning the setting off or removing the phone puts every Web rule back at its next request.
+    pub(crate) fn owner_phone_as_app(&self, device: Option<&str>) -> bool {
+        device.is_some_and(|d| self.pairing.paired_phone(d) && self.pairing.full_access(d))
+    }
+
+    /// Whether a request of `control` from `device` is held to the Web's rules: a Web one, but
+    /// the owner's phone with Full access ([`Self::owner_phone_as_app`]).
+    pub(crate) fn held_to_web(&self, control: Control, device: Option<&str>) -> bool {
+        control == Control::Web && !self.owner_phone_as_app(device)
     }
 
     /// D13: a Claude Code session the Mac started (not a remote chain) runs
@@ -865,7 +890,7 @@ fn cloud_v2_place_option(harness: &str, id: &str) -> bool {
     harness == crate::config::CLOUD_V2_PROFILE && id.starts_with("cloud_")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod cloud_v2_place_option_tests {
     use super::cloud_v2_place_option;
 

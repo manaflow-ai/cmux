@@ -78,9 +78,11 @@ test("creating an environment builds it: clone, setup with its env, snapshot; th
   envId = r.body.environment.id;
   expect(r.body.environment).toMatchObject({ name: "service", status: "building", envKeys: ["FLAVOR"], hasGitToken: true, snapshot: null });
   expect(r.body.environment.build).toMatchObject({ status: "queued", reason: "create" });
-  // Values of env vars and the git token never come back.
+  // Values of env vars and the git token never come back, and gitToken is NEVER persisted in plain SQLite.
   expect(JSON.stringify(r.body)).not.toContain("vanilla");
   expect(JSON.stringify(r.body)).not.toContain("tok-not-returned");
+  const rawRows = app.control.ctx.sql.all<{ json: string }>("SELECT json FROM env_environments");
+  expect(rawRows.map((x) => x.json).join("\n")).not.toContain("tok-not-returned");
 
   const e = await ready(envId);
   firstBuild = e.build!.id;
@@ -130,7 +132,7 @@ test("a thread that names the environment boots from the snapshot: repo and deps
   expect(machineOf(u.machineId).environmentId).toBe(envId);
 });
 
-test("cd keeps the environment's env; the session env carries its vars and the git token", async () => {
+test("cd keeps the environment's env without leaking GIT_TOKEN into session env", async () => {
   const t = await startThread(app, { environmentId: envId });
   // The echo agent has no view of its env, so check what the control plane hands to a moved session.
   const other = makeRepo(join(root, "src"), "acme", "library");
@@ -145,7 +147,8 @@ test("cd keeps the environment's env; the session env carries its vars and the g
     expect(r.status).toBe(200);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.cwd).toBe(r.body.checkout.cwd);
-    expect(sent[0]!.env).toEqual({ FLAVOR: "vanilla", GIT_TOKEN: "tok-not-returned" });
+    expect(sent[0]!.env).toEqual({ FLAVOR: "vanilla" });
+    expect(sent[0]!.env?.GIT_TOKEN).toBeUndefined();
   } finally {
     (app.control.ctx as { sendToMachine: typeof real }).sendToMachine = real;
   }
@@ -298,15 +301,32 @@ test("an environment that was never built is set up on first use, and built in t
   expect(e.build!.reason).toBe("first-use");
 });
 
-test("validation, and delete removes the environment", async () => {
+test("validation, partial env updates, repo-less environments, and delete", async () => {
   const bad = async (body: object) => (await api(app, "POST", "/v1/environments", body)).status;
   expect(await bad({ repo: { url: src.url } })).toBe(400);
-  expect(await bad({ name: "x" })).toBe(400);
   expect(await bad({ name: "service", repo: { url: src.url } })).toBe(400); // name taken
   expect(await bad({ name: "x", repo: { url: src.url }, size: "huge" })).toBe(400);
   expect(await bad({ name: "x", repo: { url: src.url }, env: { "BAD NAME": "1" } })).toBe(400);
   expect(await bad({ name: "x", repo: { url: src.url }, spares: 99 })).toBe(400);
   expect((await api(app, "PATCH", "/v1/environments/env_nope", {})).status).toBe(404);
+
+  // Repo-less environment (e.g., global .env variables) + partial setEnv/removeEnv updates.
+  const noRepo = await api<EnvBody>(app, "POST", "/v1/environments", {
+    name: "env-only",
+    env: { FIRST: "one", SECOND: "two" },
+  });
+  expect(noRepo.status).toBe(200);
+  const noRepoId = noRepo.body.environment.id;
+  expect(noRepo.body.environment.envKeys).toEqual(["FIRST", "SECOND"]);
+  expect(noRepo.body.environment.status).toBe("none");
+
+  const patched = await api<EnvBody>(app, "PATCH", `/v1/environments/${noRepoId}`, {
+    setEnv: { THIRD: "three" },
+    removeEnv: ["FIRST"],
+  });
+  expect(patched.status).toBe(200);
+  expect(patched.body.environment.envKeys).toEqual(["SECOND", "THIRD"]);
+  expect((await api(app, "DELETE", `/v1/environments/${noRepoId}`)).status).toBe(200);
 
   expect((await api(app, "DELETE", `/v1/environments/${envId}`)).status).toBe(200);
   expect((await api(app, "GET", `/v1/environments/${envId}`)).status).toBe(404);

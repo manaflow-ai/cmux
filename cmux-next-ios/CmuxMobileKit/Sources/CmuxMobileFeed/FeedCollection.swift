@@ -3247,7 +3247,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     func rowRespond(_ id: String, optionID: String) {
         guard let item = items[id], case .permission(let request) = item.kind,
-              let option = request.phoneOptions.first(where: { $0.id == optionID }) else { return }
+              let option = request.options.first(where: { $0.id == optionID }) else { return }
         store.respond(id, option: option)
     }
 

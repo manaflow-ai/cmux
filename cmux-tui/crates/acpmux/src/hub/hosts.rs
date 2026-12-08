@@ -180,28 +180,7 @@ impl Hub {
 
     /// The host records as the full-access bound reads them, or `None` when they cannot be read.
     pub(super) fn read_host_records() -> Option<HostRecords> {
-        let dir = agent_host::hosts_dir();
-        let (good, bad) = agent_host::load_records(&dir).ok()?;
-        let mut unreadable = std::collections::HashSet::new();
-        let mut live: std::collections::HashSet<String> = good
-            .into_iter()
-            .filter(|(_, r)| {
-                agent_host::liveness(&dir, &r.session_id, &r.start_nonce) != Liveness::Dead
-            })
-            .map(|(_, r)| r.session_id)
-            .collect();
-        for b in bad {
-            // A dead host's unreadable record must not block the session.
-            if let Some(nonce) = &b.start_nonce
-                && agent_host::liveness(&dir, &b.session_id, nonce) == Liveness::Dead
-            {
-                let _ = crate::home_fs::remove_file(&b.path);
-                continue;
-            }
-            unreadable.insert(b.session_id.clone());
-            live.insert(b.session_id);
-        }
-        Some(HostRecords { live, unreadable })
+        Self::read_host_records_in(&agent_host::hosts_dir()).map(|(records, _)| records)
     }
 
     /// Reach `child`, this session's hosted agent, again over a new link when its link was lost
@@ -606,6 +585,7 @@ impl Hub {
     ) -> bool {
         if agent_host::liveness(dir, &record.session_id, &record.start_nonce) == Liveness::Dead {
             agent_host::remove_artifacts(dir, &record);
+            self.hosts_changed(None);
             return false;
         }
         let Some(session) = self.session_by_id(&record.session_id) else {
@@ -632,6 +612,7 @@ impl Hub {
             .await;
             if ended {
                 agent_host::remove_artifacts(dir, &record);
+                self.hosts_changed(None);
             } else {
                 self.hold_unresolved(Some(&record.session_id)).await;
             }
@@ -695,10 +676,12 @@ impl Hub {
         if end_host_blocking(dir.clone(), session.id.clone(), nonce, host_pid).await {
             if let Some(record) = record {
                 agent_host::remove_artifacts(&dir, &record);
+                self.hosts_changed(None);
             } else if let Some(b) = bad.iter().find(|b| b.session_id == session.id) {
                 let _ = crate::home_fs::remove_file(&b.path);
             }
             self.append(session, "mux", "host_ended", json!({}));
+            self.hosts_changed(Some(&session.id));
         } else {
             tracing::warn!(session = %session.id, "could not end its unadopted agent host");
         }
@@ -785,6 +768,7 @@ impl Hub {
             .await;
             if ended {
                 agent_host::remove_artifacts(&dir, &record);
+                self.hosts_changed(None);
                 hold.take();
             }
             tracing::warn!(session = %session.id, ended, "agent host ended at adoption: its start was cut by the restart, so the chat has no agent session; the next prompt starts it again");
@@ -807,6 +791,7 @@ impl Hub {
             .await;
             if ended {
                 agent_host::remove_artifacts(&dir, &record);
+                self.hosts_changed(None);
                 // Ended: nothing it had can be written now.
                 hold.take();
             }
@@ -1311,6 +1296,32 @@ impl Hub {
                 self.finish_agent_request(session, &id, Some(incarnation));
                 continue;
             }
+            if m == super::elicitation::METHOD {
+                if work.withdrawn.contains(&id.to_string()) {
+                    let _ = child.respond(id.clone(), Ok(json!({"action": "cancel"}))).await;
+                    self.finish_agent_request(session, &id, Some(incarnation));
+                    continue;
+                }
+                if let Some((permission_id, request, decided)) =
+                    work.permissions.get(&id.to_string()).cloned()
+                {
+                    let log_cancel = work.cancelled_permissions.contains(&id.to_string());
+                    self.recover_elicitation(
+                        session,
+                        child,
+                        id,
+                        params.unwrap_or(Value::Null),
+                        permission_id,
+                        request,
+                        decided,
+                        incarnation,
+                        floored,
+                        log_cancel,
+                    )
+                    .await;
+                    continue;
+                }
+            }
             if m == method::SESSION_REQUEST_PERMISSION
                 && let Some((permission_id, request, decided)) =
                     work.permissions.get(&id.to_string()).cloned()
@@ -1503,7 +1514,7 @@ async fn turn_answer(
     }
 }
 
-fn permission_answer(mut outcome: Value) -> Value {
+pub(super) fn permission_answer(mut outcome: Value) -> Value {
     // Who answered is audit only (`ANSWERED_BY_SLOT`), never sent to the agent.
     if let Some(o) = outcome.as_object_mut() {
         o.remove(ANSWERED_BY_SLOT);
@@ -1602,6 +1613,7 @@ impl Hub {
         .await;
         if ended {
             agent_host::remove_artifacts(&dir, record);
+            self.hosts_changed(None);
         } else {
             tracing::warn!(session = %session.id, "could not end an agent host that did not answer");
         }

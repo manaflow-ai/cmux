@@ -16,6 +16,7 @@ import { TOOL_MENTIONS, toolMentionsFor, toolMentionsIn, type ToolMention, type 
 /// is never a guest row nor a guest @ (its pick would write the tool's token and lose the tool's note).
 const TOOL_IDS = new Set<string>(TOOL_MENTIONS.map((tool) => tool.id));
 import type { ExtensionMention } from "./composer/extensionMentions";
+import { withoutAnnotationsBlock } from "./annotations/annotationModel";
 
 export type MentionItem =
   | { kind: "harness"; key: string; harnessId: string; family?: string; name: Run[] }
@@ -178,6 +179,8 @@ export function guestMention(
   text: string,
   catalog: readonly AcpmuxSnapshot["catalog"][number][],
 ): { harnessId: string; question: string } | undefined {
+  // Quoted reply text in a response annotations block never names a guest: only the person's words do.
+  text = withoutAnnotationsBlock(text);
   const outsideCode = text.replace(/(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]*`/g, (code) => code.replace(/[^\n]/g, " "));
   for (const match of outsideCode.matchAll(/(^|\s)@([A-Za-z0-9_.:/-]+)(?=\s|$)/g)) {
     const id = match[2]!.toLowerCase();

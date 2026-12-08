@@ -53,16 +53,10 @@ pub(in crate::state) fn scoped_layout_for_pane<'a>(
     pane_id: &str,
 ) -> ScopedLayout<'a> {
     let wrap = |node: &'a Value| {
-        if node["kind"] == "split" {
-            ScopedLayout::Tree(node)
-        } else {
-            ScopedLayout::IsolatedLeaf
-        }
+        if node["kind"] == "split" { ScopedLayout::Tree(node) } else { ScopedLayout::IsolatedLeaf }
     };
-    if let Some(cols) = viewport
-        .and_then(|v| v.get("columns"))
-        .and_then(Value::as_array)
-        .filter(|c| !c.is_empty())
+    if let Some(cols) =
+        viewport.and_then(|v| v.get("columns")).and_then(Value::as_array).filter(|c| !c.is_empty())
     {
         let Some(col) =
             cols.iter().find(|c| c.get("layout").is_some_and(|n| json_contains_pane(n, pane_id)))
@@ -122,10 +116,8 @@ pub(in crate::state) fn retarget_chain(
     placement: &mut Value,
     panes: &HashMap<String, SplitPane>,
 ) -> bool {
-    let Some(cells) = placement
-        .get_mut("chain")
-        .and_then(|c| c.get_mut("cells"))
-        .and_then(Value::as_array_mut)
+    let Some(cells) =
+        placement.get_mut("chain").and_then(|c| c.get_mut("cells")).and_then(Value::as_array_mut)
     else {
         return false;
     };

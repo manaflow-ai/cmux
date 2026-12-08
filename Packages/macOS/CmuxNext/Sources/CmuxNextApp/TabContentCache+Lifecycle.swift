@@ -2,17 +2,7 @@ import AppKit
 import CmuxNextBridge
 import CmuxNextBrowser
 
-/// Presentation, warm set and the content lifecycle of `TabContentCache`
-/// (plans/cmux-next/tab-lifecycle.md).
-///
-/// The ledger says which pane presents a tab and whether it renders; each
-/// rendering change becomes one `ContentLifecycle` event, and its effects
-/// are applied here synchronously and in order. Nothing between an event
-/// and its effects awaits, and the only asynchronous steps (a terminal
-/// preview, a page being created or restored) come back with the token of
-/// the effect that started them and are dropped when it is no longer
-/// current. That is what keeps a late completion from hiding, showing or
-/// reparenting the view of a newer selection.
+/// Presentation, warm set, and content lifecycle of `TabContentCache` (tab-lifecycle.md).
 extension TabContentCache {
     // MARK: Presentation
 
@@ -40,6 +30,7 @@ extension TabContentCache {
         let owner = ObjectIdentifier(presenter)
         apply(ledger.removeOwner(owner))
         presenters[owner] = nil
+        withdrawnBy = withdrawnBy.filter { $0.value.value != nil && $0.value.value !== presenter }
     }
 
     /// The pane presenting `key`, if any.
@@ -92,8 +83,10 @@ extension TabContentCache {
     /// go keeping their session.
     /// `byPerson`: the person's Hibernate Workspace (its pages never wake on a hover).
     func hibernateTabs(_ keys: [String], byPerson: Bool = false) {
+        let pressured = (hibernation?.pressure ?? .normal) != .normal
         for key in keys {
-            evictHiddenTerminal(key); lastFrames.stow(key) // its last frame goes to disk (TerminalDormantFrames)
+            let targetSize = (lastPresenter(of: key) as? PaneController).flatMap { paneTargetTerminalContentSize($0) }
+            evictHiddenTerminal(key); lastFrames.stow(key, targetSize: targetSize, underMemoryPressure: pressured)
             if browsers[key] != nil { hibernation?.hibernateForWorkspace(key, byPerson: byPerson) }
             hibernation?.agentPages?.pages.releaseForWorkspace(key)
         }

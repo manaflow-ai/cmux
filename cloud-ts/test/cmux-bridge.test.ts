@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { expect } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { gitRepoOf, promptText, repoOf, splitModel, promptParts } from "../apps/cmux-bridge/src/bridge.ts";
 import { passwordSession } from "../packages/client/src/auth.ts";
-import { start } from "../server/control/src/main.ts";
+import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 import { makeRepo } from "./repo-fixture.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
@@ -17,7 +17,7 @@ import { removeDir, tempDir } from "./tmp.ts";
 
 const BRIDGE = resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts");
 const dir = tempDir("bridge-test");
-let app: Awaited<ReturnType<typeof start>>;
+let app: Plane;
 const kept: Record<string, string | undefined> = {};
 
 beforeAll(async () => {
@@ -69,6 +69,8 @@ function bridge(env: Record<string, string> = {}) {
       // This computer's own GitHub login never rides into a test (test/cmux-moves.test.ts covers the ride).
       CMUX_CLOUD_V2_GITHUB_LOGIN: "off",
       CMUX_CLOUD_V2_HOST: "off",
+      // Nor this computer's settings file (a test names its own: Default Machine Size below).
+      CMUX_NEXT_CONFIG_FILE: `${dir}/no-settings.json`,
       ...env,
     },
   });
@@ -266,6 +268,24 @@ test("thinking, a tool call and a permission card reach cmux, and the answer rea
   b.stop();
 }, 30_000);
 
+test("a backend with Cloud switched off, or an API that does not carry it, says Cloud is not available, with no address", async () => {
+  for (const body of [{ error: "cloud v2 is off", code: "cloud_v2.off" }, { code: "route.not_found", message: "no route" }, { error: { code: "route.not_found", message: "no route" } }]) {
+    const api = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json(body, { status: 404 }) });
+    const b = bridge({ CMUX_CLOUD_V2_URL: `http://127.0.0.1:${api.port}/v1/cloud/v2` });
+    await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const { sessionId } = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+    const said = await prompt(b, sessionId, "hi").then(
+      (r) => JSON.stringify(r) + JSON.stringify(b.updates),
+      (e: Error) => e.message,
+    );
+    expect(said, JSON.stringify(body)).toContain("Cloud is not available right now");
+    expect(said).not.toMatch(/127\.0\.0\.1|cloud v2|cloud_v2|no route/i);
+    expect(said).toContain('"code":"cloud_start_failed"');
+    b.stop();
+    api.stop(true);
+  }
+}, 30_000);
+
 test("a control plane that is not there fails the prompt in words, and the chat can try again", async () => {
   const b = bridge({ CMUX_CLOUD_V2_URL: "http://127.0.0.1:1" });
   await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
@@ -394,6 +414,26 @@ test("the pickers are the harness's own: its models, modes, efforts and other se
     ["cloud_machine_size", "cloud", "sm", "sm,md,lg,xl,2xl"],
   ]);
   b.stop();
+}, 30_000);
+
+test("a new chat's machine size is the person's Default Machine Size setting, unless the environment names one", async () => {
+  // Settings > Machines > Default Machine Size was the first Cloud's only: a Cloud v2 chat that picked no size
+  // started on the bridge's own default whatever the person had set.
+  const settings = `${dir}/settings-size.json`;
+  writeFileSync(settings, `{\n  // the person's default\n  "cloud.defaultMachineSize": "lg",\n}\n`);
+  const sizeOf = async (env: Record<string, string>) => {
+    const b = bridge(env);
+    await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const made = await b.peer.request<Pickers>("session/new", { mcpServers: [] });
+    b.stop();
+    return made.configOptions.find((o) => o.id === "cloud_machine_size")?.currentValue;
+  };
+  expect(await sizeOf({ CMUX_NEXT_CONFIG_FILE: settings })).toBe("lg");
+  expect(await sizeOf({ CMUX_NEXT_CONFIG_FILE: settings, CMUX_CLOUD_V2_SIZE: "md" })).toBe("md");
+  // Auto, or a value that is no size, leaves the bridge's own default.
+  writeFileSync(settings, `{ "cloud": { "defaultMachineSize": "auto" } }`);
+  expect(await sizeOf({ CMUX_NEXT_CONFIG_FILE: settings })).toBe("sm");
+  expect(await sizeOf({})).toBe("sm");
 }, 30_000);
 
 test("a Claude chat lists Claude Code's Auto before any machine reports its modes, so cmux can start it there", async () => {

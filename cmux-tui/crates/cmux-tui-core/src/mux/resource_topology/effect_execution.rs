@@ -887,14 +887,8 @@ impl Mux {
         // A conversation tab's split (`conversation-tab-split-v1`): its one
         // `pane-added` carries the client transaction.
         let transaction = intent["fields"].as_object().and_then(frontend_browser_transaction);
-        let around = intent
-            .get("fields")
-            .and_then(|fields| fields.get(AROUND_SPLIT_FIELD))
-            .and_then(Value::as_u64);
-        let reopen_chain = intent
-            .get("fields")
-            .and_then(Value::as_object)
-            .and_then(crate::state::closed_pane_chain::ReopenChainPlan::from_fields);
+        let (around, reopen_chain, sizing) =
+            crate::state::layout_sizing::split_intent_fields(intent, AROUND_SPLIT_FIELD);
         let attached = (|| -> anyhow::Result<(TreeDelta, ScreenId, CreatedTerminalEffect)> {
             let mut state = self.state.lock().unwrap();
             // A reserved pane id that became taken since preparation is
@@ -962,6 +956,7 @@ impl Mux {
                     ratio,
                     true,
                     reopen_chain.as_ref(),
+                    sizing,
                     pane_ids,
                 )?;
             } else if screen.layout_columns_active() {

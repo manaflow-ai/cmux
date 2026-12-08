@@ -10,6 +10,11 @@ A dev build also sets CMUX_BUILD_SPACE=dev:<slug> (sent as X-Cmux-Build-Space; t
 CMUX_MOBILE_BUILD_SPACE still works). A malformed value stops the host at start.
 
   --print-device-id   print this Mac's device id and exit
+  standby --bundle-id ID [--dir DIR]
+                      the standby helper the app installs as a login item when the person turns on
+                      \"Let Your Phone Start cmux\": holds this Mac's standby socket with the standby
+                      key from ~/Library/Application Support/cmux-mobile-standby/ID (no account
+                      credentials) and starts the app hidden when a paired phone asks
   links [--state-dir DIR] [--all] [--json]
                       print each connected phone's link: transport, path (direct-lan,
                       direct-internet, direct-tailnet, turn, turn-tls, https-relay), candidate
@@ -54,14 +59,29 @@ async fn main() -> Result<()> {
             print!("{}", cmux_mobile_host::link_board::cli(&args, env_dir, &root)?);
             return Ok(());
         }
+        Some("standby") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            return cmux_mobile_host::standby_helper::main(&args).await;
+        }
         Some(other) => anyhow::bail!("unknown argument {other}\n\n{HELP}"),
         None => {}
     }
     #[cfg(unix)]
     cmux_mobile_host::size_release::exit_on_sigterm();
     let supplied = cmux_mobile_host::control::enabled().then(cmux_mobile_host::control::spawn_stdin_reader);
+    let standby = supplied.as_ref().map(|supplied| (supplied.standby.clone(), supplied.devices.clone()));
     let config = cmux_mobile_host::config::HostConfig::from_env(supplied)?;
     tracing::info!(device_id = config.device_id, team = config.team_id, "starting");
+    // Starting cmux from a phone (`mobile.startFromPhone`): only for an app that supervises hostd.
+    if let Some((wanted, devices)) = standby {
+        tokio::spawn(cmux_mobile_host::standby_setup::run(
+            cmux_mobile_host::standby_setup::Setup::supervised(&config),
+            std::sync::Arc::new(cmux_mobile_host::auth::Tokens::new(config.tokens.clone())),
+            config.build_space.clone(),
+            wanted,
+            devices,
+        ));
+    }
     // `run` returns only when retrying cannot help (the owner removed this Mac, or another
     // account owns its device id): exit with that status so a supervisor does not restart it as is.
     let stopped = cmux_mobile_host::host::run(config).await?;

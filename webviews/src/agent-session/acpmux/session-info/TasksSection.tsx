@@ -25,7 +25,7 @@ import { rowIconSize } from "../icons/iconSize";
 import { openCommand } from "../processTerminal";
 import { useNow } from "../subagents/subagentGroupModel";
 import type { SummaryWakeup } from "../summary/sessionSummary";
-import { arrivalKey, sendLabel, splitCommands, type BackgroundCommand } from "./processes";
+import { arrivalKey, sendLabel, splitCommands, stopId, type BackgroundCommand } from "./processes";
 import { scheduledTrailing, splitScheduled, useScheduledClock, type ScheduledEntry } from "./scheduled";
 import { SessionInfoFold } from "./SessionInfoSection";
 import { TASK_ICONS } from "./taskIcons";
@@ -117,8 +117,8 @@ export function TasksSection({
           )}
           {state !== undefined && <span className="acpmux-session-info-task__state">{state}</span>}
         </button>
-        {command.state === "running" && command.processId && onStop && (
-          <StopButton id={command.processId} name={command.command} stop={onStop} solid />
+        {command.state === "running" && stopId(command) && onStop && (
+          <StopButton id={stopId(command)!} name={command.command} stop={onStop} solid />
         )}
       </li>
     );

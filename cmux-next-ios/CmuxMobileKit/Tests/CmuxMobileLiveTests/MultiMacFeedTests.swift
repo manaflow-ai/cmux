@@ -151,7 +151,7 @@ import Testing
         var started = Set<String>()
         let deadline = Task {
             // A watchdog only: it ends the streams if the two calls never both enter.
-            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            do { try await Task.sleep(for: .seconds(60)) } catch { return } // test: a watchdog that only ends a hang; it is cancelled once both calls enter
             record.finish()
             resume.finish()
         }

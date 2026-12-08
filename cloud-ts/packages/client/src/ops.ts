@@ -25,7 +25,7 @@ import type { EnvironmentBuild, EnvironmentBuildResponse, EnvironmentInfo } from
 import type { GithubConnectResponse, GithubReposResponse, GithubStatus, GithubThreadStatus } from "@cloud-ts/protocol/ext/github";
 import type { LimitsResponse, MachineLifecycleResponse, SnapshotInfo, SparesResponse } from "@cloud-ts/protocol/ext/lifecycle";
 import type { RepoCdResponse, RepoListResponse, RepoSpec } from "@cloud-ts/protocol/ext/repo";
-import { type CloudClient, CloudError } from "./index.ts";
+import { type CloudClient, CloudError, liveUrl } from "./index.ts";
 
 // The operations behind both the CLI (apps/cli) and the MCP tools (mcp.ts): one function per
 // verb, plain JSON in and out (snake_case keys, like the current Cloud's answers), so a command
@@ -82,6 +82,8 @@ export type OpsOpts = {
   sendLive?: (m: ToControl) => Promise<void>;
   /** Aborted when the caller went away: a waiting op answers the state so far. */
   signal?: AbortSignal;
+  /** Every event a waiting op reads of the chat it waits on, as it arrives (a caller that answers one, e.g. a login asked for). */
+  onEvent?: (threadId: string, e: StoredEvent) => void;
 };
 
 export type MachineView = ReturnType<typeof machineView>;
@@ -217,6 +219,8 @@ class Turn {
   question: Extract<ChatEvent, { t: "question" }> | undefined;
   queue: QueuedPrompt[] = [];
   options: SessionOptions | undefined;
+  /** How the chat's folder came to its machine (protocol ext/folder.ts `FolderArrived`), once it is there. */
+  folder: { mode: string; transport?: string | null } | undefined;
   prompted = false;
   private over = false; // a turn ended and another follows from the queue
   lastSeq: number;
@@ -279,6 +283,11 @@ class Turn {
       case "error":
         this.error = ev.message;
         return;
+      case "raw": {
+        const d = ev.kind === "folder" && ev.data && typeof ev.data === "object" ? (ev.data as { mode?: unknown; transport?: unknown }) : undefined;
+        if (typeof d?.mode === "string") this.folder = { mode: d.mode, ...(d.mode === "projected" ? { transport: typeof d.transport === "string" ? d.transport : null } : {}) };
+        return;
+      }
       case "status":
         if (ev.status === "error") this.error ??= ev.detail ?? "the agent failed";
         return;
@@ -310,6 +319,7 @@ class Turn {
         : {}),
       ...(this.queue.length ? { queued: this.queue.map((q) => ({ prompt_id: q.id, text: q.text })) } : {}),
       ...(this.options ? { options: optionsView(this.options) } : {}),
+      ...(this.folder ? { folder: this.folder } : {}),
       last_seq: this.lastSeq,
     };
   }
@@ -378,13 +388,20 @@ export class Ops {
     };
     const poll = async () => {
       let wait = 15;
+      let failingSince = 0;
       while (!stopped) {
         try {
           const [events, thread] = await Promise.all([this.client.events(threadId, cursor), this.client.thread(threadId)]);
+          failingSince = 0;
           deliver(events, thread);
         } catch (e) {
-          if (!stopped) on({ error: (e as Error).message });
-          return;
+          // A backend that is restarting (a deploy) answers nothing for a few seconds: the chat is still there.
+          const status = (e as { status?: number }).status;
+          const passing = status === undefined || status >= 500 || status === 429;
+          failingSince ||= Date.now();
+          if (stopped) return;
+          if (!passing || Date.now() - failingSince > 30_000) return on({ error: (e as Error).message });
+          wait = 500;
         }
         await sleep(wait);
         wait = Math.min(wait * 1.5, 250);
@@ -392,8 +409,7 @@ export class Ops {
     };
     if (this.o.watch === "poll" || typeof WebSocket === "undefined") void poll();
     else {
-      const u = new URL("/v1/live", this.client.o.baseUrl.replace(/^http/, "ws"));
-      if (this.client.o.token) u.searchParams.set("token", this.client.o.token);
+      const u = liveUrl(this.client.o);
       ws = new WebSocket(u);
       let fellBack = false;
       const fallback = () => {
@@ -434,6 +450,12 @@ export class Ops {
       turn = new Turn(0);
       for (const e of events) turn.feed(e);
       if (turn.reply) a.onText?.(turn.reply);
+      // What the chat said just before this caller began to watch may still wait on an answer (a login asked for
+      // while the agent's model call is held): the caller hears the last half minute of a turn that is not over.
+      if (a.waitMs > 0 && this.o.onEvent && !settled(turn.state(thread))) {
+        const from = Date.now() - 30_000;
+        for (const e of events) if (e.ts >= from) this.o.onEvent(threadId, e);
+      }
     } else turn = new Turn(a.since);
     let timedOut = false;
     if (a.waitMs > 0 && !(a.since === undefined && settled(turn.state(thread)))) {
@@ -453,7 +475,10 @@ export class Ops {
         const stop = this.watch(threadId, turn.lastSeq, (m) => {
           if (m.error) return done(new OpError("chat.watch_failed", m.error));
           if (m.thread) thread = m.thread;
-          for (const e of m.events ?? []) turn.feed(e, a.onText);
+          for (const e of m.events ?? []) {
+            if (e.seq > turn.lastSeq) this.o.onEvent?.(threadId, e);
+            turn.feed(e, a.onText);
+          }
           if (settled(turn.state(thread))) done();
         });
         if (this.o.signal?.aborted) giveUp();
@@ -477,8 +502,7 @@ export class Ops {
 
   private async sendLive(m: ToControl) {
     if (this.o.sendLive) return this.o.sendLive(m);
-    const u = new URL("/v1/live", this.client.o.baseUrl.replace(/^http/, "ws"));
-    if (this.client.o.token) u.searchParams.set("token", this.client.o.token);
+    const u = liveUrl(this.client.o);
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(u);
       ws.onopen = () => {
@@ -1230,6 +1254,8 @@ export class Ops {
     timeout_s?: number;
     onText?: (s: string) => void;
     onCreated?: (t: ThreadInfo) => void;
+    /** More fields of the start a caller prepared itself (a folder of this computer, a carried login, the caller's own id for the chat). */
+    extra?: Record<string, unknown>;
   }): Promise<OpResult> {
     const t0 = performance.now();
     let agent = a.agent;
@@ -1273,6 +1299,7 @@ export class Ops {
     }
     // Resolved here so an unknown name fails this call, not the chat a moment later.
     if (a.environment) req.environmentId = (await this.environment(a.environment)).id;
+    if (a.extra) Object.assign(req, a.extra);
     const tReq = performance.now();
     let thread = await this.core("chat", this.client.createThread(req as CreateThreadRequest));
     const request = performance.now() - tReq;
@@ -1323,7 +1350,8 @@ export class Ops {
       await sleep(20);
       t = await this.core(`chat ${t.id}`, this.client.thread(t.id));
     }
-    if (t.status === "error") throw new OpError("chat.failed", "the chat failed to start; `chat read` shows why");
+    // A chat that never started says so here; one that ended later (its machine was deleted) is refused by Cloud, in Cloud's words.
+    if (t.status === "error" && t.marks.session_ready === undefined) throw new OpError("chat.failed", "the chat failed to start; `chat read` shows why");
     if (t.marks.session_ready === undefined) throw new OpError("chat.not_ready", "the chat's agent is not ready yet; try again", EXIT.timeout);
     const after = t.lastSeq;
     const sent = await this.core(`chat ${t.id}`, this.client.prompt(t.id, a.text, a.steer ? { steer: true } : undefined));
@@ -1374,6 +1402,32 @@ export class Ops {
       truncated: events.length < total,
       events: events.map((e) => ({ seq: e.seq, ts: e.ts, ...e.ev })),
     };
+  }
+
+  /** Removes one chat, or every chat that ended in an error (`errored`): the record and its log; machines stay. */
+  async chatDelete(a: { thread?: string; errored?: boolean }) {
+    if (a.thread) {
+      const t = await this.thread(a.thread);
+      try {
+        await this.client.deleteThread(t.id);
+      } catch (e) {
+        // The chat was just read, so a "no such route" here is the backend's: one older than this command, not a chat that is gone.
+        if (e instanceof CloudError && e.noRoute) throw new OpError("server.unavailable", "this backend cannot remove chats yet (it is older than this command); the chat is still there", EXIT.unavailable, { route: "DELETE /v1/threads/:id" });
+        throw toOpError(e, `chat ${t.id}`, false);
+      }
+      return { deleted: [t.id], failed: [] as string[] };
+    }
+    if (!a.errored) throw new OpError("usage", "name a chat, or pass errored to remove every chat that failed", EXIT.usage);
+    const all = await this.core("chats", this.client.threads());
+    const deleted: string[] = [];
+    const failed: string[] = [];
+    for (const t of all.filter((x) => x.status === "error")) {
+      await this.client.deleteThread(t.id).then(
+        () => deleted.push(t.id),
+        () => failed.push(t.id),
+      );
+    }
+    return { deleted, failed };
   }
 
   async chatInterrupt(a: { thread: string }) {
@@ -1463,10 +1517,14 @@ function oneOf(what: string, v: string | undefined, allowed: readonly string[]):
 export function toOpError(e: unknown, what = "request", areaRoute = false): OpError {
   if (e instanceof OpError) return e;
   if (e instanceof CloudError) {
-    if (e.status === 401) return new OpError("auth.required", `not signed in to this server (${e.message}); run \`cloud-ts login\``, EXIT.auth);
-    if (e.status === 403) return new OpError("auth.forbidden", `not allowed: ${e.message}`, EXIT.auth, { status: 403 });
+    // The server's own code for a refusal (a plan gate, a team the caller is not in), kept beside this layer's code:
+    // a caller that speaks the server's vocabulary reads `backend_code`.
+    const said = e.refusal ? { backend_code: e.refusal.code, backend_message: e.message, ...(e.refusal.details ? { backend_details: e.refusal.details } : {}) } : {};
+    if (e.status === 401) return new OpError("auth.required", `not signed in to this server (${e.message}); run \`cloud-ts login\``, EXIT.auth, { status: 401, ...said });
+    if (e.status === 403) return new OpError("auth.forbidden", `not allowed: ${e.message}`, EXIT.auth, { status: 403, ...said });
+    if (e.refusal && e.status !== 404) return new OpError("server.refused", e.message || `${what} failed (${e.status})`, EXIT.failed, { status: e.status, ...said });
     if (e.noRoute && areaRoute) return new OpError("server.unavailable", `not available on this server: ${what} (${e.status})`, EXIT.unavailable, { route: what });
-    if (e.status === 404) return new OpError("not_found", e.message && !/^not found$/i.test(e.message) ? e.message : `${what}: not found`, EXIT.notFound);
+    if (e.status === 404) return new OpError("not_found", e.message && !/^not found$/i.test(e.message) ? e.message : `${what}: not found`, EXIT.notFound, e.refusal ? said : undefined);
     return new OpError("server.refused", e.message || `${what} failed (${e.status})`, EXIT.failed, { status: e.status });
   }
   const msg = (e as Error)?.message ?? String(e);

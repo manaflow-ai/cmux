@@ -716,6 +716,9 @@ class LookFailedTest(unittest.TestCase):
         self.assertIn("cmux-ci hot-verify 61289 --look --record", desc)
         self.assertLessEqual(len(desc), 140)
         self.assertIn("one more look is queued", u.look_failed(self.CANCELLED, 1, again=True)[1])
+        # one more look queued: no verdict yet, so pending, never failure; no look coming: failure
+        self.assertEqual("pending", u.look_failed(self.CANCELLED, 1, again=True)[0])
+        self.assertEqual("failure", u.look_failed(self.CANCELLED, 1)[0])
         self.assertLessEqual(len(u.look_failed("x " * 200, 1)[1]), 140)
         self.assertIn("no reason given", u.look_failed("", 1)[1])
 

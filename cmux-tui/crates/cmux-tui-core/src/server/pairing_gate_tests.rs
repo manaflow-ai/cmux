@@ -145,3 +145,27 @@ fn the_in_process_tui_approves_a_pairing() {
         Ok(PairingDecision::Approved { .. })
     ));
 }
+
+/// T45 (Aziz: "except for the act of approving a phone to be a remote control to the mac"): a
+/// phone sends what the app sends, over the app's own verified connection, but never approves a
+/// pairing; it may still deny one.
+#[test]
+fn a_remote_device_on_the_apps_connection_cannot_approve_a_pairing() {
+    let mux = mux("remote-device");
+    let phone = verified_app(&mux);
+    let info = json!({"id": "info", "cmd": "set-client-info", "name": "iPhone", "kind": "ios",
+        "device_id": "phone-1", "remote": true});
+    assert_eq!(send(&mux, &phone, &info)["ok"], true);
+    let (challenge, decision) = mux.begin_pairing("127.0.0.1".parse().unwrap()).unwrap();
+    let reply = send(&mux, &phone, &legacy(challenge.id, true));
+    assert_eq!(reply["ok"], false, "legacy approve: {reply}");
+    assert!(reply.to_string().contains("can approve a pairing"), "legacy refusal reason: {reply}");
+    let reply = send(&mux, &phone, &resolve(challenge.id, "accept", "pairing-gate-remote"));
+    assert_eq!(reply["error"]["code"], "origin.forbidden", "{reply}");
+    assert_eq!(reply["error"]["details"]["reason"], "pairing_approval_needs_human", "{reply}");
+    assert_eq!(mux.pending_pairings().len(), 1, "the request must stay pending");
+    assert!(decision.try_recv().is_err(), "a remote device approved a pairing");
+    let reply = send(&mux, &phone, &resolve(challenge.id, "reject", "pairing-gate-remote-reject"));
+    assert_eq!(reply["ok"], true, "resource reject: {reply}");
+    assert_eq!(decision.recv_timeout(Duration::from_secs(1)).unwrap(), PairingDecision::Denied);
+}

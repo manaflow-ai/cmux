@@ -79,8 +79,14 @@ ALLOWED_LISTENERS = {
     "the page hides, so they don't replay on return, as VirtualTranscript.tsx does; reads no data",
     (f"{ACPMUX}/list/useListFolds.tsx", "visibilitychange"): "settles a fold in flight and removes its "
     "copies as the page hides, so none stays frozen over the rows; reads no data",
+    (f"{ACPMUX}/list/TanStackTranscript.tsx", "visibilitychange"): "re-runs deferred cold-open scroll "
+    "positioning and re-pins bottom when a following tab shows again; reads no data",
     (f"{ACPMUX}/transcript/useHiddenRelease.ts", "visibilitychange"): "lets a hidden page's rows go and "
     "draws them again when it shows, for both lists; reads no data",
+    (f"{ACPMUX}/transcript/useHiddenRelease.ts", "pageshow"): "restores rows released while hidden if a "
+    "page returns without a fresh visibilitychange; reads no data",
+    (f"{ACPMUX}/transcript/useHiddenRelease.ts", "focus"): "restores rows released while hidden when the "
+    "window gains focus while drawn; reads no data",
     (f"{ACPMUX}/conversation/sendTuck.ts", "visibilitychange"): "ends a send's tuck animation and "
     "removes its copies as the page hides; reads no data",
     (f"{ACPMUX}/conversation/turnEndFold.ts", "visibilitychange"): "settles a turn-end fold in flight as "

@@ -7,9 +7,8 @@ import Testing
 /// Leo on LTE, 2026-11-12: "thjs chatters too often with connectivity". A chat message sent
 /// while the link is down for a moment waits for it, as the terminal's keys do, and goes once
 /// the link is back: in order, each once, with no notice. Only a real outage (past the
-/// window) brings the draft back with what happened. And the "Full access is off" notice is
-/// the Mac's word on what the message needs, never a reconnect's: it goes once a connection
-/// says Full access covers the phone.
+/// window) brings the draft back with what happened. A refusal the Mac sends (Full access the
+/// person turned off on the Mac) comes back in the Mac's own words, never a reconnect's.
 @MainActor
 @Suite struct ChatPromptBlipTests {
     /// The fake acpmux: the prompts it got (text, promptId, resend), and whether this phone's
@@ -116,10 +115,11 @@ import Testing
         #expect(mac.prompts.isEmpty)
     }
 
-    /// Leo's lanes run in Bypass permissions, and his phone's Full-access setting was off: a
-    /// message to one is refused, truly. The draft comes back with what to change; a reconnect
-    /// alone shows nothing, and a connection that says Full access is on clears the notice.
-    @Test func fullAccessNoticeIsTheMacsWordAndClearsOnReconnectWithAccess() async throws {
+    /// A phone the person turned Full access off for on the Mac (their own choice, kept by T45):
+    /// a message the Mac refuses comes back with the Mac's own sentence, never a notice of the
+    /// phone's. A reconnect by itself shows nothing, and once the person turns it back on the next
+    /// send goes as it is.
+    @Test func aFullAccessRefusalIsTheMacsOwnSentence() async throws {
         let mac = Mac(fullAccess: false)
         let (hub, link, _, store) = try await openChat(mac)
         defer { withExtendedLifetime(hub) {} }
@@ -131,15 +131,15 @@ import Testing
 
         store.send(prompt: "keep going")
         await settle { store.clientError != nil }
-        #expect(store.clientError == AgentChatStore.fullAccessOffPromptNotice)
+        #expect(store.clientError == "Full access is off for this device: turn it on for this device in Settings > Devices on the Mac")
         #expect(store.returnedDraft?.text == "keep going", "the message is not lost")
         #expect(mac.prompts.isEmpty)
 
-        // Turned on on the Mac: the next connection says so, and the notice goes.
+        // Turned on on the Mac: the next send goes, with no notice left.
         mac.fullAccess = true
-        await hub.bind(nil)
-        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
-        await settle { store.clientError == nil }
+        store.send(prompt: "keep going")
+        await settle { !mac.prompts.isEmpty }
+        #expect(mac.prompts.map(\.text) == ["keep going"])
         #expect(store.clientError == nil)
     }
 }

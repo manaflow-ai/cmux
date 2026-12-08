@@ -1,6 +1,6 @@
 // A page never meets acpmux's per-connection work limit from its own requests (requestBudget.ts).
-// Leo, 2026-10-29, with "connection request limit reached" above the composer: "i dont fucking know
-// why the cmux next app is fuckign chugging along". The daemon here answers at most 64 work requests
+// Leo, 2026-10-29, with "connection request limit reached" above the composer: "i dont know
+// why the cmux next app is chugging along". The daemon here answers at most 64 work requests
 // of the connection at a time and refuses the next with `connection.busy`, like acpmux
 // (`REQUEST_WORK_LIMIT`); a request the page stopped waiting for keeps its slot until it is answered.
 import { afterAll, beforeAll, expect, test } from "bun:test";

@@ -8,7 +8,7 @@ import CmuxNextTabs
 import Foundation
 import Testing
 
-/// Leo 2026-10-21: "there's some bullshit where when i close a tab in the browser then it
+/// Leo 2026-10-21: "there's some nonsense where when i close a tab in the browser then it
 /// refocuses immediately back to the agent pane and so when im trying to close all stuff in the
 /// brwoser area tabs... it hopss over to my main pane and closes that". The browser tabs were
 /// opened from the agent chat (a clicked link, the header's Preview), and each one's close gave
