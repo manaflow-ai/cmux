@@ -28813,127 +28813,139 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enable harness %@?"
+            "value": "Enable agent %@?"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ハーネス %@ を有効にしますか？"
+            "value": "エージェント %@ を有効にしますか？"
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "هل تريد تفعيل أداة التشغيل %@؟"
+            "state": "translated",
+            "value": "هل تريد تفعيل الوكيل %@؟"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Omogućiti harness %@?"
+            "state": "translated",
+            "value": "Omogućiti agenta %@?"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Aktivér harness %@?"
+            "state": "translated",
+            "value": "Aktivér agenten %@?"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Harness %@ aktivieren?"
+            "state": "translated",
+            "value": "Agent %@ aktivieren?"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "¿Activar el harness %@?"
+            "state": "translated",
+            "value": "¿Activar el agente %@?"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Activer le harness %@ ?"
+            "state": "translated",
+            "value": "Activer l’agent %@ ?"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Abilitare l’harness %@?"
+            "state": "translated",
+            "value": "Abilitare l’agente %@?"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "បើក harness %@ ឬ?"
+            "state": "translated",
+            "value": "បើកភ្នាក់ងារ %@ ឬ?"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "하네스 %@을(를) 활성화할까요?"
+            "state": "translated",
+            "value": "에이전트 %@을(를) 활성화할까요?"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Aktivere harness %@?"
+            "state": "translated",
+            "value": "Aktivere agenten %@?"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Włączyć harness %@?"
+            "state": "translated",
+            "value": "Włączyć agenta %@?"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ativar o harness %@?"
+            "state": "translated",
+            "value": "Ativar o agente %@?"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Включить харнесс %@?"
+            "state": "translated",
+            "value": "Включить агента %@?"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "เปิดใช้ harness %@ หรือไม่"
+            "state": "translated",
+            "value": "เปิดใช้เอเจนต์ %@ หรือไม่"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "%@ harness'ı etkinleştirilsin mi?"
+            "state": "translated",
+            "value": "%@ ajanı etkinleştirilsin mi?"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Увімкнути харнес %@?"
+            "state": "translated",
+            "value": "Увімкнути агента %@?"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Bật harness %@?"
+            "state": "translated",
+            "value": "Bật tác tử %@?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "启用 harness %@？"
+            "state": "translated",
+            "value": "启用代理 %@？"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "啟用 harness %@？"
+            "state": "translated",
+            "value": "啟用代理 %@？"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent %@ inschakelen?"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktivera agenten %@?"
           }
         }
       }
@@ -30528,127 +30540,139 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enable Harness"
+            "value": "Enable Agent"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ハーネスを有効にする"
+            "value": "エージェントを有効にする"
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "تفعيل أداة التشغيل"
+            "state": "translated",
+            "value": "تفعيل الوكيل"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Omogući harness"
+            "state": "translated",
+            "value": "Omogući agenta"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Aktivér harness"
+            "state": "translated",
+            "value": "Aktivér agent"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Harness aktivieren"
+            "state": "translated",
+            "value": "Agent aktivieren"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Activar harness"
+            "state": "translated",
+            "value": "Activar agente"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Activer le harness"
+            "state": "translated",
+            "value": "Activer l’agent"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Abilita harness"
+            "state": "translated",
+            "value": "Abilita agente"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "បើក Harness"
+            "state": "translated",
+            "value": "បើកភ្នាក់ងារ"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "하네스 활성화"
+            "state": "translated",
+            "value": "에이전트 활성화"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Aktiver harness"
+            "state": "translated",
+            "value": "Aktiver agent"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Włącz harness"
+            "state": "translated",
+            "value": "Włącz agenta"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ativar harness"
+            "state": "translated",
+            "value": "Ativar agente"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Включить харнесс"
+            "state": "translated",
+            "value": "Включить агента"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "เปิดใช้ Harness"
+            "state": "translated",
+            "value": "เปิดใช้เอเจนต์"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Harness'ı etkinleştir"
+            "state": "translated",
+            "value": "Ajanı etkinleştir"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Увімкнути харнес"
+            "state": "translated",
+            "value": "Увімкнути агента"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Bật harness"
+            "state": "translated",
+            "value": "Bật tác tử"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "启用 Harness"
+            "state": "translated",
+            "value": "启用代理"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "啟用 Harness"
+            "state": "translated",
+            "value": "啟用代理"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent inschakelen"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktivera agent"
           }
         }
       }

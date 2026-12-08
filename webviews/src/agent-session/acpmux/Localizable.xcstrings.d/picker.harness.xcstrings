@@ -6,129 +6,129 @@
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "الوكيل"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI agent"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI-agent"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "KI-Agent"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Harness"
+            "value" : "Agent"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent IA"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ハーネス"
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェント"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារ"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "하네스"
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "KI-agent"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent AI"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Обвязка"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "เอเจนต์"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajan"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác tử"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理"
           }
         }
       }

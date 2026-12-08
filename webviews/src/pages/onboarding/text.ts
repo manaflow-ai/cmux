@@ -230,14 +230,15 @@ export function importStatus(strings: Strings, importer: ImportState): string {
 }
 
 /** The Computer Use footer's line on why Allow cannot help, or null. */
-export function computerUseNote(strings: Strings, note: ComputerUseState["note"]): string | null {
+/** `appName` is the running app's channel (cmux, cmux NIGHTLY…): a release user is never told to install NIGHTLY. */
+export function computerUseNote(strings: Strings, note: ComputerUseState["note"], appName = "cmux"): string | null {
   switch (note) {
     case "helperFailed":
       return strings.t("onboarding.computerUse.helper.failed");
     case "helperVersionMismatch":
-      return strings.t("onboarding.computerUse.helper.versionMismatch");
+      return strings.format("onboarding.computerUse.helper.versionMismatch", appName);
     case "unavailable":
-      return strings.t("onboarding.computerUse.helper.unavailable");
+      return strings.format("onboarding.computerUse.helper.unavailable", appName);
     case "off":
       return strings.t("onboarding.computerUse.off");
     default:

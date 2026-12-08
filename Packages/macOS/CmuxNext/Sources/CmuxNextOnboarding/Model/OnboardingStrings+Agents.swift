@@ -6,6 +6,6 @@ extension OnboardingStrings {
     static var agentsTitle: String { String(localized: "onboarding.agents.title", defaultValue: "Agents", bundle: .localizedModule) }
     static var agentsBody: String {
         String(localized: "onboarding.agents.body",
-               defaultValue: "Sign in to the agent CLIs you use. You can also do this later in Settings.", bundle: .localizedModule)
+               defaultValue: "Sign in to the agents you use. You can also do this later in Settings.", bundle: .localizedModule)
     }
 }

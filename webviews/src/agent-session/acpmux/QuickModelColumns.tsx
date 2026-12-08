@@ -2019,14 +2019,9 @@ function Columns({
                     }}
                   >
                     <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
-                    {shown.cloudSoon ? (
-                      <span className="acpmux-cols-detail" data-cloud-coming-soon="">
-                        {t("picker.cloud.comingSoon")}
-                      </span>
-                    ) : (
-                      (shown.cloudReason ?? shown.note) && (
-                        <span className="acpmux-cols-detail">{shown.cloudReason ?? shown.note}</span>
-                      )
+                    {/* No "Runs on Cloud soon" line: a harness Cloud cannot run yet shows its action alone. */}
+                    {!shown.cloudSoon && (shown.cloudReason ?? shown.note) && (
+                      <span className="acpmux-cols-detail">{shown.cloudReason ?? shown.note}</span>
                     )}
                   </DrivenRow>
                 )}
@@ -2079,11 +2074,6 @@ function Columns({
                     <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
                   </DrivenRow>
                 )}
-                {!query && shown?.cloudSoon && !shown.logIn && (
-                  <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true" data-cloud-coming-soon="">
-                    <span className="acpmux-cols-name">{t("picker.cloud.comingSoon")}</span>
-                  </div>
-                )}
                 {!query && shown?.note && shown.setUp && (
                   <DrivenRow
                     kind="button"
@@ -2119,7 +2109,7 @@ function Columns({
                 runs on under it (Lucas 2026-11-12), and its text starts where the levels' does. The
                 column's own label names it for assistive tech. */}
             <div className="acpmux-cols-caption acpmux-cols-tune-head" aria-hidden="true">
-              {t("picker.reasoning")}
+              {t("picker.effort")}
             </div>
             {/* The column's levels and providers scroll on their own, between the Reasoning heading and
                 Fast, which stays fixed at the column's bottom (Lucas 2026-11-12). */}
@@ -2127,7 +2117,7 @@ function Columns({
               className="acpmux-cols-list acpmux-cols-tune"
               data-col-focus={col === 2 ? "" : undefined}
               data-locked={locked ? "" : undefined}
-              aria-label={t("picker.reasoning")}
+              aria-label={t("picker.effort")}
             >
               <div
                 className="acpmux-cols-tune-scroll"

@@ -325,7 +325,7 @@ function SetupShelf({ choices }: { choices: MakeItYoursState }) {
 /** Screen 3: how much agents may do (each mode explained; Full Access, as cmux ships, preselected on a
  * new Mac) and how loudly cmux tells you, each as radios with their line. */
 function TrustScreen({ opened, current }: { opened: WalkValues; current: WalkValues }) {
-  const { strings } = useOnboarding();
+  const { strings, store } = useOnboarding();
   const walk = useWalk();
   const mode = permission(current);
   const computer = computerUse(current);
@@ -387,7 +387,11 @@ function TrustScreen({ opened, current }: { opened: WalkValues; current: WalkVal
                 value={value}
                 aria-label={strings.t(NOISE_KEYS[value])}
                 checked={loud === value}
-                onChange={() => walk(noiseWrites(value, opened, current))}
+                onChange={() => {
+                  walk(noiseWrites(value, opened, current));
+                  // Banners on: macOS asks now, so the first banner isn't the one it holds back to ask.
+                  if (value !== "quiet") store.call("cmux.onboarding.makeItYours.askNotifications", {});
+                }}
               />
               <span className="onb-make-option-text">
                 <span className="onb-make-option-title">{strings.t(NOISE_KEYS[value])}</span>

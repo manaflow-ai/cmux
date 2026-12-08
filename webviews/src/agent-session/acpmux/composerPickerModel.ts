@@ -15,7 +15,10 @@ export const PICKER_LABELS = {
   fullAccessWarning: "picker.fullAccessWarning",
   /// A full-access row while MDM or a team policy keeps full access off (#23322).
   fullAccessManaged: "picker.fullAccessManaged",
-  /// The chip of a chat whose acpmux policy answers every prompt (approve-all) in a mode that asks.
+  /// The one cmux name for every harness's full-access mode (Claude Code's Bypass permissions, Codex's Full access).
+  fullAccess: "picker.fullAccess",
+  /// The chip of a chat whose acpmux policy answers every prompt (approve-all) in a mode that asks:
+  /// not "Full access", which names the harness modes that never ask.
   approvesAll: "picker.approvesAll",
   approvesAllDetail: "picker.approvesAllDetail",
   /// `{percent}` is the share of the context window used.

@@ -6,129 +6,129 @@
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "تتوفر تحديثات للأدوات"
+          "stringUnit": {
+            "state": "translated",
+            "value": "تتوفر تحديثات للوكلاء"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dostupna su ažuriranja harnessa"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dostupna su ažuriranja agenata"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Opdateringer til harnesses er tilgængelige"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opdateringer til agenter er tilgængelige"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness-Updates verfügbar"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent-Updates verfügbar"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Harness updates available"
+            "value" : "Agent updates available"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hay actualizaciones de harness disponibles"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hay actualizaciones de agentes disponibles"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mises à jour de harness disponibles"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mises à jour d’agents disponibles"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Aggiornamenti harness disponibili"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiornamenti degli agenti disponibili"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ハーネスのアップデートがあります"
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントのアップデートがあります"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "មានការធ្វើបច្ចុប្បន្នភាព harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "មានការធ្វើបច្ចុប្បន្នភាពភ្នាក់ងារ"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "하네스 업데이트 사용 가능"
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트 업데이트 사용 가능"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oppdateringer for harnesser er tilgjengelige"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdateringer for agenter er tilgjengelige"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dostępne aktualizacje harnessów"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dostępne aktualizacje agentów"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Atualizações de harness disponíveis"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualizações de agentes disponíveis"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Доступны обновления харнессов"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступны обновления агентов"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "มีอัปเดตสำหรับ harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "มีอัปเดตสำหรับเอเจนต์"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness güncellemeleri var"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajan güncellemeleri var"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Доступні оновлення харнесів"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступні оновлення агентів"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Có bản cập nhật harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Có bản cập nhật tác tử"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "有可用的 Harness 更新"
+          "stringUnit": {
+            "state": "translated",
+            "value": "有可用的代理更新"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "有可用的 Harness 更新"
+          "stringUnit": {
+            "state": "translated",
+            "value": "有可用的代理更新"
           }
         }
       }

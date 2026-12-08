@@ -6,129 +6,129 @@
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} تحديث · {held} مؤجل"
+          "stringUnit": {
+            "state": "translated",
+            "value": "حُدّث: {ticks} · مؤجل لتوفير الطاقة: {held}"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} osvj. · {held} zadržano"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Osvježeno: {ticks} · Odgođeno radi uštede energije: {held}"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} opdat. · {held} holdt"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opdateret: {ticks} · Udskudt for at spare strøm: {held}"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} Ticks · {held} gehalten"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktualisiert: {ticks} · Zum Energiesparen verzögert: {held}"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{ticks} ticks · {held} held"
+            "value" : "Refreshed: {ticks} · Delayed to save energy: {held}"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} act. · {held} retenidas"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualizado: {ticks} · Retrasado para ahorrar energía: {held}"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} màj · {held} retenues"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualisé : {ticks} · Différé pour économiser l’énergie : {held}"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} agg. · {held} trattenuti"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiornato: {ticks} · Rimandato per risparmiare energia: {held}"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks}回更新 · {held}件保留"
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新: {ticks} · 省エネのため保留: {held}"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} ដង · {held} រង់ចាំ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "បានផ្ទុកឡើងវិញ៖ {ticks} · ពន្យារដើម្បីសន្សំថាមពល៖ {held}"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks}회 갱신 · {held}개 보류"
+          "stringUnit": {
+            "state": "translated",
+            "value": "새로 고침: {ticks} · 에너지 절약을 위해 지연: {held}"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} oppd. · {held} holdt"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdatert: {ticks} · Utsatt for å spare strøm: {held}"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} odśw. · {held} wstrzym."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odświeżono: {ticks} · Opóźniono, by oszczędzać energię: {held}"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} atualiz. · {held} retidas"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualizado: {ticks} · Adiado para economizar energia: {held}"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} обн. · {held} задерж."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновлено: {ticks} · Отложено для экономии энергии: {held}"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "อัปเดต {ticks} · พัก {held}"
+          "stringUnit": {
+            "state": "translated",
+            "value": "รีเฟรชแล้ว: {ticks} · เลื่อนเพื่อประหยัดพลังงาน: {held}"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} güncelleme · {held} bekleyen"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yenilendi: {ticks} · Enerji tasarrufu için ertelendi: {held}"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} онов. · {held} затрим."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оновлено: {ticks} · Відкладено для економії енергії: {held}"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{ticks} lần · {held} đang giữ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã làm mới: {ticks} · Hoãn để tiết kiệm năng lượng: {held}"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "已更新 {ticks} 次 · 暂缓 {held} 个"
+          "stringUnit": {
+            "state": "translated",
+            "value": "已刷新：{ticks} · 为节能而延迟：{held}"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "已更新 {ticks} 次 · 暫緩 {held} 個"
+          "stringUnit": {
+            "state": "translated",
+            "value": "已重新整理：{ticks} · 為節能而延遲：{held}"
           }
         }
       }

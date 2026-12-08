@@ -117,6 +117,7 @@ final class AppOnboardingServices: OnboardingServices {
     }
 
     func openExternal(_ url: URL) { _ = NSWorkspace.shared.openInForeground(url) } // in front: onboarding steps aside for it
+    func requestNotificationPermission() { services.notifications.desktop.askPermissionNow() }
     func importFromFiles(into profile: String?) { BrowserFileImport(services: services).run(profile: profile ?? BrowserProfileRecord.defaultID) }
 
     /// Computer Use Setup's grants (`ComputerUseSetup`, the same state the palette action and Settings show). The step

@@ -251,6 +251,9 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         let finished: Bool
         /// The Screenshots row's screen capture note (``ComputerUseStepModel/confirmsCapture``).
         let confirmsCapture: Bool
+        /// The running app's channel name, for the notes that say which app to install or update
+        /// (``OnboardingStrings/channelAppName(_:)``): never "cmux NIGHTLY" to a release user.
+        let appName: String
 
         func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
@@ -262,9 +265,10 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
             try c.encode(comebacks, forKey: .comebacks)
             try c.encode(finished, forKey: .finished)
             try c.encode(confirmsCapture, forKey: .confirmsCapture)
+            try c.encode(appName, forKey: .appName)
         }
 
-        private enum Keys: String, CodingKey { case helperIcon, rows, allGranted, note, showsRestart, comebacks, finished, confirmsCapture }
+        private enum Keys: String, CodingKey { case helperIcon, rows, allGranted, note, showsRestart, comebacks, finished, confirmsCapture, appName }
     }
 
     /// One background of Make cmux Yours (ops.ts `MakeItYoursBackground`).
@@ -544,7 +548,8 @@ extension OnboardingPageState {
                         GrantRow(pane: pane.rawValue, control: control(pane, model), icon: images.grant(pane))
                     },
                     allGranted: model.allGranted, note: note(model), showsRestart: model.permissions.helperFailed,
-                    comebacks: model.comebacks, finished: model.finished, confirmsCapture: model.confirmsCapture)
+                    comebacks: model.comebacks, finished: model.finished, confirmsCapture: model.confirmsCapture,
+                    appName: OnboardingStrings.channelAppName(Bundle.main.bundleIdentifier))
     }
 
     /// The row's trailing control for the current grants.

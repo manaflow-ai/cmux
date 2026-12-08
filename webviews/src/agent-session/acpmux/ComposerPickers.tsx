@@ -166,7 +166,7 @@ import { contextRingMotion } from "./contextRingMotion.experiment";
 import "./contextRingMotion.css";
 import {
   type ModeIconName,
-  RECOMMENDED_BADGE,
+  DEFAULT_MODE_BADGE,
   type ShownMode,
   cloudPickableModes,
   cloudStartAgent,
@@ -198,7 +198,7 @@ import {
   hintIsKey,
 } from "./composerPickerModel";
 /// A permission mode row: a choice with the harness's own badge and icon (harnessModes.ts).
-type ModeChoice = Omit<Choice, "icon"> & Pick<ShownMode, "recommended" | "icon">;
+type ModeChoice = Omit<Choice, "icon"> & Pick<ShownMode, "starts" | "icon">;
 
 export type SettleTimer = (run: () => void, ms: number) => () => void;
 
@@ -595,7 +595,8 @@ export function ComposerPickers({
   const fastMode =
     fastOption && fastOn && fastOff && fastOn.value !== fastOff.value
       ? {
-          name: fastOption.name ?? t("picker.fastModeSection"),
+          // One name for Fast everywhere (the chip, the menus, /fast), not each harness's own spelling.
+          name: t("picker.chipFast"),
           currentValue: fastOption.currentValue,
           onValue: fastOn.value,
           offValue: fastOff.value,
@@ -1548,7 +1549,9 @@ export function ComposerPickers({
       : undefined
     : startMode;
   const startModeName = shownStart
-    ? (pendingMenu?.rows.find((row) => row.id === shownStart.modeId)?.name ??
+    ? // Full access has one cmux name, whatever the harness calls it (fullAccessLabel).
+      (fullAccessLabel(shownStart.modeId, t) ??
+      pendingMenu?.rows.find((row) => row.id === shownStart.modeId)?.name ??
       shownStart.name ??
       harnessProfiles.get(chipHarness)?.modes?.availableModes.find((choice) => choice.id === shownStart.modeId)?.name ??
       shownStart.modeId)
@@ -2045,6 +2048,16 @@ const MODE_PLACEHOLDER: KeptStartMode = { modeId: "", borrowed: true };
 
 /// The mode a chat starts in before it reports modes: the access chip's inert face (AccessMenu),
 /// replaced in place by the session's own. `modeId` comes from storage: only a string names a mode.
+/// The one cmux name for a full-access mode id (Claude Code's Bypass permissions, Codex's Full access), else nothing.
+function fullAccessLabel(modeId: unknown, t: ReturnType<typeof useT>): string | undefined {
+  return typeof modeId === "string" && unrestricted(modeId) ? t(PICKER_LABELS.fullAccess) : undefined;
+}
+
+/// A full-access row's subtitle: the harness's own name for the mode when it differs from cmux's, then what it does.
+export function fullAccessDetail(ownName: string, cmuxName: string, detail: string): string {
+  return ownName && ownName !== cmuxName ? `${ownName} · ${detail}` : detail;
+}
+
 function PendingMode({ label, modeId, icon }: { label: string; modeId?: unknown; icon?: ModeIconName }) {
   const warning = typeof modeId === "string" && unrestricted(modeId) ? " acpmux-unrestricted" : "";
   return (
@@ -2160,9 +2173,13 @@ function AccessMenu({
   // access, not Manual (cmux#27847). The menu still marks the harness's own mode, which a pick
   // changes. Plan stops edits in the harness itself, so it keeps its name.
   const answeredForYou = approvesAll && reportedMode !== undefined && !unrestricted(value) && !isPlan(value);
+  // Full access reads "Full access" for every harness (Claude Code's Bypass permissions, Codex's Full
+  // access): the row keeps the harness's own name in its subtitle (`fullAccessDetail`).
+  const fullAccessName = t(PICKER_LABELS.fullAccess);
+  const shownName = (choice: ModeChoice) => (unrestricted(choice.id) ? fullAccessName : choice.name);
   const currentMode: ModeChoice | undefined = answeredForYou
     ? { id: value, name: t(PICKER_LABELS.approvesAll), icon: "shield-alert" }
-    : reportedMode;
+    : reportedMode && { ...reportedMode, name: shownName(reportedMode) };
   const fullAccess = answeredForYou || unrestricted(value);
   // The row's fit counts the room of the longest name a pick can show (`.acpmux-mode-room`,
   // composerRowFit.ts), so picking another mode never changes the row's forms: the model chip stays
@@ -2170,7 +2187,7 @@ function AccessMenu({
   // cloud, change modes and stuff"; a wider mode at 400 px took the row's room, and the row's fit
   // shortened the model's level to "Med" to make it). The chip itself hugs its label, its chevron
   // right after it: the label no longer holds that room as blank space ("Auto      ⌄", cmux#68790).
-  const widest = [...modes.map((choice) => choice.name), offMenu?.name, currentMode?.name].reduce<string>(
+  const widest = [...modes.map(shownName), offMenu?.name, currentMode?.name].reduce<string>(
     (longest, name) => (name && name.length > longest.length ? name : longest),
     "",
   );
@@ -2203,23 +2220,23 @@ function AccessMenu({
     (row) => modes[row]?.name ?? "",
     valueIndex >= 0 ? valueIndex : undefined,
   );
-  const badge = t(RECOMMENDED_BADGE);
+  const badge = t(DEFAULT_MODE_BADGE);
   const modeRow = (choice: ModeChoice, index: number, size?: number) => (
     <AccessModeRow
       key={choice.id}
       id={choice.id}
-      name={choice.name}
+      name={shownName(choice)}
       icon={choice.icon}
-      badge={choice.recommended ? badge : undefined}
+      badge={choice.starts ? badge : undefined}
       detail={
         managed && unrestricted(choice.id)
           ? // Managed off outranks an earlier refusal.
             managedReason
           : refusedSet.has(choice.id)
             ? refusedReason
-            : choice.description || unrestricted(choice.id)
-              ? (choice.description ?? warning)
-              : undefined
+            : unrestricted(choice.id)
+              ? fullAccessDetail(choice.name, fullAccessName, choice.description ?? warning)
+              : choice.description || undefined
       }
       disabled={blocked(choice.id)}
       shortcut={numbered && !newTab && index < 9 ? String(index + 1) : undefined}
@@ -2330,7 +2347,7 @@ const AccessModeRow = memo(function AccessModeRow({
   id: string;
   name: string;
   icon?: ModeIconName;
-  /// Claude Code's Recommended badge.
+  /// The Default badge: the mode a new chat starts in.
   badge?: string;
   /// The line under the name: the disabled reason or the description.
   detail?: string;
@@ -2356,7 +2373,7 @@ const AccessModeRow = memo(function AccessModeRow({
       )}
       <span className="acpmux-menu-text">
         {badge !== undefined ? (
-          // The name and Claude Code's Recommended badge on one line.
+          // The name and the Default badge on one line.
           <span className="acpmux-access-title">
             <span className="acpmux-menu-label">{name}</span>
             <span className="acpmux-menu-badge">{badge}</span>

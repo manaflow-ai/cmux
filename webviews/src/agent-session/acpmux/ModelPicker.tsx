@@ -829,7 +829,7 @@ export function ModelPicker(given: ModelPickerProps) {
   const noMatchesText = t("picker.noMatches");
   const starredText = t("picker.starred");
   const addHarnessText = props.addAgentLabel ?? t("modelPicker.addHarness");
-  const fastText = t("picker.fastOn");
+  const fastText = t("picker.chipFast");
   const unavailableText = t("picker.unavailable");
   const notInstalledText = t("harnesses.notInstalled");
   const signInNoteFor = useCallback(
@@ -1451,7 +1451,9 @@ export function ModelPicker(given: ModelPickerProps) {
         const effort = landedEffort(model, typed, index.offersMode(at, typed));
         const fast = landedFast(model, typed);
         // Placed as the index places the harness (ModelSearchIndex.find), by the words the matches were found by.
-        const tier = index.tier(at, words === typed.words ? typed : { ...typed, words }) + (index.holdsWords(at, text) ? 0 : FUZZY_TIER);
+        const tier =
+          index.tier(at, words === typed.words ? typed : { ...typed, words }) +
+          (index.holdsWords(at, text) ? 0 : FUZZY_TIER);
         // The menu heads each harness's matches with its name; one a pick signs in first says so.
         const setup = signInNoteFor(entry);
         const hint = [model.provider, effort, fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
@@ -2039,7 +2041,7 @@ export function ModelPicker(given: ModelPickerProps) {
   // A held pick of another harness draws its own Fast, not the chat's: the chip names what the next
   // message runs.
   const fastOn = held ? held.fast === true : fastMode !== undefined && fastModeIsOn(fastMode);
-  const fastModeText = t("picker.fastMode");
+  const fastModeText = t("picker.chipFast");
   // With its logo hidden, the chip's shortest name also stands in for the row's icon step
   // (composerRowFit.ts `modelMark`), so a narrow row never shows an empty chip.
   const asIcon = showChipIcon ? "" : " icon";
@@ -2583,49 +2585,22 @@ export function ModelPicker(given: ModelPickerProps) {
                         {cloudNeedsConnection(selected) ? signInNote : t("harness.signedOut", { agent: selected.name })}
                       </div>
                     )}
-                    {signInAction && pickerState(selected) === "unsupported" ? (
-                      // Cloud cannot run it yet: the Connect row's second line says so, spaced as "Not connected".
+                    {/* A harness Cloud cannot run yet shows its sign-in alone: no "Runs on Cloud soon" row. */}
+                    {signInAction && (
                       <Button
                         bare
                         type="button"
-                        className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)} !h-auto py-1`}
-                        data-cloud-connect=""
-                        aria-label={`${signInAction.label ?? t("harness.logIn")}, ${t("picker.cloud.comingSoon")}`}
+                        className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
+                        data-cloud-connect={pickerState(selected) === "unsupported" ? "" : undefined}
                         onClick={() => {
                           close();
                           signInAction.run();
                         }}
                       >
-                        <span className="flex min-w-0 flex-1 flex-col items-start">
-                          <span className="acpmux-menu-label max-w-full truncate">
-                            {signInAction.label ?? t("harness.logIn")}
-                          </span>
-                          <span className="text-detail text-muted" data-cloud-coming-soon="">
-                            {t("picker.cloud.comingSoon")}
-                          </span>
+                        <span className="acpmux-menu-label flex-1 truncate">
+                          {signInAction.label ?? t("harness.logIn")}
                         </span>
                       </Button>
-                    ) : (
-                      signInAction && (
-                        <Button
-                          bare
-                          type="button"
-                          className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
-                          onClick={() => {
-                            close();
-                            signInAction.run();
-                          }}
-                        >
-                          <span className="acpmux-menu-label flex-1 truncate">
-                            {signInAction.label ?? t("harness.logIn")}
-                          </span>
-                        </Button>
-                      )
-                    )}
-                    {pickerState(selected) === "unsupported" && !signInAction && (
-                      <div className={emptyNote} data-cloud-coming-soon="">
-                        {t("picker.cloud.comingSoon")}
-                      </div>
                     )}
                   </>
                 ) : selectedOther && blockedProfile(selected) ? (
@@ -2698,7 +2673,11 @@ export function ModelPicker(given: ModelPickerProps) {
                           combo={
                             searching && (parsed.effort || parsed.mode || parsed.fast)
                               ? [
-                                  landedEffort(model, parsed, !!owner && harnessModes(owner).includes(parsed.mode ?? "")),
+                                  landedEffort(
+                                    model,
+                                    parsed,
+                                    !!owner && harnessModes(owner).includes(parsed.mode ?? ""),
+                                  ),
                                   landedFast(model, parsed) ? fastText : undefined,
                                 ]
                                   .filter(Boolean)
@@ -2813,7 +2792,7 @@ export function ModelPicker(given: ModelPickerProps) {
           </div>
           {columnEffort && (
             <PickerChoiceGroup
-              label={t("picker.reasoning")}
+              label={t("picker.effort")}
               name={menuId + "-reasoning"}
               choices={columnEffort.levels.map((level) => ({ value: level.id, name: level.name }))}
               current={columnEffort.current}
@@ -2829,7 +2808,7 @@ export function ModelPicker(given: ModelPickerProps) {
     <>
       {modelPicker}
       <EffortPicker
-        label={t("picker.reasoning")}
+        label={t("picker.effort")}
         efforts={layoutEffort.levels}
         current={layoutEffort.current}
         onPick={layoutEffort.onPick}

@@ -6,129 +6,129 @@
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تم تسجيل الخروج"
+          "stringUnit": {
+            "state": "translated",
+            "value": "غير مسجّل الدخول"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Odjavljeno"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nije prijavljeno"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Logget ud"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke logget ind"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abgemeldet"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht angemeldet"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Signed out"
+            "value" : "Not signed in"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sesión cerrada"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sin sesión iniciada"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Déconnecté"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non connecté"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disconnesso"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accesso non eseguito"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "サインアウト中"
+          "stringUnit": {
+            "state": "translated",
+            "value": "サインインしていません"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "បានចេញ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "មិនទាន់បានចូល"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "로그아웃됨"
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인되지 않음"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Logget ut"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke logget på"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wylogowany"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niezalogowany"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sessão encerrada"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não conectado"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Вход не выполнен"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вход не выполнен"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ออกจากระบบแล้ว"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ยังไม่ได้ลงชื่อเข้าใช้"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Oturum kapalı"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oturum açılmadı"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Вхід не виконано"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вхід не виконано"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã đăng xuất"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa đăng nhập"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未登录"
+          "stringUnit": {
+            "state": "translated",
+            "value": "未登录"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未登入"
+          "stringUnit": {
+            "state": "translated",
+            "value": "未登入"
           }
         }
       }

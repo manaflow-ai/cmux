@@ -46,10 +46,24 @@ extension OnboardingStrings {
     static var computerUseTurnOn: String {
         String(localized: "onboarding.computerUse.panel.turnOn", defaultValue: "Then turn it on.", bundle: .localizedModule)
     }
-    /// No Developer ID signed helper (a dev build): the fix is a release helper.
-    static var computerUseHelperUnavailable: String {
-        String(localized: "onboarding.computerUse.helper.unavailable",
-               defaultValue: "Computer Use is unavailable in this dev build. Install cmux NIGHTLY to use it.", bundle: .localizedModule)
+    /// The running app's channel as its Dock names it (`bundle` is its bundle id): cmux, cmux NIGHTLY,
+    /// cmux RC or cmux STAGING. The install and update notes name it, so a release user is never told
+    /// to install cmux NIGHTLY. A dev build has no signed helper of its own: it names NIGHTLY, the
+    /// signed build that follows the same branch.
+    nonisolated static func channelAppName(_ bundle: String?) -> String {
+        guard let bundle else { return "cmux" }
+        let channel = { (name: String) in bundle == name || bundle.hasPrefix(name + ".") }
+        if channel("com.cmuxterm.app.rc") { return "cmux RC" }
+        if channel("com.cmuxterm.app.staging") { return "cmux STAGING" }
+        if channel("com.cmuxterm.app.nightly") || channel("com.cmuxterm.app.debug") {
+            return "cmux NIGHTLY"
+        }
+        return "cmux"
+    }
+    /// No Developer ID signed helper: the fix is a signed build of `app` (``channelAppName(_:)``).
+    static func computerUseHelperUnavailable(app: String) -> String {
+        String(format: String(localized: "onboarding.computerUse.helper.unavailable",
+                              defaultValue: "Computer Use is unavailable in this build. Install %@ to use it.", bundle: .localizedModule), app)
     }
     /// Computer Use is off, so its grants are unknown until Allow turns it on.
     static var computerUseOff: String {
@@ -57,9 +71,9 @@ extension OnboardingStrings {
                defaultValue: "Computer Use is off. Allow turns it on, then shows its permissions here.", bundle: .localizedModule)
     }
     /// The helper does not speak this build's protocol.
-    static var computerUseHelperVersionMismatch: String {
-        String(localized: "onboarding.computerUse.helper.versionMismatch",
-               defaultValue: "Computer Use helper version mismatch. Update cmux NIGHTLY and this build.", bundle: .localizedModule)
+    static func computerUseHelperVersionMismatch(app: String) -> String {
+        String(format: String(localized: "onboarding.computerUse.helper.versionMismatch",
+                              defaultValue: "The Computer Use helper doesn't match this version of cmux. Update %@ to fix it.", bundle: .localizedModule), app)
     }
     static var computerUseHelperFailed: String {
         // retry-prompt-ok: restarting the helper ends its running session; the person chooses it

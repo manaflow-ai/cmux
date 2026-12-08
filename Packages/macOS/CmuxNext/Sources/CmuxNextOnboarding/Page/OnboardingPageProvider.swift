@@ -137,6 +137,9 @@ final class OnboardingPageProvider: PageProvider {
                 return FirstRunWalkWrite(path: path.split(separator: ".").map(String.init), value: value)
             }
             guard model.makeItYours.setWalk(writes) else { throw PageError.invalidParams("not a setting the intro writes") }
+        case "cmux.onboarding.makeItYours.askNotifications":
+            // Banners picked: macOS asks now, so the first banner is not the one it holds back to ask.
+            model.services.requestNotificationPermission()
         default: throw PageError.unknownOp(op)
         }
     }

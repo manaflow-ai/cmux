@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "picker.cloud.comingSoon" : {
-      "comment" : "Muted line under Connect for a model picker family whose harness cannot run on Cloud yet.",
+    "picker.fullAccess" : {
+      "comment" : "cmux's one name for an agent's mode that never asks for permission (Claude Code's Bypass permissions, Codex's Full access), on the composer's access chip and menu row",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "سيعمل على السحابة قريبًا"
+            "value" : "وصول كامل"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uskoro radi u oblaku"
+            "value" : "Potpuni pristup"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kan snart køre i skyen"
+            "value" : "Fuld adgang"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Läuft bald in der Cloud"
+            "value" : "Vollzugriff"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Runs on Cloud soon"
+            "value" : "Full access"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pronto funcionará en la nube"
+            "value" : "Acceso total"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bientôt disponible dans le Cloud"
+            "value" : "Accès complet"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Presto disponibile nel cloud"
+            "value" : "Accesso completo"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "まもなくクラウドで実行可能"
+            "value" : "フルアクセス"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ឆាប់ៗនេះនឹងអាចដំណើរការលើ Cloud"
+            "value" : "សិទ្ធិចូលប្រើពេញលេញ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "곧 클라우드에서 실행 가능"
+            "value" : "전체 액세스"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kan snart kjøres i skyen"
+            "value" : "Full tilgang"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wkrótce będzie działać w chmurze"
+            "value" : "Pełny dostęp"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Em breve, poderá ser executado na nuvem"
+            "value" : "Acesso total"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Скоро можно будет запускать в облаке"
+            "value" : "Полный доступ"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "จะรองรับการใช้งานบนคลาวด์เร็ว ๆ นี้"
+            "value" : "สิทธิ์เข้าถึงเต็มรูปแบบ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yakında bulutta çalışacak"
+            "value" : "Tam erişim"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Незабаром працюватиме в хмарі"
+            "value" : "Повний доступ"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sắp hỗ trợ chạy trên đám mây"
+            "value" : "Toàn quyền truy cập"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "即将支持云端运行"
+            "value" : "完全访问"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "即將支援在雲端執行"
+            "value" : "完整存取"
           }
         }
       }

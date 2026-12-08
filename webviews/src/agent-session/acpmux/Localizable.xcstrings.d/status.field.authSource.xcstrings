@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Auth source"
+            "value" : "Signed in with"
           }
         },
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "مصدر المصادقة"
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم تسجيل الدخول عبر"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Izvor prijave"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prijavljeno putem"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Godkendelseskilde"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logget ind med"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anmeldequelle"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angemeldet mit"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Origen de la autenticación"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sesión iniciada con"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Source d'authentification"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecté avec"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Origine dell'autenticazione"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accesso con"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "認証元"
+          "stringUnit": {
+            "state": "translated",
+            "value": "サインイン方法"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ប្រភពការផ្ទៀងផ្ទាត់"
+          "stringUnit": {
+            "state": "translated",
+            "value": "បានចូលដោយប្រើ"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "인증 출처"
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인 방법"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Autentiseringskilde"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logget på med"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Źródło uwierzytelniania"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zalogowano przez"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Origem da autenticação"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectado com"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Источник входа"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вход через"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "แหล่งการยืนยันตัวตน"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ลงชื่อเข้าใช้ด้วย"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kimlik doğrulama kaynağı"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oturum açma yöntemi"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Джерело входу"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вхід через"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nguồn xác thực"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng nhập bằng"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "认证来源"
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录方式"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "驗證來源"
+          "stringUnit": {
+            "state": "translated",
+            "value": "登入方式"
           }
         }
       }
