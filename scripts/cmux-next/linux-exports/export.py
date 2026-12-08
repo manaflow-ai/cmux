@@ -72,6 +72,12 @@ def main(argv=None):
     if args.check:
         for rel in stale:
             print("stale: %s" % rel, file=sys.stderr)
+        if stale:
+            # A stale copy at a pull request head is the base's new rows missing, or this PR's sources not
+            # exported. Never hand-merge the copy: rerun the export. After a base merge, the generated catch-up
+            # (cmux-next-generated-catch-up.yml) does that for agent PRs and the land queue waits for it.
+            print("fix: bash scripts/cmux-next/export-settings-linux.sh (python3, any host), commit the result",
+                  file=sys.stderr)
         return 1 if stale else 0
     for rel in stale:
         path = os.path.join(root, rel)

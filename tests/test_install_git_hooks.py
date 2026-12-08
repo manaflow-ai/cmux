@@ -1445,9 +1445,14 @@ mkdir -p node_modules/.bin
             "docs/mdm/managed-preferences.md",
             "Packages/macOS/CmuxNext/ci-target-graph.json",
         )]
+        # The settings exports are rebuilt on any host since export-settings-linux.sh (python3), so they are
+        # cmux-generated-v1: still a three-way merge when clean, as below, and rebuilt by regenerate when not.
+        rebuilt = {"schemas/settings/settings-schema.json", "docs/mdm/com.manaflow.cmux.json",
+                   "docs/mdm/com.manaflow.cmux.plist", "docs/mdm/managed-preferences.md"}
         for path in exports:
-            self.assertEqual(self.git("check-attr", "merge", "--", str(path.relative_to(self.repo))).stdout.split()[-1],
-                             "cmux-export-v1", path)
+            relative = str(path.relative_to(self.repo))
+            self.assertEqual(self.git("check-attr", "merge", "--", relative).stdout.split()[-1],
+                             "cmux-generated-v1" if relative in rebuilt else "cmux-export-v1", path)
 
         def rows(*keys):
             for path in exports:
