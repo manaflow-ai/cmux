@@ -102,7 +102,30 @@ extension AgentPaneView {
                 answer(reply.button == "enable")
             }
         }
+        // The shared-data consent: the page's words on the app's dialog card. SECURITY: "agree" only on the
+        // person's own click of Agree (the event in dispatch, as a native shortcut's gesture is judged), which
+        // pays for one ticket for that one option set; anything else declines.
+        model.onInferenceConsent = { [weak self] ask in
+            guard let self, self.isShownToPerson else { return AgentPaneModel.unsupported(AgentPaneInferenceConsent.method) }
+            return await withCheckedContinuation { continuation in
+                _ = CmuxDialogCenter.shared.present(ask.spec, in: .tab(self)) { [weak self] reply in
+                    continuation.resume(returning: AgentPaneInferenceConsent.reply(agreed: self?.inferenceConsentTicket(ask, reply)))
+                }
+            }
+        }
+        // A Cloud plan limit: the page's words on the app's dialog card. SECURITY: a paying button answers only on
+        // the person's own click (the event in dispatch), which is recorded as this pane's gesture for the page's
+        // one follow-up (the plan's checkout, or the credits'); anything else answers "later".
+        model.onCloudLimitAsk = { [weak self] ask in
+            guard let self, self.isShownToPerson else { return AgentPaneModel.unsupported(AgentPaneCloudLimitAsk.method) }
+            return await withCheckedContinuation { continuation in
+                _ = CmuxDialogCenter.shared.present(ask.spec, in: .tab(self)) { [weak self] reply in
+                    continuation.resume(returning: AgentPaneCloudLimitAsk.reply(self?.cloudLimitChoice(reply)))
+                }
+            }
+        }
         installReplyLinks()
+        installRenderActions()
         // The host owns the acpmux socket; its frames reach the page in display-frame batches.
         let pacer = AgentPaneFramePacer(view: self)
         transportPacer = pacer
@@ -158,6 +181,38 @@ extension AgentPaneView {
         }
     }
 
+    /// Whether a dialog answer is the person's agreement: the Agree button, pressed (never a dismissal), by the
+    /// person's own click now in dispatch (`event`; none, a posted one or a script's is not).
+    static func isPersonsAgreement(_ reply: CmuxDialogAnswer, event: NSEvent?, sources: EventSourceProcesses) -> Bool {
+        guard !reply.isDismissal, reply.button == AgentPaneInferenceConsent.agreeButton, let event else { return false }
+        return AgentPanePersonInput.isPerson(event, sources: sources)
+    }
+
+    /// The paying button of a Cloud limit's dialog the person chose (``AgentPaneCloudLimitAsk``): Upgrade or the
+    /// credits button, pressed (never a dismissal) by the person's own click now in dispatch. That click is recorded
+    /// as this pane's gesture, for the page's follow-up to spend; anything else is nil and records nothing.
+    func cloudLimitChoice(_ reply: CmuxDialogAnswer, event: NSEvent? = NSApp.currentEvent) -> String? {
+        guard !reply.isDismissal,
+              reply.button == AgentPaneCloudLimitAsk.upgradeButton || reply.button == AgentPaneCloudLimitAsk.creditsButton,
+              let event, AgentPanePersonInput.isPerson(event, sources: eventSources) else { return nil }
+        // The generic gesture, as the consent's: never the click that may answer a permission prompt.
+        model.transport.gestures.record()
+        return reply.button
+    }
+
+    /// The ticket of an agreement (``isPersonsAgreement(_:event:sources:)``): the click is recorded as this
+    /// pane's gesture and spent at once on the one intent, so it pays for nothing else.
+    func inferenceConsentTicket(_ ask: AgentPaneInferenceConsent, _ reply: CmuxDialogAnswer,
+                                event: NSEvent? = NSApp.currentEvent) -> String? {
+        guard Self.isPersonsAgreement(reply, event: event, sources: eventSources), let intent = ask.intent else { return nil }
+        let gestures = model.transport.gestures
+        gestures.record()
+        let ticket = model.transport.reserveGesture(intent, personOnly: true)
+        // No connection to redeem it on: the click is not left to pay for another request.
+        if ticket == nil { _ = gestures.consume() }
+        return ticket
+    }
+
     /// The native sheet for `asked`: the option and the value it would take.
     static func confirmationSpec(_ asked: AgentPaneModeConfirmation) -> CmuxDialogSpec {
         let line = switch asked {
@@ -195,14 +250,13 @@ extension AgentPaneView {
             return judgeChromium(event, eventWindow: eventWindow)
         }
         guard let window, eventWindow === window else { return }
+        let shown: NSView? = page.map { p in p.chromiumPage.flatMap { !$0.contentView.isHidden && !p.drawsInOwnWindow && $0.contentView.window === window ? $0.contentView : nil } ?? (p.showsChromium ? nil : p.webKitViewIfLoaded) } ?? webKitViewIfLoaded
         switch event.type {
         case .keyDown:
-            // A repeat (held or posted) ends the Set Up press: Send on a repeat never opens setup.
             if event.isARepeat { return model.transport.gestures.repeatedKey() }
-            guard (window.firstResponder as? NSView)?.isDescendant(of: webView) == true, showsForInput else { return }
+            guard let shown, (window.firstResponder as? NSView)?.isDescendant(of: shown) == true, showsForInput else { return }
         default:
-            guard webView.bounds.contains(webView.convert(event.locationInWindow, from: nil)), showsForInput,
-                  ownsClick(at: event.locationInWindow, in: window) else { return }
+            guard let shown, shown.bounds.contains(shown.convert(event.locationInWindow, from: nil)), showsForInput, ownsClick(at: event.locationInWindow, in: window) else { return }
         }
         if !model.hostTouch.marked { model.hostTouch.mark(by: event) } // `showsForInput` above: a parked page has the pane's frame too, and gets no input
         // Repeats belong to the original press, whose DOM proof may still be redeeming.
@@ -249,6 +303,7 @@ extension AgentPaneView {
     private func ownsClick(at point: CGPoint, in window: NSWindow) -> Bool {
         guard let content = window.contentView else { return false }
         var view = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+        if let bar = topBar.view, let hit = view, hit.isDescendant(of: bar) { return false }
         while let current = view, !(current is AgentPaneView) { view = current.superview }
         return view === self
     }

@@ -63,11 +63,11 @@ package final class WorkspacePrewarmer<View: AnyObject> {
         }
     }
 
-    private let hooks: Hooks
-    private let enqueue: @MainActor (@escaping @MainActor () -> Void) -> Void
+    let hooks: Hooks
+    let enqueue: @MainActor (@escaping @MainActor () -> Void) -> Void
     /// Premounted views by workspace id, never shown yet.
-    package private(set) var views: [String: View] = [:]
-    private var mounted = WorkspacePrewarmLedger()
+    package internal(set) var views: [String: View] = [:]
+    var mounted = WorkspacePrewarmLedger()
     /// Terminals attached ahead (tab keys), so their grace lets the ones no surface took go.
     private var attached = WorkspacePrewarmLedger()
     private let graceTimer: DemandTimer
@@ -95,7 +95,9 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     /// Whether the rests lead to clicks; turns the costly lever (a premounted view) off while they do not.
     package private(set) var accuracy = WorkspacePrewarmAccuracy()
     /// Set by ``dropAll()`` (the window closed, memory pressure): a mount step queued before it builds nothing.
-    private var generation: UInt64 = 0
+    var generation: UInt64 = 0
+    /// Speculative warm-up work deferred across active motion quiet windows (`WorkspacePrewarmer+MotionHold`).
+    var motionDeferral = MotionDeferral()
     /// Intents by cause (row, screen, strip), for diagnostics and tests.
     package private(set) var counts: [String: Int] = [:]
     /// Tests and the bench: the budget when set, else the live one (``Hooks/budget``).
@@ -140,6 +142,7 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     package convenience init(owner: String, on work: MainWorkScheduler, hooks: Hooks) {
         let queue = FrameBatchQueue(owner: owner, budgeted: .background, on: work)
         self.init(owner: owner, enqueue: { queue.enqueue($0) }, hooks: hooks)
+        motionDeferral.explicitBudget = work.budget
     }
 
     // Generic main-actor class: no isolated deinit (swift-frontend 6.3.3 crashes on one in -O; check-concurrency).
@@ -267,7 +270,8 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     /// Previous Workspace step, a click on the next row), the row one further the same way is the likely next show:
     /// it gets the rest's whole intent (``intent(_:cause:)``: a premounted view, its content, within the budget, the
     /// accuracy brake and the grace), so the next step lands on a built view instead of panes that fill in one by one.
-    private func shownRested(_ id: String) {
+    func shownRested(_ id: String) {
+        if deferShownRestedIfHeld(id) { return }
         let budget = self.budget
         guard id == hooks.shown(), budget.neighborRadius > 0 else { return }
         let order = hooks.order()
@@ -322,31 +326,6 @@ package final class WorkspacePrewarmer<View: AnyObject> {
 
     // MARK: Levers
 
-    /// Builds workspace `id`'s view in one idle frame step, then warms its shown tabs one step each. Each step checks
-    /// again that it is still wanted (the budget, the shown and parked workspaces may have changed meanwhile).
-    private func mount(_ id: String) {
-        let queued = generation
-        enqueue { [weak self] in
-            guard let self, generation == queued else { return }
-            let budget = accuracy.applied(to: self.budget)
-            guard budget.mounts > 0, id != hooks.shown(), hooks.parked(id) == nil, views[id] == nil, let view = hooks.build(id) else { return }
-            views[id] = view
-            for gone in mounted.add(id, at: .now, capacity: budget.mounts) { drop(gone) }
-            armGrace()
-            warm(view, budget: budget)
-        }
-    }
-
-    private func warm(_ view: View, budget: WorkspacePrewarmBudget) {
-        let queued = generation
-        for step in hooks.warmSteps(view, budget.contents) {
-            enqueue { [weak self, weak view] in
-                guard let self, generation == queued, let view, hooks.isWaiting(view) else { return } // shown meanwhile: its own show makes it
-                step()
-            }
-        }
-    }
-
     private func started(_ keys: [String]) {
         guard !keys.isEmpty else { return }
         for key in keys { _ = attached.add(key, at: .now, capacity: 16) } // the cache closes its oldest past the same 16
@@ -381,6 +360,7 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     /// Lets everything go (the window closes, memory pressure) and forgets any pending rest.
     package func dropAll() {
         generation &+= 1
+        cancelMotionDeferral()
         rowGate?.cancel()
         screenGate?.cancel()
         shownGate?.cancel()
@@ -394,13 +374,13 @@ package final class WorkspacePrewarmer<View: AnyObject> {
         graceTimer.cancel()
     }
 
-    private func drop(_ id: String) {
+    func drop(_ id: String) {
         mounted.remove(id)
         if let view = views.removeValue(forKey: id) { hooks.teardown(view) }
     }
 
     /// One deadline for the soonest grace end.
-    private func armGrace() {
+    func armGrace() {
         guard let first = (mounted.entries + attached.entries + intended.entries).map(\.at).min() else { return graceTimer.cancel() }
         // Justified delay: the grace itself, a one-shot deadline (never a poll); each fire re-arms for the next end.
         graceTimer.schedule(after: max(.zero, first + WorkspacePrewarmBudget.grace - .now), reason: "prewarm-grace") { @MainActor [weak self] in

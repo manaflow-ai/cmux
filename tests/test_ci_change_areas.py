@@ -527,7 +527,6 @@ def test_operational_ci_helpers_skip_product_areas() -> None:
     # workflows and are never read by the Xcode product.
     for path in (
         "scripts/ci/actions_artifact_prune.py",
-        "scripts/ci/cleanup-stale-runs.py",
         "scripts/ci/queue_janitor.py",
         "scripts/ci/triage-radar.py",
         "scripts/ci/notify-indexnow.py",
@@ -1703,14 +1702,14 @@ def test_macos_workflow_job_edits_select_release_only_for_release_jobs() -> None
     change_areas = module.macos_workflow_change_areas
     mac_only = areas(macos=True)
     with_release = areas(macos=True, release_build=True)
-    for job in ("admission-placement", "late-placement", "macos-compile-admission", "cli-product-tests"):
+    for job in ("macos-compile-admission", "cli-product-tests"):
         assert change_areas(real, edit_macos_job(real, job)) == mac_only, job
     # swift-package-tests produces the helper release-build consumes through
     # its outputs, and macos-status reports the Release verdict.
     for job in ("release-admission", "release-build", "swift-package-tests", "macos-status"):
         assert change_areas(real, edit_macos_job(real, job)) == with_release, job
     assert change_areas(
-        real, edit_macos_job(edit_macos_job(real, "late-placement"), "release-build"),
+        real, edit_macos_job(edit_macos_job(real, "cli-product-tests"), "release-build"),
     ) == with_release
     for head in (
         real.replace("\njobs:\n", "\nconcurrency: edited\njobs:\n", 1),
@@ -1819,7 +1818,7 @@ def test_macos_workflow_areas_route_through_classify_files() -> None:
 def test_workflow_routes_macos_shard_edit_without_release_build() -> None:
     real = MACOS_WORKFLOW.read_text(encoding="utf-8")
     path = ".github/workflows/ci-macos.yml"
-    shard = edit_macos_job(real, "late-placement")
+    shard = edit_macos_job(real, "cli-product-tests")
     release = edit_macos_job(real, "release-build")
     # The normal router, and the trusted base router a policy edit selects.
     for policy_change in ([], ["scripts/ci/detect_ci_change_areas.py"]):
@@ -3424,9 +3423,11 @@ def test_ci_status_job_accepts_skipped_routed_jobs() -> None:
     for job_name in MACOS_JOBS:
         assert f"      - {job_name}" not in block
 
-    # Runs after a failure (so a red needs reports), but not on pull requests into feat-cmux-next.
+    # Runs after a failure (so a red needs reports), but not on pull requests into feat-cmux-next, nor on a
+    # ghosttykit-only dispatch (#74820), which runs none of the jobs it reports.
     assert ("if: ${{ !cancelled() && !(github.event_name == 'pull_request' && "
-            "github.event.pull_request.base.ref == 'feat-cmux-next') }}") in block
+            "github.event.pull_request.base.ref == 'feat-cmux-next') && "
+            "!(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}") in block
     assert "PLATFORM_NEEDS: ${{ toJSON(needs) }}" in block
     assert 'allowed = {"success", "skipped"}' in block
 
@@ -5868,12 +5869,18 @@ def test_package_lane_fleet_step_is_opt_in_and_restates_its_runner() -> None:
     # A fork head takes the hosted macos-15 label: blacksmith labels are retired
     # (.github/live-runner-labels.txt), and this job asserts an SDK 15 helper.
     assert "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-15'" in runs_on
-    assert via_step + " && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY" in runs_on
-    assert workflow_jobs.resolve(job).env["PACKAGE_TESTS_VIA_STEP"] == (
-        "${{ github.repository_owner == 'manaflow-ai' && "
-        "(github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && "
-        "vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY != '' && " + via_step + " && '1' || '0' }}"
-    )
+    via_env = workflow_jobs.resolve(job).env["PACKAGE_TESTS_VIA_STEP"]
+    if "CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY" not in runs_on:
+        # #75070 folded the gateway variable, set nowhere, out of runs-on: no run takes the gateway, so the steps'
+        # restatement must be the constant '0' too, or a step would think it is on the fleet path.
+        assert via_env == "${{ '0' }}", via_env
+    else:
+        assert via_step + " && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY" in runs_on
+        assert via_env == (
+            "${{ github.repository_owner == 'manaflow-ai' && "
+            "(github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && "
+            "vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY != '' && " + via_step + " && '1' || '0' }}"
+        )
 
     fleet = "Run Swift package tests on the build fleet"
     for step in job["steps"]:
@@ -6098,8 +6105,9 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     # The macos_15 pool can fail over to macOS 26 (.github/runners.json), which has no SDK 15 helper Xcode, so this
     # job names the macOS 15 label itself, never the pool (2026-11-28).
     assert "RUNNER_POOLS).macos_15" not in package_block
-    # Blacksmith labels are retired (#68244, .github/live-runner-labels.txt): hosted macos-15.
-    assert "|| 'macos-15') }}" in package_block
+    # Blacksmith labels are retired (#68244, .github/live-runner-labels.txt): hosted macos-15, the last fallback
+    # (#75070 folded the unset step-gateway var out of the expression, and its parentheses with it).
+    assert "|| 'macos-15' }}" in package_block
     assert (
         "CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && "
         "(github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || "

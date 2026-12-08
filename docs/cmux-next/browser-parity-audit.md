@@ -1,6 +1,6 @@
 # Browser parity audit
 
-Leo: "we also want to be able to properly motherfucking run in a browser. we already have urls. we already have deeplinks. lets go."
+Leo: "we also want to be able to properly run in a browser. we already have urls. we already have deeplinks. lets go."
 
 Step 3 of the browser work. Source baseline: `a324f0b733f9d0594a2048a49c5836891c7a29eb`,
 2026-11-21. This inventory distinguishes a web renderer from a working browser client.

@@ -61,8 +61,12 @@ export function AttachmentStrip({
   onReorder,
   originalFailures,
   selected = false,
+  trailing,
 }: {
   attachments: readonly ComposerAttachment[];
+  /// Chips after the attachments that are not attachments (the draft's annotations chip:
+  /// annotations/AnnotationChip.tsx); the strip shows for them alone too.
+  trailing?: React.ReactNode;
   /// The prompt's whole draft is selected (Select All): the chips are in it, and show so.
   selected?: boolean;
   /// Why a staged image's original failed to upload, by chip id (useAttachmentIntake): it is saved
@@ -149,7 +153,7 @@ export function AttachmentStrip({
   );
   // The drop overlay says what a drag does (composer/DropOverlay.tsx); a note here would grow the
   // composer mid-drag.
-  if (attachments.length === 0 && pending.length === 0 && !error) return null;
+  if (attachments.length === 0 && pending.length === 0 && !error && !trailing) return null;
   return (
     <fieldset
       ref={stripRef}
@@ -184,6 +188,7 @@ export function AttachmentStrip({
       {pending.map((chip) => (
         <PendingChip key={chip.id} chip={chip} {...(onCancel ? { onCancel } : {})} />
       ))}
+      {trailing}
       {error && <output className="acpmux-attachment-note">{error}</output>}
       {onReorder && attachments.length > 1 && (
         <span id={hint} className="visually-hidden acpmux-attachment-voiceover-only">

@@ -1,0 +1,26 @@
+{
+  "id": "terminal-size-steady-under-output",
+  "title": "A phone showing a terminal keeps the Mac pane at its grid while an agent CLI streams output over a slow link: lease renewals and pings never wait behind the terminal's output in hostd, a reconnect (liveness give-up, attach retry, resync) closes as a reattach and never releases the size, a stream the Mac stopped (overflow) or a refresh it no longer renews (superseded) attaches again at once, a renewal left unanswered under output attaches again (the screen is behind), and the Mac's link drops the queued output of a channel the phone closed",
+  "source": [
+    "regression:T12",
+    "aziz:2026-12-04"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/DaemonTerminalReattachKeepsGridTests",
+    "CmuxMobileLiveTests/DaemonTerminalSizeClaimTests"
+  ],
+  "ui": [],
+  "scripts": [
+    "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host --test terminal_view_requests",
+    "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link --lib -- the_peers_close_drops_the_channels_queued_data"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalSession.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalEvents.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/DaemonClient.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/services.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/side_completion.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/size_release.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-link/src/link.rs"
+  ]
+}

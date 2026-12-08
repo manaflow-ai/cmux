@@ -4,8 +4,8 @@ Rust owns the wire: field and variant names after serde's renames, which fields 
 missing (`skip_serializing_if`), the enum tags and every doc comment. The bindings file (window_rules.json)
 owns only what Rust cannot say about the Swift side: the Swift name and nesting, access, conformances, a
 field's Swift type where the app reads it as another shape of the same JSON (a Rust enum the app keeps as a
-`String`, `usize` the app keeps as `Int`), associated-value labels, and the Swift names of the crate's types
-that stay hand-written.
+`String`, `usize` the app keeps as `Int`), associated-value labels, the fields of a struct or an enum case the app does
+not read (`omit`), and the Swift names of the crate's types that stay hand-written.
 
 The directions: a Rust `Serialize` type is one the app decodes, a Rust `Deserialize` type one it encodes.
 Conformances default to that (`Decodable`, `Encodable`, `Codable`), `Equatable` for `PartialEq`, `Hashable` for
@@ -404,7 +404,21 @@ class Emitter:
             elif variant.kind == "struct":
                 rule = variant.attrs.serde.get("rename_all") or item.attrs.serde.get("rename_all_fields")
                 labels = bound.get("labels")
-                for index, field in enumerate(variant.fields):
+                # A field the app does not read yet (a route's new field that Rust leaves out at its
+                # default, kept out of the Swift case until the app that reads it lands): the case
+                # keeps the shape the app's Swift matches on.
+                omitted = bound.get("omit", [])
+                unknown = sorted(set(omitted) - {field.name for field in variant.fields})
+                if unknown:
+                    raise BindingError(f"{key}::{variant.name}: omits {unknown}, which are not its fields")
+                for field in variant.fields:
+                    if field.name in omitted and encodes and "default" not in field.attrs.serde:
+                        raise BindingError(f"{key}::{variant.name}.{field.name}: the app encodes this case, and Rust "
+                                           "needs the field it would leave out (give it #[serde(default)])")
+                kept = [field for field in variant.fields if field.name not in omitted]
+                if labels and len(labels) != len(kept):
+                    raise BindingError(f"{key}::{variant.name}: {len(labels)} labels for {len(kept)} fields")
+                for index, field in enumerate(kept):
                     prop = self.prop(f"{key}::{variant.name}", field, rule, False, bound)
                     prop.label = labels[index] if labels else prop.swift
                     props.append(prop)

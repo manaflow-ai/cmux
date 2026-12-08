@@ -30,14 +30,17 @@ extension UpdaterService: UpdateActionDelegate {
 
     /// An install nobody clicked, in an app the user was not in when it started (and is not in now),
     /// relaunches behind the app they are in (``UpdateRelaunchFocus``); every other relaunch clears
-    /// the record and activates as before.
+    /// the stay-behind record and records ``UpdateRelaunchFront`` so the updated build activates and
+    /// focuses its front window when it reopens.
     func recordRelaunchFocus() {
         let front = frontmost()
         let wasFrontmost = (automaticInstallFrontmost?.isThisApp ?? false) || front.isThisApp
         guard UpdateRelaunchFocus.staysBehind(automatic: automaticInstallInFlight, appIsFrontmost: wasFrontmost) else {
             UpdateRelaunchFocus.write(nil, defaults: defaults)
+            UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: installingBuild, recordedAt: now()), defaults: defaults)
             return
         }
+        UpdateRelaunchFront.write(nil, defaults: defaults)
         let record = UpdateRelaunchFocus(targetBuild: installingBuild, recordedAt: now(),
                                          frontmostPID: front.pid, frontmostBundleID: front.bundleID)
         UpdateRelaunchFocus.write(record, defaults: defaults)

@@ -5,27 +5,23 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-/// Parity round 3: a phone offers only what acpmux accepts from it (allow once, deny), in the
-/// Mac pane's words, and an ask answered on the Mac first closes instead of reopening.
+/// Parity round 3: a phone offers the Mac pane's answers in its words, and an ask answered on the
+/// Mac first closes instead of reopening. T45 (Aziz: "Everything should be allowed by default."):
+/// every answer the Mac offers, the lasting ones too; the Mac decides.
 @MainActor
 @Suite struct PermissionRound3Tests {
     static let call = try! JSONDecoder().decode(ACPToolCall.self, from: Data(#"{"toolCallId":"c","title":"rm","kind":"execute"}"#.utf8))
 
-    @Test func phoneOffersOnlySingleUseOptions() {
+    @Test func phoneOffersEveryAnswerTheMacOffers() {
         let options = [ACPPermissionOption(id: "allow_once", name: "Allow", kind: .allowOnce),
                        ACPPermissionOption(id: "allow_always", name: "Allow for this session", kind: .allowAlways),
-                       ACPPermissionOption(id: "reject_once", name: "Reject", kind: .rejectOnce)]
+                       ACPPermissionOption(id: "reject_once", name: "Reject", kind: .rejectOnce),
+                       ACPPermissionOption(id: "reject_always", name: "Always deny", kind: .rejectAlways)]
         let request = ACPPermissionRequest(id: "p", toolCall: Self.call, options: options)
-        #expect(request.phoneOptions.map(\.id) == ["allow_once", "reject_once"])
-        #expect(request.phoneOptions.map(\.phoneLabel) == ["Allow once", "Deny"])
+        #expect(request.options.map(\.id) == ["allow_once", "allow_always", "reject_once", "reject_always"])
+        #expect(request.options.map(\.phoneLabel) == ["Allow once", "Allow for this session", "Deny", "Always deny"])
         // An option with its own words keeps them (AskUserQuestion's "Answer").
         #expect(ACPPermissionOption(id: "a", name: "Answer", kind: .allowOnce).phoneLabel == "Answer")
-        // Nothing single-use: keep what was offered, so acpmux's refusal says why.
-        let lasting = ACPPermissionRequest(id: "q", toolCall: Self.call, options: [options[1]])
-        #expect(lasting.phoneOptions.map(\.id) == ["allow_always"])
-        // A lasting Allow with a single-use Deny: not a lone Deny (review, round 3).
-        let mixed = ACPPermissionRequest(id: "r", toolCall: Self.call, options: [options[1], options[2]])
-        #expect(mixed.phoneOptions.map(\.id) == ["allow_always", "reject_once"])
     }
 
     @MainActor final class GoneActions: FeedActions {
@@ -54,7 +50,12 @@ import Testing
         #expect(store.item(id: "p1")?.error == nil)
         #expect(AcpmuxSessionSource.message(AcpmuxConnection.RPCError(code: -32004, message: "no pending permission x", reason: nil))
             == "Already answered on your Mac.")
-        #expect(AcpmuxSessionSource.message(AcpmuxConnection.RPCError(code: -32000, message: "refused", reason: "remote.lasting_grant_refused"))
-            == "From an iPhone you can allow once or deny. Allow for this chat on the Mac.")
+        // An older Mac that still refuses a lasting grant: its own words, never the phone's (T45).
+        #expect(AcpmuxSessionSource.message(AcpmuxConnection.RPCError(code: -32000, message: "a paired device can allow once or deny only",
+                                                                       reason: "remote.lasting_grant_refused"))
+            == "A paired device can allow once or deny only")
+        // A refusal whose JSON says nothing readable is not "the agent stopped": the Mac couldn't do it.
+        #expect(AcpmuxConnection.RPCError(code: -32000, message: #"{"error":{"code":"x.y"}}"#, reason: nil).errorDescription
+            == "Your Mac couldn't do that. Try again.")
     }
 }

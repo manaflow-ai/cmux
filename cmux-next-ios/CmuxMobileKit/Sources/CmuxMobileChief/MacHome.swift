@@ -1,6 +1,7 @@
 import CmuxConversationCore
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
+import CmuxMobileArtifacts
 import Foundation
 import Observation
 
@@ -182,14 +183,11 @@ public struct MacHomeList: Equatable, Sendable {
     /// replaced rows in place (``MacHomeRows/Change``) patches the list instead of building
     /// it, so one row's change costs one row (`home_list_one_row_update`).
     public final class Memo {
-        /// What the rows are: the feed's ``MacHomeFeed/rowsRevision`` and the hidden
-        /// conversations' ``HomeHiddenConversations/revision``.
+        /// What the rows are: the feed's ``MacHomeFeed/rowsRevision``.
         public struct Version: Hashable, Sendable {
             public var rows: Int
-            public var hidden: Int
-            public init(rows: Int, hidden: Int = 0) {
+            public init(rows: Int) {
                 self.rows = rows
-                self.hidden = hidden
             }
         }
 
@@ -208,7 +206,7 @@ public struct MacHomeList: Equatable, Sendable {
                 if let version, held.version == version { return held.list }
                 if version == nil, held.version == nil, held.rows == rows { return held.list }
                 let unfiltered = !unreadOnly && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if unfiltered, let version, let change, let before = held.version, before.hidden == version.hidden,
+                if unfiltered, let version, let change, let before = held.version,
                    change.revision == version.rows, before.rows == change.revision - 1 {
                     // Let go of the held list first, so the patch changes its rows in place.
                     last = nil
@@ -228,109 +226,6 @@ public struct MacHomeList: Equatable, Sendable {
             last = (version == nil ? rows : nil, version, query, unreadOnly, list)
             return list
         }
-    }
-}
-
-/// What Home says under its rows while the Mac's own list is not in (the user, 2026-11-09:
-/// "never show an empty UI for data that exists but is still loading").
-public enum HomeListNote: Equatable, Sendable {
-    /// Nothing to say: the Mac's list shows, or a search or a failure note speaks instead.
-    case none
-    /// The rows kept from an earlier read show; the Mac's list is on its way.
-    case updating
-    /// A Mac is chosen and nothing is kept for it: its list is on its way.
-    case connecting
-    /// No Mac is chosen yet, while the account lists Macs (or they are still loading).
-    case loading
-
-    /// The note for Home's state. `macsMayExist`: the account lists a Mac, or its Macs are
-    /// not known yet. `failing`: the retry note shows (the list failed or the Mac is offline).
-    public static func make(rows: [MacHomeRow]?, showingKept: Bool, homeMacID: String?, macsMayExist: Bool,
-                            searching: Bool, failing: Bool) -> HomeListNote {
-        guard !searching, !failing else { return .none }
-        if rows != nil { return showingKept ? .updating : .none }
-        if homeMacID != nil { return .connecting }
-        return macsMayExist ? .loading : .none
-    }
-}
-
-/// What Home says while its Mac's list is not live (CMUX-489), in the Workspaces tab's words
-/// (the user, 2026-11-13: no card over the list, "make them similar, no different messaging
-/// paradigms"). With rows on screen the list stays exactly as normal under Workspaces' connection
-/// toast ("Offline" and Retry); with none, Home shows Workspaces' empty state for that Mac.
-public struct HomeConnectionStatus: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable {
-        /// The Mac is offline (its presence says so): nothing to dial.
-        case macOffline
-        /// The Mac is online, but its link is down.
-        case unreachable
-        /// The link is up, but the Mac's list did not load.
-        case failed
-        /// A retry runs after the link came back, before the list answers.
-        case connecting
-    }
-
-    /// The empty state when no rows show (Workspaces' `EmptyState` for the same case).
-    public struct Empty: Equatable, Sendable {
-        public let symbol: String
-        public let title: String
-        public let message: String
-        /// Offers Retry (not for an offline Mac: there is nothing to dial, as on Workspaces).
-        public let canRetry: Bool
-    }
-
-    public let kind: Kind
-    /// A retry runs: Retry shows its spinner and the toast says it reconnects.
-    public let isRetrying: Bool
-    /// The status in words after the Mac's name (Workspaces' words), for VoiceOver.
-    public let detail: String
-    /// What Home shows when no rows show (nil for ``Kind/connecting``: Workspaces' spinner).
-    public let empty: Empty?
-
-    /// Home's status, or nil while the list is live. `linkDown`: the Home Mac's link is neither
-    /// connected nor connecting. `macOnline`: the account's presence for the Mac (nil: unknown).
-    /// `failed`: the last read failed. `retrying`: a retry runs.
-    public static func make(linkDown: Bool, macOnline: Bool?, failed: Bool, retrying: Bool,
-                            macName: String?) -> HomeConnectionStatus? {
-        // The Mac's name, or "your Mac" ("Your Mac" where it starts a sentence).
-        let mac = macName ?? String(localized: "your Mac")
-        let macAtStart = macName ?? String(localized: "Your Mac")
-        let kind: Kind
-        if linkDown {
-            kind = macOnline == false ? .macOffline : .unreachable
-        } else if failed {
-            kind = .failed
-        } else if retrying {
-            kind = .connecting
-        } else {
-            return nil
-        }
-        let detail: String = if retrying {
-            String(localized: "Updating…")
-        } else if kind == .failed {
-            String(localized: "Couldn't refresh · last known")
-        } else {
-            String(localized: "Offline · last known")
-        }
-        let empty: Empty? = switch kind {
-        case .macOffline:
-            Empty(symbol: "moon.zzz", title: String(localized: "\(macAtStart) is offline"),
-                  message: String(localized: "Open cmux on it to see its conversations."), canRetry: false)
-        case .unreachable:
-            Empty(symbol: "desktopcomputer.trianglebadge.exclamationmark", title: String(localized: "Can't connect to \(mac)"),
-                  message: String(localized: "\(macAtStart) is online, but this iPhone can't reach it."), canRetry: true)
-        case .failed:
-            Empty(symbol: "desktopcomputer.trianglebadge.exclamationmark", title: String(localized: "Couldn't load conversations"),
-                  message: String(localized: "Can't reach \(macAtStart) right now. It reconnects on its own."), canRetry: true)
-        case .connecting:
-            nil
-        }
-        return HomeConnectionStatus(kind: kind, isRetrying: retrying, detail: detail, empty: empty)
-    }
-
-    /// The connecting line when no rows show and no empty state applies.
-    public static func connectingTitle(macName: String?) -> String {
-        String(localized: "Connecting to \(macName ?? String(localized: "your Mac"))…")
     }
 }
 
@@ -427,40 +322,20 @@ public final class MacHomeFeed {
     }
 
     #if DEBUG
-    /// The list scroll rig (verify/listperf/): `count` rows shaped like a busy Mac's Home
-    /// (four pinned, some Chiefs working, long Markdown previews), with no link.
-    public func seedStressRows(count: Int, macID: String) {
-        let stamp = ISO8601DateFormatter()
-        let kinds = ["chief", "direct", "channel", "group"]
-        setRows((0..<count).compactMap { (index: Int) -> MacHomeRow? in
-            let isChief = index % 6 == 0
-            var wire: [String: Any] = [:]
-            wire["id"] = "stress-\(index)"
-            wire["kind"] = kinds[index % kinds.count]
-            wire["name"] = "Conversation \(index)"
-            wire["unread"] = index % 3 == 0 ? index % 5 + 1 : 0
-            wire["activity_at"] = stamp.string(from: Date().addingTimeInterval(-Double(index) * 900))
-            wire["preview"] = "**Done (#\(index)).** The dialer now retries with `backoff`, capped at 30 s. [Details](https://cmux.com) and 24 tests pass."
-            if isChief {
-                wire["chief"] = "chief-\(index)"
-                wire["chief_state"] = index % 12 == 0 ? "working" : "idle"
-            }
-            wire["pinned"] = index < 4
-            wire["pin_position"] = index
-            return MacHomeRow.pooled(wire: wire)
-        }, complete: true)
-        self.macID = macID
-    }
-
-    /// The `retry-home-failed` demo: the last read failed on a live link.
-    public func setProblemForDemo(_ text: String) { problem = text }
-
     /// New Message's demo (verify/new-message): a Mac's Home with its Chief, two more Chiefs and
     /// a few other conversations, with no link.
-    public func seedNewMessageRows(macID: String, macChief: String? = nil) {
-        let chiefRow = macChief ?? "conv-mac-chief"
+    /// `macChief` is the Mac Chief's row: the session's conversation when it has one, else the one the
+    /// demo's mock Chief opens. A stand-in id read as the main Chief only until the mock opened, then as
+    /// another Chief, so New Message sent to it over the root instead of on it.
+    /// `moreChiefs` adds that many Chiefs after them, for a list that scrolls under New Message's bars.
+    public func seedNewMessageRows(macID: String, macChief: String? = nil, moreChiefs: Int = 0) {
+        let chiefRow = macChief ?? ChiefMockBackend.conversationID
         let stamp = ISO8601DateFormatter()
-        let rows: [(id: String, kind: String, name: String, chief: String?, minutes: Double, preview: String)] = [
+        let more = (0..<moreChiefs).map { index in
+            (id: "conv-chief-\(index + 1)", kind: "chief", name: "Chief \(index + 1)", chief: Optional("agent_chief_\(index + 1)"),
+             minutes: Double(120 + index * 37), preview: "Standing by.")
+        }
+        let rows: [(id: String, kind: String, name: String, chief: String?, minutes: Double, preview: String)] = more + [
             (chiefRow, "chief", "Chief", "agent_mux", 4, "The nightly is green. Two flaky tests were retried."),
             ("conv-builder", "chief", "Builder", "agent_builder", 52, "I opened the release branch and bumped the version."),
             ("conv-reviewer", "chief", "Reviewer", "agent_reviewer", 60 * 26, "Three PRs are waiting for your review."),
@@ -575,7 +450,10 @@ public final class MacHomeFeed {
                 .first { $0["kind"] as? String == "agent" }?["id"] as? String
             let identity = ChiefIdentity(chiefID: agent ?? "agent_unknown", title: route.title,
                                          avatar: homeInitials(route.title))
-            let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID)
+            // An agent's recording on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
+            let files = LinkFileArtifactSource(macName: String(localized: "your Mac"), baseDirectory: nil) { link }
+            let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
+                                             movies: .over(files))
             let session: ChiefSession
             if let kept = keptSessions.removeValue(forKey: route.conversationID) {
                 // The screen already shows this session's kept messages: it goes live in place.

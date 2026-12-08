@@ -46,6 +46,17 @@
   padding: var(--grid-cards-padding);
 }
 
+/* A search key's work stays in the sidebar: each key draws its results there, and an uncontained
+   box would lay out the category page beside it too, the largest part of the page. In two columns
+   the grid gives the sidebar its size (its track's width, the page's height), so it can be a
+   contained box. Stacked under 600 px it takes its height from its content, so it is not
+   (searchContained.test). The breakpoint is the one the two-column tone rules use (look.css). */
+@media (min-width: 601px) {
+  .settings > .sidebar {
+    contain: strict;
+  }
+}
+
 .content {
   --content-pad-start: var(--grid-gap-block);
   --content-pad-inline: var(--page-edge);
@@ -316,10 +327,11 @@
   margin-bottom: var(--ds-space-4);
 }
 
-/* A Chief row lays out across (picture, name and role, backend, Locked): `.row` above stacks a
-   row's lines and loads after styles.css's .chiefs-row, so the row drew every part centred down
+/* A Chief or Environments project row lays out across (icon, title/path, meta, chevron): `.row`
+   above stacks a row's lines and loads after styles.css, so the row drew every part centred down
    the card. */
-.rows > .chiefs-row {
+.rows > .chiefs-row,
+.rows > .project-setup-list-row {
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
@@ -390,7 +402,8 @@
 
 /* A search category not drawn yet (GroupList's SearchCategory): one box under its title, about as
    tall as its matching groups would be (each a box as below, its card's border and spacing, and a
-   title line for the titled ones). */
+   title line for the titled ones). A card's border is its 1px top and bottom edges: 2px, the
+   half-step token. */
 .search-results {
   /* A group's spacing below its card, and a titled group's title line and its spacing, as the look
      draws them (look.css sets the refined look's). */
@@ -399,7 +412,7 @@
 }
 .category-sketch {
   height: calc(
-    var(--sketch-groups, 1) * (2px + var(--sketch-group-gap)) +
+    var(--sketch-groups, 1) * (var(--grid-half-step) + var(--sketch-group-gap)) +
       var(--sketch-titled, 0) * var(--sketch-title) +
       var(--sketch-rows, 1) *
       max(

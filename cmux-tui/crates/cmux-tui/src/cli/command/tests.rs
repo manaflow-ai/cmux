@@ -186,6 +186,34 @@ fn protocol(values: &[&str]) -> RequestPlan {
 }
 
 #[test]
+fn workspace_pin_verbs_and_pinned_list_filter_use_the_workspace_state() {
+    let workspace = "ws_00000000000000000000000000000004";
+    let pin = protocol(&["workspace", workspace, "pin"]);
+    assert_eq!(operation(&pin), "workspace.update");
+    assert_eq!(pin.params["workspace"], workspace);
+    assert_eq!(pin.params["pinned"], true);
+
+    let unpin = protocol(&["workspace", workspace, "unpin"]);
+    assert_eq!(operation(&unpin), "workspace.update");
+    assert_eq!(unpin.params["pinned"], false);
+
+    let listed = protocol(&["workspace", "list", "--pinned", "true"]);
+    assert_eq!(operation(&listed), "workspace.list");
+    assert_eq!(listed.params["pinned"], true);
+    assert_eq!(listed.filter.pinned, Some(true));
+    let listed = protocol(&["workspace", "list", "--pinned", "false"]);
+    assert_eq!(listed.params["pinned"], false);
+    assert_eq!(listed.filter.pinned, Some(false));
+    assert!(
+        parse(
+            &strings(&["workspace", "list", "--pinned", "maybe"]),
+            super::super::Surface::CmuxTui
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn settings_project_flag_names_the_project_folder() {
     let get = protocol(&["settings", "get", "agents.promptCache", "--project", "/p/app"]);
     assert_eq!(operation(&get), "settings.get");

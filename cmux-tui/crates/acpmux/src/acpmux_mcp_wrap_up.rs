@@ -6,7 +6,7 @@
 //! the cmux NEXT agent pane draws its question as the next-step box under the answer (webviews
 //! `conversation/wrapUp.ts`); a click sends that answer as the person's next prompt. The tool itself only checks the input and says so: nothing is
 //! sent and no daemon request is made, so it works the same on every harness and host.
-//! Leo, 2026-11-03, watching Claude Code Desktop's next-step box: "yo wtf i want this kind of
+//! Leo, 2026-11-03, watching Claude Code Desktop's next-step box: "yo i want this kind of
 //! feature in cmux-next too".
 
 use super::{error_result, ok};

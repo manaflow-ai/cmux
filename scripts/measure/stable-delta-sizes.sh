@@ -47,7 +47,7 @@ echo "new: $new_tag; bases: ${base_tags[*]}"
 
 fetch() { curl -fsSL --retry 4 --retry-delay 10 -o "$2" "https://github.com/$repo/releases/download/$1/cmux-macos.dmg"; }
 fetch "$new_tag" "$work/new/cmux-macos.dmg"
-for tag in "${base_tags[@]}"; do fetch "$tag" "$work/previous/cmux-macos-$tag.dmg"; done
+for tag in ${base_tags[@]+"${base_tags[@]}"}; do fetch "$tag" "$work/previous/cmux-macos-$tag.dmg"; done
 
 # CFBundleVersion, SUPublicEDKey and CFBundleShortVersionString of the app in a DMG, tab-separated.
 app_facts() {
@@ -64,7 +64,7 @@ app_facts() {
 }
 IFS=$'\t' read -r new_build new_key new_short < <(app_facts "$work/new/cmux-macos.dmg")
 base_builds=()
-for tag in "${base_tags[@]}"; do
+for tag in ${base_tags[@]+"${base_tags[@]}"}; do
   IFS=$'\t' read -r build _ _ < <(app_facts "$work/previous/cmux-macos-$tag.dmg")
   base_builds+=("$build")
 done
@@ -115,5 +115,5 @@ for b in bases:
     pct = f"{b['percent_of_full']}%" if n is not None else "-"
     print(f"| {b['tag']} | {b['build']} | {size} | {pct} |")
 PY
-printf '%s\n' "${rows[@]}" | python3 "$work/report.py" "$new_tag" "$new_short" "$new_build" "$full" "$seconds" \
+printf '%s\n' ${rows[@]+"${rows[@]}"} | python3 "$work/report.py" "$new_tag" "$new_short" "$new_build" "$full" "$seconds" \
   "$(hostname -s)" "$out/stable-delta-sizes.json"

@@ -243,3 +243,12 @@ public struct Palette {
         return (opaque ? rgb.withAlpha(1) : rgb).nsColor
     }
 }
+
+extension NSColor {
+    /// The color with its alpha on a 1/255 step, as an 8-bit drawing keeps it. A layer's fill keeps the exact alpha,
+    /// so one translucent color read one level apart in a layer and in a drawn view: the selection fill (alpha about
+    /// 0.072) over the default dark theme drew #212327 as a strip tab's or the address bar's layer and #212326 in the
+    /// vertical tab list (Lucas 2026-12-05: "make sure the omnibar is #212326"). A layer fill that takes this draws
+    /// what the drawn views draw.
+    public var onByteAlpha: NSColor { withAlphaComponent((alphaComponent * 255).rounded() / 255) }
+}

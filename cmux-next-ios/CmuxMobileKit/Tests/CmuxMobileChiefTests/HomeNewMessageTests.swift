@@ -1,13 +1,27 @@
 #if os(iOS)
 import CmuxConversationCore
+import CmuxMobileModel
 import Foundation
 import Testing
 @testable import CmuxMobileChief
 
+/// Runs a test with Cloud on (``CloudGate``): the dormant Cloud code's own tests, while the app has none.
+struct CloudOn: SuiteTrait, TestTrait, TestScoping {
+    var isRecursive: Bool { true }
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        try await CloudGate.$enabled.withValue(true) { try await function() }
+    }
+}
+
+extension Trait where Self == CloudOn {
+    static var cloudOn: Self { CloudOn() }
+}
+
 /// Home's New Message lists and resolves people as the Mac's does
-/// (`HomeRecipientField`, `HomeNewMessageDraft`).
+/// (`HomeRecipientField`, `HomeNewMessageDraft`). Its people (teammates, typed addresses) are the
+/// Cloud's, so it runs with Cloud on; `HomeNewMessageWithoutCloudTests` checks the app as it ships.
 @MainActor
-@Suite struct HomeNewMessageDirectoryTests {
+@Suite(.cloudOn) struct HomeNewMessageDirectoryTests {
     static func chief(_ id: String, _ name: String, _ detail: String, _ kind: HomeRecipientEntry.Kind, activity: Date? = nil) -> HomeRecipientEntry {
         HomeRecipientEntry(contact: ConversationContact(id: id, name: name, initials: "C", colorHex: "#636366", handles: [], detail: detail),
                            kind: kind, activity: activity)
@@ -165,6 +179,23 @@ import Testing
         await #expect(throws: ConversationBackendError.self) {
             try await directory.createConversation([.participant("chief:mac"), .participant("team:user_ada")])
         }
+    }
+}
+
+/// No Cloud on the iPhone for now (CloudGate, Aziz 2026-12-03): New Message addresses the Mac's
+/// Chiefs and agent chats only. A typed email or phone number is no recipient (it would be a Cloud
+/// `dm.open`), and nothing offers an invite.
+@MainActor
+@Suite struct HomeNewMessageWithoutCloudTests {
+    @Test func aTypedAddressIsNoRecipientWithoutCloud() async throws {
+        #expect(!CloudGate.enabled)
+        let directory = HomeNewMessageDirectoryTests.directory(team: [], teamName: nil, canCreateChief: false)
+        #expect(directory.resolve("ada@example.com") == nil)
+        #expect(directory.resolve("+1 (555) 123-4567") == nil)
+        let found = try await directory.searchContacts("ada@example.com", limit: 8, excluding: [])
+        #expect(!found.contains { $0.id.hasPrefix("address:") })
+        // The Mac's Chiefs are still found by name.
+        #expect(directory.resolve("Builder")?.contact.id == "chief:mac:b")
     }
 }
 #endif

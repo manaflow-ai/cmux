@@ -46,11 +46,12 @@ struct SidebarListBlocks: Equatable {
     var metrics: SidebarRegionMetrics
     var drawsLines: Bool
     var appHeights: [LayoutSectionID: CGFloat]
+    var busyUnreadMark: SidebarBusyUnreadMark = .dotInSpinner
 
     /// The same sections, drawing inputs and heights of app sections as `other`, whatever their items' infos.
     func differsOnlyInInfos(from other: SidebarListBlocks) -> Bool {
         var same = other
-        same.infos = infos
+        (same.infos, same.busyUnreadMark) = (infos, busyUnreadMark)
         return same == self
     }
 
@@ -81,7 +82,7 @@ struct SidebarListBlocks: Equatable {
         // rows step (Lawrence 2026-11-28, undoing Lucas's 8 pt gap of 2026-11-23).
         edges.bottomPadding = 0
         return SidebarRegionView.Content(sections: [section], infos: infos, collapsed: collapsed, look: look, metrics: edges,
-                                         drawsLines: drawsLines, appHeights: appHeights)
+                                         drawsLines: drawsLines, appHeights: appHeights, busyUnreadMark: busyUnreadMark)
     }
 }
 
@@ -185,7 +186,7 @@ extension SidebarListViewComponents {
     func blockGapFrame(_ gap: SidebarBlockGap) -> NSRect? {
         guard let row = displayed.row(for: .block(gap.section)), let block = rowViews[row.key] as? SidebarBlockRowView,
               let slot = block.region.itemView(SidebarListBlocks.gapID) else { return nil }
-        return convert(slot.bounds, from: slot).clippedX(to: bounds) // as `blockSlotFrame`
+        return convert(slot.fillFrame, from: slot).clippedX(to: bounds) // as `blockSlotFrame`
     }
 
     /// The gap slot's frame in the list as the block lays it out with the gap
@@ -199,8 +200,8 @@ extension SidebarListViewComponents {
             default: false
             }
         }
-        // A band row runs past the region's edge by the row trim; the card it morphs to stops at the list's.
-        return slot.map { $0.frame.offsetBy(dx: 0, dy: row.y).clippedX(to: bounds) }
+        // The card morphs to the slot's fill (as `dragTile` lifts it), within the list's edges.
+        return slot.map { $0.fillFrame.offsetBy(dx: 0, dy: row.y).clippedX(to: bounds) }
     }
 
     /// Shows `new` in place when it differs from the drawn blocks only in their items' looks (`infos`: a pinned
@@ -277,13 +278,14 @@ extension SidebarListViewComponents {
             guard SidebarPress.movedPastThreshold(from: origin, to: point) else { return false }
             endLanding()
             hoverCards.dismiss(.click)
-            // Within the list: a block row's frame runs past its edge by the row trim (`rowEdgeGap`), its pill does not.
-            let frame = convert(view.bounds, from: view).clippedX(to: bounds)
+            // The card is the row's fill, as a workspace row's card is (`SidebarItemRowView.fillFrame`): a list row's
+            // frame runs past its fill by the row inset on both sides.
+            let frame = convert(view.fillFrame, from: view).clippedX(to: bounds)
             let shown = view.convert(frame, from: self)
             let card = NSImageView()
             card.imageScaling = .scaleNone
             if let rep = view.bitmapImageRepForCachingDisplay(in: shown) {
-                view.cacheDisplay(in: shown, to: rep)
+                view.atRest { view.cacheDisplay(in: shown, to: rep) } // the glass card is the only shape: no pointer fill
                 let image = NSImage(size: shown.size)
                 image.addRepresentation(rep)
                 card.image = image
@@ -305,6 +307,10 @@ extension SidebarListViewComponents {
             SidebarEmptyZones.keepPinned(self, drag)
             showDragLayout() // the tile's slot closes on the drag's spring
             SidebarEmptyZones.begin(self, drag)
+            // Seed the tile's starting slot so a fast drag past its neighbour ticks on the first move.
+            if let originIndex = blocks?.sections[section]?.items.firstIndex(where: { $0.id == id }) {
+                drag.haptics.update(SidebarDragSlot(target: nil, block: SidebarBlockGap(section: section, index: originIndex), groupSlot: nil, pin: nil, zone: nil))
+            }
         }
         updateDrag(windowPoint: event.locationInWindow)
         return true

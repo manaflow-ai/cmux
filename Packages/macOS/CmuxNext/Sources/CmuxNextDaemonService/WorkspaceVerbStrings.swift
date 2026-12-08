@@ -8,6 +8,8 @@ public nonisolated struct WorkspaceVerbStrings {
     public static var noDirectory: String { text("workspaceVerbs.refusal.noDirectory", "the workspace has no terminal with a known directory") }
     public static var noMachine: String { text("workspaceVerbs.refusal.noMachine", "a machine argument naming a connected machine is required") }
     public static var machineNotConnected: String { text("workspaceVerbs.refusal.machineNotConnected", "the machine is not connected") }
+    /// A Cloud chat's machine terminal or machine browser whose chat is closed: a new terminal or browser from it opens nothing.
+    public static var cloudChatClosed: String { text("workspaceVerbs.refusal.cloudChatClosed", "this tab's Cloud chat is closed; open the chat to use its machine") }
     public static var noLastUsed: String { text("workspaceVerbs.refusal.noLastUsed", "this window has not shown another workspace yet") }
     public static var invalidIcon: String { text("workspaceVerbs.refusal.invalidIcon", "the icon must be an SF Symbol name or one emoji") }
     public static var mergeTargetRequired: String { text("workspaceVerbs.refusal.mergeTargetRequired", "an into argument naming a workspace is required") }

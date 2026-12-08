@@ -6,6 +6,8 @@ import { focusRoute } from "../../ui/focusRoute";
 import { Input } from "../../ui/Input";
 import { Popover } from "../../ui/Popover";
 import { MenuFolderIcon, PlusIcon, SearchIcon } from "./ComposerPickers";
+import { GitHubCloudSetupCard } from "./GitHubCloudSetupCard";
+import { githubCloudSetupStateFromStatus, shouldShowGitHubCloudSetup } from "./githubCloudSetup";
 import { GitHubGlyph, LockIcon } from "./GitHubIcons";
 import { githubFolder, githubFolderRepo, githubFullName, matchingRepos, type GitHubPicker } from "./githubRepos";
 import { useT, type StringKey } from "./i18n";
@@ -13,6 +15,7 @@ import { useProjectPaletteHost, type SourceIcon, type SourcePage } from "./proje
 import {
   cloudGitURLFolder,
   gitURLValidation,
+  githubRowStatus,
   githubSource,
   matchesSourceQuery,
   type CloudFolder,
@@ -134,9 +137,18 @@ export function SourcePicker({
       id: "github",
       label: t("project.github"),
       // Its label alone; only a click the host refused says why (#46018).
-      status: github.state.connectError ?? t(githubSource(github.state).status),
+      status: github.state.connectError ?? githubRowStatus(github.state, githubSource(github.state).status, t),
       icon: "github",
       onAction: () => goTo("github"),
+    });
+  // Cloud picked on this Mac: a folder of this Mac goes to Cloud as itself, ranked ahead of Cloud machine folders.
+  if (onBrowse)
+    sources.push({
+      id: "browse",
+      label: t("source.folders"),
+      status: t("source.choose"),
+      icon: "folder",
+      onAction: () => finish(onBrowse),
     });
   if (cloudFolders)
     sources.push({
@@ -147,7 +159,7 @@ export function SourcePicker({
       onAction: () => goTo("machines"),
     });
   // Cloud: a pasted GitHub URL is the chat's repository, cloned on the machine (cloudGitURLFolder).
-  if (cloudFolders)
+  if (cloudFolders || onClone)
     sources.push({
       id: "url",
       label: t("project.gitURL"),
@@ -155,24 +167,6 @@ export function SourcePicker({
       icon: "link",
       onAction: () => goTo("url"),
     });
-  else {
-    if (onBrowse)
-      sources.push({
-        id: "browse",
-        label: t("source.folders"),
-        status: t("source.choose"),
-        icon: "folder",
-        onAction: () => finish(onBrowse),
-      });
-    if (onClone)
-      sources.push({
-        id: "url",
-        label: t("project.gitURL"),
-        status: t("source.clone"),
-        icon: "link",
-        onAction: () => goTo("url"),
-      });
-  }
   if (onEmpty)
     sources.push({
       id: "empty",
@@ -285,6 +279,9 @@ export function SourcePicker({
       <PaletteScope {...step.scope} onBack={back} />
     </>
   );
+  const githubSetup = page === "github" && github ? githubCloudSetupStateFromStatus(github.state.status) : undefined;
+  const showGitHubOnboarding = githubSetup !== undefined && shouldShowGitHubCloudSetup(githubSetup);
+  const githubWant = github ? (githubFullName(typed) ?? githubFolderRepo(current) ?? github.state.missing) : undefined;
 
   return (
     <Popover
@@ -318,6 +315,21 @@ export function SourcePicker({
             onSubmit={() => clone.run(query)}
             onBack={back}
           />
+        ) : showGitHubOnboarding && github ? (
+          <>
+            <div className="acpmux-add-project-search">{scope}</div>
+            <GitHubCloudSetupCard
+              compact
+              {...(githubSetup.localAccount ? { localAccount: githubSetup.localAccount } : {})}
+              {...(github.state.connectError ? { error: github.state.connectError } : {})}
+              onChooseApp={() => {
+                if (github.onSetAuthMode) github.onSetAuthMode("app", githubWant);
+                else github.onConnect(githubWant);
+              }}
+              onChooseLocal={() => github.onSetAuthMode?.("local")}
+              onSkip={() => github.onSetAuthMode?.("none")}
+            />
+          </>
         ) : (
           <SourceList
             rows={step.rows}
@@ -493,6 +505,8 @@ function githubRows(
   const { state } = github;
   const { status, action, message: messageKey } = githubSource(state);
   const ready = state.status?.state === "ready";
+  // Cloud v2: the connection is this Mac's gh login, so no row opens GitHub to choose repositories or add an organization.
+  const ownLogin = state.status?.ownLogin === true;
   const repos: ListRow[] =
     ready && !state.error
       ? matchingRepos(state.repos ?? [], typed).map((repo) => ({
@@ -515,8 +529,8 @@ function githubRows(
   } else if (ready && !repos.length && typed && !state.loading) {
     // A typed owner/name the app can't see: say how to add it, not only that nothing matched.
     const name = githubFullName(typed);
-    message = name ? t("source.github.notShared", { repo: name }) : t("composer.githubNoMatches");
-  } else if (ready && state.missing && !state.loading) {
+    message = name && !ownLogin ? t("source.github.notShared", { repo: name }) : t("composer.githubNoMatches");
+  } else if (ready && state.missing && !state.loading && !ownLogin) {
     message = t("source.github.notShared", { repo: state.missing });
   } else if (ready && state.status?.progress === "connected" && state.status.account && !typed) {
     // The app just finished the connect: whose repositories these are now.
@@ -530,11 +544,19 @@ function githubRows(
   // \0more, \0addAccount and \0connection open GitHub's page: the native palette steps aside for it and comes back
   // on this page (ProjectPaletteBridge.opensGitHub, cmux#55104), so keep these ids in step with it.
   const chooseMore =
-    ready && !state.error && !state.connecting && !state.status?.connecting
+    ready && !ownLogin && !state.error && !state.connecting && !state.status?.connecting
       ? { id: "\0more", label: t("composer.githubChooseMore"), onAction: connectFor }
       : undefined;
   // One more organization: GitHub's account chooser, from the list it adds to.
-  if (ready && !state.error && !typed && github.onAddAccount && !state.connecting && !state.status?.connecting)
+  if (
+    ready &&
+    !ownLogin &&
+    !state.error &&
+    !typed &&
+    github.onAddAccount &&
+    !state.connecting &&
+    !state.status?.connecting
+  )
     repos.push({
       id: "\0addAccount",
       label: t("source.github.addOrganization"),
@@ -569,7 +591,8 @@ function cloudRows(
       if (folder.peer !== machine.peer || !matchesSourceQuery(`${folder.label} ${folder.id}`, typed)) continue;
       rows.push({
         id: folder.id,
-        label: folder.label,
+        // The machine's home reads as that, not as a bare "~".
+        label: folder.home ? t("source.cloudHome") : folder.label,
         status: folder.id,
         icon: "folder",
         path: folder.id,
@@ -583,11 +606,12 @@ function cloudRows(
     for (const folder of folders) {
       if (peers.has(folder.peer)) continue;
       peers.add(folder.peer);
-      if (!matchesSourceQuery(folder.machine, typed)) continue;
+      if (!matchesSourceQuery(`${folder.machine} ${folder.note ?? ""}`, typed)) continue;
       rows.push({
         id: folder.peer,
         label: folder.machine,
-        status: folder.stage,
+        // The chat the machine ran last tells it from the others; then its state, when it is not up.
+        status: [folder.note, folder.stage].filter(Boolean).join(" · ") || undefined,
         icon: "folder",
         ...(folder.disabled ? { disabled: true } : {}),
         onAction: () => onMachine(folder),

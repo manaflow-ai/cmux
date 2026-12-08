@@ -5,10 +5,13 @@
 // `moveTargets`) and runs the same app actions; no state of its own.
 import { useMemo } from "react";
 import { offloadReasonsOf } from "../environments";
+import { useAutoCloudLab } from "../chatDisplay";
+import { useCloudV2Place } from "../cloudV2Place";
 import { useHeaderState } from "../header/headerState";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { MachineChipView } from "./MachineChip";
 import { machineChipActions } from "./machineChipActions";
+import type { MachineChooserLook } from "./MachineChip";
 import type { MachineChipWhere } from "./machineChipModel";
 import { offloadsOf, sessionMachineMoves } from "./sessionMachineMoves";
 
@@ -18,6 +21,7 @@ export function MachineRowMenu({
   localName,
   control,
   say,
+  chooser,
 }: {
   session: string;
   machine: MachineChipWhere;
@@ -25,8 +29,13 @@ export function MachineRowMenu({
   /// The chat's place choices and the plan's gate (useSessionInfoCloud), at the menu's foot.
   control?: SessionInfoCloudControl | undefined;
   say?: ((text: string) => void) | undefined;
+  /// The chooser's look (gallery-only alternates; `list` ships).
+  chooser?: MachineChooserLook | undefined;
 }) {
-  const { place, moves, moveReasons, moveTargets } = useHeaderState();
+  const header = useHeaderState();
+  const { moves, moveReasons, moveTargets } = header;
+  // Cloud v2 (cloudV2Place.ts): the row's place and move are the bridge's.
+  const place = useCloudV2Place(header.place, session, useAutoCloudLab());
   const offloads = useMemo(() => offloadsOf(moves), [moves]);
   const offloadReasons = useMemo(() => offloadReasonsOf(offloads, moveReasons), [offloads, moveReasons]);
   const actions = useMemo(() => {
@@ -53,6 +62,7 @@ export function MachineRowMenu({
       targets={moveTargets}
       actions={actions}
       choices={choices}
+      chooser={chooser}
     />
   );
 }

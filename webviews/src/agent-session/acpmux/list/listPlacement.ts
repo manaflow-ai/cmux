@@ -20,6 +20,13 @@ import {
 export const PIN_SLOP = 2;
 /// Viewports past each edge of the view that the mounted window grows to.
 const WINDOW_MARGIN = 1.5;
+/// Viewports of rows over the view that the window grows to: history to scroll up into, as the
+/// shipped list holds it (VirtualTranscript.tsx `HISTORY_VIEWPORTS`, and its viewport of margin). A
+/// reader's first move up from rest lands on rows that are drawn, also one that no input comes
+/// before (a scrollbar's thumb dragged after a pause: its first step is a frame callback's, and its
+/// scroll event a frame away). With four, a first step of 2,400 px in a view 592 px high showed 32 px
+/// with no row (test/transcript-scroll-no-blank.test.ts "drag").
+const WINDOW_ABOVE = 5;
 /// Viewports past each edge whose rows mount in the frame that needs them, whatever the step.
 const WINDOW_MUST = 0.5;
 /// Viewports past the wanted window that stay mounted before they are let go.
@@ -40,20 +47,24 @@ export type RowMeasure = {
   status: string;
   /// What of the row was open (conversation/rowOpenState.ts).
   open: string;
+  /// The look it was drawn in (`ListInput.look`): the chat's density, text size, fonts and zoom.
+  look?: unknown;
 };
 
 /// Whether `measure` still places `rows[index]`, which is not mounted: nothing measures such a row
-/// again, so its height holds only for the same version, width, neighbours and open state. A mounted
-/// row needs no check, its observer reports every change.
+/// again, so its height holds only for the same version, width, look, neighbours and open state. A
+/// mounted row needs no check, its observer reports every change. `look`: the look the rows are drawn
+/// in now, compared by identity: a row may fill the same width at another density or text size.
 export function measureHolds(
   measure: RowMeasure,
   rows: readonly AcpmuxRow[],
   index: number,
   width: number,
   sessionId: string | undefined,
+  look?: unknown,
 ): boolean {
   const row = rows[index]!;
-  if (measure.version !== row.version || measure.width !== width) return false;
+  if (measure.version !== row.version || measure.width !== width || measure.look !== look) return false;
   const next = nextDrawnRow(rows, index);
   if (measure.actions !== keepsReplyRoom(row, next)) return false;
   if (measure.status !== (statusEdge(row, next, prevDrawnRow(rows, index)) ?? "")) return false;
@@ -145,6 +156,8 @@ export const rowsAcross = (geometry: LayoutGeometry, from: number, to: number): 
  * `delta` px per scroll event) by at most `step` rows a side per call, so one frame never draws a
  * whole viewport of text. Rows within half a viewport of the view mount at once. Rows far outside
  * are let go as slowly. The default step is no limit: the whole wanted window.
+ * `back`: the rows a list that let its rows go had mounted (`ListInput.released`). The window grows
+ * back to them and keeps them, so the list shown again mounts what it did before.
  */
 export function windowFor(
   geometry: LayoutGeometry,
@@ -153,6 +166,7 @@ export function windowFor(
   mounted?: RowWindow,
   delta = 0,
   step = Infinity,
+  back?: RowWindow,
 ): RowWindow {
   // No rows or no view: the same window object while nothing is mounted, so a caller sees no change.
   if (geometry.count === 0 || height <= 0)
@@ -161,7 +175,9 @@ export function windowFor(
   const lead = Math.min(LEAD_MAX * height, Math.abs(delta) * LEAD_EVENTS);
   const up = delta < 0 ? lead : 0;
   const down = delta > 0 ? lead : 0;
-  const want = rowsAcross(geometry, top - WINDOW_MARGIN * height - up, top + (1 + WINDOW_MARGIN) * height + down);
+  // Over the view: the history held there, or the margin and the lead of a view on its way up, if that is more.
+  const above = Math.max(WINDOW_ABOVE * height, WINDOW_MARGIN * height + up);
+  const want = rowsAcross(geometry, top - above, top + (1 + WINDOW_MARGIN) * height + down);
   // Rows that went from the end (a turn taken back) leave the rest of the window mounted.
   const had = mounted && {
     first: Math.min(mounted.first, geometry.count),
@@ -171,12 +187,16 @@ export function windowFor(
   const apart = !had || had.last <= must.first || had.first >= must.last;
   let first = apart ? must.first : Math.min(had.first, must.first);
   let last = apart ? must.last : Math.max(had.last, must.last);
-  if (first > want.first) first = Math.max(want.first, first - step);
-  if (last < want.last) last = Math.min(want.last, last + step);
+  const low = Math.min(want.first, back?.first ?? want.first);
+  const high = Math.max(want.last, Math.min(geometry.count, back?.last ?? want.last));
+  if (first > low) first = Math.max(low, first - step);
+  if (last < high) last = Math.min(high, last + step);
   const far = WINDOW_MARGIN + WINDOW_KEEP;
-  const keep = rowsAcross(geometry, top - far * height - up, top + (1 + far) * height + down);
-  if (first < keep.first) first = Math.min(keep.first, first + step);
-  if (last > keep.last) last = Math.max(keep.last, last - step);
+  const keep = rowsAcross(geometry, top - above - WINDOW_KEEP * height, top + (1 + far) * height + down);
+  const from = Math.min(keep.first, low);
+  const to = Math.max(keep.last, high);
+  if (first < from) first = Math.min(from, first + step);
+  if (last > to) last = Math.max(to, last - step);
   return mounted && mounted.first === first && mounted.last === last ? mounted : { first, last };
 }
 

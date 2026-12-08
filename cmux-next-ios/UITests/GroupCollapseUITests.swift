@@ -8,6 +8,10 @@ import XCTest
 ///
 /// Before the fix a tap changed the members' group in place, the Workspaces inbox swapped only the
 /// member rows, and the header and its rows kept the group's old fold: the tap did nothing.
+///
+/// A fold is the phone's own view (Aziz, 2026-12-04: "they're independent and are just modes of
+/// viewing the same data"): the Mac folding its sidebar never moves the phone's, and the phone's
+/// fold survives a relaunch (`WorkspaceGroupFolds`). Each test starts from no saved folds.
 final class GroupCollapseUITests: XCTestCase {
     private static let ship = "workspace.group.grp_mock_ship"
     private static let docs = "workspace.group.grp_mock_docs"
@@ -18,17 +22,87 @@ final class GroupCollapseUITests: XCTestCase {
 
     @MainActor func testHeaderFoldsAndOpensItsRowsDark() { checkFoldAndOpen(appearance: "dark") }
 
+    @MainActor func testTheMacsFoldLeavesThePhonesLight() { checkMacFoldIgnored(appearance: "light") }
+
+    @MainActor func testTheMacsFoldLeavesThePhonesDark() { checkMacFoldIgnored(appearance: "dark") }
+
+    @MainActor func testFoldSurvivesARelaunchLight() { checkRelaunch(appearance: "light") }
+
+    @MainActor func testFoldSurvivesARelaunchDark() { checkRelaunch(appearance: "dark") }
+
+    /// The mock app: Ship open, Docs folded (the Mac's folds, seen for the first time unless
+    /// `fresh` is false), a Mac sending rows every second, and with `macFolds` the Mac folding and
+    /// opening Ship in its own sidebar every second.
     @MainActor
-    private func checkFoldAndOpen(appearance: String) {
+    private func launch(appearance: String, macFolds: Bool = false, fresh: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_GROUPS"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_GROUPS_TICK"] = "1"
+        if macFolds { app.launchEnvironment["CMUX_MOBILE_MOCK_GROUPS_MAC_FOLDS"] = "1" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "workspaces",
                                 "-cmuxMobile.settings.appearance", appearance]
+        // No saved folds for this launch (the argument shadows what earlier tests saved; the
+        // launch still saves its own taps for the next one).
+        if fresh { app.launchArguments += ["-cmuxMobile.workspaceGroupFolds.v1", "{}"] }
         app.launch()
-        defer { app.terminate() }
         app.passFirstRunSetup()
+        return app
+    }
+
+    /// The Mac folds and opens Ship in its sidebar every second: the phone's Ship stays as the
+    /// phone left it, open and then folded, and the phone's taps still fold and open it.
+    @MainActor
+    private func checkMacFoldIgnored(appearance: String) {
+        let app = launch(appearance: appearance, macFolds: true)
+        defer { app.terminate() }
+        XCTAssertTrue(header(app, Self.ship).waitForExistence(timeout: 30), "The Ship group's header is listed.\n\(app.debugDescription)")
+        let ticked = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@",
+                                                       "workspace.row.ws-release", "release 0.64 · ")).firstMatch
+        XCTAssertTrue(ticked.waitForExistence(timeout: 10), "The mock Mac's live updates arrive.\n\(app.debugDescription)")
+        pause(4, "the Mac folds and opens Ship")
+        expect(app, Self.shipRows, shown: true, "Ship stays open on the phone while the Mac folds it")
+        expectValue(header(app, Self.ship), "Expanded")
+        tap(header(app, Self.ship))
+        expect(app, Self.shipRows, shown: false, "a tap folds Ship on the phone")
+        pause(4, "the Mac opens and folds Ship")
+        expect(app, Self.shipRows, shown: false, "Ship stays folded on the phone while the Mac opens it")
+        expectValue(header(app, Self.ship), "Collapsed, 3 workspaces")
+        tap(header(app, Self.ship))
+        expect(app, Self.shipRows, shown: true, "a second tap opens Ship on the phone")
+        pause(1.5, "after")
+    }
+
+    /// Fold Ship and open Docs, quit, launch again: the list shows the phone's folds, not the
+    /// Mac's (Ship open, Docs folded).
+    @MainActor
+    private func checkRelaunch(appearance: String) {
+        let app = launch(appearance: appearance)
+        XCTAssertTrue(header(app, Self.ship).waitForExistence(timeout: 30), "The Ship group's header is listed.\n\(app.debugDescription)")
+        tap(header(app, Self.ship))
+        expect(app, Self.shipRows, shown: false, "a tap folds Ship")
+        tap(header(app, Self.docs))
+        expect(app, Self.docsRows, shown: true, "a tap opens Docs")
+        pause(1.5, "before the relaunch")
+        app.terminate()
+
+        let again = launch(appearance: appearance, fresh: false)
+        defer { again.terminate() }
+        XCTAssertTrue(header(again, Self.ship).waitForExistence(timeout: 30), "The Ship group's header is listed.\n\(again.debugDescription)")
+        expect(again, Self.shipRows, shown: false, "Ship is still folded after the relaunch")
+        expect(again, Self.docsRows, shown: true, "Docs is still open after the relaunch")
+        expectValue(header(again, Self.ship), "Collapsed, 3 workspaces")
+        expectValue(header(again, Self.docs), "Expanded")
+        pause(3, "live updates after the relaunch")
+        expect(again, Self.shipRows, shown: false, "Ship stays folded through the Mac's live updates")
+        expect(again, Self.docsRows, shown: true, "Docs stays open through the Mac's live updates")
+        pause(1.5, "after")
+    }
+
+    @MainActor
+    private func checkFoldAndOpen(appearance: String) {
+        let app = launch(appearance: appearance)
+        defer { app.terminate() }
 
         let ship = header(app, Self.ship)
         XCTAssertTrue(ship.waitForExistence(timeout: 30), "The Ship group's header is listed.\n\(app.debugDescription)")

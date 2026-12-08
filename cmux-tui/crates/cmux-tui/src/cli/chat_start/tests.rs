@@ -1073,11 +1073,8 @@ fn an_app_that_never_answers_starts_nothing() {
 fn an_app_that_answers_pings_but_not_the_ask_is_held_to_the_wait() {
     let value = json!({ "ok": true, "result": { "value": "cloud" } });
     let (socket, app, _dir) = slow_app(vec![(Duration::from_secs(3), value)]);
-    let read = read_setting(
-        &mut connected(&socket),
-        Duration::from_millis(250),
-        Duration::from_secs(1),
-    );
+    let read =
+        read_setting(&mut connected(&socket), Duration::from_millis(250), Duration::from_secs(1));
     let answered_meanwhile = app.answered.load(std::sync::atomic::Ordering::SeqCst);
     finish(app);
     let error = read.unwrap_err();
