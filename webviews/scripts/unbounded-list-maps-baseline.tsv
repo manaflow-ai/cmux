@@ -7,7 +7,6 @@ src/agent-session/acpmux/backgroundTasks/SubagentTranscript.tsx	2
 src/agent-session/acpmux/browser/BrowserSidebar.tsx	1
 src/agent-session/acpmux/chips/FactsCard.tsx	1
 src/agent-session/acpmux/chips/VideoPlayback.tsx	1
-src/agent-session/acpmux/CloudStartAsk.tsx	1
 src/agent-session/acpmux/CloudStartView.tsx	1
 src/agent-session/acpmux/conversation/BlockParts.tsx	1
 src/agent-session/acpmux/conversation/EditedFilesCard.tsx	1
@@ -33,7 +32,6 @@ src/agent-session/acpmux/HarnessUpdates.tsx	1
 src/agent-session/acpmux/header/ChatHeaderTools.tsx	2
 src/agent-session/acpmux/Inspector.tsx	1
 src/agent-session/acpmux/InspectorTiming.tsx	1
-src/agent-session/acpmux/MoveToAutoCloud.tsx	1
 src/agent-session/acpmux/needsYou/NeedsYou.tsx	2
 src/agent-session/acpmux/newtab/NewTabScreen.tsx	1
 src/agent-session/acpmux/NewTabPage.tsx	1
