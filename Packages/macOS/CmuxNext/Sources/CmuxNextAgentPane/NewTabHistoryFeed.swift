@@ -5,7 +5,8 @@ public import Foundation
 /// Scores are quantized at 1-minute resolution so ``AgentPaneNewTabText`` keeps sharing encoded
 /// payloads across rapid New Tab opens, and bookmarks stay in ``AgentPaneOmnibar/bookmarks``
 /// rather than duplicating into ``AgentPaneOmnibar/history``.
-public nonisolated enum NewTabHistoryFeed {
+public nonisolated struct NewTabHistoryFeed {
+    public nonisolated init() {}
     /// One visited page supplied by the app's history store.
     public struct Entry: Sendable {
         public var url: URL
