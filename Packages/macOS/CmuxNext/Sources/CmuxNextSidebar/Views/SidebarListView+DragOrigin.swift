@@ -10,8 +10,14 @@ import AppKit
 // the group": the last member, pressed and moved by a hair, left its group, and a release there sent the move. With
 // the place held, the rule keeps a card that rests in its own gap where it is (`Geometry::edge_y` in Rust), and a
 // release there is the release where it started (`dropKeepsPlace`): nothing is sent.
+//
+// The rule is told that place too (`SidebarDocDragGeometry.home`), for the way back. The row under a group, dragged
+// up into the group and brought back to the point it was pressed at, still read "last in the group": the rule knew
+// which drop the drag held, not where its rows had been, and a card that is in a group stays in until it has left
+// the gap. A release there made the row a member. A card back over its rows' own place now reads that place.
 extension SidebarListViewComponents {
-    /// Gives `drag` the place its rows came from as its document target, once, before its first move is read.
+    /// Gives `drag` the place its rows came from as its document target, once, before its first move is read, and
+    /// names that place to `geometry`.
     ///
     /// Only under a row that sits in a group, where one gap means two places. Everywhere else, and for a block's
     /// item (`originHit`), a group, or rows whose place the list cannot name (a selection that is not one run of
@@ -30,6 +36,7 @@ extension SidebarListViewComponents {
         func holds(_ target: SidebarDocTarget?) -> Bool {
             guard let target, dropKeepsPlace(items, target) else { return false }
             drag.hold(origin: target)
+            geometry.home = target
             return true
         }
         if holds(member.target) { return }
