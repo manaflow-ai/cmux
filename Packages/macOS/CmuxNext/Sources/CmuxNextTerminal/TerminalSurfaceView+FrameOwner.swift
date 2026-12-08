@@ -41,15 +41,16 @@ struct TerminalFrameOwnership {
     var aheadSentEpoch: UInt64?
     /// Monotonic counter bumped whenever `ghostty_surface_set_size` sends new pixel dimensions.
     var resizeGeneration: UInt64 = 0
-    /// `resizeGeneration` stamped when `ahead` went to Ghostty.
-    var aheadGeneration: UInt64 = 0
-    /// `TerminalHostView.commitMotionGeneration` stamped when `ahead` went to Ghostty.
-    var aheadMotionGeneration: UInt64 = 0
     /// The presenter's refresh in which this view's last grid went to the PTY owner (``TerminalGridReporter``): a grid
     /// the coalescer held to a later refresh than its request's starts the hold's bound there (RESIZE P0 23).
     var gridSentEpoch: UInt64?
     /// What waits for the frame drawn at the size a reveal gave it (``TerminalSurfaceView/whenRedrawn(_:)``).
     var revealWaiters: [() -> Void] = []
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// Tests: what ``TerminalSurfaceView/aheadIsDrawn`` answers (false: a renderer that never draws the frame of the
+    /// size drawn ahead); nil: what Ghostty says.
+    var aheadDrawnForTests: Bool?
+    #endif
 }
 
 /// FRAME OWNER REFACTOR S4, cmux-ad m18, m19 (no switch) and m26 (draw ahead): a terminal's bounds change only in the
@@ -102,7 +103,7 @@ extension TerminalSurfaceView {
             if ahead == frame.size, let presenter = framePresenter {
                 frameOwnership.inFlight = ahead
                 keepOrigin()
-                presenter.request(self, holdTicks: programHoldTicks, sentEpoch: frameOwnership.aheadSentEpoch, generation: frameOwnership.aheadGeneration, motionGeneration: frameOwnership.aheadMotionGeneration)
+                presenter.request(self, holdTicks: programHoldTicks, sentEpoch: frameOwnership.aheadSentEpoch)
                 return
             }
         }
@@ -133,8 +134,8 @@ extension TerminalSurfaceView {
     /// Refreshes a new size of this view waits for the program's redraw at its grid (``TerminalFramePresenter``,
     /// RESIZE P0 12): a key resize's or a divider drag's grid goes to the program with the size asked of Ghostty
     /// (``followsKeyResize``, ``isFollowingResizeGesture``), so its frame waits for the program's, at most
-    /// ``TerminalFramePresenter/resizeHoldTicks``. A split's, close's, zoom's or unzoom's size holds to its motion's end
-    /// instead (``TerminalFramePresenter/ridesCommitMotion(_:)``).
+    /// ``TerminalFramePresenter/resizeHoldTicks``. A split's, close's, zoom's or unzoom's size waits for no program
+    /// (``TerminalFramePresenter/ridesCommitMotion(_:)``).
     ///
     /// Only a program-drawn screen waits (RESIZE P0 15, design item 1): a full-screen program (Ghostty's alternate
     /// screen: vim, htop, less, tmux, Claude Code) repaints its whole screen at a new grid, and until it does, Ghostty
@@ -174,8 +175,6 @@ extension TerminalSurfaceView {
         frameOwnership.ahead = size
         frameOwnership.aheadSentEpoch = framePresenter?.currentEpoch
         updateSurfaceSize(drawingAhead: true, replacingAhead: replacing)
-        frameOwnership.aheadGeneration = frameOwnership.resizeGeneration
-        frameOwnership.aheadMotionGeneration = (superview as? TerminalHostView)?.commitMotionGeneration ?? 0
     }
 
     /// A frame just landed short of the wanted size and its spring gave it the next refresh's size this turn: that size
