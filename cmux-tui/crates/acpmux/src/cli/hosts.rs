@@ -915,6 +915,11 @@ fi; fi
 /// no readiness callback there, so the caller reads the status after a grace.
 const SYSTEMD_STARTED: &str = "ACPMUX_SYSTEMD_STARTED";
 
+/// Sets `$acpmux_masked` when `acpmux.service` is masked: a pause someone set,
+/// which [`linux_restart`] never undoes. `systemctl --user cat` succeeds on a
+/// masked unit, so only `is-enabled` tells.
+const UNIT_MASKED: &str = r#"acpmux_masked=; [ "$(systemctl --user is-enabled acpmux.service 2>/dev/null)" = masked ] && acpmux_masked=1"#;
+
 /// Sets `$p` to the running daemon's pid (from `daemon status`) and `$u` to
 /// the acpmux systemd unit it runs under, if any. Prefer the user manager's
 /// `MainPID`: it is authoritative even when `/proc/$p/cgroup` is hidden from
@@ -1003,6 +1008,16 @@ if [ -n "$acpmux_q" ] && [ "$acpmux_q" != "$(systemctl --user show acpmux.servic
 /// is refused first at setup ([`FOREIGN_UNIT_REFUSAL`]) and moved to
 /// `acpmux.service` by an update ([`migrate`]). Once the unit (re)started, the
 /// self-update timer is installed beside it ([`host_auto_update`]).
+///
+/// A masked `acpmux.service` is someone's deliberate pause and stays masked
+/// ([`UNIT_MASKED`]): the script never writes, enables or starts it. A daemon
+/// that runs anyway (one a client started) restarts in place, detached, and
+/// says so ([`IN_PLACE`] `unitMasked`); with none running the script refuses
+/// (`unitMasked`, exit 3) before it stops or starts anything. huge-blue,
+/// 2026-12-08: `systemctl --user cat` answers for a masked unit, so the update
+/// shut its daemon down, then failed `enable --now` on the mask, and the
+/// rollback did the same: every attempt stopped the daemon, the next daemon's
+/// update watch started the update again, 23 restarts in 6 h.
 fn linux_restart(install: bool, json: bool) -> String {
     let unit = if install {
         format!(
@@ -1025,7 +1040,10 @@ fn linux_restart(install: bool, json: bool) -> String {
     let refresh = if install { String::new() } else { unit_refresh() };
     let auto_update = host_auto_update::install_script();
     format!(
-        "{refresh}{}{foreign}if {usable}; then
+        "{refresh}{}{foreign}{UNIT_MASKED}
+if [ -n \"$acpmux_masked\" ] && [ -z \"$p\" ]; then echo {REFUSED}unitMasked; echo 'acpmux.service is masked and no daemon of ~/.acpmux runs, so the update starts none (the mask stays)' >&2; exit 3
+elif [ -n \"$acpmux_masked\" ]; then echo {IN_PLACE}unitMasked; {detached}
+elif {usable}; then
 acpmux_auto_update() {{
 {auto_update}}}
 if systemctl --user is-active --quiet acpmux.service && {{ [ -z \"$p\" ] || [ \"$u\" = acpmux.service ]; }}; then systemctl --user restart acpmux.service && acpmux_auto_update && echo {SYSTEMD_STARTED}
