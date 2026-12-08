@@ -1190,10 +1190,12 @@ test("leadRoute: a tab with nothing installed opens on the route it is named for
   expect(leadRoute(installed[0]!, "gemini").id).toBe("antigravity");
 });
 
-// cmux#57125: "lets move gemini above github copilot and on top of opencode as well.. under codex".
-test("familyTabs: the Gemini tab sits directly under Codex, above GitHub Copilot and OpenCode", async () => {
+// cmux#57125: Gemini "under codex", above GitHub Copilot; cmux#76316: "order harnesses Claude, Codex,
+// Gemini, OpenCode, cmux". Every other tab follows in the rail's own order.
+test("familyTabs: Claude, Codex, Gemini, OpenCode and cmux lead the rail, in that order", async () => {
   const { familyTabs } = await import("./quickModelMenuModel");
   const rail = [
+    route("cmux", "cmux", "", { group: undefined, mark: "cmux" }),
     route("claude", "Claude Code", "claude"),
     route("codex", "Codex", "openai"),
     route("github-copilot", "GitHub Copilot", "copilot"),
@@ -1206,18 +1208,26 @@ test("familyTabs: the Gemini tab sits directly under Codex, above GitHub Copilot
     ["claude", null],
     ["openai", null],
     ["gemini", "gemini"],
-    ["copilot", null],
     ["opencode", null],
+    ["cmux", null],
+    ["copilot", null],
     ["pi", null],
   ]);
-  // Without a Codex tab the rail keeps its own order.
-  expect(familyTabs(rail.filter((entry) => entry.id !== "codex")).map((tab) => tab.key)).toEqual([
-    "claude",
-    "copilot",
-    "opencode",
-    "pi",
-    "gemini",
-  ]);
+  // Without some of them the rest keep that order, an installed-first rail's uninstalled Claude too.
+  expect(
+    familyTabs([
+      route("pi", "Pi", "pi"),
+      route("cmux", "cmux", "", { group: undefined, mark: "cmux" }),
+      route("opencode", "OpenCode", "opencode"),
+      route("claude", "Claude Code", "claude", { notInstalled: true }),
+    ]).map((tab) => tab.key),
+  ).toEqual(["claude", "opencode", "cmux", "pi"]);
+  // A Starred tab stays first.
+  expect(
+    familyTabs([route("codex", "Codex", "openai"), route("starred", "Starred", "", { starred: true })]).map(
+      (tab) => tab.key,
+    ),
+  ).toEqual(["starred", "openai"]);
 });
 
 test("searchGroups: a family's routes share one heading and list a model once", async () => {
