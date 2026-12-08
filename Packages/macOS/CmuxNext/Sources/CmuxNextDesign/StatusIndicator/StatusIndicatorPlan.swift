@@ -89,8 +89,19 @@ public nonisolated struct StatusIndicatorPlan: Hashable, Sendable {
 
     /// Agent work's spinner (the agent working-state mark), turning on the shared clock so every
     /// working row moves in phase (#29903).
-    public static func working(tint: Tint) -> StatusIndicatorPlan {
-        StatusIndicatorPlan(glyph: workingGlyph, animation: .spin, tint: tint)
+    public static func working(tint: Tint, style: StatusIndicatorStyle = .arc) -> StatusIndicatorPlan {
+        switch style {
+        case .none:
+            return .hidden
+        case .arc:
+            return StatusIndicatorPlan(glyph: workingGlyph, animation: .spin, tint: tint)
+        case .native:
+            return StatusIndicatorPlan(glyph: .native, animation: .step, tint: tint)
+        case .dot:
+            return StatusIndicatorPlan(glyph: .dot, animation: .pulse, tint: tint)
+        case .braille:
+            return StatusIndicatorPlan(glyph: .braille, animation: .frames, tint: tint)
+        }
     }
 
     /// The plan for `state` in `style`. `animates` is false while the host
@@ -107,7 +118,7 @@ public nonisolated struct StatusIndicatorPlan: Hashable, Sendable {
                             set: StatusIconSet = .current, isStatic: Bool = false,
                             staticShapes: Bool = false, working: StatusWorkingLook = .spinner) -> StatusIndicatorPlan {
         if isStatic { return staticLookPlan(state, style: style, shapes: staticShapes) }
-        var plan = working.restyle(set.plan(for: state) ?? staticPlan(state, style: style), for: state)
+        var plan = working.restyle(set.plan(for: state, style: style) ?? staticPlan(state, style: style), for: state)
         if !animates {
             plan.animation = nil
             // The Codex-like set's still work mark is a whole ring, not a stopped arc (Leo's team,
@@ -133,7 +144,7 @@ public nonisolated struct StatusIndicatorPlan: Hashable, Sendable {
             if let progress = state.progress {
                 return StatusIndicatorPlan(glyph: .ring(progress: progress), animation: nil, tint: .accent)
             }
-            return StatusIndicatorPlan(glyph: .dots, animation: .wave, tint: .accent)
+            return StatusIndicatorPlan.working(tint: .accent, style: style)
         case .error:
             return StatusIndicatorPlan(glyph: .dot, animation: nil, tint: .danger)
         case .success:

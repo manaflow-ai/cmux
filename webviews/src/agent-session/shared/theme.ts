@@ -39,6 +39,9 @@ export function applyAgentTheme(theme: AgentSessionTheme): void {
   // Static status indicators (or Reduce Motion): the stylesheets stop their loops under it.
   if (theme.statusIndicators) root.dataset.statusIndicators = theme.statusIndicators;
   else delete root.dataset.statusIndicators;
+  // appearance.statusIndicator.style: how loading indicators look.
+  if (theme.statusIndicatorStyle) root.dataset.statusIndicatorStyle = theme.statusIndicatorStyle;
+  else delete root.dataset.statusIndicatorStyle;
   // How agent work shows on running rows (conversation.css WORKING-LOOK).
   if (theme.workingLook) root.dataset.workingLook = theme.workingLook;
   else delete root.dataset.workingLook;
