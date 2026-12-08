@@ -3295,6 +3295,8 @@ export class AcpmuxDirectClient {
     this.carriedThrough = 0;
     this.promptIndex?.cancel?.();
     this.promptIndex = undefined;
+    this.earlierShown = undefined;
+    this.laterShown = undefined;
     this.lastSeq = 0;
     this.gapReads.clear();
     // A `lagOwed` marker for an out attach stays.
@@ -7208,6 +7210,8 @@ export class AcpmuxDirectClient {
       // Index was for dropped history.
       this.promptIndex?.cancel?.();
       this.promptIndex = undefined;
+      this.earlierShown = undefined;
+      this.laterShown = undefined;
       this.usageFromSeq = Infinity;
       this.forkedAtSeq = undefined;
       this.usage = undefined;
@@ -17862,6 +17866,8 @@ export class AcpmuxDirectClient {
       entry.heads = PromptHeads.of(deduped);
       entry.steerByPromptId = steerByPromptId.size > 0 ? steerByPromptId : undefined;
       entry.olderCursor = more ? next : undefined;
+      // Release uncompressed intermediate page arrays once the compact columnar PromptHeads is complete.
+      if (!more) entry.pages = undefined;
       entry.read = undefined;
       entry.cancel = undefined;
       this.emit();

@@ -24,8 +24,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use memchr::memmem::Finder;
 use serde::{Deserialize, Serialize};
@@ -59,8 +60,15 @@ const MAX_WORKERS: usize = 8;
 static INDEX_SCANS: Semaphore = Semaphore::const_new(4);
 /// Bytes hashed at the cached scan boundary to validate append-only stability (matches `native_history`).
 const TAIL_HASH_BYTES: u64 = 4096;
-/// Maximum serialized responses retained in the daemon's in-memory prompt-index cache.
-const MEMORY_CACHE_CAP: usize = 64;
+/// Maximum serialized responses retained in the daemon's short-lived hot cache.
+/// Kept tiny because the atomic on-disk cache reloads in <1 ms; idle entries are reaped after
+/// [`MEMORY_CACHE_IDLE_TTL`] so an idle daemon holds 0 bytes of prompt-index RAM.
+const MEMORY_CACHE_CAP: usize = 8;
+/// Idle TTL for in-memory prompt-index cache entries before automatic eviction + capacity reclaim.
+const MEMORY_CACHE_IDLE_TTL: Duration = Duration::from_secs(30);
+/// Upper bound on a worker's reusable JSONL line buffer; oversized lines (e.g. base64 images) are
+/// released immediately after scanning so peak heap never stays pinned across the rest of a file.
+const MAX_RETAINED_LINE_BYTES: usize = 256 << 10;
 /// Maximum initial event records scanned when locating a session's `native_history` seed record.
 const SEED_SCAN_SEQ_LIMIT: u64 = 64;
 
@@ -125,35 +133,115 @@ type InFlightRx = watch::Receiver<Option<InFlightResult>>;
 #[derive(Default)]
 struct MemoryCache {
     order: Vec<String>,
-    entries: HashMap<String, (IndexFingerprint, Arc<Value>)>,
+    entries: HashMap<String, (IndexFingerprint, Arc<Value>, Instant)>,
 }
 
 impl MemoryCache {
-    fn get(&self, session_id: &str, fp: &IndexFingerprint) -> Option<Arc<Value>> {
-        self.entries.get(session_id).filter(|(kept, _)| kept == fp).map(|(_, v)| Arc::clone(v))
+    fn get(&mut self, session_id: &str, fp: &IndexFingerprint, now: Instant) -> Option<Arc<Value>> {
+        let expired = self
+            .entries
+            .get(session_id)
+            .is_some_and(|(_, _, expires_at)| now >= *expires_at);
+        if expired {
+            self.remove_id(session_id);
+            return None;
+        }
+        let hit = self.entries.get_mut(session_id).filter(|(kept, _, _)| kept == fp)?;
+        // Refresh sliding TTL on active reuse; warm re-opens after idle hit the <1 ms disk cache.
+        hit.2 = now + MEMORY_CACHE_IDLE_TTL;
+        Some(Arc::clone(&hit.1))
     }
 
-    fn insert(&mut self, session_id: String, fp: IndexFingerprint, value: Arc<Value>) {
+    fn insert(
+        &mut self,
+        session_id: String,
+        fp: IndexFingerprint,
+        value: Arc<Value>,
+        now: Instant,
+        ttl: Duration,
+    ) {
+        self.evict_expired(now);
         if let Some(pos) = self.order.iter().position(|id| id == &session_id) {
             self.order.remove(pos);
         }
         self.order.push(session_id.clone());
-        self.entries.insert(session_id, (fp, value));
+        self.entries.insert(session_id, (fp, value, now + ttl));
         while self.order.len() > MEMORY_CACHE_CAP {
             let evicted = self.order.remove(0);
             self.entries.remove(&evicted);
         }
     }
+
+    fn remove_id(&mut self, session_id: &str) {
+        self.entries.remove(session_id);
+        if let Some(pos) = self.order.iter().position(|id| id == session_id) {
+            self.order.remove(pos);
+        }
+        if self.entries.is_empty() {
+            self.entries.shrink_to_fit();
+            self.order.shrink_to_fit();
+        }
+    }
+
+    /// Drops expired entries, reclaims backing storage once empty, and returns the earliest
+    /// remaining expiration timestamp (or `None` when completely idle).
+    fn evict_expired(&mut self, now: Instant) -> Option<Instant> {
+        self.entries.retain(|_, (_, _, expires_at)| now < *expires_at);
+        if self.entries.len() != self.order.len() {
+            self.order.retain(|id| self.entries.contains_key(id));
+        }
+        if self.entries.is_empty() {
+            self.entries.shrink_to_fit();
+            self.order.shrink_to_fit();
+            return None;
+        }
+        self.entries.values().map(|(_, _, exp)| *exp).min()
+    }
 }
 
-/// Daemon-wide prompt-index coordinator: owns the bounded in-memory cache and singleflight table.
+/// Daemon-wide prompt-index coordinator: owns the short-TTL hot cache (0 B idle RAM) and
+/// singleflight coalescing table.
 #[derive(Default)]
 pub(crate) struct PromptIndexService {
-    memory: Mutex<MemoryCache>,
+    memory: Arc<Mutex<MemoryCache>>,
+    reaper_active: Arc<AtomicBool>,
     in_flight: Mutex<HashMap<SingleflightKey, InFlightRx>>,
 }
 
 impl PromptIndexService {
+    /// Schedules a self-terminating idle reaper task if one is not already active.
+    /// Exits completely (0 timers, 0 bytes) as soon as the hot cache drains.
+    fn ensure_reaper(&self) {
+        if self.reaper_active.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            self.reaper_active.store(false, Ordering::Release);
+            return;
+        };
+        let memory = Arc::clone(&self.memory);
+        let active = Arc::clone(&self.reaper_active);
+        handle.spawn(async move {
+            loop {
+                let next_expiry = {
+                    let mut cache = memory.lock().unwrap_or_else(|e| e.into_inner());
+                    cache.evict_expired(Instant::now())
+                };
+                let Some(deadline) = next_expiry else {
+                    active.store(false, Ordering::Release);
+                    // Guard against a concurrent insert right before clearing `active`.
+                    let has_more = !memory.lock().unwrap_or_else(|e| e.into_inner()).entries.is_empty();
+                    if has_more && !active.swap(true, Ordering::AcqRel) {
+                        continue;
+                    }
+                    break;
+                };
+                let wait = deadline.saturating_duration_since(Instant::now());
+                tokio::time::sleep(wait.max(Duration::from_millis(50))).await;
+            }
+        });
+    }
+
     /// Returns a cached or singleflight-coalesced prompt-index response for `(session_id, fp)`.
     async fn get_or_build<F, Fut>(
         &self,
@@ -169,7 +257,7 @@ impl PromptIndexService {
             .memory
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&session_id, &fingerprint)
+            .get(&session_id, &fingerprint, Instant::now())
         {
             return Ok(hit);
         }
@@ -198,14 +286,19 @@ impl PromptIndexService {
         }
 
         let tx = leader_tx.expect("leader channel exists when not a follower");
-        // Guard removes the in-flight slot even if this future is cancelled mid-scan.
+        // Guard removes the in-flight slot even if this future is cancelled mid-scan and shrinks
+        // the map once idle so no hash buckets stay pinned.
         struct FlightGuard<'a> {
             service: &'a PromptIndexService,
             key: SingleflightKey,
         }
         impl Drop for FlightGuard<'_> {
             fn drop(&mut self) {
-                self.service.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+                let mut map = self.service.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+                map.remove(&self.key);
+                if map.is_empty() {
+                    map.shrink_to_fit();
+                }
             }
         }
         let _guard = FlightGuard { service: self, key };
@@ -217,7 +310,10 @@ impl PromptIndexService {
                     session_id,
                     fingerprint,
                     Arc::clone(&arc),
+                    Instant::now(),
+                    MEMORY_CACHE_IDLE_TTL,
                 );
+                self.ensure_reaper();
                 let _ = tx.send(Some(Ok(Arc::clone(&arc))));
                 Ok(arc)
             }
@@ -476,6 +572,15 @@ fn build_prompt_index(
         }
     }
 
+    if !native_sources.is_empty() {
+        let active_keys: HashSet<&str> =
+            native_sources.iter().map(|s| s.cache_key.as_str()).collect();
+        let before = disk_cache.files.len();
+        disk_cache.files.retain(|k, _| active_keys.contains(k.as_str()));
+        if disk_cache.files.len() != before {
+            cache_dirty = true;
+        }
+    }
     if cache_dirty && let Some(path) = cache_path.as_deref() {
         save_disk_cache_atomic(path, &disk_cache);
     }
@@ -764,7 +869,11 @@ fn scan_chunk(path: &Path, start: u64, end: u64, initial_compaction: bool) -> Ch
     let find_tool_result_spaced = Finder::new(b"\"type\": \"tool_result\"");
 
     loop {
-        line.clear();
+        if line.capacity() > MAX_RETAINED_LINE_BYTES {
+            line = Vec::with_capacity(4096);
+        } else {
+            line.clear();
+        }
         let n = match reader.read_until(b'\n', &mut line) {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
@@ -858,7 +967,7 @@ fn save_disk_cache_atomic(path: &Path, cache: &DiskPromptCache) {
 mod tests {
     use super::*;
     use std::io::Write;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     fn user_line(text: &str, ts: &str) -> String {
         json!({
@@ -1064,5 +1173,30 @@ mod tests {
             .unwrap();
         assert_eq!(cached["complete"], json!(true));
         assert_eq!(builds.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn memory_cache_expires_idle_entries_and_reclaims_capacity() {
+        let mut cache = MemoryCache::default();
+        let fp = IndexFingerprint {
+            last_seq: 10,
+            native_seed_before: None,
+            native_files: Vec::new(),
+        };
+        let t0 = Instant::now();
+        cache.insert(
+            "sess-idle".into(),
+            fp.clone(),
+            Arc::new(json!({"complete": true})),
+            t0,
+            Duration::from_secs(5),
+        );
+        assert!(cache.get("sess-idle", &fp, t0 + Duration::from_secs(1)).is_some());
+        // After TTL passes without access, eviction drops the entry and shrinks maps to 0 capacity.
+        let after_ttl = t0 + Duration::from_secs(1) + MEMORY_CACHE_IDLE_TTL + Duration::from_secs(1);
+        assert!(cache.evict_expired(after_ttl).is_none());
+        assert!(cache.entries.is_empty());
+        assert_eq!(cache.entries.capacity(), 0);
+        assert_eq!(cache.order.capacity(), 0);
     }
 }

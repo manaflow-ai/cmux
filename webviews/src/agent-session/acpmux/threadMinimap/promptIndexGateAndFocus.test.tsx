@@ -148,7 +148,7 @@ test("non-keyboard focus restoration never sticks a tick in active/focused magni
     await nextFrame();
   });
 
-  const secondTick = host.querySelector<HTMLButtonElement>('[data-tick="1"]');
+  const secondTick = host.querySelectorAll<HTMLButtonElement>("[data-tick]")[1] ?? null;
   expect(secondTick).not.toBeNull();
   await act(async () => {
     secondTick!.focus();
