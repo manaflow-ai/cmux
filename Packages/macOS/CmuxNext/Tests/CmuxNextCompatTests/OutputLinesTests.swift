@@ -14,6 +14,15 @@ import Testing
     /// the reader takes the 2 s until `readAnyway` lets it go.
     static let handOverLimit = Duration.milliseconds(250)
 
+    /// The lines and bytes a drop notice names (`cmux: output dropped lines=<n> bytes=<b>`); nil for any other line.
+    nonisolated private static func dropNotice(_ line: String) -> (lines: Int, bytes: Int)? {
+        let words = line.split(separator: " ")
+        guard words.count == 5, line.hasPrefix("cmux: output dropped "),
+              words[3].hasPrefix("lines="), words[4].hasPrefix("bytes="),
+              let lines = Int(words[3].dropFirst(6)), let bytes = Int(words[4].dropFirst(6)) else { return nil }
+        return (lines, bytes)
+    }
+
     @Test func aCallerNeverWaitsForAReaderThatStoppedAndTheLinesComeInOrderWhenItIsBack() async throws {
         let pipe = try UnreadPipe()
         pipe.fill()
@@ -102,11 +111,27 @@ import Testing
         #expect(output.counts == OutputLines.Counts(written: 0, dropped: 4, failed: 0, waiting: 8, waitingBytes: 64))
         // The reader is back: the eight that waited, then how many did not fit, then what came after.
         var lines = pipe.lines(9)
+        // Every drop is said once this returns: the writer's queue ends its round only with no line and no drop left.
         await output.settled()
         output.write("line 22")
-        lines += pipe.lines(1)
-        #expect(lines == (10..<18).map { "line \($0)" } + ["cmux: output dropped lines=4 bytes=32", "line 22"])
         await output.settled()
+        lines += pipe.lines(1)
+        // The drops are said after the batch of lines the writer held when they came. Its queue may take that batch
+        // while the caller is still handing over lines that do not fit, so the four drops come in one notice or in
+        // several; together they name each dropped line once, they stand where the gap is, and nothing else does.
+        let kept = (10..<18).map { "line \($0)" }
+        let between = Array(lines.dropFirst(8).dropLast())
+        let said = between.compactMap { Self.dropNotice($0) }
+        var (saidLines, saidBytes) = (0, 0)
+        for notice in said {
+            saidLines += notice.lines
+            saidBytes += notice.bytes
+        }
+        #expect(Array(lines.prefix(8)) == kept)
+        #expect(lines.last == "line 22")
+        #expect(said.count == between.count, "a line that is no drop notice stands in the gap: \(between)")
+        #expect(saidLines == 4, "the notices in the gap: \(between)")
+        #expect(saidBytes == 32, "the notices in the gap: \(between)")
         #expect(output.counts == OutputLines.Counts(written: 9, dropped: 4, failed: 0, waiting: 0, waitingBytes: 0))
         await pipe.close { await output.settled() }
     }
