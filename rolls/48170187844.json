@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48170187844",
+  "recorded_at": "2026-12-08T21:58:44Z",
+  "reason": "image inputs changed in 1c2061084073e181b17fce5648088b5412c3cc79..2d4624f1dcb8d805ae609d6a0cbfdd32cc463386; cmux-tui 3d449ca7f215, the commit the Cloud machine channel serves (pinned c539a92c3c2e)",
+  "dry_run": false,
+  "cmux_tui": "3d449ca7f21511d3b095c162084361e1686f6deb",
+  "fixes": [
+    {
+      "sha": "2d4624f1dcb8d805ae609d6a0cbfdd32cc463386",
+      "mergedAt": "2026-12-08T21:52:58+00:00",
+      "subject": "ci: the image bake re-measures the base package list and opens the one lock PR itself (#77654)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-08T21:58:44Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
