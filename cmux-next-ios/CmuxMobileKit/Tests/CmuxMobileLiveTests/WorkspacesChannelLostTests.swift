@@ -1454,6 +1454,98 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!rig.saidNotAnswering)
     }
 
+    /// The rig on 3ba77076 (cellular, 1,488 workspaces): a cold load showed its first rows, then the
+    /// link dropped every packet for 15 s with its phase still connected. The list's bound said it did
+    /// not arrive, the read's channel stayed open, and once packets flowed again nothing read the rest:
+    /// for two minutes the partial rows showed undimmed, with no Retry and no "Updating…". Now a partial
+    /// list that stops goes on on a new channel through the rebind, and at no step is a part shown as
+    /// the whole list (live with nothing saying it is still coming).
+    @Test(.timeLimit(.minutes(3))) func aColdLoadCutBySilentDropGoesWholeAndNeverShowsAPartAsTheList() async throws {
+        WorkspaceSync.notePages(true, macID: "m1")
+        defer { WorkspaceSync.forgetPages(macID: "m1") }
+        let pages = 60
+        let rig = try await rig(untilLive: false) { dialer in
+            dialer.pagedWorkspaces = pages
+            dialer.dripsDaemon = true
+        }
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        let first = try #require(rig.dialer.channels(on: link).last)
+        func rows() -> Int { rig.store.workspaces.filter { $0.macID == "m1" }.count }
+        /// Never a part shown as the list: live with fewer rows than the Mac has, and nothing saying
+        /// it is still coming.
+        func checkHonest(_ when: String) {
+            if rig.phase == .live, rows() < pages {
+                #expect(rig.store.macListReading.contains("m1"), "\(rows()) of \(pages) rows shown as the list \(when)")
+            }
+        }
+        // The setup's answers and a few pages: the first rows show.
+        var lines = 0
+        while !(rig.phase == .live && rig.session.showsFirstRows) {
+            try await eventually("answer \(lines) on the slow path", within: .seconds(30)) { first.heldBytes > 0 }
+            first.deliverLine()
+            try await letWokenTasksRun()
+            lines += 1
+            try #require(lines < 30, "the first rows never showed")
+        }
+        checkHonest("once the first rows show")
+        let opensBefore = rig.dialer.daemonOpens
+        let askedBefore = rig.dialer.pagesAfter.count
+        #expect(rig.session.workspaces.listResume == nil, "the cut must come before any page is kept (the rig's case)")
+        // The drop: nothing goes through for 15 s, and the link's phase never says so. New channels
+        // open into nothing.
+        rig.dialer.holdsDaemon = true
+        for second in 1...15 {
+            rig.clock.advance(by: .seconds(1))
+            try await letWokenTasksRun()
+            checkHonest("\(second) s into the drop")
+        }
+        #expect(rig.session.link.phase.isConnected, "the drop must be one the link never reports")
+        // The stopped read's channel is closed, not left open to finish a part later (3ba77076 failed
+        // the list and kept the channel), and a new one is asked for.
+        try await eventually("the stalled channel to close", within: .seconds(30)) { first.closedByPhone }
+        try await eventually("a new channel for the rest", within: .seconds(30)) { rig.dialer.daemonOpens > opensBefore }
+        // Packets flow again: held opens go on, and the Mac answers at once.
+        rig.dialer.dripsDaemon = false
+        rig.dialer.holdsDaemon = false
+        rig.dialer.releaseHeld()
+        first.deliverAll()
+        var steps = 0
+        while !(rig.phase == .live && rows() == pages && !rig.session.showsFirstRows) {
+            rig.clock.advance(by: .seconds(1))
+            try await letWokenTasksRun()
+            checkHonest("\(steps) s after the drop")
+            steps += 1
+            try #require(steps < 120, "the list never went whole after the drop (phase \(rig.phase), \(rows()) rows)")
+        }
+        try await eventually("the list's updating to end once whole") { !rig.store.macListReading.contains("m1") }
+        #expect(!rig.offersRetry)
+        // The rest came on the new channel: its setup asked the first page again and its read went on.
+        let after = Array(rig.dialer.pagesAfter.dropFirst(askedBefore))
+        #expect(after.first == 0, "the new channel's setup did not ask: \(after)")
+        #expect(after.max() == pages - 1, "the rest of the pages did not come on the new channel: \(after)")
+        #expect(rig.dialer.channels(on: link).count >= 2)
+    }
+
+    /// First rows a read shows on a bound line with no bound armed (a refresh whose line had no tree:
+    /// its setup's list failed) say the list is still coming and arm the list's bound, so a part is
+    /// never left on screen as if it were the list (review of bfdc3688).
+    @Test func firstRowsWithNoBoundArmedSayUpdatingAndArmIt() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        rig.session.workspacesTimeout?.cancel()
+        rig.session.workspacesTimeout = nil
+        rig.store.replaceWorkspaces(macID: "m1", with: [])
+        rig.store.setMacListReading(false, macID: "m1")
+        let reply = Data(#"{"ok":true,"data":{"workspaces":[{"id":1,"key":"ws-1","name":"W1","screens":[{"id":1,"active":true,"active_pane":1,"panes":[{"id":1,"active_tab":0,"tabs":[{"surface":1,"kind":"pty","title":"zsh"}]}]}]}]}}"#.utf8)
+        let part = try DaemonTree(reply: reply, macID: "m1")
+        let show = try #require(rig.session.workspaces.onFirstRows)
+        show(part)
+        #expect(rig.session.showsFirstRows)
+        #expect(rig.store.macListReading.contains("m1"), "first rows said nothing of the rest")
+        #expect(rig.session.workspacesTimeout != nil, "no bound watches the rest of the list")
+    }
+
     /// The list's channel is lost while the link says no route and nothing reaches the Mac (opens
     /// time out: a network switch that takes minutes). Those tries are not counted, so nothing says
     /// Offline, and they back off to every 30 s instead of spinning; once the route is back the list
