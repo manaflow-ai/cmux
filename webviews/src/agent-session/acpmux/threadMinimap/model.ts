@@ -746,8 +746,28 @@ export function minimapTurns(
     const row = rows[index]!;
     // A "Worked for" folding its turn's prompt (other agents' messages, conversation/turns.ts `shapedTurn`) starts the turn in the prompt's place, open or closed; the prompt's copy drawn under an open fold starts none. The turn keeps its tick, key and prompt.
     const folded = row.foldedPrompt;
-    // A steer goes on with its turn (turnStart.ts): it starts no minimap turn.
-    if (folded || (opensTurn(row) && !(user && isFoldedPrompt(row, user, userIndex, rows)))) {
+    // Every prompt the person typed gets a rail tick, including steers and send-now continuations,
+    // so a visible user prompt bubble always has a tick that lights when on screen; carried hidden
+    // turn openers (`openCarriedTurn`, which keep the original steer row) stay folded onto the
+    // person steer they carry, while carried non-person openers and non-carried hidden openers
+    // still close the preceding turn so its summary/reply never leak across turns.
+    let continuesCarriedSteer = false;
+    if (row.incoming?.kind === "hidden" && row.carries !== undefined && user !== undefined) {
+      if (user.id === row.carries) {
+        continuesCarriedSteer = true;
+      } else if (user.steer !== undefined && sentByPerson(user)) {
+        for (let back = index - 1; back >= 0; back -= 1) {
+          const prior = rows[back]!;
+          if (prior.id === row.carries) {
+            continuesCarriedSteer = sentByPerson(prior);
+            break;
+          }
+          if (opensTurn(prior) && prior.steer === undefined) break;
+        }
+      }
+    }
+    const startsRailTurn = !continuesCarriedSteer && (opensTurn(row) || sentByPerson(row));
+    if (folded || (startsRailTurn && !(user && isFoldedPrompt(row, user, userIndex, rows)))) {
       close();
       user = folded ?? row;
       userIndex = index;

@@ -5,15 +5,15 @@ Leo, 2026-12-04: (paraphrased) why not pick a golden compilable commit, and why 
 fail faster there #74123 merged at 03:22Z, the promote took the tip at 03:24Z, the nightly's Release compile
 failed at 03:34Z on a Swift error, and nobody knew until 03:40Z.
 
-  record --sha SHA --result success|failure --log FILE [--run-url URL]
-      nightly-golden-compile.yml's last step. Sets the commit status `nightly-golden/compile` on SHA (the promote,
+  record --sha SHA --result success|failure [--diagnostic LINE | --log FILE] [--run-url URL]
+      The golden compile verdict job. Sets the commit status `nightly-golden/compile` on SHA (the promote,
       scripts/cmux-next/request-nightly-next.sh golden_compiled, reads it) and, on success, moves refs/golden/compile
       to SHA when SHA descends from it (never back). On failure it alerts too.
   alert --sha SHA --log FILE --source NAME
       First error line of the log, the merged PRs since the last golden commit that could have caused it, and a
       GitHub issue labelled nightly-fail-fast (leo-workspace's nightly_fail_fast watcher reads it into the
       coordinator's inbox and NOW). Also called by app-build-release.sh when the nightly's own Release compile fails.
-  error-line FILE
+  error-line --log FILE
       Print the first compiler error of the log (path:line:col: error: message), runner prefixes removed.
   watch-primary
       The hedge's side: exit 0 when the primary job of this run has failed on a compile error (it left the
@@ -163,8 +163,7 @@ def render(repo: str, sha: str, err: str, base: str, rows: list[dict], source: s
     return "\n".join(x for x in lines if x is not None)
 
 
-def alert(repo: str, sha: str, log_text: str, source: str, run_url: str) -> int:
-    err = error_line(log_text)
+def alert(repo: str, sha: str, err: str, source: str, run_url: str) -> int:
     base = last_golden(repo)
     rows = suspects(repo, base, sha)
     top = next((r for r in rows if r["pr"]), None)
@@ -185,8 +184,7 @@ def alert(repo: str, sha: str, log_text: str, source: str, run_url: str) -> int:
     return 0
 
 
-def record(repo: str, sha: str, result: str, log_text: str, run_url: str) -> int:
-    err = "" if result == "success" else error_line(log_text)
+def record(repo: str, sha: str, result: str, err: str, run_url: str) -> int:
     if result == "success":
         state, desc = "success", "compiled in Release on the nightly's Xcode"
     elif err:
@@ -199,30 +197,92 @@ def record(repo: str, sha: str, result: str, log_text: str, run_url: str) -> int
                      "-f", f"description={desc}", "-f", f"target_url={run_url}")
     if not posted:
         print(f"::error title=nightly golden verdict lost::{STATUS_CONTEXT}={state} on {sha} could not be "
-              "written; the promote cannot see this compile. Re-run this step or post the status.")
+              "written; the promote cannot see this compile. Re-run the verdict job.")
     if state == "success":
-        move_golden(repo, sha)
-        return 0 if posted else 1
+        moved = move_golden(repo, sha)
+        return 0 if posted and moved else 1
     if not posted:
         return 1
-    return alert(repo, sha, log_text, "golden compile", run_url) if state == "failure" else 0
+    return alert(repo, sha, err, "golden compile", run_url) if state == "failure" else 0
 
 
-def move_golden(repo: str, sha: str) -> None:
-    """refs/golden/compile only ever moves forward: a late compile of an older commit leaves it alone."""
-    current = last_golden(repo)
-    ref = GOLDEN_REF.removeprefix("refs/")
-    if not current:
-        gh_call(f"repos/{repo}/git/refs", "-f", f"ref={GOLDEN_REF}", "-f", f"sha={sha}")
-        return
-    if current == sha:
-        return
+def read_golden(repo: str) -> tuple[str, str]:
+    """(state, sha): state is "ok", "missing" (404, no ref yet) or "error" (unreadable: say nothing about the ref)."""
+    out = subprocess.run(["gh", "api", f"repos/{repo}/git/ref/{GOLDEN_REF.removeprefix('refs/')}"],
+                         capture_output=True, text=True, timeout=60)
+    if out.returncode == 0:
+        try:
+            return "ok", json.loads(out.stdout)["object"]["sha"]
+        except (ValueError, KeyError, TypeError):
+            return "error", ""
+    if "404" in out.stderr or "Not Found" in out.stderr:
+        return "missing", ""
+    print(f"nightly_golden: reading {GOLDEN_REF} failed: {out.stderr.strip()[:200]}", file=sys.stderr)
+    return "error", ""
+
+
+def _golden_at_or_past(repo: str, sha: str) -> bool:
+    """True when the ref (re-read, not trusted from the write's reply) is sha or a descendant of it."""
+    state, now = read_golden(repo)
+    if state != "ok":
+        return False
+    if now == sha:
+        return True
     try:
-        cmp = gh_json(f"repos/{repo}/compare/{current}...{sha}")
+        return (gh_json(f"repos/{repo}/compare/{sha}...{now}") or {}).get("status") in ("ahead", "identical")
     except Exception:  # noqa: BLE001
-        return
-    if cmp.get("status") in ("ahead",):
-        gh_call(f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=false")
+        return False
+
+
+# Seconds between the ref writes: five writes over 130 s.
+MOVE_WAITS = (10, 20, 40, 60)
+
+
+def move_golden(repo: str, sha: str) -> bool:
+    """refs/golden/compile only ever moves forward: a late compile of an older commit leaves it alone.
+
+    True when the ref is at sha (or already past it) once this returns; False when it is not, with an ::error
+    annotation, so the caller fails the step and the recovery path runs. A write's HTTP error (a 504 on 12-06 left
+    the ref behind for hours while the step stayed green) is never dropped: the ref is re-read after the write,
+    and a further write is tried only when the re-read shows it did not move. GitHub's 5xx comes in bursts
+    (12-07 05:10Z: a 502, then a 504 13 s later, and 517fad3d's green compile never moved the ref, so the tick
+    saw no golden commit above nightly-next and promoted nothing), so the writes are spread over about two
+    minutes (MOVE_WAITS) before the step fails.
+    """
+    ref = GOLDEN_REF.removeprefix("refs/")
+    for attempt in range(1, len(MOVE_WAITS) + 2):
+        if attempt > 1:
+            time.sleep(MOVE_WAITS[attempt - 2])
+        state, current = read_golden(repo)
+        if state == "error":
+            wrote = False
+        elif current == sha:
+            return True
+        elif state == "missing":
+            wrote = gh_call(f"repos/{repo}/git/refs", "-f", f"ref={GOLDEN_REF}", "-f", f"sha={sha}")
+        else:
+            try:
+                status = (gh_json(f"repos/{repo}/compare/{current}...{sha}") or {}).get("status")
+            except Exception as exc:  # noqa: BLE001
+                print(f"nightly_golden: compare {current[:12]}...{sha[:12]} failed: {exc}", file=sys.stderr)
+                status = None
+            if status in ("behind", "diverged", "identical"):
+                return True  # a late compile of an older commit: the ref stays
+            # force=true: the compare above already proved sha is ahead of the ref, and the workflow's concurrency
+            # group serializes the writers. With force=false GitHub re-walks the ancestry itself, and on this repo
+            # that walk outran its 10 s limit: every PATCH from 12-07 05:00Z to 13:00Z came back HTTP 504 (runs
+            # 47772783021, 47776475994, 47815836578, 47819207046) and the ref sat at 517fad3d for eight hours.
+            wrote = status == "ahead" and gh_call(
+                f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=true")
+        # The write's own answer is not trusted either way: the ref is read back.
+        if _golden_at_or_past(repo, sha):
+            return True
+        print(f"nightly_golden: attempt {attempt}: {GOLDEN_REF} did not move to {sha[:12]} (write ok: {wrote})",
+              file=sys.stderr)
+    print(f"::error title=nightly golden ref not moved::{GOLDEN_REF} did not move to {sha} after "
+          f"{len(MOVE_WAITS) + 1} writes over {sum(MOVE_WAITS)} s; the promote still sees the older golden commit. "
+          "Re-run the verdict job.")
+    return False
 
 
 def watch_primary(repo: str, run_id: str, attempt: str) -> int:
@@ -252,7 +312,10 @@ def main(argv: list[str]) -> int:
         p = sub.add_parser(name)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
         p.add_argument("--sha", default=os.environ.get("GITHUB_SHA", ""))
-        p.add_argument("--log", default="")
+        diagnostic = p.add_mutually_exclusive_group() if name == "record" else p
+        diagnostic.add_argument("--log", default="")
+        if name == "record":
+            diagnostic.add_argument("--diagnostic", default="")
         p.add_argument("--result", default="failure")
         p.add_argument("--source", default="nightly")
         p.add_argument("--run-url", default="")
@@ -266,9 +329,9 @@ def main(argv: list[str]) -> int:
         print(error_line(text))
         return 0
     if ns.cmd == "alert":
-        return alert(ns.repo, ns.sha, text, ns.source, run_url)
+        return alert(ns.repo, ns.sha, error_line(text), ns.source, run_url)
     if ns.cmd == "record":
-        return record(ns.repo, ns.sha, ns.result, text, run_url)
+        return record(ns.repo, ns.sha, ns.result, ns.diagnostic or error_line(text), run_url)
     return watch_primary(ns.repo, os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
 
 

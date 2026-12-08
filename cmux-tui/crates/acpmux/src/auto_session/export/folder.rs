@@ -346,6 +346,29 @@ fn plain(cwd: &Path, max: u64, home: Option<&Path>) -> Result<PlainFolder> {
     Ok(PlainFolder { tar: tar.into_inner().context("the folder's tar")? })
 }
 
+/// The git form's parts of the folder at `cwd`: its checkout's top, `origin`'s URL, the branch
+/// and the base commit the remote has. None: the folder goes as a plain tar.
+fn git_form(cwd: &Path, home: Option<&Path>) -> Option<(PathBuf, String, String, String)> {
+    let top = top_in(cwd, home)?;
+    let (remote, branch) = remote_and_branch(&top)?;
+    let base = base_of(&top)?;
+    Some((top, remote, branch, base))
+}
+
+/// Whether a Cloud copy of the folder at `cwd` can come back over it: only the git form can
+/// (`import/folder.rs`, `PLAIN_BLOCKED`). A plain tar has the files the Cloud has, not the ones
+/// it deleted, so it is never laid over a folder that is here: a chat whose folder has no git
+/// repository, no `origin`, or no commit `origin` has would go to the Cloud and never come back.
+pub(crate) fn comes_back(cwd: &Path) -> bool {
+    git_form(cwd, dirs::home_dir().as_deref()).is_some()
+}
+
+/// `comes_back` for the user whose home folder is `home`.
+#[cfg(all(test, acpmux_tests_rest))]
+pub(crate) fn comes_back_in(cwd: &Path, home: Option<&Path>) -> bool {
+    git_form(cwd, home).is_some()
+}
+
 /// Reads the chat's folder at `cwd`. `max`: the most bytes a tar's files may add up to; past it
 /// the error is [`TooLarge`].
 pub(crate) fn read(cwd: &Path, max: u64) -> Result<Folder> {
@@ -357,12 +380,7 @@ pub(crate) fn read_in(cwd: &Path, max: u64, home: Option<&Path>) -> Result<Folde
     if cwd.to_string_lossy().contains('\n') {
         bail!("the chat's folder has a line break in its name");
     }
-    let git_form = top_in(cwd, home).and_then(|top| {
-        let (remote, branch) = remote_and_branch(&top)?;
-        let base = base_of(&top)?;
-        Some((top, remote, branch, base))
-    });
-    let Some((top, remote, branch, base)) = git_form else {
+    let Some((top, remote, branch, base)) = git_form(cwd, home) else {
         return plain(cwd, max, home).map(Folder::Plain);
     };
     let (carry, tree) = work_tree(&top)?;
