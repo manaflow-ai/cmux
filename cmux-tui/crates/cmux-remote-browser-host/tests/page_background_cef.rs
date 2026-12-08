@@ -20,8 +20,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+use cmux_rd_core::reassembly::Reassembler;
 use cmux_rd_proto::control::Control as RdControl;
-use cmux_rd_proto::{STREAM_CONTROL, StreamDeframer, encode_stream_frame};
+use cmux_rd_proto::{
+    DatagramHeader, STREAM_CONTROL, STREAM_DATAGRAM, StreamDeframer, encode_stream_frame,
+};
 use serde_json::{Value, json};
 
 #[path = "common/bundle.rs"]
@@ -53,6 +56,10 @@ const THEME_ONLY: &str = r##"<!doctype html><html><head><title>theme</title>
 
 const DARK_SCHEME: &str = r##"<!doctype html><html><head><title>dark</title>
 <meta name="color-scheme" content="dark"></head><body>no color: the dark canvas</body></html>"##;
+
+/// No color anywhere and no color scheme: the light canvas.
+const PLAIN: &str = r##"<!doctype html><html><head><title>plain</title></head>
+<body>no color at all: the light canvas</body></html>"##;
 
 const ALPHA: &str = r##"<!doctype html><html style="background:rgba(0, 0, 0, 0.5)"><head><title>alpha</title></head>
 <body>half black over the white canvas</body></html>"##;
@@ -123,6 +130,7 @@ fn serve_pages(dark: Arc<AtomicBool>) -> u16 {
                     "/theme" => ("text/html", THEME_ONLY.to_string()),
                     "/dark" => ("text/html", DARK_SCHEME.to_string()),
                     "/alpha" => ("text/html", ALPHA.to_string()),
+                    "/plain" => ("text/html", PLAIN.to_string()),
                     "/switch-page" => ("text/html", SWITCH.to_string()),
                     "/scroll" => ("text/html", SCROLL.to_string()),
                     "/hero.svg" => ("image/svg+xml", HERO.to_string()),
@@ -218,8 +226,39 @@ struct Viewer {
     got: Vec<PageMsg>,
 }
 
+/// Where a viewer writes its tab's video (Annex-B H.264, one access unit per frame), the
+/// arrival time of each frame, and every `rb.page`, when CMUX_RBH_FRAMES_DIR is set.
+struct Dump {
+    h264: std::fs::File,
+    times: std::fs::File,
+    pages: std::fs::File,
+    t0: Instant,
+}
+
+impl Dump {
+    fn open(id: &str, t0: Instant) -> Option<Self> {
+        // Scratch: under the checkout's .build/artifacts, which a step can return.
+        let dir = std::env::var_os("CMUX_RBH_FRAMES_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.build/artifacts/mac-frames")
+            });
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(Self {
+            h264: std::fs::File::create(dir.join(format!("{id}.h264"))).ok()?,
+            times: std::fs::File::create(dir.join(format!("{id}.frames.txt"))).ok()?,
+            pages: std::fs::File::create(dir.join(format!("{id}.rbpage.jsonl"))).ok()?,
+            t0,
+        })
+    }
+
+    fn ms(&self) -> f64 {
+        self.t0.elapsed().as_secs_f64() * 1000.0
+    }
+}
+
 impl Viewer {
-    fn connect(port: u16, token: &str) -> Self {
+    fn connect(port: u16, token: &str, dump: Option<Dump>) -> Self {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
         let hello: RdControl = serde_json::from_value(json!({
             "t": "hello", "user": "u", "install": "i", "class": "c", "interactive": true,
@@ -235,10 +274,24 @@ impl Viewer {
         let (tx, pages) = mpsc::channel();
         // Every frame is read (video too), so the host never waits on this socket.
         std::thread::spawn(move || {
+            let mut dump = dump;
+            let mut video = Reassembler::new(10_000_000);
             let mut deframer = StreamDeframer::default();
             let mut buf = vec![0u8; 1 << 16];
             loop {
                 while let Ok(Some((kind, payload))) = deframer.next_frame() {
+                    if kind == STREAM_DATAGRAM
+                        && let Some(d) = dump.as_mut()
+                        && let Ok((header, rest)) = DatagramHeader::decode(&payload)
+                        && header.stream == 0
+                    {
+                        let now_us = u64::try_from(d.t0.elapsed().as_micros()).unwrap_or(u64::MAX);
+                        for frame in video.push(&header, rest, now_us) {
+                            let _ = d.h264.write_all(&frame.body.access_unit);
+                            let ms = d.ms();
+                            let _ = writeln!(d.times, "{} {ms:.1} {}", frame.frame, frame.flags);
+                        }
+                    }
                     if kind != STREAM_CONTROL {
                         continue;
                     }
@@ -247,6 +300,10 @@ impl Viewer {
                         continue;
                     };
                     if body["t"] == "rb.page" {
+                        if let Some(d) = dump.as_mut() {
+                            let ms = d.ms();
+                            let _ = writeln!(d.pages, "{}", json!({"ms": ms, "body": body}));
+                        }
                         let _ = tx.send(PageMsg { at: Instant::now(), body });
                     }
                 }
@@ -323,7 +380,8 @@ fn rb_page_carries_the_pages_own_background_from_its_properties_not_its_frames()
     let port: u16 =
         listening["listening"].as_str().unwrap().rsplit(':').next().unwrap().parse().unwrap();
 
-    let cases = ["html", "body", "theme", "dark", "alpha", "switch-page", "scroll"];
+    let t0 = Instant::now();
+    let cases = ["html", "body", "theme", "dark", "alpha", "switch-page", "scroll", "plain"];
     for id in cases {
         sup.send(json!({"open": {"tab": id, "url": format!("http://127.0.0.1:{pages}/{id}")}}));
     }
@@ -332,7 +390,10 @@ fn rb_page_carries_the_pages_own_background_from_its_properties_not_its_frames()
         let reply = sup.next("a tab's token", Duration::from_secs(60), |v| {
             v["tab"] == id && v.get("token").is_some()
         });
-        viewers.insert(id, Viewer::connect(port, reply["token"].as_str().unwrap()));
+        viewers.insert(
+            id,
+            Viewer::connect(port, reply["token"].as_str().unwrap(), Dump::open(id, t0)),
+        );
     }
 
     // Static pages: each one's color, from its properties.
@@ -356,6 +417,11 @@ fn rb_page_carries_the_pages_own_background_from_its_properties_not_its_frames()
             viewer.seen()
         );
     }
+
+    // A page with no color at all: the light canvas (reported, not asserted).
+    let plain = viewers.get_mut("plain").unwrap();
+    plain.watch(Duration::from_secs(3));
+    report!("page_background plain: {:?}", plain.changes());
 
     // The scrolling page with a dark header and a hero image: still white, and nothing else,
     // across 8 s of scrolling (frames whose top row is the header, the hero or text).
