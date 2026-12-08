@@ -45,8 +45,10 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         for name in ("fast-check-route", "security-holes", "workflow-start-lint"):
             with self.subTest(job=name):
                 runs_on = jobs[name]["runs-on"]
-                # Our own persistent Linux pool, cmux-linux, since #54437 (the linux_2 pool variable is gone).
-                self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
+                # The classifier is a small control-plane read on the lane-host pool. The other control jobs stay
+                # on the persistent cmux-linux pool.
+                expected = "cmux-lane-host-linux" if name == "fast-check-route" else "cmux-linux"
+                self.assertTrue(runs_on.endswith(f"|| '{expected}' }}"), runs_on)
                 self.assertIn("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'", runs_on)
                 self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
 
