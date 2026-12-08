@@ -425,27 +425,24 @@ check '[[ $status == 0 && $took -ge 60 && $took -lt 120 ]]' "the gate waits for 
 reset_cdn; gate "$own"
 check '[[ $status == 1 && $took -ge 300 ]] && grep -q "not written in time" "$TMP/out"' "no marker fails at the limit"
 
-# RFD 0279: no marker, but the build commit's own Rust-input digest (its v2 key, from git objects)
-# names a published, verified tree. The gate passes when the tree publishes, not when a later
-# mark-tree-commits job writes the marker.
-reset_cdn; publish_tree "$own"; publish_manifest "$own"; gate "$own"
-check '[[ $status == 0 && $took -lt 20 ]] && grep -q "ready via digest" "$TMP/out"' "with no marker the gate takes the build commit's tree by its input digest (took $took s)"
-reset_cdn; publish_tree "$own"; publish_manifest "$own"; gate "$app"
-check '[[ $status == 1 ]] && grep -q "installed the client of" "$TMP/out"' "by digest, a tree published by another commit than the installed client refuses"
-reset_cdn; publish_tree "$own"; gate "$own"
-check '[[ $status == 1 && $took -ge 300 ]]' "by digest, a tree whose publisher's manifest is missing never passes"
-cat > "$TMP/publish-later.sh" <<LATER
-mkdir -p '$TMP/cdn/tree/$key' '$TMP/cdn/$own'
-printf '%s  cmux-tui-aarch64-apple-darwin\\n' '$(sha_of bin)' > '$TMP/cdn/tree/$key/cmux-tui-aarch64-apple-darwin.sha256'
-printf '{"commit":"%s","key":"%s"}\\n' '$own' '$key' > '$TMP/cdn/tree/$key/source.json'
-printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s"}}\\n' '$own' '$(sha_of bin)' > '$TMP/cdn/$own/manifest.json'
-LATER
-reset_cdn; fake_clock_at 60 "bash '$TMP/publish-later.sh'"
-gate "$own"
-check '[[ $status == 0 && $took -ge 60 && $took -lt 120 ]] && grep -q "ready via digest" "$TMP/out"' "the gate ends when the tree publishes, with no marker (took $took s)"
-reset_cdn; publish_tree "$own"; publish_manifest "$own"
-env_common_saved=("${env_common[@]}"); env_common+=(CMUX_TREE_READY_BY_DIGEST=0); gate "$own"; env_common=("${env_common_saved[@]}")
-check '[[ $status == 1 && $took -ge 300 ]]' "CMUX_TREE_READY_BY_DIGEST=0 reads the marker only"
+# tree-commit-marker.sh ready: the marker when present, else the build commit's own Rust-input digest
+# (its v2 key, from git objects) and tree/<key> itself, verified against its publisher's manifest.
+ready_of() { # <commit> [env...] -> status, out
+  local c="$1"; shift; status=0
+  out=$(cd "$TMP/src" && env "${env_common[@]}" "$@" bash scripts/cmux-next/tree-commit-marker.sh ready "$c" 2>"$TMP/err") || status=$?
+}
+reset_cdn; ready_of "$app"
+check '[[ $status == 1 ]]' "ready: no marker and no published tree is not ready"
+reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$app"
+check '[[ $status == 0 ]] && grep -qx "key=$key" < <(printf "%s\n" "$out") && grep -qx "publishedBy=$own" < <(printf "%s\n" "$out") && grep -qx "via=digest" < <(printf "%s\n" "$out")' "ready: with no marker, the commit's tree is found by its input digest"
+reset_cdn; publish_tree "$own"; ready_of "$app"
+check '[[ $status != 0 ]] && ! grep -q "via=" < <(printf "%s\n" "$out")' "ready: a tree whose publisher's manifest does not verify is not ready"
+reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$app" CMUX_TREE_READY_BY_DIGEST=0
+check '[[ $status == 1 ]]' "ready: CMUX_TREE_READY_BY_DIGEST=0 reads the marker only"
+reset_cdn; marker "$app" "$key" "$own"; ready_of "$app"
+check '[[ $status == 0 ]] && grep -qx "publishedBy=$own" < <(printf "%s\n" "$out") && grep -qx "via=marker" < <(printf "%s\n" "$out")' "ready: a marker answers first"
+reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$base"
+check '[[ $status == 1 ]]' "ready: another commit's published tree does not make a commit with other Rust inputs ready"
 
 # A build that bundled the newest published tree (base's) instead of its own.
 base_key=$(cd "$TMP/src" && python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$base")
