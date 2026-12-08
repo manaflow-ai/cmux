@@ -835,6 +835,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_tmp_compat_link_best_effort.sh
 
+      - name: Validate reload's package resolution skip is keyed by every package input
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_package_resolution_key.sh
+
       - name: Validate reload refuses DEV tags a shipped build owns
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_refuses_shipped_tags.sh
