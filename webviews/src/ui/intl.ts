@@ -34,6 +34,13 @@ function cached<T>(kind: string, locales: unknown, options: unknown, make: () =>
 
 type Locales = string | readonly string[] | undefined;
 
+/** `Intl.DurationFormat` (Safari 16.4; not in TypeScript's ES2022 lib), the part this app uses. */
+export type DurationFormatter = { format(duration: { hours?: number; minutes?: number; seconds?: number }): string };
+type DurationFormatOptions = { style?: "long" | "short" | "narrow" | "digital"; secondsDisplay?: "always" | "auto" };
+const DurationFormatClass = (
+  Intl as unknown as { DurationFormat?: new (locales?: Locales, options?: DurationFormatOptions) => DurationFormatter }
+).DurationFormat;
+
 export const intl = {
   NumberFormat: (locales?: Locales, options?: Intl.NumberFormatOptions): Intl.NumberFormat =>
     cached("NumberFormat", locales, options, () => new Intl.NumberFormat(locales as string[], options)),
@@ -51,6 +58,9 @@ export const intl = {
     cached("Segmenter", locales, options, () => new Intl.Segmenter(locales as string[], options)),
   DisplayNames: (locales: Locales, options: Intl.DisplayNamesOptions): Intl.DisplayNames =>
     cached("DisplayNames", locales, options, () => new Intl.DisplayNames(locales as string[], options)),
+  /** Undefined where the engine has no `Intl.DurationFormat`. */
+  DurationFormat: (locales: Locales, options: DurationFormatOptions): DurationFormatter | undefined =>
+    DurationFormatClass && cached("DurationFormat", locales, options, () => new DurationFormatClass(locales, options)),
 };
 
 /** Tests only: start from an empty cache. */

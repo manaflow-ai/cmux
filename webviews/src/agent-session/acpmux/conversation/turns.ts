@@ -38,7 +38,8 @@ import {
 } from "./nextStepAsk";
 import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
-import type { Translate } from "../i18n";
+import type { PaneLanguage, Translate } from "../i18n";
+import { intl } from "../../../ui/intl";
 import { editedPaths, isBareShellName, toolLabel } from "../toolPaths";
 import { commandLine, commandSaid, scriptNoun } from "./commandActions";
 import { awaitsPermission, isDraftCall, isRunning, toolGroups, countsFailed } from "./toolGroups";
@@ -135,12 +136,18 @@ export const SUPERSEDED = "superseded";
 const FOLDED = ":fold";
 
 /// "1m 16s", "42s", "1h 3m"; zero units dropped, under a second is "0s".
-export function formatDuration(ms: number): string {
-  const total = Math.floor(ms / 1000);
-  if (total <= 0) return "0s";
+export function formatDuration(ms: number, language: PaneLanguage = currentLanguage()): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
+  // Each language's own units and order ("42秒", "2분 3초", "2 мин 3 с"), not English letters.
+  const local =
+    language === "en"
+      ? undefined
+      : intl.DurationFormat(language, { style: "narrow", secondsDisplay: total === 0 ? "always" : "auto" });
+  if (local) return local.format({ hours: h, minutes: m, seconds: s });
+  if (total === 0) return "0s";
   return [h && `${h}h`, m && `${m}m`, s && `${s}s`].filter(Boolean).join(" ");
 }
 

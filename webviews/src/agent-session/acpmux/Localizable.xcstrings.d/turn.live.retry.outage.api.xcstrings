@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "turn.live.retry.outage.theApi" : {
-      "comment" : "Agent pane: stands for the host when the error names none, in 'Can't reach the API'",
+    "turn.live.retry.outage.api" : {
+      "comment" : "Chat status while the harness retries: the model API could not be reached and acpmux named no host.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "the API"
+            "value" : "Can't reach the API"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "الواجهة البرمجية"
+            "value" : "تعذّر الوصول إلى الواجهة البرمجية"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "API nije dostupan"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API’et"
+            "value" : "Kan ikke nå API'et"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "die API"
+            "value" : "API nicht erreichbar"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "la API"
+            "value" : "No se puede conectar con la API"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "l’API"
+            "value" : "Impossible de joindre l’API"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "l’API"
+            "value" : "Impossibile raggiungere l’API"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "API に接続できません"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "មិនអាចភ្ជាប់ទៅ API បានទេ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "API에 연결할 수 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API-et"
+            "value" : "Når ikke API-et"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "Brak połączenia z API"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "a API"
+            "value" : "Não foi possível acessar a API"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "Не удаётся подключиться к API"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "เชื่อมต่อ API ไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "API'ye ulaşılamıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "Не вдається під’єднатися до API"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "Không thể kết nối tới API"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "无法连接 API"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API"
+            "value" : "無法連線 API"
           }
         }
       }
