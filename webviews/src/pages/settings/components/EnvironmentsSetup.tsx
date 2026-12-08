@@ -755,7 +755,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
         <div className="project-setup-hero" data-project-setup-part="overview">
           <span className="project-setup-hero-icon" aria-hidden="true">
             {shown.is_default ? (
-              <SettingsProjectIcon fallback="cloud" variant="hero" />
+              <SettingsProjectIcon fallback="folder" variant="hero" />
             ) : (
               <SettingsProjectIcon
                 path={matchedProject?.path}
@@ -787,7 +787,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
       {defaultEnv && !defaultHasSetup && (
         <MenuItem key={defaultEnv.id} data-value="add-no-folder" onSelect={() => openEnvironmentSubpage(defaultEnv.id)}>
           <span className="project-setup-menu-row">
-            <SettingsProjectIcon fallback="cloud" variant="menu" />
+            <SettingsProjectIcon fallback="folder" variant="menu" />
             <span className="project-setup-menu-name">No folder</span>
             <span className="project-setup-menu-detail">{t("settingsPage.cloudEnvironments.default")}</span>
           </span>
@@ -971,7 +971,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             disabled={busy}
             onClick={() => openEnvironmentSubpage(defaultEnv.id)}
           >
-            <SettingsProjectIcon fallback="cloud" variant="list" />
+            <SettingsProjectIcon fallback="folder" variant="list" />
             <span className="project-setup-list-main">
               <span className="project-setup-list-name">No folder</span>
               <span className="project-setup-list-dot" aria-hidden="true">

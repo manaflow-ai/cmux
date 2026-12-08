@@ -3329,7 +3329,7 @@ button.menu-disclosure {
 
 .project-setup-menu-name {
   flex: none;
-  font-weight: 500;
+  font-weight: var(--weight-regular);
 }
 
 .project-setup-menu-detail {
@@ -3471,7 +3471,7 @@ button.menu-disclosure {
 
 .project-setup-list-name {
   flex: none;
-  font-weight: 500;
+  font-weight: var(--weight-regular);
   white-space: nowrap;
 }
 
