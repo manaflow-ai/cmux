@@ -125,6 +125,20 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             ),
         ),
         (
+            method::MUX_MACHINE_PORTS_CALL,
+            Any(
+                json!({"machine": "nowhere", "action": "ports.list", "params": {}}),
+                "the hub's book lists no signed-in machine of that name (unknown_machine)",
+            ),
+        ),
+        (
+            method::MUX_FORK_MERGE,
+            Any(
+                json!({"sessionId": "$S", "op": "base", "child": "lso-no-child"}),
+                "merge-back is off unless cloud.autoCloud is on; else `$S` has no git checkout",
+            ),
+        ),
+        (
             method::MUX_KEYS_MINT,
             Any(
                 json!({"machine": "nowhere", "kind": "cloudflare-r2", "bucket": "bucket", "access": "ro"}),
