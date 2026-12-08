@@ -1257,6 +1257,11 @@ mark {
   color: var(--text);
 }
 
+.bp-avatar > .host-avatar-image {
+  width: 22px;
+  height: 22px;
+}
+
 .bp-symbol-glyph {
   display: block;
   flex: none;

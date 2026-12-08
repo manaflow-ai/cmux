@@ -55,7 +55,7 @@ public struct SettingsDeepLink: Equatable, Sendable {
     /// The Development section (and its keys) exists only in DEV and NIGHTLY builds: elsewhere a request for
     /// it opens Settings on the default page (the page hides the category the same way).
     public static func route(section: SettingsSection?, setting: String?, devBuild: Bool = DevTools.isEnabled) -> String? {
-        if let setting, let cardRoute = SettingsPageLayout.cardRoute(setting) {
+        if let setting, let cardRoute = SettingsPageLayout.cardRoute(setting) ?? SettingsPageLayout.cardRoute("card.\(setting)") {
             return cardRoute
         }
         if let setting, let descriptor = SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: setting)) {

@@ -919,6 +919,19 @@ export class MockSettingsProvider {
         this.setHost({ ...this.host, browser_profiles: next });
         return { default_id: id };
       },
+      "cmux.settings.browser_profiles.delete": (params) => {
+        const id = String((params as { id?: unknown }).id ?? "").trim();
+        const targetProfile = this.host.browser_profiles.find((profile) => profile.id === id);
+        if (!targetProfile) {
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, `unknown profile ${id}`);
+        }
+        const isBuiltIn = targetProfile.is_built_in ?? (targetProfile.id === "default" || targetProfile.id === "p-default");
+        if (targetProfile.is_default || isBuiltIn) {
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, "the default browser profile cannot be deleted");
+        }
+        this.setHost({ ...this.host, browser_profiles: this.host.browser_profiles.filter((profile) => profile.id !== id) });
+        return { deleted: true };
+      },
       "cmux.settings.customize.library": (params) => this.runLibrary(params as LibraryRun),
       "cmux.settings.looks": (params) => this.runLooks(params as LooksRun),
       "cmux.settings.account.delete": (params) => {
@@ -1409,6 +1422,7 @@ export class MockSettingsProvider {
       "cmux.settings.archived.run",
       "cmux.settings.browser_profiles.stats",
       "cmux.settings.browser_profiles.set_default",
+      "cmux.settings.browser_profiles.delete",
       "cmux.settings.keys.list",
       "cmux.settings.keys.answer",
       "cmux.settings.keys.decline",

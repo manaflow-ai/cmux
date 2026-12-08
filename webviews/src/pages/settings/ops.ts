@@ -3023,6 +3023,8 @@ export type SettingsOps = {
   "cmux.settings.browser_profiles.stats": [Record<string, never>, BrowserProfileStatsResult];
   /** Native: sets the app-wide default browser profile (Settings > Browser Profiles). */
   "cmux.settings.browser_profiles.set_default": [{ id: string }, { default_id: string }];
+  /** Native: deletes a browser profile after Settings > Browser Profiles' inline confirmation. */
+  "cmux.settings.browser_profiles.delete": [{ id: string }, { deleted: boolean }];
   /** Native: open, restore (unarchive) or delete (close) a listed row; `error` is a refusal. */
   "cmux.settings.archived.run": [ArchivedRun, { error?: string }];
   /** Native: one `cmux customize library` verb via the bundled CLI (Appearance > Customization

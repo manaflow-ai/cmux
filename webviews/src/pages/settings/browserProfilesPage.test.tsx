@@ -52,6 +52,20 @@ test("renaming a profile updates it via Save button and Enter key", async () => 
   });
   expect(row().querySelector(".row-title")?.textContent).toBe("Client Work");
   expect(saveButton().disabled).toBe(true);
+
+  // Escape reverts unsaved edits; Enter submits.
+  await act(async () => setInputValue(nameInput, "Temp"));
+  await act(async () => {
+    nameInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(nameInput.value).toBe("Client Work");
+
+  await act(async () => setInputValue(nameInput, "Studio"));
+  await act(async () => {
+    nameInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  await settle();
+  expect(row().querySelector(".row-title")?.textContent).toBe("Studio");
   page.unmount();
 });
 
@@ -112,7 +126,7 @@ test("deleting a profile requires inline confirmation and supports cancel before
 
   // First click opens inline confirmation and does NOT delete.
   expect(row()!.querySelector("[data-delete-confirm]")).not.toBeNull();
-  expect(page.provider.log.some((entry) => entry.op === "cmux.app.action.run" && (entry.params as { action?: string }).action === "browserProfile.delete")).toBe(false);
+  expect(ops(page.provider, "cmux.settings.browser_profiles.delete")).toEqual([]);
   expect(page.provider.host.browser_profiles.some((p) => p.id === "p-work")).toBe(true);
 
   // Cancel closes confirmation without deleting.
@@ -120,17 +134,12 @@ test("deleting a profile requires inline confirmation and supports cancel before
   expect(row()!.querySelector("[data-delete-confirm]")).toBeNull();
   expect(page.provider.host.browser_profiles.some((p) => p.id === "p-work")).toBe(true);
 
-  // Confirming deletes the profile.
+  // Confirming deletes the profile via the single-confirm Settings RPC (no double native sheet).
   await act(async () => row()!.querySelector<HTMLButtonElement>("[data-delete-profile]")!.click());
   await act(async () => row()!.querySelector<HTMLButtonElement>("[data-delete-confirm-button]")!.click());
   await settle();
 
-  const deleteCall = page.provider.log.filter((entry) => entry.op === "cmux.app.action.run").at(-1)!;
-  expect(deleteCall.params).toEqual({
-    action: "browserProfile.delete",
-    args: {},
-    target: "browser-profile:p-work",
-  });
+  expect(ops(page.provider, "cmux.settings.browser_profiles.delete")).toEqual([{ id: "p-work" }]);
   expect(row()).toBeNull();
   page.unmount();
 });
@@ -167,7 +176,7 @@ test("internal and test profiles are hidden by default behind a toggle", async (
   page.unmount();
 });
 
-test("Add Profile creates and auto-expands the new profile", async () => {
+test("Add Profile creates and auto-expands the new profile, staying open across edits", async () => {
   const page = await renderPage({ path: "/settings/browserProfiles" });
   expect(page.container.querySelectorAll("[data-profile]").length).toBe(2);
 
@@ -175,8 +184,13 @@ test("Add Profile creates and auto-expands the new profile", async () => {
   await settle();
 
   expect(page.container.querySelectorAll("[data-profile]").length).toBe(3);
-  const created = page.container.querySelector<HTMLElement>('[data-profile="p-3"]')!;
-  expect(created.querySelector(".host-form")).not.toBeNull();
+  const created = () => page.container.querySelector<HTMLElement>('[data-profile="p-3"]')!;
+  expect(created().querySelector(".host-form")).not.toBeNull();
+
+  // First edit on the newly created profile keeps its editor open.
+  await act(async () => created().querySelector<HTMLButtonElement>('[aria-label="orange"]')!.click());
+  await settle();
+  expect(created().querySelector(".host-form")).not.toBeNull();
   page.unmount();
 });
 

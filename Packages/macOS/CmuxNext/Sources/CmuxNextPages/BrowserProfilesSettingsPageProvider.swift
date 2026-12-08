@@ -25,21 +25,26 @@ public nonisolated struct BrowserProfileStatsPayload: Equatable, Sendable {
 /// Native Settings > Browser Profiles page ops (`cmux.settings.browser_profiles.*`):
 /// - `cmux.settings.browser_profiles.stats`: per-profile cookie counts and top signed-in sites.
 /// - `cmux.settings.browser_profiles.set_default`: sets the app-wide default browser profile.
+/// - `cmux.settings.browser_profiles.delete`: deletes a profile after the page's inline confirmation.
 @MainActor
 public final class BrowserProfilesSettingsPageProvider: PageProvider {
     public nonisolated static let prefix = "cmux.settings.browser_profiles."
     public nonisolated static let statsOp = "cmux.settings.browser_profiles.stats"
     public nonisolated static let setDefaultOp = "cmux.settings.browser_profiles.set_default"
+    public nonisolated static let deleteOp = "cmux.settings.browser_profiles.delete"
 
     private let readStats: @MainActor () async -> [String: BrowserProfileStatsPayload]
     private let setDefaultProfile: @MainActor (String) throws -> String
+    private let deleteProfile: @MainActor (String) throws -> Void
 
     public init(
         readStats: @escaping @MainActor () async -> [String: BrowserProfileStatsPayload],
-        setDefaultProfile: @escaping @MainActor (String) throws -> String
+        setDefaultProfile: @escaping @MainActor (String) throws -> String,
+        deleteProfile: @escaping @MainActor (String) throws -> Void = { _ in throw PageError.unknownOp(Self.deleteOp) }
     ) {
         self.readStats = readStats
         self.setDefaultProfile = setDefaultProfile
+        self.deleteProfile = deleteProfile
     }
 
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
@@ -54,6 +59,16 @@ public final class BrowserProfilesSettingsPageProvider: PageProvider {
             do {
                 let activeDefault = try setDefaultProfile(id)
                 return .object(["default_id": .string(activeDefault)])
+            } catch {
+                throw PageError.invalidParams(String(describing: error))
+            }
+        case Self.deleteOp:
+            guard let id = params["id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+                throw PageError.invalidParams("id is required")
+            }
+            do {
+                try deleteProfile(id)
+                return .object(["deleted": .bool(true)])
             } catch {
                 throw PageError.invalidParams(String(describing: error))
             }

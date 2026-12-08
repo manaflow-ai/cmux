@@ -38,6 +38,8 @@ struct BrowserProfilesManagementTests {
         #expect(BrowserProfileCascade.resolve(explicit: nil, workspace: nil, room: nil, appDefault: book.effectiveDefaultProfileID, known: known) == work.id)
         #expect(BrowserProfileCascade.resolve(explicit: nil, workspace: personal.id, room: nil, appDefault: book.effectiveDefaultProfileID, known: known) == personal.id)
         #expect(BrowserProfileCascade.resolve(explicit: personal.id, workspace: nil, room: nil, appDefault: book.effectiveDefaultProfileID, known: known) == personal.id)
+        #expect(BrowserProfileCascade.source(tabProfile: work.id, workspace: nil, room: nil, appDefault: book.effectiveDefaultProfileID, known: known) == .builtIn)
+        #expect(BrowserProfileCascade.source(tabProfile: BrowserProfileRecord.defaultID, workspace: nil, room: nil, appDefault: book.effectiveDefaultProfileID, known: known) == .tab)
 
         // Codable round-trip preserves defaultProfileID.
         let encoded = try JSONEncoder().encode(book)

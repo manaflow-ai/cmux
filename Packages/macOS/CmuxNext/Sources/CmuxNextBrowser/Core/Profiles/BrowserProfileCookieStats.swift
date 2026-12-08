@@ -75,11 +75,21 @@ public nonisolated enum BrowserProfileCookieStats {
         var result: [String: BrowserProfileCookieSummary] = [:]
         for entry in profiles {
             var domains = chromiumDomains[entry.id] ?? []
-            if !webKitStore.isOffTheRecord(entry.engineProfile),
-               loadedWebKit.contains(entry.engineProfile) || existingWebKitIDs.contains(entry.engineProfile.rawValue) {
-                let cookies = await webKitStore.dataStore(for: entry.engineProfile).httpCookieStore.allCookies()
-                for cookie in cookies where cookie.expiresDate.map({ $0 > now }) ?? true {
-                    domains.append(cookie.domain)
+            if !webKitStore.isOffTheRecord(entry.engineProfile) {
+                let store: WKWebsiteDataStore? = if loadedWebKit.contains(entry.engineProfile) {
+                    webKitStore.dataStore(for: entry.engineProfile)
+                } else if existingWebKitIDs.contains(entry.engineProfile.rawValue) {
+                    // Transient handle: never cache in WebKitProfileStore.loadedProfiles so immediate
+                    // disk cleanup on delete stays unblocked.
+                    WKWebsiteDataStore(forIdentifier: entry.engineProfile.rawValue)
+                } else {
+                    nil
+                }
+                if let store {
+                    let cookies = await store.httpCookieStore.allCookies()
+                    for cookie in cookies where cookie.expiresDate.map({ $0 > now }) ?? true {
+                        domains.append(cookie.domain)
+                    }
                 }
             }
             result[entry.id] = BrowserProfileCookieSummary.summarize(domains: domains)

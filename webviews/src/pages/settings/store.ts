@@ -1358,6 +1358,13 @@ export class SettingsStore {
     return null;
   }
 
+  /** Deletes a browser profile after the page's inline confirmation; returns an error message on refusal, else null. */
+  async deleteBrowserProfile(id: string): Promise<string | null> {
+    const reply = await this.request("cmux.settings.browser_profiles.delete", { id });
+    if (!reply.ok) return userMessage(reply.error, SETTINGS_SENTENCES);
+    return null;
+  }
+
   /** Appearance > Customization Library: one `cmux customize library` verb. Answers the
    * library after it (null when the host has no CLI or did not answer) and the CLI's refusal in its
    * own words (a toggle while a preview is open), else null. */

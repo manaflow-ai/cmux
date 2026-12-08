@@ -231,6 +231,7 @@ import Testing
         #expect(manage.1.arguments["section"] == nil && manage.1.arguments["setting"]?.stringValue == "card.browserProfiles")
         #expect(SettingsDeepLink.route(section: .rooms, setting: "card.browserProfiles") == "#/settings/browserProfiles?focus=card.browserProfiles")
         #expect(SettingsDeepLink.route(section: nil, setting: "card.browserProfiles") == "#/settings/browserProfiles?focus=card.browserProfiles")
+        #expect(SettingsDeepLink.route(section: .browser, setting: "browserProfiles") == "#/settings/browserProfiles?focus=card.browserProfiles")
         // No separator first, last or doubled.
         let separators = menu.items.map(\.isSeparatorItem)
         #expect(separators.first == false && separators.last == false)

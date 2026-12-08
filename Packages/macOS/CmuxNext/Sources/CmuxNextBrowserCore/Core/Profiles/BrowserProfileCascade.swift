@@ -30,13 +30,15 @@ public nonisolated enum BrowserProfileCascade {
     }
 
     /// The source of `tabProfile` (nil = `default`): the workspace's default when it names it, else
-    /// the space's when no workspace default stands before it, else the built-in default, else the tab.
-    public static func source(tabProfile: String?, workspace: String?, room: String?, known: (String) -> Bool) -> Source {
+    /// the space's when no workspace default stands before it, else the app/built-in default, else the tab.
+    public static func source(tabProfile: String?, workspace: String?, room: String?,
+                              appDefault: String? = nil, known: (String) -> Bool) -> Source {
         let id = tabProfile ?? BrowserProfileRecord.defaultID
         func usable(_ candidate: String?) -> String? { candidate.flatMap { !$0.isEmpty && known($0) ? $0 : nil } }
         if let workspace = usable(workspace) { return workspace == id ? .workspace : .tab }
         if let room = usable(room) { return room == id ? .space : .tab }
-        return id == BrowserProfileRecord.defaultID ? .builtIn : .tab
+        let fallback = usable(appDefault) ?? BrowserProfileRecord.defaultID
+        return id == fallback ? .builtIn : .tab
     }
 
     /// A tab shows a profile dot when its profile differs from the one new

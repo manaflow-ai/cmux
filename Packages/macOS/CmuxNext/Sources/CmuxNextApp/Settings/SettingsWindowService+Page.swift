@@ -40,7 +40,7 @@ extension SettingsWindowService {
             section("devices") { ["devices": (try? JSONValue.parse($0.services.devices.pageData(phones: $0.services.iphone.devicePhones))) ?? .null] },
             // This Mac's one-line join consent (labs.machineJoin): null unless joined.
             section("devices_join") { ["devices_join": $0.services.joinConsent.pageData().flatMap { try? JSONValue.parse($0) } ?? .null] },
-            section("browser_profiles") { SettingsBrowserProfileRow.hostSectionJSON(rows: $0.browserProfiles) },
+            section("browser_profiles") { _ = $0.services.themeStore.generation; return SettingsBrowserProfileRow.hostSectionJSON(rows: $0.browserProfiles) },
             section("theme") { window in
                 // The app scope and the Ghostty runtime are not observable; reading the store's
                 // generation makes this section re-send the Ghostty config preview, the terminal

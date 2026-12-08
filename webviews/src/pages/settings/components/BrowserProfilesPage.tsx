@@ -3,7 +3,7 @@
 // supports rename, avatar/color customization, set-default, delete with inline confirm,
 // hiding internal/test profiles behind a toggle, Clear Browsing Data, and Add Profile.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { graphemePrefix } from "../../../ui/initials";
@@ -14,10 +14,11 @@ import { BROWSER_PROFILE_STATS_KEY, browserProfileStatsQuery } from "../sectionQ
 import { t } from "../strings";
 
 const ASSET_ICON = /^(image|svg):sha256-[0-9a-f]{64}$/;
-const SF_SYMBOL = /^[a-z0-9][a-z0-9.]*$/;
+// Require at least 2 chars so single-character ASCII icons ("a", "1") render as text instead of an empty symbol mask.
+const SF_SYMBOL = /^[a-z0-9][a-z0-9.]+$/;
 const AGENT_BROWSER_PROFILE_ID = "a9e70000-0000-4000-8000-00000000c0de";
-const INTERNAL_PREFIXES = ["lab-", "lab_", "e2e-", "e2e_", "test-", "test_", "agent-", "agent_"] as const;
-const INTERNAL_EXACT = new Set(["agent", "agents", "agent browser", "cmux agent"]);
+const INTERNAL_PREFIXES = ["lab-", "lab_", "e2e-", "e2e_", "test-", "test_", "probe-", "probe_", "smoke-", "smoke_"] as const;
+const INTERNAL_SUFFIXES = ["-lab", "_lab", "-probe", "_probe"] as const;
 const INTERNAL_CONTAINS = ["-lab-", "_lab_", "browser-lab"] as const;
 
 const AVATAR_PRESETS = [
@@ -40,8 +41,8 @@ export function isInternalBrowserProfile(profile: Pick<BrowserProfile, "id" | "n
   if (profile.id.toLowerCase() === AGENT_BROWSER_PROFILE_ID) return true;
   const trimmed = profile.name.trim().toLowerCase();
   if (!trimmed) return false;
-  if (INTERNAL_EXACT.has(trimmed)) return true;
   if (INTERNAL_PREFIXES.some((prefix) => trimmed.startsWith(prefix))) return true;
+  if (INTERNAL_SUFFIXES.some((suffix) => trimmed.endsWith(suffix))) return true;
   if (INTERNAL_CONTAINS.some((part) => trimmed.includes(part))) return true;
   return false;
 }
@@ -130,9 +131,10 @@ function BrowserProfilesContent({
 }) {
   const store = useStore();
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [pendingCreateKnownIds, setPendingCreateKnownIds] = useState<Set<string> | null>(null);
   const [showInternal, setShowInternal] = useState(false);
   const [creating, setCreating] = useState(false);
-  const knownIdsBeforeCreate = useRef<Set<string> | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
 
   const { regularProfiles, internalProfiles } = useMemo(() => {
     const regular: BrowserProfile[] = [];
@@ -149,38 +151,59 @@ function BrowserProfilesContent({
     [host.browser_profiles],
   );
 
-  // If the user clicked Add Profile, auto-expand the newly added profile as soon as it arrives.
-  const activeExpandedId = useMemo(() => {
-    if (knownIdsBeforeCreate.current) {
-      const created = host.browser_profiles.find((profile) => !knownIdsBeforeCreate.current!.has(profile.id));
-      if (created) {
-        knownIdsBeforeCreate.current = null;
-        return created.id;
-      }
-    }
-    if (expandedId && host.browser_profiles.some((profile) => profile.id === expandedId)) {
-      return expandedId;
-    }
-    return null;
-  }, [expandedId, host.browser_profiles]);
+  // When a newly created profile arrives from the host, promote it into `expandedId` once so
+  // subsequent edits (rename, color, icon) keep the row open.
+  const newlyCreatedId = useMemo(() => {
+    if (!pendingCreateKnownIds) return null;
+    return host.browser_profiles.find((profile) => !pendingCreateKnownIds.has(profile.id))?.id ?? null;
+  }, [host.browser_profiles, pendingCreateKnownIds]);
+
+  useEffect(() => {
+    if (!newlyCreatedId) return;
+    setExpandedId(newlyCreatedId);
+    setPendingCreateKnownIds(null);
+  }, [newlyCreatedId]);
+
+  const activeExpandedId =
+    newlyCreatedId ??
+    (expandedId && host.browser_profiles.some((profile) => profile.id === expandedId) ? expandedId : null);
 
   const addProfile = async () => {
     if (creating) return;
     setCreating(true);
-    knownIdsBeforeCreate.current = new Set(host.browser_profiles.map((profile) => profile.id));
+    setPageError(null);
+    const known = new Set(host.browser_profiles.map((profile) => profile.id));
+    setPendingCreateKnownIds(known);
     try {
-      await store.runAction("browserProfile.new");
+      const reply = await store.runAction("browserProfile.new");
+      if (!reply.ok) {
+        setPendingCreateKnownIds(null);
+        setPageError(reply.error.message);
+      } else if (
+        typeof reply.value === "object" &&
+        reply.value !== null &&
+        "ran" in reply.value &&
+        reply.value.ran === false
+      ) {
+        setPendingCreateKnownIds(null);
+        setPageError("Couldn’t create browser profile.");
+      }
     } finally {
       setCreating(false);
     }
   };
 
-  const countText =
-    regularProfiles.length === 1 ? "1 profile" : `${regularProfiles.length} profiles`;
+  const countText = regularProfiles.length === 1 ? "1 profile" : `${regularProfiles.length} profiles`;
   const hiddenHint =
-    internalProfiles.length > 0 && !showInternal
-      ? ` · ${internalProfiles.length} internal hidden`
-      : "";
+    internalProfiles.length > 0 && !showInternal ? ` · ${internalProfiles.length} internal hidden` : "";
+
+  const internalToggleHelp = showInternal
+    ? internalProfiles.length === 1
+      ? "Showing 1 internal or test profile"
+      : `Showing ${internalProfiles.length} internal or test profiles`
+    : internalProfiles.length === 1
+      ? "1 hidden profile used by agents, labs, or tests"
+      : `${internalProfiles.length} hidden profiles used by agents, labs, or tests`;
 
   return (
     <div className="bp-page" data-browser-profiles-page="">
@@ -202,6 +225,12 @@ function BrowserProfilesContent({
         </Button>
       </div>
 
+      {pageError && (
+        <div className="row-error" role="alert" data-profiles-page-error="">
+          {pageError}
+        </div>
+      )}
+
       <section className="group" data-card="browserProfiles">
         <div className="rows">
           {regularProfiles.map((profile) => (
@@ -214,7 +243,7 @@ function BrowserProfilesContent({
               internal={false}
               expanded={activeExpandedId === profile.id}
               onToggle={() => {
-                knownIdsBeforeCreate.current = null;
+                setPendingCreateKnownIds(null);
                 setExpandedId(activeExpandedId === profile.id ? null : profile.id);
               }}
             />
@@ -229,10 +258,8 @@ function BrowserProfilesContent({
               <div className="row-main">
                 <div className="row-label">
                   <div className="row-title">Show internal and test profiles</div>
-                  <div className="row-help">
-                    {internalProfiles.length === 1
-                      ? "1 hidden profile used by agents, labs, or tests"
-                      : `${internalProfiles.length} hidden profiles used by agents, labs, or tests`}
+                  <div className="row-help" data-internal-toggle-help="">
+                    {internalToggleHelp}
                   </div>
                 </div>
                 <Switch
@@ -254,7 +281,7 @@ function BrowserProfilesContent({
                   internal
                   expanded={activeExpandedId === profile.id}
                   onToggle={() => {
-                    knownIdsBeforeCreate.current = null;
+                    setPendingCreateKnownIds(null);
                     setExpandedId(activeExpandedId === profile.id ? null : profile.id);
                   }}
                 />
@@ -283,103 +310,13 @@ function ProfileRow({
   expanded: boolean;
   onToggle: () => void;
 }) {
-  const store = useStore();
-  const target = `browser-profile:${profile.id}`;
-  const colorEntry = colors.find((color) => color.name === profile.color);
-  const fill = colorEntry?.fill;
-  const deletable = canDeleteProfile(profile);
-
-  const stateKey = `${profile.name}\u0000${profile.icon ?? ""}`;
-  const [draft, setDraft] = useState({ for: stateKey, name: profile.name, icon: profile.icon ?? "" });
-  const name = draft.for === stateKey ? draft.name : profile.name;
-  const icon = draft.for === stateKey ? draft.icon : (profile.icon ?? "");
-
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [rowError, setRowError] = useState<string | null>(null);
-
-  const runAction = async (
-    action: Parameters<typeof store.runAction>[0],
-    args: Record<string, unknown> = {},
-  ): Promise<boolean> => {
-    setRowError(null);
-    const reply = await store.runAction(action, args, target);
-    if (!reply.ok) {
-      setRowError(reply.error.message);
-      return false;
-    }
-    if (typeof reply.value === "object" && reply.value !== null && "ran" in reply.value && reply.value.ran === false) {
-      setRowError("Action refused");
-      return false;
-    }
-    return true;
-  };
-
-  const trimmedName = name.trim();
-  const nameChanged = trimmedName.length > 0 && trimmedName !== profile.name;
-
-  const saveRename = async () => {
-    if (!nameChanged || busyAction) return;
-    setBusyAction("rename");
-    try {
-      await runAction("browserProfile.rename", { name: trimmedName });
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const trimmedIcon = icon.trim();
-  const iconChanged = trimmedIcon !== (profile.icon ?? "");
-
-  const saveIcon = async () => {
-    if (!iconChanged || busyAction) return;
-    setBusyAction("icon");
-    try {
-      if (trimmedIcon) await runAction("browserProfile.setIcon", { icon: trimmedIcon });
-      else await runAction("browserProfile.clearIcon");
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const setAsDefault = async () => {
-    if (profile.is_default || busyAction) return;
-    setBusyAction("default");
-    setRowError(null);
-    try {
-      const error = await store.setDefaultBrowserProfile(profile.id);
-      if (error) setRowError(error);
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const confirmDelete = async () => {
-    if (!deletable || busyAction) return;
-    setBusyAction("delete");
-    try {
-      const ok = await runAction("browserProfile.delete");
-      if (ok) setConfirmingDelete(false);
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
+  const fill = colors.find((color) => color.name === profile.color)?.fill;
   const cookieLine = formatCookieSummary(stats);
   const metaParts = [cookieLine, profile.source].filter(Boolean);
 
   return (
     <div className={expanded ? "row bp-row bp-row-expanded" : "row bp-row"} data-profile={profile.id}>
-      <button
-        type="button"
-        className="row-main host-toggle bp-row-toggle"
-        aria-expanded={expanded}
-        onClick={() => {
-          setConfirmingDelete(false);
-          setRowError(null);
-          onToggle();
-        }}
-      >
+      <button type="button" className="row-main host-toggle bp-row-toggle" aria-expanded={expanded} onClick={onToggle}>
         <ProfileAvatar icon={profile.icon} name={profile.name} fill={fill} />
         <span className="row-label bp-row-label">
           <span className="bp-row-heading">
@@ -416,216 +353,324 @@ function ProfileRow({
       </button>
 
       {expanded && (
-        <div className="host-form bp-editor">
-          <div className="host-field bp-field">
-            <label className="row-help" htmlFor={`bp-name-${profile.id}`}>
-              {t("settingsWindow.profileName")}
-            </label>
-            <div className="bp-inline-input">
-              <Input
-                id={`bp-name-${profile.id}`}
-                className="field"
-                aria-label={t("settingsWindow.profileName")}
-                value={name}
-                maxLength={64}
-                onChange={(event) => setDraft({ for: stateKey, name: event.target.value, icon })}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && nameChanged) void saveRename();
-                  if (event.key === "Escape") setDraft({ for: stateKey, name: profile.name, icon });
-                }}
-              />
-              <Button
-                type="button"
-                className="button"
-                data-rename-save=""
-                disabled={!nameChanged || busyAction !== null}
-                onClick={() => void saveRename()}
-              >
-                Save
-              </Button>
-            </div>
-          </div>
+        <ProfileEditor
+          profile={profile}
+          colors={colors}
+          stats={stats}
+          defaultProfileName={defaultProfileName}
+        />
+      )}
+    </div>
+  );
+}
 
-          <div className="host-field bp-field">
-            <span className="row-help">{t("settingsWindow.profileColor")}</span>
-            <span className="host-swatches">
-              {colors.map((color) => (
-                <button
-                  type="button"
-                  key={color.name}
-                  className="host-swatch"
-                  aria-label={color.name}
-                  aria-pressed={profile.color === color.name}
-                  style={{ background: color.swatch }}
-                  onClick={() => void runAction("browserProfile.setColor", { color: color.name })}
-                />
-              ))}
+/** Mounted only while the profile row is expanded so drafts, errors, and delete confirmation reset cleanly on collapse. */
+function ProfileEditor({
+  profile,
+  colors,
+  stats,
+  defaultProfileName,
+}: {
+  profile: BrowserProfile;
+  colors: HostLists["profile_colors"];
+  stats: BrowserProfileCookieSummary | undefined;
+  defaultProfileName: string;
+}) {
+  const store = useStore();
+  const target = `browser-profile:${profile.id}`;
+  const deletable = canDeleteProfile(profile);
+  const hasAssetIcon = profile.icon != null && ASSET_ICON.test(profile.icon);
+  const editableIconValue = hasAssetIcon ? "" : (profile.icon ?? "");
+
+  // Independent draft keys so changing icon/color never clobbers an unsaved name (and vice versa).
+  const [nameDraft, setNameDraft] = useState({ for: profile.name, value: profile.name });
+  const [iconDraft, setIconDraft] = useState({ for: editableIconValue, value: editableIconValue });
+  const name = nameDraft.for === profile.name ? nameDraft.value : profile.name;
+  const icon = iconDraft.for === editableIconValue ? iconDraft.value : editableIconValue;
+
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [rowError, setRowError] = useState<string | null>(null);
+
+  const runAction = async (
+    action: Parameters<typeof store.runAction>[0],
+    args: Record<string, unknown> = {},
+  ): Promise<boolean> => {
+    setRowError(null);
+    const reply = await store.runAction(action, args, target);
+    if (!reply.ok) {
+      setRowError(reply.error.message);
+      return false;
+    }
+    if (typeof reply.value === "object" && reply.value !== null && "ran" in reply.value && reply.value.ran === false) {
+      setRowError("Action refused");
+      return false;
+    }
+    return true;
+  };
+
+  const trimmedName = name.trim();
+  const nameChanged = trimmedName.length > 0 && trimmedName !== profile.name;
+
+  const saveRename = async () => {
+    if (!nameChanged || busyAction) return;
+    setBusyAction("rename");
+    try {
+      await runAction("browserProfile.rename", { name: trimmedName });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const trimmedIcon = icon.trim();
+  const iconChanged = trimmedIcon !== editableIconValue;
+
+  const saveIcon = async () => {
+    if (!iconChanged || busyAction) return;
+    setBusyAction("icon");
+    try {
+      if (trimmedIcon) await runAction("browserProfile.setIcon", { icon: trimmedIcon });
+      else await runAction("browserProfile.clearIcon");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const setAsDefault = async () => {
+    if (profile.is_default || busyAction) return;
+    setConfirmingDelete(false);
+    setBusyAction("default");
+    setRowError(null);
+    try {
+      const error = await store.setDefaultBrowserProfile(profile.id);
+      if (error) setRowError(error);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deletable || busyAction) return;
+    setBusyAction("delete");
+    setRowError(null);
+    try {
+      const error = await store.deleteBrowserProfile(profile.id);
+      if (error) setRowError(error);
+      else setConfirmingDelete(false);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  return (
+    <div className="host-form bp-editor">
+      <div className="host-field bp-field">
+        <label className="row-help" htmlFor={`bp-name-${profile.id}`}>
+          {t("settingsWindow.profileName")}
+        </label>
+        <div className="bp-inline-input">
+          <Input
+            id={`bp-name-${profile.id}`}
+            className="field"
+            aria-label={t("settingsWindow.profileName")}
+            value={name}
+            maxLength={64}
+            onChange={(event) => setNameDraft({ for: profile.name, value: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && nameChanged) void saveRename();
+              if (event.key === "Escape") setNameDraft({ for: profile.name, value: profile.name });
+            }}
+          />
+          <Button
+            type="button"
+            className="button"
+            data-rename-save=""
+            disabled={!nameChanged || busyAction !== null}
+            onClick={() => void saveRename()}
+          >
+            Save
+          </Button>
+        </div>
+      </div>
+
+      <div className="host-field bp-field">
+        <span className="row-help">{t("settingsWindow.profileColor")}</span>
+        <span className="host-swatches">
+          {colors.map((color) => (
+            <button
+              type="button"
+              key={color.name}
+              className="host-swatch"
+              aria-label={color.name}
+              aria-pressed={profile.color === color.name}
+              style={{ background: color.swatch }}
+              onClick={() => void runAction("browserProfile.setColor", { color: color.name })}
+            />
+          ))}
+          <button
+            type="button"
+            className="host-swatch host-swatch-clear"
+            aria-label={t("settingsWindow.reset")}
+            aria-pressed={profile.color == null}
+            onClick={() => void runAction("browserProfile.clearColor")}
+          />
+        </span>
+      </div>
+
+      <div className="host-field bp-field bp-field-top">
+        <label className="row-help" htmlFor={`bp-icon-${profile.id}`}>
+          {t("settingsWindow.profileIcon")}
+        </label>
+        <div className="bp-avatar-controls">
+          <div className="bp-icon-presets" role="group" aria-label="Avatar presets">
+            <button
+              type="button"
+              className="bp-icon-preset"
+              aria-label="Use initial"
+              aria-pressed={profile.icon == null}
+              data-icon-preset="initial"
+              onClick={() => void runAction("browserProfile.clearIcon")}
+            >
+              {graphemePrefix(profile.name, 1).toUpperCase() || "?"}
+            </button>
+            {AVATAR_PRESETS.map((preset) => (
               <button
                 type="button"
-                className="host-swatch host-swatch-clear"
-                aria-label={t("settingsWindow.reset")}
-                aria-pressed={profile.color == null}
-                onClick={() => void runAction("browserProfile.clearColor")}
-              />
-            </span>
-          </div>
-
-          <div className="host-field bp-field bp-field-top">
-            <label className="row-help" htmlFor={`bp-icon-${profile.id}`}>
-              {t("settingsWindow.profileIcon")}
-            </label>
-            <div className="bp-avatar-controls">
-              <div className="bp-icon-presets" role="group" aria-label="Avatar presets">
-                <button
-                  type="button"
-                  className="bp-icon-preset"
-                  aria-label="Use initial"
-                  aria-pressed={profile.icon == null}
-                  data-icon-preset="initial"
-                  onClick={() => void runAction("browserProfile.clearIcon")}
-                >
-                  {graphemePrefix(profile.name, 1).toUpperCase() || "?"}
-                </button>
-                {AVATAR_PRESETS.map((preset) => (
-                  <button
-                    type="button"
-                    key={preset.symbol}
-                    className="bp-icon-preset"
-                    aria-label={preset.label}
-                    aria-pressed={profile.icon === preset.symbol}
-                    data-icon-preset={preset.symbol}
-                    onClick={() => void runAction("browserProfile.setIcon", { icon: preset.symbol })}
-                  >
-                    <SymbolGlyph symbol={preset.symbol} size={14} />
-                  </button>
-                ))}
-              </div>
-              <div className="bp-inline-input">
-                <Input
-                  id={`bp-icon-${profile.id}`}
-                  className="field bp-icon-input"
-                  aria-label={t("settingsWindow.profileIcon")}
-                  placeholder="Emoji or SF Symbol"
-                  value={icon}
-                  onChange={(event) => setDraft({ for: stateKey, name, icon: event.target.value })}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && iconChanged) void saveIcon();
-                  }}
-                />
-                <Button
-                  type="button"
-                  className="button"
-                  data-icon-save=""
-                  disabled={!iconChanged || busyAction !== null}
-                  onClick={() => void saveIcon()}
-                >
-                  Apply
-                </Button>
-                <Button
-                  type="button"
-                  className="button"
-                  data-icon-picker=""
-                  onClick={() => void runAction("browserProfile.setIcon")}
-                >
-                  Choose…
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          {stats && stats.sites.length > 0 && (
-            <div className="host-field bp-field bp-field-top" data-profile-sites="">
-              <span className="row-help">Signed-in sites</span>
-              <div className="bp-sites-wrap">
-                {stats.sites.map((site) => (
-                  <span key={site} className="bp-site-tag">
-                    {site}
-                  </span>
-                ))}
-                {stats.site_count > stats.sites.length && (
-                  <span className="row-help bp-sites-more">+{stats.site_count - stats.sites.length} more</span>
-                )}
-              </div>
-            </div>
-          )}
-
-          <ClearBrowsingData target={target} />
-
-          {rowError && (
-            <div className="row-error" role="alert" data-profile-error="">
-              {rowError}
-            </div>
-          )}
-
-          <div className="bp-editor-footer">
-            <div className="bp-editor-footer-left">
-              {profile.is_default ? (
-                <span className="row-help bp-default-note">Default for new tabs</span>
-              ) : (
-                <Button
-                  type="button"
-                  className="button"
-                  data-set-default=""
-                  disabled={busyAction !== null}
-                  onClick={() => void setAsDefault()}
-                >
-                  Set as Default
-                </Button>
-              )}
-              <Button
-                type="button"
-                className="button"
-                onClick={() => void runAction("browserProfile.manageExtensions")}
+                key={preset.symbol}
+                className="bp-icon-preset"
+                aria-label={preset.label}
+                aria-pressed={profile.icon === preset.symbol}
+                data-icon-preset={preset.symbol}
+                onClick={() => void runAction("browserProfile.setIcon", { icon: preset.symbol })}
               >
-                {t("action.browserProfile.manageExtensions").replace(/…$/, "")}
-              </Button>
-            </div>
-            {deletable && !confirmingDelete && (
-              <Button
-                danger
-                type="button"
-                className="button danger"
-                data-delete-profile=""
-                disabled={busyAction !== null}
-                onClick={() => {
-                  setRowError(null);
-                  setConfirmingDelete(true);
-                }}
-              >
-                {t("settingsWindow.deleteProfile")}
-              </Button>
+                <SymbolGlyph symbol={preset.symbol} size={14} />
+              </button>
+            ))}
+          </div>
+          <div className="bp-inline-input">
+            <Input
+              id={`bp-icon-${profile.id}`}
+              className="field bp-icon-input"
+              aria-label={t("settingsWindow.profileIcon")}
+              placeholder={hasAssetIcon ? "Custom image icon" : "Emoji or SF Symbol"}
+              value={icon}
+              onChange={(event) => setIconDraft({ for: editableIconValue, value: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && iconChanged) void saveIcon();
+              }}
+            />
+            <Button
+              type="button"
+              className="button"
+              data-icon-save=""
+              disabled={!iconChanged || busyAction !== null}
+              onClick={() => void saveIcon()}
+            >
+              Apply
+            </Button>
+            <Button
+              type="button"
+              className="button"
+              data-icon-picker=""
+              onClick={() => void runAction("browserProfile.setIcon")}
+            >
+              Choose…
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {stats && stats.sites.length > 0 && (
+        <div className="host-field bp-field bp-field-top" data-profile-sites="">
+          <span className="row-help">Signed-in sites</span>
+          <div className="bp-sites-wrap">
+            {stats.sites.map((site) => (
+              <span key={site} className="bp-site-tag">
+                {site}
+              </span>
+            ))}
+            {stats.site_count > stats.sites.length && (
+              <span className="row-help bp-sites-more">+{stats.site_count - stats.sites.length} more</span>
             )}
           </div>
+        </div>
+      )}
 
-          {deletable && confirmingDelete && (
-            <div className="bp-delete-confirm" role="alert" data-delete-confirm="">
-              <div className="bp-delete-confirm-text">
-                Delete “{profile.name}” and its cookies, logins, history, and extensions? Open tabs move to{" "}
-                {defaultProfileName}.
-              </div>
-              <div className="bp-delete-confirm-actions">
-                <Button
-                  type="button"
-                  className="button"
-                  data-delete-cancel=""
-                  disabled={busyAction !== null}
-                  onClick={() => setConfirmingDelete(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  danger
-                  type="button"
-                  className="button danger"
-                  data-delete-confirm-button=""
-                  disabled={busyAction !== null}
-                  onClick={() => void confirmDelete()}
-                >
-                  Delete Profile
-                </Button>
-              </div>
-            </div>
+      <ClearBrowsingData target={target} />
+
+      {rowError && (
+        <div className="row-error" role="alert" data-profile-error="">
+          {rowError}
+        </div>
+      )}
+
+      <div className="bp-editor-footer">
+        <div className="bp-editor-footer-left">
+          {profile.is_default ? (
+            <span className="row-help bp-default-note">Default for new tabs</span>
+          ) : (
+            <Button
+              type="button"
+              className="button"
+              data-set-default=""
+              disabled={busyAction !== null}
+              onClick={() => void setAsDefault()}
+            >
+              Set as Default
+            </Button>
           )}
+          <Button
+            type="button"
+            className="button"
+            onClick={() => void runAction("browserProfile.manageExtensions")}
+          >
+            {t("action.browserProfile.manageExtensions").replace(/…$/, "")}
+          </Button>
+        </div>
+        {deletable && !confirmingDelete && (
+          <Button
+            danger
+            type="button"
+            className="button danger"
+            data-delete-profile=""
+            disabled={busyAction !== null}
+            onClick={() => {
+              setRowError(null);
+              setConfirmingDelete(true);
+            }}
+          >
+            {t("settingsWindow.deleteProfile")}
+          </Button>
+        )}
+      </div>
+
+      {deletable && confirmingDelete && (
+        <div className="bp-delete-confirm" role="alert" data-delete-confirm="">
+          <div className="bp-delete-confirm-text">
+            Delete “{profile.name}” and its cookies, logins, history, and extensions? Open tabs move to{" "}
+            {defaultProfileName}.
+          </div>
+          <div className="bp-delete-confirm-actions">
+            <Button
+              type="button"
+              className="button"
+              data-delete-cancel=""
+              disabled={busyAction !== null}
+              onClick={() => setConfirmingDelete(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              danger
+              type="button"
+              className="button danger"
+              data-delete-confirm-button=""
+              disabled={busyAction !== null}
+              onClick={() => void confirmDelete()}
+            >
+              Delete Profile
+            </Button>
+          </div>
         </div>
       )}
     </div>
