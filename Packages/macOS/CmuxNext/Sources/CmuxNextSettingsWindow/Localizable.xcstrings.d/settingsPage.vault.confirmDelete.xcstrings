@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsPage.vault.noSecrets" : {
+    "settingsPage.vault.confirmDelete" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لا توجد أسرار."
+            "value" : "تأكيد الحذف"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nema tajni."
+            "value" : "Potvrdi brisanje"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ingen hemmeligheder."
+            "value" : "Bekræft sletning"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keine Geheimnisse."
+            "value" : "Löschen bestätigen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No secrets."
+            "value" : "Confirm delete"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No hay secretos."
+            "value" : "Confirmar eliminación"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucun secret."
+            "value" : "Confirmer la suppression"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nessun segreto."
+            "value" : "Conferma eliminazione"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "シークレットはありません。"
+            "value" : "削除を確認"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "មិនមានអាថ៌កំបាំងទេ។"
+            "value" : "បញ្ជាក់ការលុប"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "시크릿이 없습니다."
+            "value" : "삭제 확인"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ingen hemmeligheter."
+            "value" : "Bekreft sletting"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brak sekretów."
+            "value" : "Potwierdź usunięcie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nenhum segredo."
+            "value" : "Confirmar exclusão"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Секретов нет."
+            "value" : "Подтвердить удаление"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ไม่มีความลับ"
+            "value" : "ยืนยันการลบ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gizli bilgi yok."
+            "value" : "Silmeyi onayla"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Секретів немає."
+            "value" : "Підтвердити видалення"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không có bí mật."
+            "value" : "Xác nhận xóa"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "没有机密。"
+            "value" : "确认删除"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "沒有機密。"
+            "value" : "確認刪除"
           }
         }
       }

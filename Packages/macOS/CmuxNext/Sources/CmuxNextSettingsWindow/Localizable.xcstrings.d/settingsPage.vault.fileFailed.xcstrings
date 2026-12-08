@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsPage.vault.grantAll" : {
+    "settingsPage.vault.fileFailed" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "كل العناصر"
+            "value" : "تعذّرت قراءة هذا الملف."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sve stavke"
+            "value" : "Nije moguće pročitati tu datoteku."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alle poster"
+            "value" : "Filen kunne ikke læses."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alle Einträge"
+            "value" : "Die Datei konnte nicht gelesen werden."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "All entries"
+            "value" : "Couldn't read that file."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Todas las entradas"
+            "value" : "No se pudo leer ese archivo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toutes les entrées"
+            "value" : "Impossible de lire ce fichier."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tutte le voci"
+            "value" : "Impossibile leggere il file."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "すべての項目"
+            "value" : "そのファイルを読み込めませんでした。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ធាតុទាំងអស់"
+            "value" : "មិនអាចអានឯកសារនោះបានទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "모든 항목"
+            "value" : "파일을 읽을 수 없습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alle oppføringer"
+            "value" : "Kunne ikke lese filen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wszystkie wpisy"
+            "value" : "Nie można odczytać tego pliku."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Todos os itens"
+            "value" : "Não foi possível ler esse arquivo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Все записи"
+            "value" : "Не удалось прочитать этот файл."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ทุกรายการ"
+            "value" : "อ่านไฟล์นั้นไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tüm girdiler"
+            "value" : "Bu dosya okunamadı."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Усі записи"
+            "value" : "Не вдалося прочитати цей файл."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tất cả mục"
+            "value" : "Không đọc được tệp đó."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "所有条目"
+            "value" : "无法读取该文件。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "所有項目"
+            "value" : "無法讀取該檔案。"
           }
         }
       }
