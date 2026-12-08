@@ -484,6 +484,11 @@ class ScrollLane(unittest.TestCase):
         # With no start on the journal's clock the stalls are not placed (None, never 0).
         self.assertEqual([r["stalls"] for r in self.lane.slice_rows(frames, 16.667, stalls, None, slice_s=1.0)], [None, None])
         self.assertEqual(self.lane.slice_rows([], 16.667, stalls, 5, slice_s=1.0), [])
+        # A window that ends a little after its last whole slice has no slice of a few frames: the tail joins the last.
+        tail = self.lane.slice_rows(frames + [[16.667, 2.0]] * 6, 16.667, [], 1_000_000_000, slice_s=1.0)
+        self.assertEqual([(r["slice"], r["frames"]) for r in tail], [(1, 60), (2, 36)])
+        # A tail of a quarter of a slice or more is a slice of its own.
+        self.assertEqual(len(self.lane.slice_rows(frames + [[16.667, 2.0]] * 20, 16.667, [], 1_000_000_000, slice_s=1.0)), 3)
 
     SAMPLE = """Analysis of sampling cmux (pid 1) every 1 millisecond
 Call graph:
@@ -535,6 +540,32 @@ Binary Images:
                          [("CEFMessagePump.fire", 400.0), ("CEFRunLoopPumpTimer.init", 100.0), ("SidebarView.observe", 100.0)])
         self.assertEqual(table["no_app_frame"], [{"frame": "CoreFoundation __CFRunLoopDoObservers > QuartzCore CA::Transaction::commit()", "ms": 200.0}])
         self.assertEqual(self.lane.sample_stacks("nothing here")["samples"], 0)
+        self.assertIn("com.apple.main-thread", read["thread"])
+
+    def test_the_main_thread_of_an_app_that_embeds_chromium_is_the_one_chromium_renamed(self):
+        # As the bench app's report has it (run 20261208T061934Z-64565): the main thread is "CrBrowserMain" and names
+        # no dispatch queue; the app's watchdog thread has "main-thread" in its name and is not the main thread.
+        text = """Call graph:
+    700 Thread_25095306: CrBrowserMain
+    + 700 start  (in dyld) + 6652  [0x196240d7c]
+    +   700 -[NSApplication run]  (in AppKit) + 480  [0x19e91d0e0]
+    +     500 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x1962cac34]
+    +     200 SidebarView.observe()  (in CmuxNextApp) + 400  [0x105000400]
+    700 Thread_25095342: com.apple.NSEventThread
+    + 700 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x1962cac34]
+    700 Thread_25095376: cmux-next main-thread watchdog
+    + 700 MainThreadWatchdog.start()  (in CmuxNextApp) + 96  [0x105000900]
+    +   700 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x1962ce000]
+
+Total number in stack (recursive counted multiple, when >=5):
+"""
+        read = self.lane.sample_stacks(text)
+        self.assertEqual((read["samples"], read["thread"]), (700, "Thread_25095306: CrBrowserMain"))
+        self.assertEqual(sorted(count for count, _ in read["stacks"]), [200, 500])
+        self.assertFalse(any("MainThreadWatchdog" in frame for _, frames in read["stacks"] for frame in frames))
+        # With neither name the first thread is the main one, as the tool orders them.
+        plain = self.lane.sample_stacks(text.replace(": CrBrowserMain", ""))
+        self.assertEqual(plain["thread"], "Thread_25095306")
 
     def test_the_whole_lane_runs_its_block_in_order_and_appends_after_what_is_compared(self):
         lane, test = self.lane, self

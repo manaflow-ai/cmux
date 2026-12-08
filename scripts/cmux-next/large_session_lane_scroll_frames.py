@@ -272,8 +272,13 @@ def slice_rows(per_frame: list, refresh: float, stalls: list, began_ns: int | No
     and the stalls that began in it (by the journal's own clock, when the window's start was read on it)."""
     out: list = []
     clock = 0.0
+    # A tail shorter than a quarter of a slice (the window ends a little after its last whole slice) belongs to the
+    # slice before it: a "slice" of a few frames says nothing.
+    span = slice_s * 1000
+    total = sum(interval for interval, _ in per_frame)
+    whole = max(1, int(total / span) + (1 if total - int(total / span) * span >= span / 4 else 0)) if span > 0 else 1
     for interval, busy in per_frame:
-        index = int(clock / (slice_s * 1000))
+        index = min(int(clock / span), whole - 1)
         while len(out) <= index:
             out.append({"slice": len(out) + 1, "from_s": round(len(out) * slice_s, 1), "frames": 0, "dropped_slots": 0, "worst_ms": 0.0,
                         "main_ms": 0.0, "stalls": 0, "stall_ms": 0.0})
@@ -316,7 +321,11 @@ def sample_stacks(text: str) -> dict:
     threads = [i for i, (_, _, what) in enumerate(rows) if what.startswith("Thread_")]
     if not threads:
         return {"samples": 0, "stacks": [], "error": "no thread in the sample's call graph"}
-    first = next((i for i in threads if "main-thread" in rows[i][2]), threads[0])
+    # The main thread: the one on the main dispatch queue, or Chromium's name for it (an app that embeds Chromium has
+    # its main thread renamed CrBrowserMain and the header then names no queue); else the first, which is how the tool
+    # orders them. Never a thread that merely has "main-thread" in its name (the app's watchdog thread has).
+    first = next((i for i in threads if "com.apple.main-thread" in rows[i][2] or rows[i][2].split(":", 1)[-1].strip() == "CrBrowserMain"),
+                 threads[0])
     last = next((i for i in threads if i > first), len(rows))
 
     def label(what: str) -> str:
@@ -343,7 +352,7 @@ def sample_stacks(text: str) -> dict:
             path[-1][3] += count
         path.append([indent, count, label(what), 0])
     close(-1)
-    return {"samples": rows[first][1], "stacks": stacks}
+    return {"samples": rows[first][1], "thread": rows[first][2][:80], "stacks": stacks}
 
 
 def sample_table(stacks: list, samples: int, seconds: float, rows: int = SAMPLE_ROWS) -> dict:
@@ -425,6 +434,7 @@ def sample_finish(arm, started: dict) -> dict:
         if read.get("error") or not read["samples"]:
             out["error"] = read.get("error") or f"the sample holds no main-thread sample ({(said or '').strip()[-160:]})"
             return out
+        out["thread"] = read.get("thread")  # which thread of the report was read as the main one
         held = {"frames": sorted({f for _, frames in read["stacks"] for f in frames})}
         before = list(held["frames"])
         out["symbols"] = name_frames(arm, held)
