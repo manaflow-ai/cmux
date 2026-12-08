@@ -15,6 +15,7 @@ struct BrowserSettingsPage: View {
     let store: AppStore
     var signIns: MacSignIns = .shared
     @State private var confirmsRemoveAll = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var macs: [MacDevice] {
         MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)
@@ -25,29 +26,10 @@ struct BrowserSettingsPage: View {
         List {
             Section {
                 ForEach(BrowserOpenDefault.allCases) { choice in
-                    Button {
+                    SettingsChoiceRow(choice.title, detail: Self.detail(choice), symbol: Self.symbol(choice),
+                                      selected: settings.browserOpenDefault == choice) {
                         settings.browserOpenDefault = choice
-                    } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(choice.title).foregroundStyle(theme.colors.label)
-                                Text(Self.detail(choice))
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 8)
-                            if settings.browserOpenDefault == choice {
-                                Image(systemName: "checkmark")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(.tint)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .contentShape(.rect)
                     }
-                    .buttonStyle(.cmuxPressFill)
-                    .accessibilityAddTraits(settings.browserOpenDefault == choice ? .isSelected : [])
                     .accessibilityIdentifier("settings.browser.openDefault.\(choice.rawValue)")
                 }
             } header: {
@@ -58,20 +40,25 @@ struct BrowserSettingsPage: View {
             if settings.browserOpenDefault == .automatic {
                 Section {
                     ForEach(Self.automaticRules, id: \.title) { rule in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Image(systemName: rule.onPhone ? "iphone" : "play.display")
-                                .frame(width: 22)
-                                .foregroundStyle(rule.onPhone ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(rule.title).foregroundStyle(theme.colors.label)
-                                Text(rule.example).font(.footnote).foregroundStyle(.secondary)
+                        HStack(spacing: CmuxMobileListColumn.groupedGap) {
+                            // The icon column every settings row uses: where the page opens, iPhone or Mac.
+                            if !typeSize.isAccessibilitySize {
+                                SettingsIcon(rule.onPhone ? "iphone" : "play.display")
+                                    .foregroundStyle(theme.colors.label2)
+                                    .accessibilityHidden(true)
                             }
-                            Spacer(minLength: 8)
-                            Text(rule.onPhone ? "iPhone" : "Stream")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                UnbrokenText(rule.title).foregroundStyle(theme.colors.label)
+                                Text(verbatim: rule.example).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                                // At accessibility sizes the pill goes under the example, out of the title's way.
+                                if typeSize.isAccessibilitySize { placePill(rule.onPhone).padding(.top, 4) }
+                            }
+                            if !typeSize.isAccessibilitySize {
+                                Spacer(minLength: 8)
+                                placePill(rule.onPhone)
+                            }
                         }
+                        .padding(.vertical, 2)
                         .accessibilityElement(children: .combine)
                     }
                 } header: {
@@ -124,7 +111,7 @@ struct BrowserSettingsPage: View {
         } header: {
             Text("Sign-ins from Macs")
         } footer: {
-            Text("A Mac's page that opens on this iPhone can bring your sign-in for its site: the cookies and site data from the Mac's browser, kept here up to 24 hours. Each Mac keeps its own choice. On the Mac, Share Cookies and Site Data on iPhone must be on.")
+            Text("A Mac's page that opens on this iPhone can bring your sign-in for its site: the cookies and site data from the Mac's browser, kept here until they expire, as on the Mac. Each Mac keeps its own choice. On the Mac, Share Cookies and Site Data on iPhone must be on.")
         }
     }
 
@@ -133,6 +120,25 @@ struct BrowserSettingsPage: View {
         case .automatic: String(localized: "Public pages and HTML files open on this iPhone; signed-in sites and private hosts stream from the Mac.")
         case .phone: String(localized: "Every page this iPhone can load opens in its own browser. Pages only the Mac can open still stream.")
         case .stream: String(localized: "Every page shows the Mac's browser, streamed.")
+        }
+    }
+
+    /// Where a kind of page opens: "iPhone" or "Stream", in a pill.
+    private func placePill(_ onPhone: Bool) -> some View {
+        Text(onPhone ? "iPhone" : "Stream")
+            .font(theme.type.meta.weight(.medium))
+            .foregroundStyle(theme.colors.label2)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(theme.colors.surfaceRaised.color, in: .capsule)
+    }
+
+    /// Each choice's icon, the same marks the rules below use (iPhone, Mac stream).
+    static func symbol(_ choice: BrowserOpenDefault) -> String {
+        switch choice {
+        case .automatic: "wand.and.sparkles"
+        case .phone: "iphone"
+        case .stream: "play.display"
         }
     }
 

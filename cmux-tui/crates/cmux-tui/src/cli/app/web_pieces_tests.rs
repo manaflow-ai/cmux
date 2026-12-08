@@ -711,3 +711,18 @@ fn the_named_base_passes_the_gate() {
     assert!(parse(&args(&words)).is_err());
     assert!(cmux_egress::check(refused, "test").is_err());
 }
+
+#[test]
+fn corrupt_ratchet_in_state_dir_refuses_switch_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("pq-ratchet.json"), b"corrupt ratchet").unwrap();
+    let pair = pair(7);
+    let reply =
+        apply(&check(dir.path(), "every-merge"), Some(switched(&pair, 1)), &keys(&pair), NOW)
+            .unwrap();
+    assert_eq!(
+        reply["taken"], false,
+        "a corrupt <state>/pq-ratchet.json must fail closed: {reply}"
+    );
+    assert_eq!(reply["refusal"]["code"], "unsigned", "{reply}");
+}

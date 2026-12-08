@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 import CoreText
 
 /// One emoji drawn whole inside its square. The view measures the glyph's
@@ -24,7 +25,7 @@ final class SidebarEmojiGlyphView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard !text.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
         let target = min(bounds.width, bounds.height) * fill
-        let pixelScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let pixelScale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         guard target > 0, let (size, ink) = Self.fit(text, target: target, pixelScale: pixelScale) else { return }
         context.saveGState()
         context.textMatrix = .identity

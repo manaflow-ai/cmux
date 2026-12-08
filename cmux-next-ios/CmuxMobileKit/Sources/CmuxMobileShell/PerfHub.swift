@@ -189,7 +189,8 @@ final class PerfHub {
     }
 
     /// The named preset, with the query's own numbers over it (`rows`, `agents`, `hz`, `seconds`, `scroll`, `whole`;
-    /// `add`, `close`, `move`: seconds between new, closed and moved workspaces, 0 for none, 0.05 at the least).
+    /// `add`, `close`, `move`: seconds between new, closed and moved workspaces, 0 for none, 0.05 at the least;
+    /// `reveal`: rows of the bench's own to reveal in the list, at most 8, as `7000,20`).
     private static func load(_ query: [String: String]) -> PerfTools.Load? {
         guard var load = PerfTools.presets.first(where: { $0.id == query["preset"] ?? "aziz" }) else { return nil }
         if let rows = query["rows"].flatMap(Int.init), rows > 0 { load.rows = min(rows, 50_000) }
@@ -198,9 +199,10 @@ final class PerfHub {
         if let seconds = query["seconds"].flatMap(Double.init), seconds >= 0 { load.seconds = min(seconds, 3600) }
         if let scroll = query["scroll"] {
             load.autoScroll = scroll != "0"
-            load.scrollStyle = scroll == "hard" ? "hard" : "skim"
+            load.scrollStyle = scroll == "hard" || scroll == "knob" ? scroll : "skim"
         }
         if let whole = query["whole"] { load.wholeList = whole != "0" }
+        if let reveal = query["reveal"] { load.reveals = Array(reveal.split(separator: ",").compactMap { Int($0) }.prefix(8)) }
         if let tabs = query["tabs"].flatMap(Int.init) { load.tabs = min(max(tabs, 1), 4) }
         func every(_ name: String) -> Double? {
             query[name].flatMap(Double.init).flatMap { $0 >= 0 ? ($0 == 0 ? 0 : max($0, 0.05)) : nil }
@@ -231,6 +233,9 @@ final class PerfHub {
         var state: PerfState
         var samples: [PerfSample]
         var events: [PerfEvent]
+        var causes: [PerfCause]
+        /// With `causes=N` only: the same holds by what began the work.
+        var roots: [PerfCause] = []
     }
 
     private func answer(_ request: PerfServer.Request) async -> PerfServer.Reply {
@@ -241,7 +246,11 @@ final class PerfHub {
             // A first read takes the last ten minutes; each later one, what came since.
             let since = request.query["since"].flatMap(Int.init) ?? max(0, monitor.seq - 600)
             let page = monitor.since(sample: since, event: request.query["events"].flatMap(Int.init) ?? 0)
-            return Self.encoded(Page(state: state(), samples: page.samples, events: page.events))
+            // `causes=N`: that many causes (a bench script adds up a whole run's); else the dashboard's table.
+            let asked = request.query["causes"].flatMap(Int.init).map { min($0, PerfMonitor.causeLimit + 1) }
+            return Self.encoded(Page(state: state(), samples: page.samples, events: page.events,
+                                     causes: asked.map { monitor.topCauses($0) } ?? monitor.topCauses,
+                                     roots: asked.map { monitor.topRoots($0) } ?? []))
         case ("GET", "/api/state"):
             return Self.encoded(state())
         case ("POST", "/api/bench/start"):

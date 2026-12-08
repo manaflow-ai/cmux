@@ -528,6 +528,15 @@ enum AgentChatGalleryFixtures {
                                        rawInput: .object(["command": .string("bun run dev")]))),
                       say("The dev server is up on port 5173.", "t1-m"),
                   ]), open: [.tools]),
+            // `DisclosureContent`: a row with nothing under it draws no chevron and takes no tap.
+            .init(id: "tool-nothing-to-open", group: g, title: "A call that returned nothing (no chevron, no tap) over one that opens",
+                  events: turn("t1", "Is the old dialer still used?", [
+                      call(ACPToolCall(id: "s0", title: "Search LegacyDialer", kind: .search, status: .completed, content: [],
+                                       rawInput: .object(["pattern": .string("LegacyDialer")]))),
+                      say("Nothing matches `LegacyDialer`.", "t1-m"),
+                      call(read("r1", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),
+                      say("The only dialer is `dial()`.", "t1-m2"),
+                  ]), open: [.worked]),
             .init(id: "tool-group", group: g, title: "Grouped calls (reads, search, run), collapsed",
                   events: turn("t1", "Explore the link code.", [
                       call(read("r1", "cmux-next-ios/rust/cmux-mobile-link/src/lib.rs")), call(read("r2", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),
@@ -745,9 +754,9 @@ enum AgentChatGalleryFixtures {
                   events: turn("t1", "Is the relay on?", [say("Yes.", "t1-m")]) + [
                       .promptNotSent(text: "Turn the relay off for this Mac.", attachments: [], promptID: "p-lost", reason: AgentChatStore.unreachableNotSentReason(macName: "Studio Mac", seconds: 10)),
                   ]),
-            .init(id: "full-access-off", group: g, title: "Full access off notice",
+            .init(id: "mac-refusal", group: g, title: "The Mac's own refusal, as it comes",
                   events: turn("t1", "Is the relay on?", [say("Yes.", "t1-m")]),
-                  after: { store in store.clientError = AgentChatStore.fullAccessOffNotice }),
+                  after: { store in store.clientError = "Full access is off for this device: turn it on for this device in Settings > Devices on the Mac" }),
             .init(id: "queue-paused", group: g, title: "Failed turn holds the queue (Resume)",
                   events: turn("t1", "Fix the reconnect delay.", [call(read("r1", MockScript.dialerPath))], ended: .failed,
                                error: #"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#)

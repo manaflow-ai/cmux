@@ -88,39 +88,17 @@ final class KeyboardPinTrace: NSObject {
         probe.accessibilityIdentifier = "debug.kbd-pin"
         probe.accessibilityLabel = "keyboard pin probe"
         let center = NotificationCenter.default
-        let names: [(Notification.Name, String)] = [
-            (UIResponder.keyboardWillShowNotification, "willShow"),
-            (UIResponder.keyboardDidShowNotification, "didShow"),
-            (UIResponder.keyboardWillHideNotification, "willHide"),
-            (UIResponder.keyboardDidHideNotification, "didHide"),
-            (UIResponder.keyboardWillChangeFrameNotification, "willChange"),
-            (UIResponder.keyboardDidChangeFrameNotification, "didChange"),
-        ]
-        for (name, label) in names {
+        for (name, label) in Self.keyboardNotifications {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                let info = note.userInfo ?? [:]
-                let end = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
-                let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0
-                let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int) ?? -1
-                let local = (info[UIResponder.keyboardIsLocalUserInfoKey] as? Bool) ?? true
+                let event = KeyboardEvent(note.userInfo ?? [:])
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     // The keyboard's own animation, which a nested layout pass inherits.
                     let inherited = UIView.inheritedAnimationDuration
-                    self.events.append(String(format: "%@@%.2f:%.2f/%.2f/%.0f", label, CACurrentMediaTime() - self.start, duration, inherited, end.minY))
+                    self.events.append(String(format: "%@@%.2f:%.2f/%.2f/%.0f", label, CACurrentMediaTime() - self.start, event.duration, inherited, event.end.minY))
                     if self.events.count > 24 { self.events.removeFirst(self.events.count - 24) }
-                    // Where the window sits in the screen's and the scene's
-                    // coordinate spaces (an iPhone app on an iPad).
-                    var place = ""
-                    if let window = self.keyWindow {
-                        let inScreen = window.convert(window.bounds, to: window.screen.coordinateSpace)
-                        let screen = window.screen.bounds
-                        place = String(format: " winscreen=%.1f,%.1f,%.1f,%.1f screen=%.0fx%.0f",
-                                       inScreen.minX, inScreen.minY, inScreen.width, inScreen.height, screen.width, screen.height)
-                    }
-                    self.write(String(format: "t=%.4f ev=%@ end=%.1f,%.1f,%.1f,%.1f dur=%.3f curve=%d local=%d inh=%.3f",
-                                      CACurrentMediaTime() - self.start, label,
-                                      end.minX, end.minY, end.width, end.height, duration, curve, local ? 1 : 0, inherited) + place)
+                    self.write(String(format: "t=%.4f ", CACurrentMediaTime() - self.start)
+                               + KeyboardPinTrace.keyboardLine(label, event, inherited: inherited, window: KeyboardPinTrace.keyWindow))
                 }
             }
         }
@@ -139,13 +117,54 @@ final class KeyboardPinTrace: NSObject {
         try? handle?.write(contentsOf: Data((line + "\n").utf8))
     }
 
-    private var keyWindow: UIWindow? {
+    static var keyWindow: UIWindow? {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows).first { $0.isKeyWindow }
     }
 
+    /// The keyboard notifications a trace logs, and their names in the file.
+    static let keyboardNotifications: [(Notification.Name, String)] = [
+        (UIResponder.keyboardWillShowNotification, "willShow"),
+        (UIResponder.keyboardDidShowNotification, "didShow"),
+        (UIResponder.keyboardWillHideNotification, "willHide"),
+        (UIResponder.keyboardDidHideNotification, "didHide"),
+        (UIResponder.keyboardWillChangeFrameNotification, "willChange"),
+        (UIResponder.keyboardDidChangeFrameNotification, "didChange"),
+    ]
+
+    /// What a keyboard notification carries, read where it arrives.
+    struct KeyboardEvent: Sendable {
+        let end: CGRect
+        let duration: Double
+        let curve: Int
+        let local: Bool
+
+        init(_ info: [AnyHashable: Any]) {
+            end = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+            duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0
+            curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int) ?? -1
+            local = (info[UIResponder.keyboardIsLocalUserInfoKey] as? Bool) ?? true
+        }
+    }
+
+    /// A keyboard notification's line after its time: `ev=<label> end=<x,y,w,h> dur= curve= local=
+    /// inh=<the animation a nested layout pass inherits>`, and where `window` sits in the screen's
+    /// and the scene's coordinate spaces (an iPhone app on an iPad).
+    static func keyboardLine(_ label: String, _ event: KeyboardEvent, inherited: Double, window: UIWindow?) -> String {
+        var place = ""
+        if let window {
+            let inScreen = window.convert(window.bounds, to: window.screen.coordinateSpace)
+            let screen = window.screen.bounds
+            place = String(format: " winscreen=%.1f,%.1f,%.1f,%.1f screen=%.0fx%.0f",
+                           inScreen.minX, inScreen.minY, inScreen.width, inScreen.height, screen.width, screen.height)
+        }
+        let end = event.end
+        return String(format: "ev=%@ end=%.1f,%.1f,%.1f,%.1f dur=%.3f curve=%d local=%d inh=%.3f",
+                      label, end.minX, end.minY, end.width, end.height, event.duration, event.curve, event.local ? 1 : 0, inherited) + place
+    }
+
     @objc private func tick(_ link: CADisplayLink) {
-        guard let window = keyWindow else { return }
+        guard let window = Self.keyWindow else { return }
         if probe.window !== window { window.addSubview(probe) }
         var parts = [String(format: "t=%.4f", link.targetTimestamp - start)]
         parts.append(String(format: "win=%.0fx%.0f", window.bounds.width, window.bounds.height))
@@ -161,6 +180,7 @@ final class KeyboardPinTrace: NSObject {
             parts.append(String(format: "field=%@ fy=%.2f fb=%.2f fx=%.1f fw=%.1f fr=%d",
                                 field.accessibilityIdentifier ?? "?", rect.minY, rect.maxY, rect.minX, rect.width,
                                 field.isFirstResponder ? 1 : 0))
+            parts.append(Self.caretReading(field, in: window))
             // Timed when read: a late callback still carries its frame's timestamp.
             let keyboardTop = Self.keyboardRect(in: window)?.minY ?? window.bounds.maxY
             fieldSteps.add(time: CACurrentMediaTime() - start, bottom: rect.maxY, keyboardTop: keyboardTop)
@@ -379,6 +399,100 @@ final class KeyboardPinTrace: NSObject {
         return nil
     }
 
+    /// Chief's caret and the field it shows in, as drawn (ChiefComposerCaretUITests; Aziz,
+    /// 2026-12-06: "the cursor for the text I'm writing ... gets focused above the single line I'm
+    /// looking at outside visible bounds"). On screen, in points: `cr=<top>,<bottom>,<x>,<opacity>`
+    /// UIKit's drawn cursor (`cr=-` when it draws none; `crn=` cursor views in the window, `crk=` the
+    /// one's class and `crp=` its superview's), `crm=<top>,<bottom>,<x>` the caret rect
+    /// UIKit gives for the selection's end, `vis=<top>,<bottom>` the text's visible region (the text
+    /// view's bounds within the field's glass), `gl=<top>,<bottom>` the glass, then the text view's
+    /// `tvo=` content offset, `tvc=` content height, `tvh=` bounds height and `tvs=` scrolling, the
+    /// selection `sel=<location>,<length>`, the text's UTF-16 length `tl=`, the laid-out lines `ln=`
+    /// (the empty line after a final newline counts), `lp=<line height>,<leading>`, and
+    /// `cv=<top>,<bottom>` the composer the glass sits in and `cc=<top>,<bottom>` the view that holds
+    /// it. Only for a TextKit 1 field (Chief's): reading `layoutManager` turns a TextKit 2 view into
+    /// TextKit 1. `cursors` are UIKit's cursor views in the window (``cursorViews(in:)``), found
+    /// again when not given.
+    static func caretReading(_ field: UIView, in window: UIWindow, cursors given: [UIView]? = nil) -> String {
+        guard let text = field as? UITextView, text.textLayoutManager == nil else { return "cr=- crm=-" }
+        let probe = MobileKeyboardProbe()
+        let visible = probe.onScreen(text, in: window)
+        var glass: UIView? = text.superview
+        while let current = glass, !(current is UIVisualEffectView) { glass = current.superview }
+        let glassRect = glass.map { probe.onScreen($0, in: window) } ?? visible
+        let shown = visible.intersection(glassRect)
+        var parts: [String] = []
+        // UIKit's cursor view, wherever its selection display put it in the window (the text view,
+        // or a container beside it): the one nearest the text view.
+        let cursors = given ?? cursorViews(in: window)
+        let cursor = cursors.first { $0.isDescendant(of: text) } ?? cursors.first { glass.map($0.isDescendant(of:)) ?? false }
+            ?? cursors.min { abs(probe.onScreen($0, in: window).midY - visible.midY) < abs(probe.onScreen($1, in: window).midY - visible.midY) }
+        if let cursor {
+            let rect = probe.onScreen(cursor, in: window)
+            let opacity = (cursor.layer.presentation() ?? cursor.layer).opacity
+            parts.append(String(format: "cr=%.2f,%.2f,%.2f,%.2f crn=%d crk=%@ crp=%@", rect.minY, rect.maxY, rect.minX, opacity, cursors.count,
+                                NSStringFromClass(type(of: cursor)), cursor.superview.map { NSStringFromClass(type(of: $0)) } ?? "-"))
+        } else {
+            parts.append("cr=- crn=0")
+        }
+        if let range = text.selectedTextRange {
+            let rect = Self.onScreen(text.caretRect(for: range.end), of: text, in: window)
+            parts.append(String(format: "crm=%.2f,%.2f,%.2f", rect.minY, rect.maxY, rect.minX))
+        } else {
+            parts.append("crm=-")
+        }
+        let manager = text.layoutManager
+        var lines = 0
+        manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: text.textContainer)) { _, _, _, _, _ in lines += 1 }
+        if !manager.extraLineFragmentRect.isEmpty { lines += 1 }
+        let font = text.font ?? UIFont.preferredFont(forTextStyle: .body)
+        let selection = text.selectedRange
+        parts.append(String(format: "vis=%.2f,%.2f gl=%.2f,%.2f tvo=%.2f tvc=%.2f tvh=%.2f tvs=%d sel=%d,%d tl=%d ln=%d lp=%.3f,%.3f",
+                            shown.minY, shown.maxY, glassRect.minY, glassRect.maxY, text.contentOffset.y,
+                            text.contentSize.height, text.bounds.height, text.isScrollEnabled ? 1 : 0,
+                            selection.location, selection.length, (text.text as NSString?)?.length ?? 0, lines,
+                            font.lineHeight, font.leading))
+        let composer = glass?.superview
+        for (key, view) in [("cv", composer), ("cc", composer?.superview)] {
+            if let view {
+                let rect = probe.onScreen(view, in: window)
+                parts.append(String(format: "%@=%.2f,%.2f", key, rect.minY, rect.maxY))
+            } else {
+                parts.append("\(key)=-")
+            }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    /// UIKit's cursor views in `window`: narrow views taller than 4 pt whose class names a cursor,
+    /// outside any hidden view. A walk of the whole window.
+    static func cursorViews(in window: UIWindow) -> [UIView] {
+        var cursors: [UIView] = []
+        func collect(_ view: UIView) {
+            if view.isHidden { return }
+            if NSStringFromClass(type(of: view)).localizedCaseInsensitiveContains("cursor"), view.bounds.width < 8, view.bounds.height > 4 {
+                cursors.append(view)
+                return
+            }
+            view.subviews.forEach(collect)
+        }
+        collect(window)
+        return cursors
+    }
+
+    /// `rect` in `view`'s bounds, on screen as drawn (presentation layers, as `MobileKeyboardProbe`).
+    static func onScreen(_ rect: CGRect, of view: UIView, in window: UIWindow) -> CGRect {
+        var layer: CALayer? = view.layer
+        var result = rect
+        while let current = layer, current !== window.layer {
+            let drawn = current.presentation() ?? current
+            guard let superlayer = current.superlayer else { break }
+            result = drawn.convert(result, to: superlayer.presentation() ?? superlayer)
+            layer = superlayer
+        }
+        return result
+    }
+
     /// The keyboard as drawn, window coordinates; nil when none is on screen.
     static func keyboardRect(in window: UIWindow) -> CGRect? {
         MobileKeyboardProbe().drawnFrame(in: window)
@@ -419,27 +533,32 @@ final class KeyboardPinTrace: NSObject {
         return nil
     }
 
-    /// The chat surface on screen (`ChatBottomPinSource`): the one whose
-    /// transcript shows the most of itself in the window (a workspace's tab
-    /// pages keep their neighbours laid out beside the one shown).
+    /// The chat surface on screen (`ChatBottomPinSource`): the one holding the
+    /// composer field that has the keyboard, else the one whose transcript
+    /// shows the most of itself in the window (a workspace's tab pages keep
+    /// their neighbours laid out beside the one shown). A conversation under a
+    /// sheet shows more of itself than the sheet's own: the Chief tab's root
+    /// under New Message, whose conversation under To: is the one typed in.
     static func pinSource(in window: UIWindow) -> (source: any ChatBottomPinSource, transcript: UIScrollView, page: UIView)? {
-        var best: (source: any ChatBottomPinSource, transcript: UIScrollView, page: UIView)?
-        var bestArea: CGFloat = 0
+        var shown: [(source: any ChatBottomPinSource, transcript: UIScrollView, page: UIView, area: CGFloat)] = []
+        var typedIn: UIView?
         func walk(_ view: UIView) {
             guard !view.isHidden, view.alpha > 0.01 else { return }
             if let source = view.next as? any ChatBottomPinSource, let transcript = source.chatPinTranscript,
                transcript.window === window {
                 let visible = MobileKeyboardProbe().onScreen(transcript, in: window).intersection(window.bounds)
                 let area = visible.isNull ? 0 : visible.width * visible.height
-                if area > bestArea {
-                    best = (source, transcript, view)
-                    bestArea = area
-                }
+                if area > 0 { shown.append((source, transcript, view, area)) }
+            }
+            if typedIn == nil, view.isFirstResponder, let id = view.accessibilityIdentifier, fieldIDs.contains(id) {
+                typedIn = view
             }
             for sub in view.subviews { walk(sub) }
         }
         walk(window)
-        return best
+        let holding = typedIn.map { field in shown.filter { field.isDescendant(of: $0.page) } } ?? []
+        // The first of the largest, as the walk meets them.
+        return (holding.isEmpty ? shown : holding).max { $0.area < $1.area }.map { ($0.source, $0.transcript, $0.page) }
     }
 
     /// The newest row drawn in a transcript (the lowest visible cell of a collection view, else the

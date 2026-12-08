@@ -38,6 +38,12 @@ export type Harness = {
    * Only names go on the command line, never a value of the env.
    */
   sessionArgs?: (env: Record<string, string>) => string[];
+  /**
+   * Its effort picker belongs to the model: a model it does not know (one the model route serves from another
+   * provider) has none. An effort asked of such a session is not the harness's to set and is no error; the route
+   * names it to the provider.
+   */
+  effortsByModel?: true;
 };
 
 /** The Codex provider a session on the model route runs on: the name is ours, the shape is what cmux launches Codex with on a login of the person's own (acpmux agent_credentials.rs `codex_provider_args`). */
@@ -77,6 +83,7 @@ export const HARNESSES: Record<AcpKind, Harness> = {
     // The adapter starts the session's Claude Code with the adapter's own environment and these on top
     // (`_meta.claudeCode.options.env`, its adapter-command.js), and reads its model route from the same.
     sessionEnvMeta: (env) => ({ claudeCode: { options: { env } } }),
+    effortsByModel: true,
   },
   codex: {
     id: "codex",

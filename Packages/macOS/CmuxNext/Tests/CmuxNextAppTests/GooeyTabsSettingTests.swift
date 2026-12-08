@@ -23,7 +23,7 @@ import Testing
         let before = (design.densityTokens, design.chromeStyle, design.cornerFlush, design.titleAreaTone, design.gooeyTabs)
         defer { (design.densityTokens, design.chromeStyle, design.cornerFlush, design.titleAreaTone, design.gooeyTabs) = before }
         design.densityTokens = DensityPreset.cozy.tokens
-        design.chromeStyle = .flat
+        design.chromeStyle = .shell
         let store = TunableStore.shared
         store.register([CornerFlush.tunable.descriptor])
         if !store.isActive { store.activate(file: nil) }
@@ -102,6 +102,7 @@ import Testing
     @Test func compactKeepsThePill() {
         withStockChrome {
             let design = DesignSettings.shared
+            design.chromeStyle = .flat
             design.gooeyTabs = .full
             design.densityTokens = .compact
             #expect(CornerFlush.current == .off)

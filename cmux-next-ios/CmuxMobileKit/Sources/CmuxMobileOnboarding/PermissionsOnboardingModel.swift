@@ -85,7 +85,7 @@ public enum OnboardingPermission: String, CaseIterable, Identifiable, Sendable {
         case .localNetwork:
             String(localized: "Without it, cmux still reaches your Macs over the internet. iOS asks you next; you can change it later in iOS Settings > Privacy & Security > Local Network.")
         case .macSignIns:
-            String(localized: "Every Mac in your account now brings its sign-ins without asking; a Mac added later asks. They stay on this iPhone up to 24 hours. On each Mac, Share Cookies and Site Data on iPhone must be on in cmux Settings > Mobile.")
+            String(localized: "Every Mac in your account now brings its sign-ins without asking; a Mac added later asks. They stay on this iPhone until they expire, as on the Mac. On each Mac, Share Cookies and Site Data on iPhone must be on in cmux Settings > Mobile.")
         }
     }
 }

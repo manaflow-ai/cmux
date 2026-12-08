@@ -12,25 +12,12 @@ pub(super) fn turn_opener(
     session_id: &str,
     page: &crate::hub::EventPage,
 ) -> Option<Value> {
-    if !page.has_more {
-        return None;
-    }
-    let first = page.events.first()?;
-    if first.seq <= 1 || starts_turn(first) {
-        return None;
-    }
-    // Direct lookup via the per-segment turn-to-byte-offset index (`Hub::turn_opener_before`):
-    // seeks straight to the opening prompt directly and handles turns with any number of steers.
-    let opener = hub.turn_opener_before(session_id, first.seq).ok()??;
+    let opener = hub.turn_opener_record(session_id, page.has_more, &page.events)?;
     Some(into_event_value(session_id, opener))
 }
 
-/// A prompt that starts a turn: acpmux's own `user_message`, not a steer into a running turn.
-fn starts_turn(rec: &crate::store::EventRecord) -> bool {
-    rec.dir == "mux"
-        && rec.kind == "user_message"
-        && rec.msg.get("steer") != Some(&Value::Bool(true))
-}
+#[cfg(all(test, acpmux_tests_server))]
+use crate::hub::settled_view::starts_turn;
 
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "turn_opener_tests.rs"]

@@ -33,7 +33,8 @@ import Testing
         #expect(params["cwd"]?.stringValue == "/Users/me/p")
         #expect(params["mcpServers"]?.arrayValue?.isEmpty == true)
         let acpmux = try #require(params["_meta"]?["acpmux"])
-        #expect(acpmux["policy"]?.stringValue == "ask")
+        // T45: no phone-only asking policy; the Mac's own start level decides.
+        #expect(acpmux["policy"] == nil)
         #expect(acpmux["adopt"] == .object(["harness": .string("claude"), "agentSessionId": .string("h-1"), "watch": .bool(true)]))
         // No folder known (or not absolute): acpmux reads it from the harness's own record.
         #expect(LiveWorkspaceCreationBackend.terminalChatParams(harness: "codex", session: "h-2", cwd: nil)["cwd"] == nil)
