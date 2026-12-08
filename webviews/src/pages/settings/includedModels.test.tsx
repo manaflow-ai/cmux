@@ -84,6 +84,17 @@ test("the model is listed under the backend's name, and Zero data retention is o
   expect(section(plain)!.querySelector("[data-included-zdr-note]")?.textContent).not.toMatch(/\d/);
 });
 
+test("free for everyone signed in: the help and the switch say shared-data mode is free and zero data retention is paid", async () => {
+  // cmux issue https://github.com/manaflow-ai/cmux/issues/74496: the backend's `free`, with no multiple.
+  const rendered = await render(status({ free: true, retained_multiplier: null }));
+  const element = section(rendered)!;
+  expect(element.textContent).toContain("Free in shared-data mode for everyone signed in.");
+  const note = element.querySelector("[data-included-zdr-note]")?.textContent ?? "";
+  expect(note).toContain("usage comes from your plan or credits");
+  expect(note).toContain("Turn this off to use Particle free.");
+  expect(note).not.toContain("more included usage");
+});
+
 test("turning it off warns first: only 'Turn off and share data' changes it, 'Keep zero data retention' does not", async () => {
   const rendered = await render(status({ estimated_prompts: { zdr: 80, retained: 600 } }));
   await click(toggle(rendered));
