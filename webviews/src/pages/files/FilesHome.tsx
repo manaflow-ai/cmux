@@ -1,5 +1,6 @@
 // Files Home stage: search bar aligned to the right-sidebar root header, quick actions, and Recents.
 import { memo, type RefObject } from "react";
+import { Button } from "../../ui/Button";
 import { FileIcon } from "../../file-icons";
 import { DrivenList, DrivenRow } from "../../ui/DrivenList";
 import { FileOutlineIcon, FilePlusIcon, FolderIcon, SearchIcon } from "./FilesIcons";
@@ -101,26 +102,26 @@ export const FilesHome = memo(function FilesHome({
           <>
             <div className="fv-home-actions">
               {!sidebarOpen ? (
-                <button type="button" className="fv-home-row" onClick={onBrowseFiles}>
+                <Button bare className="fv-home-row" onClick={onBrowseFiles}>
                   <span className="fv-home-ico">
                     <FileOutlineIcon />
                   </span>
                   <span className="fv-home-row-label">Browse Files</span>
-                </button>
+                </Button>
               ) : null}
-              <button type="button" className="fv-home-row" onClick={onNewFile}>
+              <Button bare className="fv-home-row" onClick={onNewFile}>
                 <span className="fv-home-ico">
                   <FilePlusIcon size={16} />
                 </span>
                 <span className="fv-home-row-label">New File</span>
-              </button>
+              </Button>
               {!isRemote ? (
-                <button type="button" className="fv-home-row" onClick={onChooseFolder}>
+                <Button bare className="fv-home-row" onClick={onChooseFolder}>
                   <span className="fv-home-ico">
                     <FolderIcon open={false} />
                   </span>
                   <span className="fv-home-row-label">Open Folder…</span>
-                </button>
+                </Button>
               ) : null}
             </div>
 
@@ -131,13 +132,13 @@ export const FilesHome = memo(function FilesHome({
                   const name = path.slice(path.lastIndexOf("/") + 1);
                   const dir = parentPath(path);
                   return (
-                    <button key={path} type="button" className="fv-home-row" onClick={() => onOpenRecent(path)}>
+                    <Button bare key={path} className="fv-home-row" onClick={() => onOpenRecent(path)}>
                       <span className="fv-tree-ico">
                         <FileIcon path={name} />
                       </span>
                       <span className="fv-home-row-label">{name}</span>
                       {dir ? <span className="fv-home-row-dir">{dir}</span> : null}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
