@@ -199,10 +199,11 @@ def _has_pull_request_trigger(text: str) -> bool | None:
 class GitHubHTTPError(RuntimeError):
     """A bounded GitHub API error whose status remains machine-readable."""
 
-    def __init__(self, message: str, *, status: int) -> None:
+    def __init__(self, message: str, *, status: int, kind: str = "") -> None:
         super().__init__(message)
         self.status = status
         self.code = status  # GitHub.request() moves a refused primary read to the fallback by `code`
+        self.kind = kind  # _forbidden_diagnostic()'s class of a 403: quota, secondary-limit, permission, forbidden
 
 
 def _forbidden_diagnostic(error: urllib.error.HTTPError) -> str:
@@ -392,6 +393,14 @@ class GitHub:
             refused = getattr(error, "code", None)
             if pool != "primary" or self.fallback is None or refused not in (401, 403, 429):
                 raise
+            if refused == 403 and getattr(error, "kind", "") == "permission":
+                # The App may not read this one path (GET /actions/runners needs administration read, which cmux-bot
+                # lacks), and the workflow token has no more permission than the App. That says nothing about the
+                # App's pool: on 2026-12-08 every pass's runners read took the App off reads for 5 min, so each
+                # later read went to the repository's spent GITHUB_TOKEN pool (remaining=0, limit=5000) and the
+                # re-read before every cancel was refused while cmux-bot had 7,000+ calls left (runs 48040666663,
+                # 48041784012). The App stays the read pool; only this read fails.
+                raise
             # The App token was refused (expired, revoked or rate limited): the same read on the workflow token. A
             # refused GET did nothing, so the retry is safe; the App is tried again after its reset or 5 minutes.
             primary = self.pools["primary"]
@@ -423,7 +432,8 @@ class GitHub:
                 return cached[1]
             if error.code == 403:
                 diagnostic = _forbidden_diagnostic(error)
-                refusal: RuntimeError = GitHubHTTPError(f"{method} {path}: {diagnostic}: HTTP 403", status=403)
+                refusal: RuntimeError = GitHubHTTPError(f"{method} {path}: {diagnostic}: HTTP 403", status=403,
+                                                        kind=diagnostic.split(" ", 1)[0])
                 if method == "GET" and diagnostic.startswith(("quota", "secondary-limit")):
                     self.forbidden_cooldowns[pool] = (self.clock() + FORBIDDEN_COOLDOWN_SECONDS, refusal)
                 raise refusal from error
@@ -477,6 +487,17 @@ class GitHub:
         if not isinstance(core.get("remaining"), int):
             return None
         return core["remaining"], float(core.get("reset") or 0)
+
+    def rate_limit_full(self) -> tuple[int, int, float] | None:
+        """(core remaining, core limit, reset epoch) of the write token; free like rate_limit()."""
+        request = urllib.request.Request("https://api.github.com/rate_limit", headers={
+            "Accept": "application/vnd.github+json", "Authorization": f"Bearer {self.write_token}",
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-hosted-light-rescue"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            core = (json.loads(response.read()).get("resources") or {}).get("core") or {}
+        if not isinstance(core.get("remaining"), int) or not isinstance(core.get("limit"), int):
+            return None
+        return core["remaining"], core["limit"], float(core.get("reset") or 0)
 
     def job_log(self, job_id: int) -> list[str]:
         """A finished job's log lines, at most JOB_LOG_BYTES. The API answers with a redirect to signed storage,
@@ -1931,6 +1952,28 @@ def last_change_reader(client: Any) -> Callable[[str, str], dt.datetime | None]:
     return since
 
 
+# The alarm: a pass whose write token (cmux-bot, the one that cancels and re-runs) is under this share of its hour says
+# so in a ::warning, so a rescue about to go quiet for want of quota is seen before it does.
+QUOTA_ALARM_SHARE = 0.10
+
+
+def write_pool_low(client: Any) -> str:
+    """A sentence when the write token's core pool is under QUOTA_ALARM_SHARE of its limit, else "". GET /rate_limit
+    is free; a failure to read it is "" (the pass's own budget check speaks for that)."""
+    reader = getattr(client, "rate_limit_full", None)
+    if reader is None:
+        return ""
+    try:
+        remaining, limit, reset = reader() or (0, 0, 0.0)
+    except Exception:  # noqa: BLE001 - an alarm never stops a pass
+        return ""
+    if limit <= 0 or remaining >= limit * QUOTA_ALARM_SHARE:
+        return ""
+    when = dt.datetime.fromtimestamp(reset, dt.timezone.utc).strftime("%H:%MZ") if reset else "unknown"
+    return (f"the write token has {remaining} of {limit} core calls left (under {int(QUOTA_ALARM_SHARE * 100)}%), "
+            f"resetting {when}; a pass below its reserve cancels nothing")
+
+
 def backlog_main(args: argparse.Namespace, env: Mapping[str, str], repo: str, *, client: Any,
                  now: dt.datetime, sleep: Callable[[float], None]) -> int:
     """Run one backlog pass. Reads and writes go out as cmux-bot (HOSTED_LIGHT_TOKEN) when the workflow minted it, so
@@ -1970,6 +2013,9 @@ def backlog_main(args: argparse.Namespace, env: Mapping[str, str], repo: str, *,
         base, _, directory = spec.partition("=")
         if base and directory:
             route_dirs[base] = Path(directory)
+    low = write_pool_low(client)
+    if low:
+        print(f"::warning title=Hosted backlog rescue quota low::{low}", flush=True)
     routes = RerunRoutes(route_dirs, env.get("BACKLOG_LINUX_RUNNER"), spill_since=last_change_reader(client))
     lines, _ = backlog_sweep(client, now=now, dry_run=args.dry_run, declared=declared, actions=actions, since=since,
                              run_ids=run_ids, echo=lambda line: print(line, flush=True), sleep=sleep, routes=routes)
