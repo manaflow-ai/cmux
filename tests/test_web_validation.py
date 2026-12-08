@@ -9,9 +9,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
+import pr_router
+import react_apps_fleet
 import web_validation as gate
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -20,6 +23,68 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
+
+
+class ReactFleetHandoff(unittest.TestCase):
+    browser_test = "webviews/test/agent-pane-peer-chat.test.ts"
+    # A real changed test and source from the same browser surface.
+    browser_paths = [browser_test, "webviews/src/agent-session/acpmux/App.tsx"]
+
+    def test_selected_test_stays_on_actions_when_the_router_cannot_run_it(self):
+        event = {
+            "action": "labeled",
+            "label": {"name": "ready-to-land"},
+            "pull_request": {
+                "base": {"ref": "feat-cmux-next", "repo": {"full_name": "manaflow-ai/cmux"}},
+                "head": {"repo": {"full_name": "manaflow-ai/cmux"}},
+                "labels": [{"name": "ready-to-land"}],
+                "draft": False,
+            },
+        }
+        matrix = '[{"shard":1}]'
+        direct = {"1": ["test/agent-pane-peer-chat.test.ts"]}
+        cases = [
+            ("affected landing", "cheap", "pr", "1", self.browser_paths, "actions"),
+            ("affected even with browser opt-in", "cheap", "full", "0", self.browser_paths, "actions"),
+            ("push-only step skipped", "full", "pr", "0", self.browser_paths, "actions"),
+            ("browser job held", "full", "full", "1", self.browser_paths, "actions"),
+            ("browser job and step routed", "full", "full", "0", self.browser_paths, "fleet"),
+            ("unrelated path", "full", "full", "0", ["cmux-tui/Cargo.toml"], "actions"),
+            ("unknown head tier", "", "full", "0", self.browser_paths, "actions"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = Path(tmp) / "event.json"
+            payload.write_text(json.dumps(event))
+            for name, tier, pipeline_tier, browser_hold, paths, expected in cases:
+                env = {
+                    "GITHUB_EVENT_NAME": "pull_request",
+                    "GITHUB_EVENT_PATH": str(payload),
+                    "CI_PR_BASE_REF": "feat-cmux-next",
+                    "CI_PR_HEAD_SHA": "5a4d4561b0daef7b9fd386c28cb058d348023d2d",
+                    "CI_PR_HEAD_TIER": tier,
+                    "CI_PR_PIPELINE_TIER": pipeline_tier,
+                    "CI_PR_BROWSER_FULL_CI_ONLY": browser_hold,
+                }
+                with self.subTest(name=name), patch.dict(os.environ, env, clear=True), \
+                        patch.object(pr_router, "changed_files", return_value=paths):
+                    routed = react_apps_fleet.step_routed(ROOT)
+                    where, _ = react_apps_fleet.decide("sampled", matrix, direct, env, routed)
+                    self.assertEqual(where, expected)
+                    # Both opt-ins keep their existing way to run the broader matrix.
+                    for override in ({"CI_FULL_CI": "true"}, {"GITHUB_EVENT_NAME": "push"}):
+                        where, _ = react_apps_fleet.decide("sampled", matrix, direct, env | override, routed)
+                        self.assertEqual(where, "actions")
+
+    def test_aggregate_requires_affected_landing_and_caches_test_success(self):
+        workflow = (ROOT / ".github/workflows/ci-web.yml").read_text()
+        aggregate = workflow.split("\n  react-apps-check:\n")[1].split("\n  webviews-test-durations:")[0]
+        tier = re.search(r"WEB_LAND_TIER: (.+)", aggregate)[1]
+        self.assertIn("contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||", tier)
+        saves = re.findall(r"      - name: Save the green marker[^\n]*\n        if: ([^\n]+)", aggregate)
+        self.assertEqual(len(saves), 2)
+        for condition in saves:
+            self.assertIn("needs.react-apps-check-shard.result == 'success'", condition)
+            self.assertIn("needs.react-apps-base-check.result == 'success'", condition)
 
 
 class CmuxNextBaseWebVerdict(unittest.TestCase):

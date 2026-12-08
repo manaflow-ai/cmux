@@ -19,11 +19,11 @@ Both sides ask this one function with the same pick, so they agree on every head
     ci-web.yml edit, the classes off, a failed pick), the audit sample (one head in CI_REACT_APPS_FLEET_AUDIT, 16 by
     default, by its sha: those keep the 8-shard matrix and its base check, so the two routes stay compared), and
     the repository variable CI_REACT_APPS_FLEET=0 (the off switch: every head runs on Actions, as before);
-  - --routed (ci-web.yml's side): also actions when this change routes no web-browser `react-apps-check` step, so a
-    path the step's globs miss never leaves the check unrun.
+  - --routed (ci-web.yml's side): also actions when this event or change routes no `react-apps-check` fleet step.
 
 The environment: GITHUB_EVENT_NAME, CI_PR_BASE_REF, CI_FULL_CI (true for the label), CI_PR_HEAD_SHA, GITHUB_WORKFLOW,
-CI_REACT_APPS_FLEET, CI_REACT_APPS_FLEET_AUDIT.
+CI_REACT_APPS_FLEET, CI_REACT_APPS_FLEET_AUDIT. --routed also reads GITHUB_EVENT_PATH, CI_PR_HEAD_TIER and
+the PR router's CI_PR_PIPELINE_TIER and CI_PR_BROWSER_FULL_CI_ONLY switches.
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -63,14 +62,31 @@ def audited(sha: str, every: int) -> bool:
 
 
 def step_routed(root: Path) -> bool | None:
-    """Whether the change (HEAD^1..HEAD) routes the fleet step; None when unknown."""
+    """Whether the PR router schedules the fleet step for this event and merge diff."""
+    head_tier = os.environ.get("CI_PR_HEAD_TIER")
+    if not head_tier:
+        return None
+    # Affected landing admits only explicit nightly gates to the table. The browser job needs the full head tier.
+    if head_tier != "full":
+        return False
     sys.path.insert(0, str(root / "scripts" / "ci"))
     try:
-        import ci_steps  # noqa: PLC0415
-        diff = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--no-renames", "HEAD^1", "HEAD"],
-                              capture_output=True, text=True, check=True, timeout=60).stdout
-        table = ci_steps.load(root / "ci" / "steps.toml")
-        return STEP in ci_steps.route(table, [p for p in diff.splitlines() if p]).get(JOB, [])
+        import pr_router  # noqa: PLC0415
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        files = pr_router.changed_files(str(root))
+        if files is None:
+            return None
+        pipeline = "pr-pipeline.yml"
+        callees = pr_router.load_manifest(root / "scripts" / "ci" / "pr_router.json")
+        started, _, _ = pr_router.route_candidates(event, {pipeline: callees[pipeline]}, files,
+                                                   decided=(head_tier, "full tier"))
+        if pipeline not in started:
+            return False
+        labels = pr_router.head_tier.labels_of(event)
+        steps = pr_router.table_steps(callees[pipeline], files, root / "ci" / "steps.toml",
+                                      full_ci=pr_router.full_ci_kept(event),
+                                      tier=pr_router.pipeline_tier(labels))
+        return None if steps is None else STEP in steps
     except Exception:  # noqa: BLE001 - unknown routes to actions
         return None
 
