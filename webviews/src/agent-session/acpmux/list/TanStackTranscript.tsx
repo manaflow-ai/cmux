@@ -873,6 +873,19 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     [virtualApi, writeProgrammaticScrollTop],
   );
 
+  const readingAnchorAtScreenY = useCallback((el: HTMLDivElement): boolean => {
+    const anchor = readingAnchorRef.current;
+    if (!anchor || anchor.sessionId !== lastSessionRef.current) return false;
+    const host = thread.current;
+    if (!host) return false;
+    const row = host.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(anchor.rowId)}"]`);
+    if (!row) return false;
+    const rowRect = row.getBoundingClientRect();
+    const scrollerRect = el.getBoundingClientRect();
+    if (rowRect.height <= 0 || scrollerRect.height <= 0) return false;
+    return Math.abs(rowRect.top - scrollerRect.top - anchor.screenY) <= 1.5;
+  }, []);
+
   // `virtualApi.remeasureMounted()` clears `itemSizeCache` and synchronously re-measures mounted
   // `.acpmux-row` nodes without invoking `flushSync` inside `useLayoutEffect` or triggering
   // estimate->actual scroll jumps during a resize.
@@ -1015,6 +1028,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (!el || el.clientHeight <= 0 || draggingThumbRef.current || userScrollIntent(el).isScrollbarDragging()) return;
     cancelAnimationFrame(prependAnchorRafRef.current);
     let attempts = 0;
+    let settledFrames = 0;
     const retry = () => {
       prependAnchorRafRef.current = 0;
       const node = scroller.current;
@@ -1029,13 +1043,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       )
         return;
       const restored = restoreReadingAnchor(node);
-      if (!restored && attempts < 8) {
+      const settled = restored && readingAnchorAtScreenY(node);
+      settledFrames = settled ? settledFrames + 1 : 0;
+      if (settledFrames < 2 && attempts < 8) {
         attempts += 1;
         prependAnchorRafRef.current = requestAnimationFrame(retry);
       }
     };
     prependAnchorRafRef.current = requestAnimationFrame(retry);
-  }, [firstRowId, rows.length, released, pendingScroll, sessionId, restoreReadingAnchor]);
+  }, [firstRowId, rows.length, released, pendingScroll, sessionId, restoreReadingAnchor, readingAnchorAtScreenY]);
 
   useLayoutEffect(
     () => () => {
