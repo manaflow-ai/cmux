@@ -61,6 +61,8 @@ EXEMPT = {
     "or as spare reads (one runs listing and at most one dispatch a tick)",
     "cmux-next-post-merge-dispatch.yml:tick": "a dispatch path (two reads a tick); cmux#55829 moves it to the "
                                               "cmux bot App's own budget",
+    "cmux-next-tip-swift-suite-dispatch.yml:dispatch": "bounded dispatch path: App first, at most ten job listings "
+    "per suite per 30-minute tick, then at most one dispatch per suite; unavailable credentials fail the tick",
     "ios-appstore-upload.yml:decide": "one compare read an hour",
     "merge-freeze.yml:check": "the glaeda-route App first; github.token only on its refusal",
     "merge-freeze.yml:expire": "the glaeda-route App first; github.token only on its refusal",
