@@ -161,7 +161,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 return (chief, store.transcriptVersion[id] ?? 0, name ?? row?.summary.title ?? "", service.isCloudConversation(id),
                         row?.isTyping ?? false, row.flatMap { ChiefHome.namedChief(in: $0.summary.participants) },
                         service.cloudChiefPlacement(of: conversation)?.placed != true,
-                        row.flatMap { HomeService.soleChief(of: $0.summary.participants) }, row?.summary.lastSeq ?? 0)
+                        row.flatMap { HomeMessagingPolicy.soleChief(of: $0.summary.participants) }, row?.summary.lastSeq ?? 0)
             }) {
                 guard let self else { return }
                 // A named Chief's conversation: its panel, Stop and avatar name it (cx-327wl).
@@ -585,9 +585,7 @@ extension HomeHostView {
             return index.flatMap(CloudMachineSecrets.index(from:)).map(CloudMachineSecrets.names(in:))
         }
         view.connections.source = .init(services.accounts.chiefConnections)
-        view.bindCloudComputers(services.registry) { [weak services] in
-            services?.machines.cloud.compactMap { $0.effectiveStatus == .destroyed ? nil : .init(id: $0.machineID, title: $0.machine.title) } ?? []
-        }
+        view.bindCloudComputers(services.registry) { [] }
     }
 
     private func followComputerControl() {

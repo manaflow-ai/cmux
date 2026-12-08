@@ -45,8 +45,6 @@ mod artifacts_fs;
 pub mod artifacts_sync;
 pub mod attach;
 pub mod author;
-/// Auto mode: a chat keeps running in the Cloud when the laptop goes away (`auto_session/`).
-pub mod auto_session;
 pub mod autocloud_enroll;
 /// One budget and background priority for the agent CLIs the daemon starts unasked.
 pub mod background_cli;
@@ -84,12 +82,10 @@ pub(crate) mod client_deadline;
 pub mod clock;
 pub(crate) mod clock_text;
 pub mod close_why;
-pub mod cloud_folder;
 pub mod cloud_host;
 pub mod cloud_model_plane;
 pub mod cloud_readme;
 pub mod cloud_repo_mcp;
-pub mod cloud_rewind;
 /// The pinned cmux-rd a joined Linux machine installs, and its `linux-host enable` (`cmux_rd.rs`).
 pub mod cmux_rd;
 /// The cmux-tui remote daemon this machine serves to its other machines (`cmux_tui_service.rs`).
@@ -405,7 +401,6 @@ pub(crate) mod replay_rules;
 pub mod request_cancel;
 pub mod resume;
 pub mod review_box;
-pub mod review_brief;
 pub mod route_account;
 mod route_probe;
 pub mod route_shadow;
@@ -421,7 +416,6 @@ pub mod secret_mcp;
 pub mod secret_scan;
 pub mod self_command;
 pub mod send_fanout;
-pub mod send_trace;
 pub(crate) mod sender_env;
 pub mod sender_harness;
 pub mod sender_program;

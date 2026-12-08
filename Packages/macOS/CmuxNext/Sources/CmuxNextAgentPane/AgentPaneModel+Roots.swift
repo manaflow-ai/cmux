@@ -99,9 +99,6 @@ extension AgentPaneModel {
         // An agent-home pick replaces an earlier project: it gives no terminal folder (``folderForOtherTabs(_:)``).
         let usable = isAgentHome(cwd) || allowed.contains(cwd) || canonical.map(allowed.contains) == true
         pickedFolder = usable ? cwd : nil
-        if usable, !isAgentHome(cwd), hasActiveCloudReservation {
-            onCloudFolderChanged?(cwd)
-        }
         return reply
     }
 
@@ -115,9 +112,6 @@ extension AgentPaneModel {
             chosenFolder = folder
             pickedFolder = nil
             _ = beginPick()
-            if hasActiveCloudReservation {
-                onCloudFolderChanged?(folder)
-            }
             let homeFolder = transport.homeFolder
             let (picked, home) = await Task.detached(priority: .userInitiated) {
                 (AcpmuxPathPolicy.canonical(folder), homeFolder.flatMap(AcpmuxPathPolicy.canonical))

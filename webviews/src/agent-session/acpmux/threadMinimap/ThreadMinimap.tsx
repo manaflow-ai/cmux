@@ -107,7 +107,7 @@ import {
 } from "./model";
 import { type Anchor, type TickRef, tickIndex, prependedBy } from "./threadMinimapModel";
 import { railEdge } from "./railSide";
-import { focusCameFromKey } from "../../../ui/focusModality";
+import { FOCUS_MODALITY_ATTRIBUTE, focusCameFromKey } from "../../../ui/focusModality";
 import { focusRoute } from "../../../ui/focusRoute";
 import { watchPress, type PressEnd } from "../../../ui/pressRelease";
 
@@ -144,6 +144,7 @@ const JUMP_RIDE: MoverRide = { ms: jumpDuration, curve: JUMP_CURVE };
 /// `named` while the index named the prompts and the drawing commit is awaited; `held` once the page is held.
 type Waiting = {
   id: string;
+  key?: string;
   how: Jump;
   sessionId?: string;
   row?: number;
@@ -394,12 +395,9 @@ function ThreadMinimapView({
     counted.current = undefined;
     // Every row the model reads, before folding or filtering: the count stands in for the same rows
     // (model.ts `withEarlier`).
-    if (was && was.sessionId === sessionId && !read.pendingCount)
-      learnPromptCount(
-        sessionId,
-        was.count,
-        (read.earlier?.length ?? 0) + read.turns.length + (read.later?.length ?? 0),
-      );
+    const totalSeen = (read.earlier?.length ?? 0) + read.turns.length + (read.later?.length ?? 0);
+    if (was && was.sessionId === sessionId && !read.pendingCount && totalSeen > 0)
+      learnPromptCount(sessionId, was.count, totalSeen);
   }, [turnReader, read, sessionId, summaryCount]);
   const loadedTurns = read.turns;
   /// What the rail shows (railShow.ts `RailShow`), one setting for every rail, picked from its
@@ -759,6 +757,7 @@ function ThreadMinimapView({
     sessionId,
     shown,
     hovered,
+    focused,
     loadedStart,
     filtered: named.filtered || named.gaps,
   });
@@ -776,6 +775,7 @@ function ThreadMinimapView({
       sessionId,
       shown,
       hovered,
+      focused,
       loadedStart,
       filtered: named.filtered || named.gaps,
     };
@@ -939,12 +939,13 @@ function ThreadMinimapView({
         full: boolean;
         sessionId?: string;
         earlier: PromptHeads;
+        later: PromptHeads;
         promptCount?: number;
       }
     | undefined
   >(undefined);
   useLayoutEffect(() => {
-    committedDraw.current = { read, full, sessionId, earlier, promptCount };
+    committedDraw.current = { read, full, sessionId, earlier, later, promptCount };
   });
   // Whether the transcript's next values change what the rail draws: turns, ticks, or the band of
   // on-screen prompts, read as a render would (`top` above). The full-height map draws the chat's
@@ -954,7 +955,7 @@ function ThreadMinimapView({
     const probe = (next: MinimapSourceValues) => {
       const was = committedDraw.current;
       if (!was || was.full) return true;
-      const now = turnReader.read(next.rows, next.change, was.sessionId, was.earlier, was.promptCount);
+      const now = turnReader.read(next.rows, next.change, was.sessionId, was.earlier, was.promptCount, was.later);
       const then = was.read;
       if (
         now.turns !== then.turns ||
@@ -963,7 +964,8 @@ function ThreadMinimapView({
         now.loadedTicks !== then.loadedTicks ||
         now.loadedStart !== then.loadedStart ||
         now.pendingCount !== then.pendingCount ||
-        now.earlier !== then.earlier
+        now.earlier !== then.earlier ||
+        now.later !== then.later
       )
         return true;
       const {
@@ -1026,7 +1028,12 @@ function ThreadMinimapView({
     if (!read) return undefined;
     const session = live.current.sessionId;
     const asked = indexAsk.current;
-    if (asked && asked.sessionId === session && asked.named !== false) return asked.read;
+    if (
+      asked &&
+      asked.sessionId === session &&
+      (asked.named === undefined || (asked.named === true && live.current.turns.pendingCount === 0))
+    )
+      return asked.read;
     const ask: { sessionId?: string; read: Promise<boolean>; named?: boolean } = {
       sessionId: session,
       read: read().then(
@@ -1147,14 +1154,36 @@ function ThreadMinimapView({
         const seq = Number(turn.id.slice(turn.id.indexOf("-") + 1));
         const load = loadThroughNow.current;
         if (!Number.isFinite(seq) || !load) return undefined;
-        const pending = { id: turn.id, how, sessionId: live.current.sessionId };
+        const pending: Waiting = { id: turn.id, key: turn.key, how, sessionId: live.current.sessionId };
         waiting.current = pending;
         // A read that stops short of the prompt (no history left, a failed page) drops the jump so it can't fire later.
         const drop = () => {
           if (waiting.current === pending) waiting.current = undefined;
         };
         void load(seq).then((held) => {
-          if (!held) drop();
+          if (!held) {
+            drop();
+            return;
+          }
+          pending.held = true;
+          // If loading the target page removed the tick (e.g. a withdrawn steer from an older daemon),
+          // clear `waiting.current` so a later render cannot fire a stale jump.
+          if (waiting.current === pending) {
+            const { turns: now } = live.current;
+            const foundHeld =
+              now.findHeld(
+                (item) =>
+                  (item.id === pending.id ||
+                    (pending.key !== undefined && item.key === pending.key) ||
+                    item.members?.includes(pending.id) === true) &&
+                  item.index >= 0,
+              ) >= 0;
+            const stillUnloaded =
+              !foundHeld &&
+              ((pending.key !== undefined && now.keyIndex(pending.key) !== undefined) ||
+                now.keyIndex(`${pending.sessionId ?? ""}#${pending.id}`) !== undefined);
+            if (!foundHeld && !stillUnloaded) drop();
+          }
         }, drop);
         return undefined;
       }
@@ -1236,11 +1265,24 @@ function ThreadMinimapView({
       advance(pending, true);
       return;
     }
-    // A message held after its page loaded may have folded into a run's tick (model.ts `foldIncoming`); that tick is its jump.
+    // A message held after its page loaded may have folded into a run's tick (model.ts `foldIncoming`) or
+    // kept its steer row id under the same promptId key (`turn.key`).
     const index = turns.findHeld(
-      (turn) => (turn.id === pending.id || turn.members?.includes(pending.id) === true) && turn.index >= 0,
+      (turn) =>
+        (turn.id === pending.id ||
+          (pending.key !== undefined && turn.key === pending.key) ||
+          turn.members?.includes(pending.id) === true) &&
+        turn.index >= 0,
     );
-    if (index < 0) return;
+    if (index < 0) {
+      if (pending.held) {
+        const stillUnloaded =
+          (pending.key !== undefined && turns.keyIndex(pending.key) !== undefined) ||
+          turns.keyIndex(`${pending.sessionId ?? ""}#${pending.id}`) !== undefined;
+        if (!stillUnloaded) waiting.current = undefined;
+      }
+      return;
+    }
     waiting.current = undefined;
     // The list's own mover takes the jump in this commit, the one that draws the prompt's row: the
     // view is there before the frame paints.
@@ -1252,7 +1294,11 @@ function ThreadMinimapView({
     requestAnimationFrame(() => {
       if (waiting.current || !rail.current?.isConnected || live.current.sessionId !== pending.sessionId) return;
       const at = live.current.turns.findHeld(
-        (turn) => (turn.id === pending.id || turn.members?.includes(pending.id) === true) && turn.index >= 0,
+        (turn) =>
+          (turn.id === pending.id ||
+            (pending.key !== undefined && turn.key === pending.key) ||
+            turn.members?.includes(pending.id) === true) &&
+          turn.index >= 0,
       );
       if (at >= 0) jump(at, pending.how);
     });
@@ -1483,7 +1529,9 @@ function ThreadMinimapView({
         const keyHeld =
           active instanceof HTMLElement &&
           (rail.current?.contains(active) || card.current?.contains(active)) &&
-          keyboardFocused(active);
+          (keyboardFocused(active) ||
+            (!active.ownerDocument.documentElement.hasAttribute(FOCUS_MODALITY_ATTRIBUTE) &&
+              live.current.focused !== undefined));
         if (keyHeld) return;
         readerQuiet.hold(at);
         setHovered(undefined);

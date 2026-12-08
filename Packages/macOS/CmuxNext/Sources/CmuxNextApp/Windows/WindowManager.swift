@@ -14,7 +14,6 @@ import CmuxNextLayout
 import CmuxNextWakeups
 import CmuxNextWindowRules
 import Observation
-import CmuxNextCloudUI
 
 /// Opens, restores, closes, and persists windows.
 ///
@@ -79,9 +78,6 @@ final class WindowManager {
     /// Machine each workspace was last seen on, to tell "gone" from "its
     /// machine is still connecting".
     var seenMachine: [String: String] = [:]
-    /// What `isDead` reads of the Cloud's sign-in and machine list: `CloudService.listFacts`; a test
-    /// gives its own account state, which it cannot sign in to reach.
-    var cloudList: (CloudService) -> CloudMachineListFacts = \.listFacts
     /// Windows being closed by the registry (not by the user).
     var programmaticCloses: Set<String> = []
     typealias RestorePhase = WindowRestorePhase
@@ -110,7 +106,7 @@ final class WindowManager {
     private var contentWaiters: [String: [(workspaceID: String, body: () -> Void)]] = [:] // one-shot waiters per window id
     var incognitoSession: BrowserProfileID? // off-the-record browser profile while any incognito window is open
     var incognitoSpaces: [String: ProfileID] = [:] // window id -> space, deleted with its window
-    let incognitoSpaceMarks = IncognitoSpaceMarks()
+    let incognitoSpaceMarks = IncognitoSpaceMarks(), spaceInstances = SpaceInstances() // and separate windows' spaces (`WindowManager+SharedSpaces`)
     lazy var incognitoLedger = IncognitoWorkspaceLedger.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
     var pendingEphemeralWindows: [String] = [] // incognito windows awaiting their ephemeral workspace
     lazy var agentIncognito = AgentIncognitoSessions(offTheRecord: services.browserStores.offTheRecord) { [weak self] in await self?.closeAgentWorkspace($0) }
@@ -347,7 +343,7 @@ final class WindowManager {
             return try await windowState.load(timeout: deadline)
         }
         switch await read.run(waitUntilReady: { try await daemon.waitForReadySnapshot() }, load) {
-        case .loaded(let saved): return saved
+        case .loaded(let saved): spaceInstances.load(saved.spaceInstances); return saved // separate windows' spaces before any window lists them
         case .unread(let error):
             daemon.logger.error("saved windows unread, kept unwritten: \(String(describing: error), privacy: .public)")
             return nil
@@ -423,7 +419,7 @@ final class WindowManager {
         // A window none of whose workspaces is mirrored yet stays off screen
         // until `contentDidAppear` (never an empty frame). The launch window
         // (no workspaces) shows the connecting state at once.
-        if controller.content != nil || controller.root.content is CloudProgressHost || hasMirroredWorkspace(window) || window.workspaceIDs.isEmpty {
+        if controller.content != nil || hasMirroredWorkspace(window) || window.workspaceIDs.isEmpty {
             present(controller)
         } else {
             awaitingContent[window.id] = false

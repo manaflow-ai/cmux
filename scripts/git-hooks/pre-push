@@ -91,7 +91,7 @@ phase() {  # phase NAME: end the running phase (if any) and start NAME; `phase "
 }
 finish() {
     local status=$?
-    rm -f "$REFS_FILE" "$REFS_FILE.let-through"
+    rm -f "$REFS_FILE" "$REFS_FILE.let-through" "$REFS_FILE.swift-paths"
     (( TIMED )) || return 0
     local failed="$PHASE"
     phase ""
@@ -587,6 +587,53 @@ if [[ -f "$GATE" ]]; then
 else
     echo "pre-push: cmux-next checks gate is missing; rerun scripts/install-git-hooks.sh." >&2
     exit 1
+fi
+# 2b. Typecheck (always; refuses only on a finding or a compile error): the Swift files this push changes are read by
+#    swift_build_break_lint.py, the copy install-git-hooks.sh puts beside this hook, never the pushed tree's (public
+#    declarations using a type from a plain `import`, seconds, no toolchain), then `cmux-typecheck-changed` is run if the machine provides one on PATH (it typechecks only the
+#    Swift packages the push touches and gives no verdict past its own bound). With no such command a one-line notice
+#    says so and CI's `cmux-next/compile` judges it. Skip once with CMUX_PREPUSH_TYPECHECK_SKIP_REASON="<why>".
+#    On 2026-12-05 NEXT's Release compile (8-10 min) was the first place `public func` over an internally imported
+#    type failed, and 13 PRs merged with that check red in 31 h. Limit CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS [150].
+phase typecheck
+TYPECHECK_LINT="$HOOK_DIR/swift_build_break_lint.py"  # the reviewed copy beside this hook, never the pushed tree's
+if [[ -n "${CMUX_PREPUSH_TYPECHECK_SKIP_REASON:-}" ]]; then
+    echo "pre-push: typecheck skipped: $CMUX_PREPUSH_TYPECHECK_SKIP_REASON" >&2
+elif (( HAS_WORK_TREE )); then
+    TYPECHECK_CHANGED=()
+    # Use the same push scope as the gate above. A new branch may have been cut from main or another integration ref.
+    SCOPE_STATUS=0
+    if [[ -f "$CHECKS/push_range.py" ]]; then
+        bounded "Swift typecheck scope" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's swift build-break lint checks it" refuse -- \
+            "$PYTHON3_BIN" -I "$CHECKS/push_range.py" "$REPO_ROOT" "$PUSHED_REMOTE" < "$REFS_FILE" > "$REFS_FILE.swift-paths" || SCOPE_STATUS=$?
+    else
+        echo "pre-push: push_range.py is missing; rerun scripts/install-git-hooks.sh." >&2
+        SCOPE_STATUS=2
+    fi
+    if (( SCOPE_STATUS == 2 )); then
+        echo "pre-push: Swift typecheck scope unavailable; CI's swift build-break lint checks it." >&2
+        printf '%s\n' "Swift typecheck scope" >> "$REFS_FILE.let-through"
+    elif (( SCOPE_STATUS != 0 )); then
+        exit "$SCOPE_STATUS"
+    else
+        while IFS= read -r -d '' f; do
+            [[ -f "$REPO_ROOT/$f" ]] && TYPECHECK_CHANGED+=("$f")
+        done < "$REFS_FILE.swift-paths"
+    fi
+    if (( ${#TYPECHECK_CHANGED[@]} )); then
+        if [[ -f "$TYPECHECK_LINT" ]]; then
+            bounded "swift break lint" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's swift build-break lint checks it" refuse -- \
+                bash -c 'cd "$1" && lint="$2" && shift 2 && "$0" -I "$lint" --changed "$@"' \
+                "$PYTHON3_BIN" "$REPO_ROOT" "$TYPECHECK_LINT" "${TYPECHECK_CHANGED[@]}"
+        fi
+        TYPECHECK_CMD="$(command -v cmux-typecheck-changed || command -v check-typecheck-changed || true)"
+        if [[ -n "$TYPECHECK_CMD" ]]; then
+            bounded "typecheck" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's cmux-next/compile checks it" refuse -- \
+                bash -c 'cd "$1" && shift && "$0" "$@"' "$TYPECHECK_CMD" "$REPO_ROOT" "${TYPECHECK_CHANGED[@]}"
+        else
+            echo "pre-push: typecheck skipped: no cmux-typecheck-changed on PATH; CI's cmux-next/compile judges it." >&2
+        fi
+    fi
 fi
 # All three passed (a failure exited above): record the key under the checks copy that judged it (a refresh above may
 # have moved the link), so the same push is not judged twice. Records past the TTL go with each write.

@@ -67,8 +67,6 @@ mod host_orphan_policy;
 mod local_actor;
 #[cfg(unix)]
 mod machine_identity;
-#[cfg(unix)]
-mod machine_secrets;
 mod measure_clock;
 #[cfg(unix)]
 mod own_build_helpers;
@@ -700,6 +698,10 @@ struct Args {
     /// `--measure-freeing-clock-fifo`: a FIFO the bench writes seconds to, each line letting that
     /// long pass for the freeing timer (`idle_freeing.rs`, the measure clock).
     measure_freeing_clock_fifo: Option<PathBuf>,
+    /// `--take-over-from PID:GENERATION`: take the session socket over from
+    /// that running owner instead of binding it (RFD 0082 path 4; `server
+    /// restart`, the app's version handoff).
+    take_over_from: Option<String>,
     exit_with_pid: Option<local_owner::ExitWith>,
 }
 
@@ -815,6 +817,7 @@ fn parse_args_result(args: impl IntoIterator<Item = String>) -> Result<Args, Str
         terminal_reap_grace: None,
         freeing_idle: None,
         measure_freeing_clock_fifo: None,
+        take_over_from: None,
         exit_with_pid: None,
     };
     let mut args = args.into_iter().peekable();
@@ -942,6 +945,19 @@ fn parse_args_result(args: impl IntoIterator<Item = String>) -> Result<Args, Str
                     .ok_or_else(|| "--measure-freeing-clock-fifo needs a path".to_string())?;
                 if out.measure_freeing_clock_fifo.replace(value.into()).is_some() {
                     return Err("--measure-freeing-clock-fifo may be supplied only once".into());
+                }
+            }
+            "--take-over-from" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--take-over-from needs PID:GENERATION".to_string())?;
+                if !value.split_once(':').is_some_and(|(pid, generation)| {
+                    pid.parse::<u32>().is_ok() && !generation.is_empty()
+                }) {
+                    return Err("--take-over-from must be PID:GENERATION".into());
+                }
+                if out.take_over_from.replace(value).is_some() {
+                    return Err("--take-over-from may be supplied only once".into());
                 }
             }
             "--terminal-reap-grace-seconds" => {
@@ -1334,6 +1350,28 @@ fn schema_socket_owner(
     SchemaSocketOwner::Matching { pid, generation: generation.to_string() }
 }
 
+/// How long a new owner waits for the owner it took over from to release
+/// the session before it opens it anyway (and fails if it is still held).
+const TAKE_OVER_RELEASE_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Bind the session socket, or take it over from the owner named by
+/// `--take-over-from` so it never goes missing (RFD 0082 path 4).
+fn bind_or_take_over(
+    session: &str,
+    socket: Option<PathBuf>,
+    take_over_from: Option<&str>,
+) -> anyhow::Result<cmux_tui_core::server::BoundSocket> {
+    #[cfg(not(unix))]
+    let _ = take_over_from;
+    #[cfg(unix)]
+    if let Some(from) = take_over_from {
+        let from: cmux_tui_core::server::TakeOver =
+            from.parse().map_err(|error: String| anyhow::anyhow!(error))?;
+        return cmux_tui_core::server::take_over_session_socket(session, socket, &from);
+    }
+    cmux_tui_core::server::bind_session_socket(session, socket)
+}
+
 fn workspace_schema_startup_error(
     error: anyhow::Error,
     session: &str,
@@ -1662,6 +1700,7 @@ pub(crate) const STARTUP_VALUE_OPTIONS: &[&str] = &[
     "--terminal-reap-grace-seconds",
     "--freeing-idle-seconds",
     "--measure-freeing-clock-fifo",
+    "--take-over-from",
     "--relay",
     "--relay-slot",
     "--relay-ticket",
@@ -2084,16 +2123,6 @@ fn run_main() {
     // this process. It needs none of the mux's provider credentials or signal handlers.
     // `cmux share screens|start|stop|move …`: the screen shares, read and changed by this
     // machine's daemon device at the device hub (acpmux `share-host`), with no app needed.
-    // `cmux autocloud …`: cmux stripped to the essentials (RFD 0139), an agent chat on any
-    // machine in the terminal: sign in, readiness, the agent's stream, and a chat that survives
-    // a dropped link. Its links dial through this binary (`carrier dial`, `acp stdio`).
-    if raw_args.first().map(String::as_str) == Some("autocloud") {
-        discard_provider_secret_environment();
-        let args = std::iter::once(OsString::from("cmux autocloud"))
-            .chain(raw_args.iter().skip(1).map(OsString::from))
-            .collect();
-        client_log::exit(cmux_autocloud::run(args));
-    }
     #[cfg(unix)]
     if let Some(args) = cli::share_screen_args(&raw_args) {
         discard_provider_secret_environment();
@@ -2775,9 +2804,14 @@ fn run_server(
         return Err(workspace_schema_startup_error(error, &args.session, &socket_path, Some(root)));
     }
     let restoring_server =
-        cmux_tui_core::server::bind_session_socket(&args.session, args.socket.clone())?
+        bind_or_take_over(&args.session, args.socket.clone(), args.take_over_from.as_deref())?
             .serve_restoring()?;
     startup_timings.lap("socket.bind");
+    // Taken over: the former owner still holds the session lease until it
+    // has saved and released the session; it says so on the side socket.
+    if !restoring_server.wait_for_previous_owner(TAKE_OVER_RELEASE_WITHIN) {
+        eprintln!("cmux-tui: takeover: the former owner did not release the session in time");
+    }
     local_owner::debug_slow_restore();
     let mux =
         match (state_root.as_deref(), provider_workspace_authority, provider_management_pending) {
@@ -3386,6 +3420,7 @@ fn start_detached_owner_session(
         chief_brains: None,
         websocket: None,
         carried_env: Vec::new(),
+        take_over_from: None,
     };
     let deadline = std::time::Instant::now() + local_owner::ENSURE_DEADLINE;
     // A restore can take minutes on a loaded machine: say so once instead of

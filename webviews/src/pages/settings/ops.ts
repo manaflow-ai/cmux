@@ -550,7 +550,13 @@ export type AccountsTeams = {
  */
 export type AccountsCmux = {
   title: string;
+  /** The signed-in user's display name (e.g. "Austin Wang"), or null when signed out / unset. */
+  name?: string | null;
   detail: string | null;
+  /** The signed-in user's profile picture as an inline `data:image/...` URL, once loaded. */
+  avatar?: string | null;
+  /** Up to two initials for the signed-in user's fallback avatar circle, or null when signed out. */
+  initials?: string | null;
   status: string;
   statusKind: "success" | "attention" | "neutral" | "quiet";
   busy: boolean;
@@ -3230,6 +3236,7 @@ export function errorCode(error: WireError): ErrorCode {
 /** Only catalog actions Settings may run via `cmux.app.action.run`; the page bridge and mock refuse all others. */
 export const settingsPageActions = [
   "palette.openCmuxSettingsFile",
+  "palette.openGhosttySettings",
   "openSettings",
   "browserProfile.new",
   "server.addServer",

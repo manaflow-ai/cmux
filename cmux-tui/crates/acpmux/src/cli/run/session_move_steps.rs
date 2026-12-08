@@ -241,6 +241,14 @@ pub(super) async fn move_steps(
     if staged.is_none() {
         super::transfer::whole_freeze_refusal(&mut src_end, &id).await?;
     }
+    // The folder too: made on the target while the chat still runs (`session_move_prestage.rs`).
+    let stage = std::time::Instant::now();
+    let of =
+        folder::FolderOf { cwd: &cwd, home: &home, target: &target, remote: &remote, args, source };
+    let ahead = folder::stage(&of, o).await?;
+    if ahead.is_some() {
+        o.stages.add("prestage", stage);
+    }
     if args.cwd.is_none() && !args.leave_dirty {
         data::output(source.ssh(), "command -v python3 >/dev/null && command -v lsof >/dev/null")
             .await
@@ -284,12 +292,8 @@ pub(super) async fn move_steps(
     o.stages.froze();
     let stage = std::time::Instant::now();
     begun.as_harness = args.as_harness.clone();
-    let prepared = waiting(
-        &name,
-        "making its folder on the target",
-        prepare(&cwd, &home, &target, &remote, args, source, o),
-    )
-    .await;
+    let prepared =
+        waiting(&name, "making its folder on the target", prepare(&of, o, ahead.as_ref())).await;
     o.stages.add("folder", stage);
     let record = match prepared {
         Ok(record) => record,
@@ -308,7 +312,8 @@ pub(super) async fn move_steps(
     if let (Some(data), Some(c)) = (&mut lane_data, &checkout) {
         let stage = std::time::Instant::now();
         let finishing = async {
-            let there = record["cwd"].as_str().context("move target has no folder")?;
+            let there =
+                record.get("cwd").and_then(Value::as_str).context("move target has no folder")?;
             let mut top = PathBuf::from(there);
             for _ in cwd
                 .strip_prefix(&c.top)
@@ -337,7 +342,7 @@ pub(super) async fn move_steps(
     let source_top = checkout.as_ref().map(|c| c.top.clone()).unwrap_or_else(|| cwd.clone());
     let readback = async {
         let mut destination_top =
-            PathBuf::from(record["cwd"].as_str().context("target has no cwd")?);
+            PathBuf::from(record.get("cwd").and_then(Value::as_str).context("target has no cwd")?);
         if let Some(c) = &checkout {
             for _ in cwd.strip_prefix(&c.top)?.components() {
                 destination_top.pop();
@@ -410,7 +415,7 @@ pub(super) async fn move_steps(
             let there = o.there.as_deref().context("committed target has no session id")?;
             let info =
                 dst_end.client().request(method::MUX_INFO, json!({"sessionId": there})).await?;
-            if info["cwd"].as_str() != o.cwd.as_deref() {
+            if info.get("cwd").and_then(Value::as_str) != o.cwd.as_deref() {
                 bail!("committed target cwd did not read back; source retained");
             }
             if !cleanup::exclusive(src, &id, &source_top).await? {
