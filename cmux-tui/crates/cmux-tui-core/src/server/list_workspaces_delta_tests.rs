@@ -273,10 +273,10 @@ fn sync_never_answers_the_whole_tree_and_reads_rows_by_id_in_sidebar_order() {
 #[test]
 fn sync_rows_and_changes_stop_at_the_byte_bound_and_name_the_rest() {
     let mux = Mux::new_for_test("workspace-sync-bound", SurfaceOptions::default());
-    // Long names, so 64 KiB holds far fewer rows than the Mac has.
-    let long = "x".repeat(4000);
+    // Long names (a name is at most 1,024 bytes), so 64 KiB holds far fewer rows than the Mac has.
+    let long = "x".repeat(900);
     let mut workspaces = Vec::new();
-    for index in 0..40 {
+    for index in 0..160 {
         let created =
             mux.create_empty_workspace(Some(format!("{index} {long}")), None, None).unwrap();
         workspaces.push(created.workspace);
@@ -293,7 +293,7 @@ fn sync_rows_and_changes_stop_at_the_byte_bound_and_name_the_rest() {
     assert!(bytes <= crate::workspace_delta::SYNC_ROWS_BYTES + 4096, "{bytes}");
 
     for (index, id) in workspaces.iter().enumerate() {
-        assert!(mux.rename_workspace(*id, format!("{index} renamed {long}")));
+        assert!(mux.rename_workspace(*id, format!("{index} r {long}")));
     }
     let delta = sync(&mux, json!({"epoch": epoch, "seq": seq, "whole": false}));
     let changed = delta["changed"].as_array().unwrap().len();
