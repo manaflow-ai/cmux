@@ -388,6 +388,7 @@ async fn start_carrier(hub: &Arc<Hub>, carrier: Option<std::net::SocketAddr>) {
                 crate::cli::host_broker_forward::held_socket_path(),
             );
         }
+        crate::cli::host_broker_forward::start_fallback(hub, hub);
     }
     // A joined machine whose build left the carrier out says so: the app's and the packages'
     // acpmux once shipped without it and logged nothing (scripts/ci/acpmux-build-features.sh).
