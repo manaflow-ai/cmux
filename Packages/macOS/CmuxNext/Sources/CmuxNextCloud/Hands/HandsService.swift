@@ -4,7 +4,7 @@ import CryptoKit
 public import Foundation
 public import Observation
 
-/// The Mac app's side of Chief hands (cmuxterm-hq docs/design/chief-hands.md, bead cx-om025): what views observe,
+/// The Mac app's side of Chief hands (docs/chief-hands.md, bead cx-om025): what views observe,
 /// fed by the hands engine (``HandsEngine``, cmux-tui `cmux cloud hands`), and the two keys
 /// only this Mac has. The engine follows the user socket, reads the waiting requests, calls the
 /// hand routes and builds each text this app signs; this service signs with the install key

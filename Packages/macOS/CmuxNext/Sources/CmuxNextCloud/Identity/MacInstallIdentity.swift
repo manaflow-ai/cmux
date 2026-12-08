@@ -145,7 +145,7 @@ public actor MacInstallIdentity {
     public func installID() async -> String? { await client?.currentRecord?.install }
 
     /// The signed-in Stack user, the registered install and the API's `ENVIRONMENT`, for a hand proof
-    /// (cmuxterm-hq docs/design/chief-hands.md): mints a token first, which registers the install and learns the
+    /// (docs/chief-hands.md): mints a token first, which registers the install and learns the
     /// environment from the server's challenge.
     func proofContext() async throws -> (user: String, install: String, environment: String) {
         _ = try await installToken()

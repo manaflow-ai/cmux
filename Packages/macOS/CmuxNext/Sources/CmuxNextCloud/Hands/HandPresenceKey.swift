@@ -13,7 +13,7 @@ public enum HandPresenceError: Error, Equatable, Sendable {
     case failed(String)
 }
 
-/// The presence key of this install (cmuxterm-hq docs/design/chief-hands.md "Permission levels"): a P-256 key in the
+/// The presence key of this install (docs/chief-hands.md "Permission levels"): a P-256 key in the
 /// Secure Enclave with `[.privateKeyUsage, .userPresence]`, so every signature needs Touch ID, Face
 /// ID or the login password. One key per Stack user. The record keeps only the enclave's wrapped key
 /// blob (usable by this Mac's enclave alone, and only with presence), its public point and the
