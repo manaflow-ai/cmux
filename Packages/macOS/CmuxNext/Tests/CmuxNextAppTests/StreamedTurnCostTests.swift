@@ -195,6 +195,8 @@ struct StreamedTurnCostTests {
         var wakes: [String: Int] = [:]
         /// The main-thread tasks that ran, by owner: runs, their own time, the longest one.
         var owners: [String: (runs: Int, ms: Double, maxMs: Double)] = [:]
+        /// The same runs turn by turn: one entry per measured step, in turn order, each owner's runs in that step.
+        var ownerRunsByTurn: [[String: Int]] = []
         var visited: [String: Int] = [:]
         var sidebar: [String: Int] = [:]
         var topologyBuilds = 0
@@ -221,13 +223,16 @@ struct StreamedTurnCostTests {
         // The settle's last pass ran nothing: its 2 ms wait is not the app's work.
         cost.settleMs += max(0, Self.ms(settled - written) - 2)
         for (site, count) in wakes.bySite { cost.wakes[site, default: 0] += count }
+        var ran: [String: Int] = [:]
         for owner in rig.budget.ownerTimes where owner.count > 0 {
             var row = cost.owners[owner.owner] ?? (0, 0, 0)
             row.runs += owner.count
             row.ms += Double(owner.totalNanos) / 1_000_000
             row.maxMs = max(row.maxMs, Double(owner.maxNanos) / 1_000_000)
             cost.owners[owner.owner] = row
+            ran[owner.owner, default: 0] += owner.count
         }
+        cost.ownerRunsByTurn.append(ran)
         for (step, count) in work.byStep { cost.visited[step, default: 0] += count }
         for (counter, count) in SidebarView.perfCounters(reset: false) where count != 0 && !counter.hasSuffix("_ns") {
             cost.sidebar[counter, default: 0] += count
@@ -321,6 +326,43 @@ struct StreamedTurnCostTests {
         }
     }
 
+    /// The turns in which `owner` ran a different number of times among the `large` session's workspaces than among
+    /// the `small` one's. Turn N is the same chat in the same state at both sizes, so the turn's own work is the
+    /// same number of runs turn for turn.
+    static func turnsThatDiffer(_ owner: String, _ small: Cost, _ large: Cost) -> Int {
+        (0..<max(small.ownerRunsByTurn.count, large.ownerRunsByTurn.count)).filter { turn in
+            let few = turn < small.ownerRunsByTurn.count ? small.ownerRunsByTurn[turn][owner, default: 0] : 0
+            let many = turn < large.ownerRunsByTurn.count ? large.ownerRunsByTurn[turn][owner, default: 0] : 0
+            return few != many
+        }.count
+    }
+
+    /// Whether `owner`'s runs differ between the two sizes as work of the turn does: in a quarter of the turns or
+    /// more. The smallest regular share of the turns is a half (the starts that clear a ring); a timer of the app
+    /// (a server update notice, a screen bar tick) falls into a turn or two, more of them the longer the run takes
+    /// on a busy Mac, and into any turn. A sum over the turns cannot tell the two apart; the turns can.
+    static func growsWithTheSession(_ owner: String, _ small: Cost, _ large: Cost) -> Bool {
+        turnsThatDiffer(owner, small, large) * 4 >= turns
+    }
+
+    /// The owners' rule on made-up runs. A timer that fell twice into one turn of the larger run (what a loaded
+    /// Mac showed: 0 runs among 200 workspaces, 2 among 2,000) is not the turn's work; a task that runs once more
+    /// in every turn, or in every second one, is.
+    @Test func aTimerInOneTurnIsNotTheTurnsWorkAndARunMoreInEveryTurnIs() {
+        var (small, large) = (Cost(), Cost())
+        for turn in 0..<Self.turns {
+            small.ownerRunsByTurn.append(["pass": 1, "clears": 1])
+            large.ownerRunsByTurn.append(["pass": 2, "clears": turn % 2 == 0 ? 2 : 1, "timer": turn == 7 ? 2 : 0])
+        }
+        #expect(Self.turnsThatDiffer("timer", small, large) == 1)
+        #expect(!Self.growsWithTheSession("timer", small, large))
+        #expect(Self.turnsThatDiffer("pass", small, large) == Self.turns)
+        #expect(Self.growsWithTheSession("pass", small, large))
+        #expect(Self.turnsThatDiffer("clears", small, large) == Self.turns / 2)
+        #expect(Self.growsWithTheSession("clears", small, large))
+        #expect(!Self.growsWithTheSession("pass", small, small))
+    }
+
     /// The counts of one turn's steps, at both sizes: printed for the before/after table. The expectations are the
     /// rule: a step's wakes, task runs and visited items are the same among 2,000 workspaces as among 200.
     @Test(.timeLimit(.minutes(40)), arguments: [Daemon.deltas, Daemon.snapshots])
@@ -333,16 +375,18 @@ struct StreamedTurnCostTests {
         guard daemon == .deltas else { return }
         for step in small.keys.sorted() {
             let (atSmall, atLarge) = (try #require(small[step]), try #require(large[step]))
-            // Per woken site and per task owner, over all the turns. One run more or fewer is a timer of the app that
-            // fell into the measured step (a server update check, a screen bar tick), never the turn's work: that
-            // repeats with each of the \(turns) turns.
+            // Per woken site, over all the turns: the wakes are counted inside the write itself, where no timer runs.
             for site in Set(atSmall.wakes.keys).union(atLarge.wakes.keys).sorted() {
                 let (few, many) = (atSmall.wakes[site, default: 0], atLarge.wakes[site, default: 0])
                 #expect(abs(many - few) <= 1, "\(Self.turns) turns' \(step) woke \(site) \(few) times among 200 workspaces and \(many) among 2,000")
             }
+            // Per task owner, turn by turn (`growsWithTheSession`): the sums over the turns also hold whatever timer of
+            // the app fell into a measured step, and how many do depends on how long the run took.
             for owner in Set(atSmall.owners.keys).union(atLarge.owners.keys).sorted() {
                 let (few, many) = (atSmall.owners[owner]?.runs ?? 0, atLarge.owners[owner]?.runs ?? 0)
-                #expect(abs(many - few) <= 1, "\(Self.turns) turns' \(step) ran \(owner) \(few) times among 200 workspaces and \(many) among 2,000")
+                let differ = Self.turnsThatDiffer(owner, atSmall, atLarge)
+                #expect(!Self.growsWithTheSession(owner, atSmall, atLarge),
+                        "\(step) ran \(owner) \(few) times among 200 workspaces and \(many) among 2,000: \(differ) of \(Self.turns) turns differ")
             }
             let (visitedSmall, visitedLarge) = (atSmall.visited.values.reduce(0, +), atLarge.visited.values.reduce(0, +))
             #expect(visitedLarge == visitedSmall, "a turn's \(step) visited \(visitedSmall) items among 200 workspaces and \(visitedLarge) among 2,000")
