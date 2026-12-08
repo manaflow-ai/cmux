@@ -45,13 +45,25 @@ extension AcpmuxHub {
         "_acpmux/events", "_acpmux/models", "_acpmux/attachment",
     ]
 
-    /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel. So is
-    /// the Mac's refusal of this channel's credential, which the Mac app replaced with a newer one
-    /// (``AgentStartCopy/replacedReason``): the next channel carries the new one.
+    /// The Mac's refusals of a channel that a fresh one answers: its credential, which the Mac app
+    /// replaced with a newer one (``AgentStartCopy/replacedReason``; the next channel carries the
+    /// new one), and its Full access, which the person changed since it connected
+    /// (``AgentStartCopy/accessChangedReason``; the next channel is served by the setting now).
+    nonisolated static let channelRefusals: Set<String> = [AgentStartCopy.replacedReason, AgentStartCopy.accessChangedReason]
+
+    /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel. So
+    /// are the Mac's ``channelRefusals``.
     nonisolated static func isChannelFailure(_ error: any Error) -> Bool {
-        if let refused = error as? AcpmuxConnection.RPCError { return refused.reason == AgentStartCopy.replacedReason }
+        if let refused = error as? AcpmuxConnection.RPCError { return channelRefusals.contains(refused.reason ?? "") }
         guard let error = error as? LinkError else { return false }
         return ["timeout", "closed", "offline", "reply_timeout", "write_timeout", "eof"].contains(error.code)
+    }
+
+    /// After a prompt's failure: a channel the Mac refused (``channelRefusals``), which may stay
+    /// open until the Mac closes it, is replaced now, so the prompt held for the next channel goes.
+    func recoverRefused(_ channel: AcpmuxConnection, _ error: any Error) async {
+        guard let refused = error as? AcpmuxConnection.RPCError, Self.isChannelFailure(refused) else { return }
+        await recover(from: channel, why: refused.reason ?? "refused", method: "session/prompt")
     }
 
     /// The current channel, or the next one if it is coming back (bounded by ``readyGrace``).

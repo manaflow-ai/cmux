@@ -30,14 +30,17 @@ import Testing
     static let started = Data(#"{"id":"1","ok":true,"data":{"session":"s1"}}"#.utf8)
 
     /// A Mac's acpmux channel on a credential the Mac app replaced: it answers the bind and refuses
-    /// every other request with `device.replaced`.
+    /// every other request with `device.replaced` (or `reason`: `device.full_access_changed` for a
+    /// channel whose Full access the person changed since it connected).
     final class ReplacedMac: LinkChannel, @unchecked Sendable {
         let id: UInt32 = 7
+        private let reason: String
         private let inbox: AsyncStream<Data>
         private let continuation: AsyncStream<Data>.Continuation
         private var iterator: AsyncStream<Data>.AsyncIterator
 
-        init() {
+        init(reason: String = "device.replaced") {
+            self.reason = reason
             (inbox, continuation) = AsyncStream.makeStream()
             iterator = inbox.makeAsyncIterator()
         }
@@ -52,7 +55,7 @@ import Testing
             case "_acpmux/watch": reply(#"{"sessions":[]}"#)
             default:
                 continuation.yield(Data(
-                    #"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32003,"message":"this phone's credential on this Mac was replaced by a newer one: connect again","data":{"reason":"device.replaced"}}}"#.utf8
+                    #"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32003,"message":"connect again","data":{"reason":"\#(reason)"}}}"#.utf8
                 ))
             }
         }
@@ -88,6 +91,71 @@ import Testing
         let reply = try await hub.request("_acpmux/sessions", .object([:]), timeout: .seconds(5))
         #expect(reply["sessions"]?.arrayValue?.count == 1)
         #expect(recovered == 1)
+    }
+
+    /// A read on a channel whose Full access the person changed since it connected
+    /// (`device.full_access_changed`): asked again on a fresh channel, served by the setting now,
+    /// as for a replaced credential.
+    @Test(.timeLimit(.minutes(1))) func aReadAfterTheFullAccessSwitchIsAskedAgainOnAFreshChannel() async throws {
+        #expect(AcpmuxHub.isChannelFailure(AcpmuxConnection.RPCError(code: -32003, message: "connect again", reason: "device.full_access_changed")))
+        let hub = AcpmuxHub()
+        hub.steadyReads = true
+        hub.readyGrace = .seconds(1)
+        await hub.bind(ReplacedMac(reason: "device.full_access_changed"))
+        var recovered = 0
+        hub.onStall = { recovered += 1; await hub.bind(LinkSmoothnessBenchTests.BenchMac(.healthy)) }
+        let reply = try await hub.request("_acpmux/sessions", .object([:]), timeout: .seconds(5))
+        #expect(reply["sessions"]?.arrayValue?.count == 1)
+        #expect(recovered == 1)
+    }
+
+    /// A Mac's acpmux that refuses this channel's prompts with `reason` (the channel's credential
+    /// replaced, or its Full access changed) and answers the rest as ``ChatHeldPromptShownTests``'s.
+    nonisolated static func refusingPrompts(_ reason: String) -> MockMacLink {
+        MockMacLink { _, data in
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let method = object["method"] as? String else { return [] }
+            let id = object["id"].map { "\($0)" } ?? "null"
+            func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
+            switch method {
+            case "initialize":
+                return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"fullAccess":true}}}"#)]
+            case "_acpmux/watch":
+                return [reply(#"{"sessions":[{"sessionId":"s1","name":"lane","harness":"codex","cwd":"/tmp/w","status":"idle"}]}"#)]
+            case "_acpmux/attach":
+                return [reply(#"{"session":{"sessionId":"s1","status":"idle","pending":[]},"hasMore":false,"lastSeq":0,"events":[]}"#)]
+            case "session/prompt":
+                return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32003,"message":"connect again","data":{"reason":"\#(reason)"}}}"#.utf8)]
+            default:
+                return [reply("{}")]
+            }
+        }
+    }
+
+    /// A message the Mac refuses because of the channel, not the message (a credential the Mac app
+    /// replaced, a Full access the person changed): it ran nothing. The hub asks for a fresh
+    /// channel, the message waits for it and goes there once, and the composer never shows an
+    /// error or gets the draft back.
+    @Test(.timeLimit(.minutes(1))) func aMessageRefusedForItsChannelGoesOnTheNextOne() async throws {
+        for reason in ["device.replaced", "device.full_access_changed"] {
+            let mac = ChatHeldPromptShownTests.Mac()
+            let hub = AcpmuxHub()
+            await hub.bind(try await Self.refusingPrompts(reason).openChannel(service: "acpmux", args: [:]))
+            let healthy = ChatHeldPromptShownTests.link(mac)
+            var recovered = 0
+            hub.onStall = { recovered += 1; await hub.bind(try? await healthy.openChannel(service: "acpmux", args: [:])) }
+            let source = hub.source(sessionID: "s1", summary: ChatHeldPromptShownTests.summary)
+            let store = AgentChatStore(source: source)
+            for _ in 0..<200 { await Task.yield() }
+            store.send(prompt: "fix the build")
+            for _ in 0..<4000 where store.turns.first?.id != "t1" { await Task.yield() }
+            #expect(mac.prompts.map(\.text) == ["fix the build"], "\(reason): sent once, on the next channel")
+            #expect(store.turns.map(\.id) == ["t1"], "\(reason)")
+            #expect(recovered == 1, "\(reason)")
+            #expect(store.clientError == nil, "\(reason)")
+            #expect(store.returnedDraft == nil, "\(reason)")
+            withExtendedLifetime(hub) {}
+        }
     }
 
     /// The Chats list on a replaced credential that has not come back yet says it is reconnecting

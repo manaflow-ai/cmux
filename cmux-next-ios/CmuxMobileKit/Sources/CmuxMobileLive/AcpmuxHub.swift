@@ -1177,13 +1177,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             _ = try await connection.reply(to: id)
         } catch {
             promptFailed(prompt, error, written: true)
+            await hub?.recoverRefused(connection, error)
         }
     }
 
     /// The link lost the prompt (it may have reached the Mac: it goes again as a resend, which
-    /// acpmux runs at most once), or the Mac refused it (the draft comes back with the reason).
+    /// acpmux runs at most once), or the Mac refused the channel and not the prompt (a replaced
+    /// credential, a changed Full access: ``AcpmuxHub/isChannelFailure``), so it goes on the next
+    /// one; or the Mac refused the prompt (the draft comes back with the reason).
     private func promptFailed(_ prompt: HeldPrompt, _ error: any Error, written: Bool) {
-        if !(error is AcpmuxConnection.RPCError) {
+        if !(error is AcpmuxConnection.RPCError) || AcpmuxHub.isChannelFailure(error) {
             var again = prompt
             if written {
                 // It may have run: sent again it is a resend (acpmux checks its log), aged

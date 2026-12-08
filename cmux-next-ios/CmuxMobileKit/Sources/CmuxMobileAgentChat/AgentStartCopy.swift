@@ -82,6 +82,10 @@ public enum AgentStartCopy {
     /// removal. The channel comes back on the new credential (`AcpmuxHub.isChannelFailure`), and
     /// what failed meanwhile says the link's "Reconnecting to <Mac>…".
     public static let replacedReason = "device.replaced"
+    /// The Mac's reason when the person changed this iPhone's Full access since its channel
+    /// connected: not a removal either. The next channel is served by the setting it has now
+    /// (`AcpmuxHub.isChannelFailure`).
+    public static let accessChangedReason = "device.full_access_changed"
     /// The Mac's reason when it has not issued this iPhone its pairing record yet (the seconds
     /// after pairing): the start is asked again, quietly
     /// (`LiveWorkspaceCreationBackend.askedWhilePending`).
