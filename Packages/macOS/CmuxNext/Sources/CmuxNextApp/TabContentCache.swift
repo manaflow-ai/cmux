@@ -425,8 +425,13 @@ final class TabContentCache {
     /// first frame, not the new page's blank one.
     func swapPage(_ key: String, with page: any BrowserTab, asleep: BrowserTabState? = nil) {
         browserTabs.untrack(key)
-        browsers.removeValue(forKey: key)?.close()
+        let previous = browsers.removeValue(forKey: key)
+        let carriedChrome = previous?.tab.pageChromeARGB ?? previous?.state.lastSiteChromeARGB
+        let carriedURL = asleep?.url ?? previous?.tab.state.url
+        previous?.close()
+        if let carriedChrome, page.pageChromeARGB == nil { page.seedPageChromeARGB(carriedChrome) }
         install(page, for: key)
+        if let carriedChrome { browsers[key]?.state.rememberSiteChrome(carriedChrome, for: carriedURL) }
         if let asleep { browsers[key]?.state.holdAddress(whileWaking: asleep) }
         if !(page is HibernatedBrowserTab) { browserTabs.track(page, tabID: key) }
         onBrowserReady?(key)

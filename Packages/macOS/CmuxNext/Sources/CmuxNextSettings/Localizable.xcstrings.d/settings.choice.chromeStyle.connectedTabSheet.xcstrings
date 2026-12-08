@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settings.choice.chromeStyle.twoTone" : {
+    "settings.choice.chromeStyle.connectedTabSheet" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Two-Tone"
+            "value" : "Connected Tab Sheet"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لونان"
+            "value" : "ورقة ألسنة متصلة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dvobojno"
+            "value" : "Povezani list kartica"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Totonet"
+            "value" : "Forbundet faneark"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zweifarbig"
+            "value" : "Verbundenes Tab-Blatt"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bicolor"
+            "value" : "Hoja de pestañas conectada"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bicolore"
+            "value" : "Feuille d'onglets connectée"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bicolore"
+            "value" : "Foglio schede connesso"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ツートーン"
+            "value" : "連結タブシート"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ពីរពណ៌"
+            "value" : "សន្លឹកផ្ទាំងភ្ជាប់គ្នា"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "투톤"
+            "value" : "연결된 탭 시트"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tofarget"
+            "value" : "Tilkoblet faneark"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dwukolorowy"
+            "value" : "Połączony arkusz kart"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Duas cores"
+            "value" : "Folha de abas conectada"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Двухцветный"
+            "value" : "Связанный лист вкладок"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "สองโทน"
+            "value" : "แผ่นแท็บเชื่อมต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "İki tonlu"
+            "value" : "Bağlı Sekme Sayfası"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Двоколірний"
+            "value" : "Пов'язаний аркуш вкладок"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hai tông màu"
+            "value" : "Trang tab liền mạch"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "双色"
+            "value" : "相连标签页"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "雙色"
+            "value" : "相連標籤頁"
           }
         }
       }

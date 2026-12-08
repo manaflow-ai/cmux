@@ -2729,8 +2729,8 @@ export class MockSettingsProvider {
       { name: "orange", swatch: "#B07A45", fill: "#E0C3A3" },
     ],
     theme: {
-      levels: ["room", "workspace", "terminal"],
-      current: { room: null, workspace: "Dracula", terminal: null },
+      levels: ["room", "workspace"],
+      current: { room: null, workspace: "Dracula" },
       config: { ...mockThemeColors.find((theme) => theme.name === "Apple System Colors")!, name: "" },
     },
     terminal: { ghostty_config: "~/.config/ghostty/config", shell_integration: "zsh" },
