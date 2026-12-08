@@ -429,17 +429,17 @@ test("a status ask that keeps failing is not repeated by itself; a button's ask 
   expect(asked).toHaveLength(3);
 });
 
-test("in shared-data mode the models it serves say shared-data and how much more usage; the rest keep their tier", () => {
+test("in shared-data mode the models it serves say shared-data with no multiplier; the rest keep their tier", () => {
   const shared = () => four({ "moonshotai/kimi-k3.1-pro": "retained" });
-  // Zero data retention (not in the mode): each row keeps the backend's tier and names no multiple.
-  expect(includedOffers(shared()).map((offer) => [offer.model, offer.tier, offer.more])).toEqual([
-    ["particle-ai/particle-1", "zdr", undefined],
-    ["deepseek-ai/deepseek-v41-flash-1017", "zdr", undefined],
-    ["moonshotai/kimi-k3.1-pro", "retained", undefined],
-    ["particle-ai/glm-5.3-flash", "zdr", undefined],
+  // Zero data retention (not in the mode): each row keeps the backend's tier.
+  expect(includedOffers(shared()).map((offer) => [offer.model, offer.tier])).toEqual([
+    ["particle-ai/particle-1", "zdr"],
+    ["deepseek-ai/deepseek-v41-flash-1017", "zdr"],
+    ["moonshotai/kimi-k3.1-pro", "retained"],
+    ["particle-ai/glm-5.3-flash", "zdr"],
   ]);
-  // In the mode: the two models it serves run shared-data with the backend's multiple, also one a zero data
-  // retention route could serve; a model the mode does not serve keeps zero data retention.
+  // In the mode: the two models it serves run shared-data (even if the backend sends a legacy retained_multiplier,
+  // no multiplier is surfaced); a model the mode does not serve keeps zero data retention.
   const on = {
     ...shared(),
     retention: retention({
@@ -452,25 +452,23 @@ test("in shared-data mode the models it serves say shared-data and how much more
     }),
   } as InferenceTiers;
   const offers = includedOffers(on);
-  expect(offers.map((offer) => [offer.model, offer.tier, offer.more])).toEqual([
-    ["particle-ai/particle-1", "retained", 3],
-    ["deepseek-ai/deepseek-v41-flash-1017", "zdr", undefined],
-    ["moonshotai/kimi-k3.1-pro", "retained", 3],
-    ["particle-ai/glm-5.3-flash", "zdr", undefined],
+  expect(offers.map((offer) => [offer.model, offer.tier])).toEqual([
+    ["particle-ai/particle-1", "retained"],
+    ["deepseek-ai/deepseek-v41-flash-1017", "zdr"],
+    ["moonshotai/kimi-k3.1-pro", "retained"],
+    ["particle-ai/glm-5.3-flash", "zdr"],
   ]);
-  // The row's note is given the multiple, so the picker can say it.
+  expect(offers.every((offer) => !("more" in offer))).toBe(true);
   const entries = [{ id: "claude", name: "Claude Code", models: [{ id: "sonnet", name: "Sonnet" }] }];
-  const listed = withIncludedEntries(entries, offers, (tier, more) => (more ? `${tier} ${more}x` : tier));
+  const listed = withIncludedEntries(entries, offers, (tier) => includedNoteFor(on, tier, translate));
   expect(listed[0]!.models.map((model) => (model as { included?: string }).included)).toEqual([
-    "retained 3x",
-    "zdr",
-    "retained 3x",
-    "zdr",
+    "Free · Non-ZDR",
+    "Plan · ZDR",
+    "Free · Non-ZDR",
+    "Plan · ZDR",
   ]);
-  // No number from the backend: shared-data is still said, with no multiple made up.
   const bare = { ...on, retention: { ...on.retention!, retained_multiplier: null } } as InferenceTiers;
   expect(includedOffers(bare)[0]).toMatchObject({ tier: "retained" });
-  expect(includedOffers(bare)[0]!.more).toBeUndefined();
 });
 
 test("a New Tab's Ask row names an included model's provider and its mark; any other pick is the agent's own", () => {
@@ -606,7 +604,6 @@ test("a started chat's included rows take the offer's name and data tier, whatev
       name: "Particle-1 (Lil Cmux)",
       provider: "Particle",
       tier: "retained" as const,
-      more: 3,
       preselect: false,
     },
   ];
@@ -618,15 +615,15 @@ test("a started chat's included rows take the offer's name and data tier, whatev
       models: [{ id: "claude/particle-ai/particle-1", name: "Big Cmux", shortName: "Big Cmux" }],
     },
   ];
-  const [entry] = withCloudSwitchEntries(own, [], offers, "claude", "particle-ai/particle-1", (tier, more) =>
-    tier === "retained" ? `Included · Non-ZDR (${more}x)` : "Included · ZDR",
+  const [entry] = withCloudSwitchEntries(own, [], offers, "claude", "particle-ai/particle-1", (tier) =>
+    tier === "retained" ? "Free · Non-ZDR" : "Plan · ZDR",
   );
   expect<unknown>(entry!.models).toEqual([
     {
       id: "claude/particle-ai/particle-1",
       name: "Particle-1 (Lil Cmux)",
       shortName: "Particle-1 (Lil Cmux)",
-      included: "Included · Non-ZDR (3x)",
+      included: "Free · Non-ZDR",
     },
   ]);
 });
@@ -862,7 +859,7 @@ test("model picker labels: ZDR on free plan ZDR, Free · Non-ZDR after trial/opt
     zdr_trial: { limit: 5, used: 2, remaining: 3 },
     retention: retention({ free: true, retained_multiplier: null }),
   };
-  expect(includedNoteFor(freeTrial, "zdr", undefined, translate)).toEqual({
+  expect(includedNoteFor(freeTrial, "zdr", translate)).toEqual({
     text: "ZDR",
     title: "Zero data retention — 3 of 5 free prompts left",
   });
@@ -875,13 +872,13 @@ test("model picker labels: ZDR on free plan ZDR, Free · Non-ZDR after trial/opt
     zdr_trial: { limit: 5, used: 5, remaining: 0 },
     retention: retention({ free: true, retained_multiplier: null }),
   };
-  expect(includedNoteFor(freeCredits, "zdr", undefined, translate)).toEqual({
+  expect(includedNoteFor(freeCredits, "zdr", translate)).toEqual({
     text: "ZDR",
     title: "Zero data retention · paid with credits",
   });
 
   // Free plan after 5 prompts hit (transitions to Non-ZDR) or opted into shared-data.
-  expect(includedNoteFor(freeCredits, "retained", undefined, translate)).toEqual({
+  expect(includedNoteFor(freeCredits, "retained", translate)).toEqual({
     text: "Free · Non-ZDR",
     title: "Free while signed in · shared-data mode",
   });
@@ -894,12 +891,12 @@ test("model picker labels: ZDR on free plan ZDR, Free · Non-ZDR after trial/opt
       included: { plan },
       retention: retention({ free: true, retained_multiplier: null }),
     };
-    expect(includedNoteFor(paid, "zdr", undefined, translate)).toEqual({
+    expect(includedNoteFor(paid, "zdr", translate)).toEqual({
       text: "Plan · ZDR",
       title: "Included with your plan · zero data retention",
     });
     // Paid plan opted into shared-data mode.
-    expect(includedNoteFor(paid, "retained", undefined, translate)).toEqual({
+    expect(includedNoteFor(paid, "retained", translate)).toEqual({
       text: "Free · Non-ZDR",
       title: "Free while signed in · shared-data mode",
     });

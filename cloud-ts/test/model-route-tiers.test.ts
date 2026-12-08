@@ -310,8 +310,9 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
     code: INFERENCE_LIMIT_CODE,
     details: { tier: "zdr", limit: { kind: "inference_zdr", scope: "person", plan: "next_pro", window_hours: 5, limit: 2.5, upgrade_to: "next_max", credits: { balance: 0, can_buy: true } } },
   });
-  // Already in shared-data mode here, so it is not offered again; revoked, the same limit says "5x more".
+  // ZDR limit refusals never offer switching to shared-data mode or a retained_multiplier.
   expect((await errorsOf(token, thread.id)).at(-1)!.details!.limit).not.toHaveProperty("switch_to");
+  expect((await errorsOf(token, thread.id)).at(-1)!.details!.limit).not.toHaveProperty("retained_multiplier");
   // The spend cap: `cloud_spend_cap`.
   state.refuse = "cap";
   expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
@@ -421,7 +422,7 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
       ["inference_retained", "person", 37.5, 168],
       ["inference_retained", "person", 100, null],
     ]);
-    expect(usage.retained_multiplier).toBe(5);
+    expect(usage.retained_multiplier).toBeNull();
     expect(usage.estimated_prompts).toEqual({ zdr: 200, retained: 1000 });
     // Nothing is unlimited: every bar has a positive, finite limit.
     expect(usage.bars.every((b) => Number.isFinite(b.limit) && b.limit > 0)).toBe(true);
@@ -491,7 +492,7 @@ test("the page's way: the bridge reads the tiers and records the person's agreem
       const st = await ask("status");
       return st && st.state !== "unavailable" ? st : null;
     });
-    expect(before).toMatchObject({ tier: "zdr", default: { consent_needed: true }, retention: { providers: ["Particle"], retained_multiplier: 5, consented_at: null } });
+    expect(before).toMatchObject({ tier: "zdr", default: { consent_needed: true }, retention: { providers: ["Particle"], retained_multiplier: null, consented_at: null } });
     expect(state.puts).toEqual([]);
     // One agreement is one change, and the answer is the new state.
     expect(await ask("agree")).toMatchObject({ tier: "retained", default: { consent_needed: false } });

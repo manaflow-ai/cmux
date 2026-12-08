@@ -1,9 +1,7 @@
 // AcpmuxPane's composer tree (RFD 0046 step 2.2): bottom-stack notices, hat and composer, or a subagent pane's
 // composer. A plain render function called inline, so no component boundary; hooks stay in AcpmuxPane, no state here.
-import { cloudInference, INCLUDED_MARK, includedOffer, useCloudInference } from "../cloudV2Inference";
+import { cloudInference, useCloudInference } from "../cloudV2Inference";
 import { isZdrTrialExhausted } from "../inferenceConsent";
-import { IncludedZdrHint } from "../IncludedZdrHint";
-import { includedZdrHint } from "../includedZdrHintModel";
 import { CloudLimitActions } from "../CloudLimitActions";
 import type React from "react";
 import type { HarnessCatalog } from "../catalog";
@@ -160,8 +158,6 @@ export type PaneComposerDeps = {
   snapshot: AcpmuxSnapshot;
   dictation: Dictation;
   cloudHintShown: boolean;
-  /// The zero data retention hint (includedZdrHintModel.ts): its multiplier while it shows, else undefined.
-  includedZdrTimes: number | undefined;
   showNewTab: boolean;
   composerModeRows: {
     onMode: (mode: RunMode) => void;
@@ -464,7 +460,6 @@ export function drawPaneComposer({
   snapshot,
   dictation,
   cloudHintShown,
-  includedZdrTimes,
   showNewTab,
   composerModeRows,
   autoArrival,
@@ -707,10 +702,7 @@ export function drawPaneComposer({
     !quick &&
     !readOnlySubagent &&
     (snapshot.summary ? chatOnThisMac(snapshot.summary, snapshot.peerKinds, chatPlace(snapshot)) : !onOtherMachine);
-  // The hint's mark: the provider of the plan's included models (the row is about them), as the picker draws it.
   const includedTiers = useCloudInference();
-  const includedProvider = includedOffer(includedTiers)?.provider;
-  const includedZdrMark = includedProvider ? INCLUDED_MARK : undefined;
   const shownComputerUseAsk = computerUseAsked === computerUsePlace ? computerUseAsk : undefined;
   return (
     (readOnlySubagent || !reviewing) && (
@@ -756,16 +748,6 @@ export function drawPaneComposer({
             </Notice>
             <Notice id="cloud-hint" tier="hint" when={cloudHintShown && !showNewTab}>
               <CloudChatHint onUse={() => composerModeRows.onMode("cloud")} onClose={cloudHint.close} />
-            </Notice>
-            {/* A Cloud chat on the plan's included model, in zero data retention: shared-data mode gives more
-              included usage, and See how opens the sheet that explains it. Closed for good by its X. */}
-            <Notice id="included-zdr-hint" tier="hint" when={includedZdrTimes !== undefined}>
-              <IncludedZdrHint
-                times={includedZdrTimes ?? 0}
-                mark={includedZdrMark}
-                onSeeHow={() => void cloudInference.askConsent()}
-                onClose={includedZdrHint.close}
-              />
             </Notice>
             <Notice id="machine-harness" tier="error" when={machineCheck.notice && machinePeer !== undefined}>
               <p className="acpmux-composer-remote-note" role="alert">

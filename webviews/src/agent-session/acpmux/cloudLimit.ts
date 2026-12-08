@@ -42,10 +42,8 @@ export type CloudLimit = {
   /// A rolling window of model usage, in hours (5, 168); absent: the month.
   windowHours?: number;
   scope?: CloudLimitScope;
-  /// The other data tier is still open. From the shared-data tier: zero data retention. From zero data retention:
-  /// shared-data mode, which is free and gives `retainedMultiplier` times the usage (the consent popup asks first).
-  switchTo?: "zdr" | "retained";
-  retainedMultiplier?: number;
+  /// The other data tier is still open. From the shared-data tier: zero data retention.
+  switchTo?: "zdr";
   /// The way past it is the per-seat team plan (`upgrade_to: "next_team"`): moving to it, or, already on it, one
   /// more seat. Billing is where either is done.
   teamPlan?: "move" | "seat";
@@ -53,7 +51,6 @@ export type CloudLimit = {
 /// What the card offers, in the order it draws them: the first is the filled button.
 export type CloudLimitAction =
   | "switch-zdr"
-  | "switch-retained"
   | "upgrade"
   | "team-plan"
   | "buy-credits"
@@ -149,7 +146,6 @@ export function cloudLimit(code: string, details?: unknown, plan?: string | null
   // The data-sharing tier is never billed: no credits are sold for it, whatever the details say.
   const credits = kind === "inference_retained" ? undefined : creditsOf(said.credits);
   const windowHours = amount(said.window_hours) ?? amount(d.window_hours);
-  const multiple = amount(said.retained_multiplier);
   return {
     kind,
     unit,
@@ -163,11 +159,6 @@ export function cloudLimit(code: string, details?: unknown, plan?: string | null
     ...(windowHours ? { windowHours } : {}),
     ...(said.scope === "person" || said.scope === "team" || said.scope === "team_wallet" ? { scope: said.scope } : {}),
     ...(kind === "inference_retained" && said.switch_to === "zdr" ? { switchTo: "zdr" as const } : {}),
-    ...(kind === "inference_zdr" && said.switch_to === "retained" ? { switchTo: "retained" as const } : {}),
-    // "5x more" is the server's number or it is not said.
-    ...(kind === "inference_zdr" && said.switch_to === "retained" && multiple && multiple > 1
-      ? { retainedMultiplier: multiple }
-      : {}),
     ...(said.upgrade_to === CLOUD_TEAM_PLAN && kind !== "spend_cap"
       ? { teamPlan: said.plan === CLOUD_TEAM_PLAN ? ("seat" as const) : ("move" as const) }
       : {}),
@@ -289,12 +280,6 @@ export function cloudLimitWords(
           : {}),
   };
 }
-
-/// "5x": the multiple as the switch button says it.
-export const cloudLimitMultiple = (limit: CloudLimit, language?: string): string | undefined =>
-  limit.retainedMultiplier
-    ? intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(limit.retainedMultiplier)
-    : undefined;
 
 /// The fraction of the limit used, for a bar; none without both numbers.
 export function cloudLimitFraction(limit: CloudLimit): number | undefined {

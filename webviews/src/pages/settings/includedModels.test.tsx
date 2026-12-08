@@ -1,7 +1,7 @@
 // Settings > Models > Included models (components/IncludedModelsSection.tsx): drawn only from the backend's answer
 // (`cmux.settings.cloud.inference.get`), hidden where the host has none; the model under the backend's own name
-// with its tier; a "Zero data retention" switch, on by default, that turns off only through the warning sheet (the
-// multiple is the backend's `retained_multiplier`) and back on at once; a team member whose admin has not allowed
+// with its tier; a "Zero data retention" switch, on by default, that turns off only through the warning sheet (with
+// no multiplier copy) and back on at once; a team member whose admin has not allowed
 // sharing sees why, an admin sees the team's switch.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
@@ -123,8 +123,9 @@ test("included models collapse to one provider row (Particle) with the cmux logo
   expect(mark?.getAttribute("data-agent")).toBe("cmux");
   expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("on");
   expect(toggle(rendered).getAttribute("aria-checked")).toBe("true");
-  // What turning it off gives is the backend's number, whatever it is.
-  expect(element.querySelector("[data-included-zdr-note]")?.textContent).toContain("7.5× more included usage");
+  // Even when a backend sends a legacy retained_multiplier, no multiplier copy is shown.
+  expect(element.querySelector("[data-included-zdr-note]")?.textContent).not.toContain("more included usage");
+  expect(element.querySelector("[data-included-zdr-note]")?.textContent).not.toMatch(/\d/);
   expect(element.querySelector("[data-included-team]")).toBeNull();
   page!.unmount();
   // No multiple from the backend: none is said.
@@ -150,9 +151,10 @@ test("turning it off warns first: only 'Turn off and share data' changes it, 'Ke
   expect(confirm.textContent).toContain("Turn off and share data");
   expect(sheet("inference-consent-not-now")!.textContent).toContain("Keep zero data retention");
   const words = document.querySelector('[data-testid="inference-consent-points"]')!.textContent!;
-  // With whom, what, what for: the provider and the multiple are the backend's, and the two quotas are side by side.
+  // With whom, what, what for: no multiplier bullet is shown, and the two quotas stay side by side.
   expect(document.body.textContent).toContain("Particle may retain and use your prompts and outputs.");
-  expect(words).toContain("7.5× more included usage");
+  expect(words).not.toContain("more included usage");
+  expect(words).not.toContain("7.5×");
   expect(words).toContain("about 80 agent prompts a month with zero data retention, about 600 with data sharing");
   expect(sets(rendered)).toEqual([]);
   await click(sheet("inference-consent-not-now")!);

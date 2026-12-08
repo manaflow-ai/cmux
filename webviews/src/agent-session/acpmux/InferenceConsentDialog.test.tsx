@@ -133,7 +133,7 @@ test("shown when the picked model needs agreement, and never once the person agr
     show: true,
     provider: "Particle",
     models: ["Particle-1"],
-    multiplier: 5,
+    multiplier: null,
     prompts: 400,
     team: "none",
     canAgree: true,
@@ -142,23 +142,25 @@ test("shown when the picked model needs agreement, and never once the person agr
   expect(consentView(tiers({ available: false }))).toEqual({ show: false, reason: "unavailable" });
   expect(consentView({ state: "unavailable" })).toEqual({ show: false, reason: "unavailable" });
   expect(consentView(undefined)).toEqual({ show: false, reason: "unavailable" });
-  // A multiple of one or none is not "more": the line is left out, never made up.
   // A model the backend names with its provider is listed bare: the sheet names the provider once.
   expect(
     consentView(tiers({ models: [{ id: "particle-ai/glm-5.3-flash", name: "GLM 5.3 Flash (Particle)" }] })),
   ).toMatchObject({ models: ["GLM 5.3 Flash"] });
+  // Even when a backend reports a retained_multiplier, multiplier stays null.
   expect(consentView(tiers({ retained_multiplier: null }))).toMatchObject({ multiplier: null });
-  expect(consentView(tiers({ retained_multiplier: 1 }))).toMatchObject({ multiplier: null });
+  expect(consentView(tiers({ retained_multiplier: 1.5 }))).toMatchObject({ multiplier: null });
+  expect(consentView(tiers({ retained_multiplier: 5 }))).toMatchObject({ multiplier: null });
 });
 
-test("the ask is short: how much more in its title, who may keep the data, where it is turned off; Not now has the focus", async () => {
+test("the ask is short: who may keep the data, where it is turned off, and never a multiplier; Not now has the focus", async () => {
   const on = { closed: 0, agreed: [] as InferenceTiers[] };
   const { port, sent } = fakePort();
   const { doc, button } = await render(consentView(tiers()), port, on);
   const text = doc.body.textContent ?? "";
   expect(text).toContain("Particle may retain and use your prompts and outputs.");
-  // The ask is short: the gain in its title, who may keep the data, and where it is turned off. No list.
-  expect(text).toContain("Get 5× more included usage?");
+  expect(text).toContain("Use Particle in shared-data mode?");
+  expect(text).not.toContain("more included usage");
+  expect(text).not.toContain("5×");
   expect(text).toContain("You can turn this off in Settings");
   expect(doc.querySelector('[data-testid="inference-consent-points"]')).toBeNull();
   // It names the models shared-data mode covers.

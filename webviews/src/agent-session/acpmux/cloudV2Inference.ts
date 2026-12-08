@@ -1,7 +1,7 @@
 // Included inference on Cloud v2, as the page knows it: the backend's answer (`cloud_inference status` through the
 // bridge, cloud-ts protocol ext/model-route.ts `InferenceStatus`), kept in one store that the model picker, the
 // consent sheet, the limit card and the start card all read. Nothing here decides a tier, a name or a number: the
-// offer's name, its tier, the multiplier and whether consent is needed are all the backend's.
+// offer's name, its tier and whether consent is needed are all the backend's.
 //
 // The answer arrives two ways: asked (`cloud_inference status|agree|revoke|team:on|team:off`, each answered on
 // `_meta["cmux.cloud"].inference`), and unasked when the bridge says it beside its machine list
@@ -42,9 +42,6 @@ export type IncludedOffer = {
   provider: string;
   /// The tier a chat on it runs in now: shared-data once the person is in shared-data mode and that mode serves it.
   tier: "zdr" | "retained";
-  /// How many times more included usage it has in shared-data mode, when the person is in that mode and the backend
-  /// says a number: the picker says so on the row.
-  more?: number;
   /// The backend names it the default of a new Cloud chat (`includedIsDefault`).
   preselect: boolean;
   /// The model's reasoning levels, lowest first, and the one it runs at with none picked. The agent that runs it
@@ -56,10 +53,9 @@ export type IncludedOffer = {
 export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer[] {
   if (!tiers || tiers.state === "unavailable") return [];
   // The backend's offer says which route can serve each model. A person in shared-data mode runs every model that
-  // mode serves in it, so those rows say shared-data, never zero data retention, and how much more usage it gives.
+  // mode serves in it, so those rows say shared-data, never zero data retention.
   const r = tiers.retention;
   const sharedOn = new Set(r?.available && r.active ? r.models.map((model) => model.id) : []);
-  const times = typeof r?.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null;
   return [...(tiers.offer ?? [])]
     .filter((entry) => entry.agent && entry.model && entry.name)
     .sort((left, right) => left.rank - right.rank)
@@ -70,7 +66,6 @@ export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer
       name: entry.name,
       provider: entry.provider,
       tier: sharedOn.has(entry.model!) ? ("retained" as const) : entry.tier,
-      ...(sharedOn.has(entry.model!) && times !== null ? { more: times } : {}),
       // Any value names it the default: the page no longer narrows it to people with no login ("no_login").
       preselect: typeof entry.preselect === "string" && entry.preselect !== "" && entry.preselect !== "never",
       ...(entry.efforts?.length
@@ -160,20 +155,13 @@ export const includedNoteKey = (tier: "zdr" | "retained"): StringKey =>
 
 /// The row's short label and tooltip for an included model:
 /// - Free plan on ZDR (5-prompt ZDR trial or prepaid ZDR credits): "ZDR"
-/// - Non-ZDR (trial exhausted or opted into shared-data mode, free or paid): "Free · Non-ZDR" (or multiplier when set)
+/// - Non-ZDR (trial exhausted or opted into shared-data mode, free or paid): "Free · Non-ZDR"
 /// - Paid plan in ZDR mode: "Plan · ZDR"
 export function includedNoteFor(
   tiers: InferenceTiers | undefined,
   tier: "zdr" | "retained",
-  more: number | undefined,
   t: (key: StringKey, vars?: Record<string, string | number>) => string,
 ): IncludedNote {
-  if (more) {
-    return {
-      text: t("cloudIncluded.noteSharedMore", { times: more }),
-      title: t("cloudIncluded.noteSharedMoreLong", { times: more }),
-    };
-  }
   if (tier === "zdr" && isFreeInferencePlan(tiers)) {
     const trial = activeZdrTrial(tiers);
     return {
@@ -215,7 +203,7 @@ type PickerEntry<M> = {
 export function withIncludedEntries<M extends PickerModel, E extends PickerEntry<M>>(
   entries: readonly E[],
   offers: readonly IncludedOffer[],
-  note: (tier: "zdr" | "retained", more?: number) => IncludedNote,
+  note: (tier: "zdr" | "retained") => IncludedNote,
   /// What the entry's account corner names in place of a harness login ("Included with your plan").
   account?: string,
 ): E[] {
@@ -225,7 +213,7 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
   for (const offer of runs) {
     const id = includedEntryId(offer.provider);
     const name = includedRowName(offer);
-    const said = note(offer.tier, offer.more);
+    const said = note(offer.tier);
     // The row's levels are the offer's (the picker's Reasoning column reads a row's `efforts` and `defaultEffort`).
     const levels = offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {};
     const row = {
@@ -275,7 +263,7 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
   agent: string | undefined,
   model: string | undefined,
   /// Each included row's data tier note, as a new chat's picker says it (withIncludedEntries).
-  note?: (tier: "zdr" | "retained", more?: number) => IncludedNote,
+  note?: (tier: "zdr" | "retained") => IncludedNote,
 ): E[] {
   const offer = includedOfferFor(offers, agent, model);
   const stands = offer ? includedEntryId(offer.provider) : agent;
@@ -293,7 +281,7 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
           const listed = offerOf(row);
           if (!listed) return [];
           const name = includedRowName(listed);
-          const said = note?.(listed.tier, listed.more);
+          const said = note?.(listed.tier);
           return [
             {
               ...row,
@@ -336,12 +324,12 @@ export function withLocalCmuxEntry<
   entries: readonly E[],
   account?: string,
   offers?: readonly IncludedOffer[],
-  note?: (tier: "zdr" | "retained", more?: number) => IncludedNote,
+  note?: (tier: "zdr" | "retained") => IncludedNote,
 ): E[] {
   const byModel = offers ? new Map(offers.map((offer) => [offer.model, offer])) : undefined;
   const offerRow = (offer: IncludedOffer): PickerModel => {
     const name = includedRowName(offer);
-    const said = note?.(offer.tier, offer.more);
+    const said = note?.(offer.tier);
     const levels = offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {};
     return {
       id: offer.model,

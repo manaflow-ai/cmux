@@ -75,9 +75,7 @@ export function InferenceConsentDialog({
             ? t("inferenceConsent.trialEndedTitle")
             : view.free
               ? t("inferenceConsent.titleFree", { provider: view.provider })
-              : view.multiplier !== null
-                ? t("inferenceConsent.titleMore", { times: view.multiplier })
-                : t("inferenceConsent.title", { provider: view.provider })}
+              : t("inferenceConsent.title", { provider: view.provider })}
       </DialogTitle>
       {/* The ask is one short paragraph: who may keep the data, and where it is turned off. The warning from
           Settings' switch keeps the full list, with the two modes' usage side by side. */}
@@ -98,13 +96,6 @@ export function InferenceConsentDialog({
       {warn && (
         <ul data-testid="inference-consent-points">
           <li>{t("inferenceConsent.sent", { provider: view.provider, models: view.models.join(", ") })}</li>
-          {view.multiplier !== null && (
-            <li data-testid="inference-consent-more">
-              {view.prompts !== null
-                ? t("inferenceConsent.moreWithPrompts", { times: view.multiplier, prompts: view.prompts })
-                : t("inferenceConsent.more", { times: view.multiplier })}
-            </li>
-          )}
           {view.prompts !== null && view.promptsZdr !== null && (
             <li data-testid="inference-consent-quotas">
               {t("inferenceConsent.quotas", { zdr: view.promptsZdr, shared: view.prompts })}

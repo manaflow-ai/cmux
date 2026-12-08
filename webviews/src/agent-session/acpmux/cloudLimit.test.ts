@@ -157,9 +157,10 @@ test("the card says everything the refusal's limit names: the window, whose it i
     windowHours: 5,
     upgradeTo: "next_max",
     credits: { kind: "inference", balance: 1200, canBuy: true },
-    switchTo: "retained",
-    retainedMultiplier: 5,
   });
+  // Legacy switch_to: "retained" and retained_multiplier fields are never surfaced on ZDR limit cards.
+  expect(limit.switchTo).toBeUndefined();
+  expect("retainedMultiplier" in limit).toBe(false);
   const words = cloudLimitWords(limit, undefined, "en");
   expect(words.window).toBe("5-hour limit.");
   expect(words.used).toContain("50%");

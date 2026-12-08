@@ -34,9 +34,7 @@ export function nativeConsentAsk(view: Extract<ConsentView, { show: true }>, t: 
   return {
     title: view.free
       ? t("inferenceConsent.titleFree", { provider: view.provider })
-      : view.multiplier !== null
-        ? t("inferenceConsent.titleMore", { times: view.multiplier })
-        : t("inferenceConsent.title", { provider: view.provider }),
+      : t("inferenceConsent.title", { provider: view.provider }),
     lines,
     agree: t("inferenceConsent.agree"),
     decline: t("inferenceConsent.notNow"),

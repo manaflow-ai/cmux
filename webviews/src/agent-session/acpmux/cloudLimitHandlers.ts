@@ -12,7 +12,6 @@ import { settingsLink, openAppLink } from "./links";
 /// are on Settings > Cloud. No money moves from the chat: the checkout opens from the billing card.
 export const CLOUD_LIMIT_SETTINGS = {
   "switch-zdr": "cloud",
-  "switch-retained": "cloud",
   "buy-credits": "accounts",
   "manage-billing": "accounts",
   "team-plan": "accounts",
@@ -38,18 +37,6 @@ export function cloudLimitAppHandlers(
 ): CloudLimitHandlers {
   return {
     run: async (action, limit) => {
-      if (action === "switch-retained") {
-        // The sheet asks first; the mode is on only once the person agreed in it.
-        const outcome = await new Promise<string>((resolve) => {
-          void store
-            .askConsent({ onAgreed: () => resolve("agreed"), onClosed: () => resolve("closed") })
-            .then((said) => said !== "shown" && said !== "agreed" && resolve(said));
-        });
-        if (outcome === "agreed") return { changed: true };
-        // Nothing the page could read to ask with: Settings > Cloud has the same switch.
-        if (outcome !== "closed") settings(action);
-        return {};
-      }
       if (action === "switch-zdr") {
         await store.revoke();
         return { changed: true };

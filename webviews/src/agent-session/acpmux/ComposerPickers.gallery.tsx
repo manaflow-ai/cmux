@@ -259,7 +259,7 @@ const includedStatus = {
 function GalleryCloudIncluded({ shared = false }: { shared?: boolean }) {
   const [heard, setHeard] = useState(false);
   useEffect(() => {
-    // `shared`: the person is in shared-data mode, which serves all four models with three times the usage.
+    // `shared`: the person is in shared-data mode, which serves all four models free.
     const retention = {
       available: true,
       providers: ["Particle"],
@@ -270,7 +270,7 @@ function GalleryCloudIncluded({ shared = false }: { shared?: boolean }) {
       can_manage_team: false,
       active: true,
       quota: [],
-      retained_multiplier: 3,
+      retained_multiplier: null,
     };
     cloudInference.hear({
       "cmux.cloud": { inference: shared ? { ...includedStatus, tier: "retained", retention } : includedStatus },
@@ -774,14 +774,14 @@ const openIncluded: Play = async (ctx) => {
   if (!running.startsWith("Particle-1")) throw new Error(`the running row is ${running}`);
 };
 
-/// The same picker for a person in shared-data mode: every row says Non-ZDR with the usage multiple, in short.
+/// The same picker for a person in shared-data mode: every row says Free · Non-ZDR, never ZDR.
 const openIncludedShared: Play = async (ctx) => {
   await ctx.waitFor(() => (ctx.document.querySelector(".acpmux-chips")?.textContent ?? "").includes("Particle-1"));
   await ctx.click(MODEL);
   const rows = () =>
     [...ctx.document.querySelectorAll<HTMLElement>(".acpmux-cols-row")].map((row) => row.textContent?.trim() ?? "");
   await ctx.waitFor(() => rows().length > 0);
-  if (rows().length !== 4 || rows().some((row) => !row.includes("Included · Non-ZDR (3x)")))
+  if (rows().length !== 4 || rows().some((row) => !row.includes("Free · Non-ZDR")))
     throw new Error(`shared-data rows read ${rows().join(" | ")}`);
 };
 
@@ -942,7 +942,7 @@ export default componentEntry<Props>({
     },
     "cloud-included-shared": {
       height: 420,
-      note: "The same picker for a person in shared-data mode: every model that mode serves says Non-ZDR and how many times more included usage it gives, never ZDR; the long form is the note's tooltip.",
+      note: "The same picker for a person in shared-data mode: every model that mode serves says Free · Non-ZDR, never ZDR; the long form is the note's tooltip.",
       props: { cloudIncluded: "shared" },
       play: openIncludedShared,
     },

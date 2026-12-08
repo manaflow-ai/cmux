@@ -3,7 +3,7 @@
 import { componentEntry } from "../../../gallery/format";
 import type { InferenceTiers } from "../../../agent-session/acpmux/inferenceConsent";
 
-type Props = { state: "zdr" | "shared" | "teamOff" | "teamAdmin" | "noMultiple" };
+type Props = { state: "zdr" | "shared" | "teamOff" | "teamAdmin" };
 
 const retention = (over: Partial<NonNullable<InferenceTiers["retention"]>> = {}) => ({
   available: true,
@@ -15,7 +15,7 @@ const retention = (over: Partial<NonNullable<InferenceTiers["retention"]>> = {})
   can_manage_team: false,
   active: false,
   quota: [],
-  retained_multiplier: 7.5 as number | null,
+  retained_multiplier: null as number | null,
   ...over,
 });
 const status = (tier: "zdr" | "retained", over: Partial<NonNullable<InferenceTiers["retention"]>> = {}) =>
@@ -42,7 +42,6 @@ const STATES: Record<Props["state"], InferenceTiers> = {
   shared: status("retained", { active: true, consented_at: 1 }),
   teamOff: status("zdr", { team_required: true }),
   teamAdmin: status("zdr", { team_required: true, can_manage_team: true }),
-  noMultiple: status("zdr", { retained_multiplier: null }),
 };
 
 async function load() {
@@ -70,7 +69,7 @@ export default componentEntry<Props>({
   styles: () => Promise.all([import("../page.css"), import("../tailwind.css")]),
   variants: {
     zdr: {
-      note: "Everyone's default: the model, and the Zero data retention switch on, with what turning it off gives (the backend's multiple).",
+      note: "Everyone's default: the model, and the Zero data retention switch on.",
       props: { state: "zdr" },
     },
     shared: {
@@ -82,6 +81,5 @@ export default componentEntry<Props>({
       props: { state: "teamOff" },
     },
     "team-admin": { note: "A team admin: the team's own switch below.", props: { state: "teamAdmin" } },
-    "no-multiple": { note: "The backend names no multiple: none is said.", props: { state: "noMultiple" } },
   },
 });

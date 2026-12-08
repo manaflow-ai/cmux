@@ -152,7 +152,6 @@ import {
   includedOffer,
   includedIsDefault,
   useCloudInference,
-  useCloudInferenceKnown,
 } from "./cloudV2Inference";
 import { InferenceConsentHost } from "./InferenceConsentHost";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
@@ -827,7 +826,6 @@ import {
   type RunMode,
 } from "./sandboxRun";
 import { cloudChatHintDue, cloudChatHintShown, useCloudChatHint, useCloudChatHintClaim } from "./cloudChatHintModel";
-import { includedZdrHintTimes, useIncludedZdrHintClosed } from "./includedZdrHintModel";
 import { withCloudMachineSummary } from "./cloudSummary";
 import { callNative } from "./callNative";
 import { nativeUnsentPrompts } from "./unsentPrompts";
@@ -5442,22 +5440,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudIncludedOffer !== undefined &&
     cloudAgentPicked?.harness === cloudIncludedOffer.agent &&
     cloudAgentPicked.model === cloudIncludedOffer.model;
-  /// The zero data retention hint over the composer (includedZdrHintModel.ts): how many times more included usage
-  /// shared-data mode gives, for a Cloud chat on the plan's included model; undefined when the hint does not show.
-  const includedZdrHintClosed = useIncludedZdrHintClosed();
-  const cloudIncludedKnown = useCloudInferenceKnown();
-  const includedZdrTimes = includedZdrHintTimes({
-    cloud: cloudV2Picked || isCloudV2Chat(snapshot.summary),
-    // Only the backend's own answer says the mode is on: a guess kept from an earlier page may be of a mode since
-    // changed.
-    tiers: cloudIncludedKnown ? cloudIncluded : undefined,
-    model: isCloudV2Chat(snapshot.summary)
-      ? (snapshot.summary?.model ?? undefined)
-      : cloudV2Picked && cloudAgentPicked?.model
-        ? `${cloudAgentPicked.harness}/${cloudAgentPicked.model}`
-        : undefined,
-    dismissed: includedZdrHintClosed,
-  });
   useEffect(() => {
     if (!includedPicked) {
       includedPreselectedHere.current = false;
@@ -12208,7 +12190,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot,
     dictation,
     cloudHintShown,
-    includedZdrTimes: quick ? undefined : includedZdrTimes,
     showNewTab,
     composerModeRows,
     autoArrival: autoArrivalShown,

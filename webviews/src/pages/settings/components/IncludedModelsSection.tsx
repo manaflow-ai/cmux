@@ -1,12 +1,11 @@
 // Settings > Models > Included models: the models the plan covers, which data tier they run in,
 // and the shared-data switch. Every word of substance is the backend's (`cmux.settings.cloud.inference.get`: the
-// model's name, its provider, the tier, "N× more" from `retained_multiplier`); nothing is drawn until it answers,
+// model's name, its provider, the tier); nothing is drawn until it answers,
 // and nothing at all where the host has no such part or the backend offers no included model.
 //
-// The switch is "Zero data retention", on for everyone until they turn it off (the person: "have a setting to turn
-// off ZDR (warn user of what they are doing, and in return for [more] usage limits on particle)"). Turning it off
-// opens the consent sheet as a warning (acpmux/InferenceConsentDialog.tsx `warn`: what is shared and with whom,
-// what they get for it) and changes nothing until "Turn off and share data"; turning it back on is immediate. In a
+// The switch is "Zero data retention", on for everyone until they turn it off. Turning it off
+// opens the consent sheet as a warning (acpmux/InferenceConsentDialog.tsx `warn`: what is shared and with whom)
+// and changes nothing until "Turn off and share data"; turning it back on is immediate. In a
 // team whose admin has not allowed sharing, a member's switch stays on and says why; an admin has the team's.
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -22,14 +21,12 @@ import {
 } from "../../../agent-session/acpmux/inferenceConsent";
 import { InferenceConsentDialog } from "../../../agent-session/acpmux/InferenceConsentDialog";
 import { Button } from "../../../ui/Button";
-import { intl } from "../../../ui/intl";
 import { Switch } from "../../../ui/Switch";
 import { useStore, useSettingsRouter } from "../context";
 import type { CloudInferenceChange } from "../ops";
 import { keepCloudIncluded } from "../../../agent-session/acpmux/cloudIncludedKept";
 import { settingsKeys } from "../queries";
 import { sectionHref } from "../router";
-import { locale } from "../strings";
 import { GroupHeader } from "./GroupHeader";
 import { ModelProviderMark } from "./ModelProviderMark";
 
@@ -161,10 +158,6 @@ export function IncludedModelsView({
     }
   }
   const tier = tiers.tier ?? tiers.default?.tier ?? "zdr";
-  const times =
-    r && typeof r.retained_multiplier === "number" && r.retained_multiplier > 1
-      ? intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(r.retained_multiplier)
-      : undefined;
   const teamOff = !!r && r.team_required && !r.team_enabled;
   // A member of a team that has the mode off cannot turn it on; an admin turns the team's on in the sheet.
   const memberBlocked = teamOff && !r.can_manage_team;
@@ -211,9 +204,7 @@ export function IncludedModelsView({
                           ? t("cloudIncluded.settings.zdrTrialEndedNote", { limit: trial.limit, provider })
                           : r.free
                             ? t("cloudIncluded.settings.zdrOnFree", { provider })
-                            : times
-                              ? t("cloudIncluded.settings.zdrOnMore", { times })
-                              : t("cloudIncluded.settings.zdrOn")}
+                            : t("cloudIncluded.settings.zdrOn")}
                 </p>
               </div>
               <div className="flex items-center gap-2">

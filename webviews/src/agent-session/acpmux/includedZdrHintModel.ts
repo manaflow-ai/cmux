@@ -1,9 +1,7 @@
-// When the "zero data retention is on" hint shows over a Cloud chat's composer (IncludedZdrHint.tsx). It tells a
-// person on a plan's included model, in zero data retention, that shared-data mode gives more included usage, and
-// opens the consent sheet that explains it. Nothing here is a number of the page's: the multiplier, the tier and
-// whether the mode is offered are the backend's (inferenceConsent.ts `consentView`).
+// Retired: the composer hint pitching Non-ZDR for more usage was removed (zero data retention stays on without
+// nagging to turn it off). The storage key is kept registered for persisted-formats compatibility.
 import { useSyncExternalStore } from "react";
-import { consentView, type InferenceTiers } from "./inferenceConsent";
+import type { InferenceTiers } from "./inferenceConsent";
 
 export type IncludedZdrHintFacts = {
   /// The composer is a Cloud v2 chat's, or a new chat's with Cloud picked. Never a local chat.
@@ -16,21 +14,9 @@ export type IncludedZdrHintFacts = {
   dismissed: boolean;
 };
 
-/// How many times more included usage shared-data mode gives, when the hint shows; undefined when it does not.
-/// It shows only to a person in zero data retention whose plan includes the model the chat is on, who is offered
-/// shared-data mode and may agree to it themselves, and only when the backend says how much more.
-export function includedZdrHintTimes(facts: IncludedZdrHintFacts): number | undefined {
-  const { tiers } = facts;
-  if (!facts.cloud || facts.dismissed || !tiers) return undefined;
-  if (tiers.state !== "included" || tiers.tier !== "zdr") return undefined;
-  const view = consentView(tiers);
-  if (!view.show || !view.canAgree || view.multiplier === null) return undefined;
-  // Any model the plan includes, not only the one the picker lists first.
-  const included = (tiers.offer ?? []).some(
-    (entry) => entry.agent && entry.model && facts.model === `${entry.agent}/${entry.model}`,
-  );
-  if (!included) return undefined;
-  return view.multiplier;
+/// Always undefined: the composer never pitches turning off zero data retention for more usage.
+export function includedZdrHintTimes(_facts: IncludedZdrHintFacts): number | undefined {
+  return undefined;
 }
 
 /// The install's record that the hint was closed: one key in the page's storage, read by every pane.

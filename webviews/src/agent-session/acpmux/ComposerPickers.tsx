@@ -396,7 +396,7 @@ export function ComposerPickers({
   const freeInferencePlan = isFreeInferencePlan(includedTiers);
   const includedAccount = t(freeInferencePlan ? "cloudIncluded.accountFree" : "cloudIncluded.account");
   // Short beside the name ("ZDR", "Plan · ZDR", "Free · Non-ZDR"), whole in its tooltip.
-  const includedNote = (tier: "zdr" | "retained", more?: number) => includedNoteFor(includedTiers, tier, more, t);
+  const includedNote = (tier: "zdr" | "retained") => includedNoteFor(includedTiers, tier, t);
   // What a new Cloud chat's picker lists: the plan's included models first, then the machine's agents.
   const cloudNewEntries = (offers: readonly IncludedOffer[]) =>
     withIncludedEntries(

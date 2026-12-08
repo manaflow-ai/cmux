@@ -250,8 +250,8 @@ test("a later turn refused by a plan limit carries the limit, so the line offers
   expect(said?.limit).toMatchObject({
     kind: "inference_zdr",
     upgradeTo: "next_pro",
-    switchTo: "retained",
-    retainedMultiplier: 5,
   });
+  expect(said?.limit?.switchTo).toBeUndefined();
+  expect(said?.limit && "retainedMultiplier" in said.limit).toBe(false);
   expect(said?.limit?.credits?.canBuy).toBe(true);
 });

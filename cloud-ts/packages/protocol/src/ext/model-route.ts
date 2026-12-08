@@ -153,7 +153,7 @@ export type InferenceRetention = {
    * https://github.com/manaflow-ai/cmux/issues/74496): there is no multiple, and zero data retention is paid.
    */
   free?: boolean;
-  /** How many times the zero-data-retention quota the retained tier gives, or null when not offered. */
+  /** Deprecated: always null (no multiplier is offered or surfaced). */
   retained_multiplier?: number | null;
   /** About how many agent prompts a month each tier's quota is. */
   estimated_prompts?: { zdr: number | null; retained: number | null };

@@ -143,7 +143,8 @@ test("in the app the ask is the app's dialog, with the sheet's words, and the pa
   const page = await draw(tiers(), app.native);
   await page.open();
   expect(app.asks).toHaveLength(1);
-  expect(app.asks[0]!.title).toContain("3");
+  expect(app.asks[0]!.title).toBe("Use Particle in shared-data mode?");
+  expect(app.asks[0]!.title).not.toMatch(/more included usage|×/);
   expect(app.asks[0]!.lines.length).toBeGreaterThanOrEqual(2);
   expect(app.asks[0]!.lines.join(" ")).toContain("Particle-1");
   expect(app.asks[0]!.value).toBe("agree");

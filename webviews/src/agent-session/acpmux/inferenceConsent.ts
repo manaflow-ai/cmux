@@ -3,7 +3,7 @@
 // Zero data retention is the default. A model that only a provider which may retain and use prompts and outputs
 // serves (today Particle's) runs only after the person agreed, once. Everything shown is the backend's answer
 // (`cloud_inference status` through the Cloud bridge: cloud-ts protocol ext/model-route.ts InferenceStatus): the
-// provider's name, how many times more usage the mode gives, about how many prompts that is. No number lives here.
+// provider's name and about how many prompts each mode covers. No number lives here.
 //
 // The agreement is recorded by the bridge (`cloud_inference agree`), and only on the person's own press: the press
 // is reserved as a ticket the moment it lands (as cloudV2Moves.ts reserves a move's), and the option is set with
@@ -108,7 +108,7 @@ export type ConsentView =
       show: true;
       provider: string;
       models: string[];
-      /** "5x more included usage": the number, or null when the backend says none. */
+      /** Deprecated: always null (no multiplier is shown in UI). */
       multiplier: number | null;
       /** The backend says shared-data mode is free for everyone signed in, and cmux keeps the data to train models. */
       free: boolean;
@@ -142,7 +142,7 @@ export function consentView(tiers: InferenceTiers | undefined, options?: { zdrTr
     models: r.models.map((m) =>
       r.providers.reduce((name, by) => (name.endsWith(` (${by})`) ? name.slice(0, -by.length - 3) : name), m.name),
     ),
-    multiplier: typeof r.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null,
+    multiplier: null,
     free: r.free === true,
     prompts: r.estimated_prompts?.retained ?? null,
     promptsZdr: r.estimated_prompts?.zdr ?? null,
