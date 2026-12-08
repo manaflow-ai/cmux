@@ -81,9 +81,7 @@ pub(crate) fn instructions_of(name: &str) -> Option<String> {
     match name {
         crate::offer_mcp::SERVER_NAME => Some(crate::offer_mcp::INSTRUCTIONS.to_owned()),
         crate::subsession_mcp::SERVER_NAME => Some(crate::subsession_mcp::instructions()),
-        name if crate::acpmux_mcp_names::is_server_name(name) => {
-            crate::acpmux_mcp::env_instructions()
-        }
+        crate::acpmux_mcp_names::SERVER_NAME => crate::acpmux_mcp::env_instructions(),
         _ => None,
     }
 }
@@ -91,12 +89,6 @@ pub(crate) fn instructions_of(name: &str) -> Option<String> {
 /// Whether server `name` run as `args` is one of [`SERVERS`] as acpmux runs it: its own
 /// command word last.
 pub fn owns(name: &str, args: &[String]) -> bool {
-    // cmux's agent server under its name before the rename too (`acpmux_mcp_names.rs`).
-    let name = if crate::acpmux_mcp_names::is_server_name(name) {
-        crate::acpmux_mcp_names::SERVER_NAME
-    } else {
-        name
-    };
     SERVERS.iter().any(|(n, word)| *n == name && args.last().is_some_and(|a| a == word))
 }
 
@@ -291,12 +283,7 @@ fn pick<'a>(servers: &'a [Served], params: &mut Value) -> Result<&'a Served, Str
     match (named.as_ref().and_then(Value::as_str), servers) {
         (Some(name), _) => servers
             .iter()
-            // cmux's agent server under a name it had before the rename (`acpmux_mcp_names.rs`).
-            .find(|s| {
-                s.name == name
-                    || (s.name == crate::acpmux_mcp_names::SERVER_NAME
-                        && crate::acpmux_mcp_names::is_server_name(name))
-            })
+            .find(|s| s.name == name)
             .ok_or_else(|| format!("this process serves no {name} (it serves {})", list())),
         (None, [only]) => Ok(only),
         (None, _) => Err(format!("name the server in _meta \"{SERVER_META}\": one of {}", list())),
