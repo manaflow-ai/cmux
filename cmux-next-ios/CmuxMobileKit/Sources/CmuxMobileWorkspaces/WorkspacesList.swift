@@ -686,6 +686,8 @@ public struct WorkspacesList: View {
         var selected: String?
         /// The pages of workspaces the list shows (`WorkspacesListPages`; nil: all of them).
         var pages: Range<Int>?
+        /// The loading footer under the last row (DEBUG prototype; nil in release).
+        var loadingMore: WorkspacesLoadingMore?
     }
 
     /// Sections and items for the collection, built once per change of their input. `pages`: the
@@ -715,7 +717,8 @@ public struct WorkspacesList: View {
                                    typeSize: typeSize, canReconnect: reconnect != nil, sameNames: sameNames,
                                    groupsRevision: creator.groupsRevision, macGroups: macGroups,
                                    groupFolds: store.groupFoldsRevision, selected: selectedWorkspaceID,
-                                   pages: pagingSwitch == "off" || WorkspacesListPages.benchShowsAll ? nil : pages)
+                                   pages: pagingSwitch == "off" || WorkspacesListPages.benchShowsAll ? nil : pages,
+                                   loadingMore: loadingMoreFooter)
         let patch = inboxMemo.lastPatch
         let version = inboxMemo.builds
         return listMemo.value(input, patch: { last, model in
@@ -902,6 +905,8 @@ public struct WorkspacesList: View {
         // Loading with Mac lines shown: the placeholder rows go below them, never over
         // them (full verify D7, D11: an overlay drew over the lines and took their Connect taps).
         if inbox.isLoading, !inbox.folds.isEmpty, !pages.cut { add("loading", [("loading", .loading)]) }
+        // Under the last row that has come in, never in place of rows.
+        if let more = input.loadingMore, !pages.cut { add("loadingMore", [("loadingMore", .loadingMore(more))]) }
         model.pageWindow = input.pages
         model.hasMore = pages.cut
         model.pageBreaks = pages.breaks
@@ -954,7 +959,18 @@ public struct WorkspacesList: View {
                                  caption: startingMac.map(startingCaption))
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("workspaces.loading"))
+        case let .loadingMore(more):
+            AnyView(WorkspacesLoadingFooter(model: more))
         }
+    }
+
+    /// The loading footer the prototype shows (`WorkspacesLoadingFooterProto`); none in release.
+    private var loadingMoreFooter: WorkspacesLoadingMore? {
+        #if DEBUG
+        WorkspacesLoadingFooterProto.shared.footer
+        #else
+        nil
+        #endif
     }
 
     /// A row's or a group header's long-press menu, built when it opens.
