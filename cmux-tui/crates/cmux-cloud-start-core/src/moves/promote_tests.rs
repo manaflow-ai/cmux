@@ -48,6 +48,49 @@ fn the_row_reads_in_the_apps_shape() {
     assert_eq!(body, serde_json::json!({"state": "promoted_source_back"}));
 }
 
+#[test]
+fn each_row_has_its_line_and_actions() {
+    let local = Path::new("/Users/me/work/app");
+    let says = |row| {
+        (line(row, local), actions(row).iter().map(|action| action.title()).collect::<Vec<_>>())
+    };
+    assert_eq!(says(Row::None), (None, vec![]));
+    assert_eq!(says(Row::Rehydrated), (None, vec![]), "a brought-back folder reads as normal");
+    assert_eq!(
+        says(Row::Candidate),
+        (
+            Some("Folder deleted on this Mac. The Cloud copy is the only one.".into()),
+            vec!["Keep Cloud Copy"]
+        )
+    );
+    assert_eq!(
+        says(Row::Promoted { missing: Some(7) }),
+        (
+            Some("Cloud copy is the source (partial, 7 files missing)".into()),
+            vec!["Bring Back to New Folder"]
+        )
+    );
+    assert_eq!(
+        line(Row::Promoted { missing: Some(1) }, local).as_deref(),
+        Some("Cloud copy is the source (partial, 1 file missing)")
+    );
+    assert_eq!(
+        line(Row::Promoted { missing: None }, local).as_deref(),
+        Some("Cloud copy is the source (partial)")
+    );
+    assert_eq!(
+        says(Row::PromotedSourceBack),
+        (
+            Some(
+                "A folder is back at /Users/me/work/app. The Cloud copy is still the source."
+                    .into()
+            ),
+            vec!["Resume From This Mac", "Keep Apart"]
+        )
+    );
+    assert_eq!(serde_json::to_value(Action::KeepApart).unwrap(), "keep_apart");
+}
+
 fn taken(paths: &[&str]) -> impl Fn(&Path) -> bool {
     let set: HashSet<PathBuf> = paths.iter().map(PathBuf::from).collect();
     move |path| set.contains(path)
