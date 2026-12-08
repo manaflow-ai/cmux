@@ -214,6 +214,16 @@ impl Fold {
         self.last
     }
 
+    /// Promotes Codex `items` into `turns` and switches the fold into `current` mode when a
+    /// mid-file direct seek lands on an unannotated `response_item` before any annotated line.
+    pub fn promote_codex_items_to_turns(&mut self) {
+        if self.codex && self.turns.is_empty() && !self.items.is_empty() {
+            self.turns = std::mem::take(&mut self.items);
+            self.turns_settled = std::mem::take(&mut self.items_settled);
+            self.current = true;
+        }
+    }
+
     /// How many turns (event messages, or Claude Code's) and Codex items were folded so far.
     pub fn turns_seen(&self) -> usize {
         self.turns_settled + self.turns.len()
@@ -424,12 +434,23 @@ fn claude_steps(record: &Value, at: Option<u64>) -> Vec<Step> {
     }
 }
 
-/// A Claude Code prompt: a user message's text, unless it echoes a command or a hook or marks
-/// an interruption.
+/// A Claude Code prompt: a user message's text (or `[image]`/`[attachment]` for media-only
+/// prompts, matching `prompt_index_scan`), unless it echoes a command/hook or marks an interruption.
 fn claude_prompt(content: &Value) -> Option<String> {
-    let text = text_of(content)?;
-    let echo = ECHOES.iter().any(|prefix| text.trim_start().starts_with(prefix));
-    (!echo).then_some(text)
+    if let Some(text) = text_of(content) {
+        let echo = ECHOES.iter().any(|prefix| text.trim_start().starts_with(prefix));
+        return (!echo).then_some(text);
+    }
+    let blocks = content.as_array()?;
+    let mut has_doc = false;
+    for block in blocks {
+        match block.get("type").and_then(Value::as_str) {
+            Some("image") => return Some("[image]".to_owned()),
+            Some("document") => has_doc = true,
+            _ => {}
+        }
+    }
+    has_doc.then(|| "[attachment]".to_owned())
 }
 
 /// What a Claude Code user line starts with when it echoes a command or a hook or marks an
@@ -542,13 +563,24 @@ fn codex_step(record: &Value) -> Option<Step> {
         return None;
     }
     let payload = record.get("payload")?;
-    let text = payload.get("message").and_then(Value::as_str)?.trim().to_owned();
-    if text.is_empty() {
-        return None;
-    }
-    match payload.get("type").and_then(Value::as_str)? {
-        "user_message" => Some(Step::Prompt(text)),
-        "agent_message" => Some(Step::Answer(text)),
+    let kind = payload.get("type").and_then(Value::as_str)?;
+    let text = payload
+        .get("message")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    match kind {
+        "user_message" => {
+            if !text.is_empty() {
+                Some(Step::Prompt(text))
+            } else if payload.get("images").and_then(Value::as_array).is_some_and(|a| !a.is_empty())
+            {
+                Some(Step::Prompt("[image]".to_owned()))
+            } else {
+                None
+            }
+        }
+        "agent_message" => (!text.is_empty()).then_some(Step::Answer(text)),
         _ => None,
     }
 }
@@ -566,27 +598,31 @@ fn codex_item_step(record: &Value) -> Option<Step> {
     if payload.get("type").and_then(Value::as_str) != Some("message") {
         return None;
     }
-    let text: String = payload
-        .get("content")?
-        .as_array()?
+    let content = payload.get("content")?.as_array()?;
+    let text: String = content
         .iter()
         .filter_map(|item| item.get("text").and_then(Value::as_str))
         .filter(|text| !crate::prompt_context::is_context_text(text))
         .collect::<Vec<_>>()
         .join("\n");
     let text = text.trim().to_owned();
-    if text.is_empty() {
+    let has_image = content.iter().any(|item| {
+        matches!(item.get("type").and_then(Value::as_str), Some("input_image" | "image"))
+    });
+    let role = payload.get("role").and_then(Value::as_str)?;
+    if text.is_empty() && !(role == "user" && has_image) {
         return None;
     }
-    match payload.get("role").and_then(Value::as_str)? {
+    match role {
         "user" => {
+            let prompt = if text.is_empty() { "[image]".to_owned() } else { text };
             let kinds =
                 payload.pointer("/internal_chat_message_metadata_passthrough/content_item_kinds");
             let typed = match kinds.and_then(Value::as_array) {
                 Some(kinds) => is_typed(kinds),
-                None => !CODEX_CONTEXT.iter().any(|prefix| text.starts_with(prefix)),
+                None => !CODEX_CONTEXT.iter().any(|prefix| prompt.starts_with(prefix)),
             };
-            typed.then_some(Step::Prompt(text))
+            typed.then_some(Step::Prompt(prompt))
         }
         "assistant" => match payload.get("phase").and_then(Value::as_str) {
             None | Some("final_answer") => Some(Step::Answer(text)),
@@ -596,10 +632,10 @@ fn codex_item_step(record: &Value) -> Option<Step> {
     }
 }
 
-/// Whether a Codex `user` message's item kinds are the person's own: text, maybe with images
+/// Whether a Codex `user` message's item kinds are the person's own: text and/or images
 /// (`user.text`, `user.image`), never injected context (`agents_md.instructions`, ...).
 fn is_typed(kinds: &[Value]) -> bool {
-    kinds.iter().any(|kind| kind.as_str() == Some("user.text"))
+    kinds.iter().any(|kind| matches!(kind.as_str(), Some("user.text" | "user.image")))
         && kinds.iter().all(|kind| kind.as_str().is_some_and(|kind| kind.starts_with("user.")))
 }
 

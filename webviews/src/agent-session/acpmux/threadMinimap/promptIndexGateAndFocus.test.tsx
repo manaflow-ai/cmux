@@ -400,4 +400,96 @@ test("bookmarks support negative native seqs and v2 row-N turns overlaid on a ba
   expect(bound.turns.bound.get(1)?.id).toBe("row-120");
   expect(bound.turns.bound.get(1)?.markSeq).toBe(55);
   expect(bound.ticks.bound.get(1)?.markSeq).toBe(55);
+  const { promptSeq } = await import("./bookmarks");
+  expect(promptSeq("user--1048576")).toBe(-1048576);
+  expect(promptSeq("user-42")).toBe(42);
+  expect(promptSeq("user-0")).toBeUndefined();
+});
+
+test("Previous/Next Turn keyboard navigation skips unloaded backbone ticks instead of snapping to last tick", async () => {
+  const host = dom.window.document.createElement("div");
+  dom.window.document.body.appendChild(host);
+  const scroller = { current: host };
+  const root = createRoot(host);
+
+  const backbone = PromptHeads.of(
+    Array.from({ length: 10 }, (_, i) => ({
+      seq: i < 6 ? -100000 + i * 100 : (i - 5) * 20,
+      at: 1_700_000_000_000 + i * 1000,
+      text: `Prompt ${i}`,
+      promptId: `pid-${i}`,
+    })),
+  );
+  // Only turns 3 and 4 are currently loaded in the middle of the backbone (indices 5..9 are unloaded!).
+  const midRows = [3, 4].flatMap((i) => [
+    {
+      id: `user-${-100000 + i * 100}`,
+      version: 1,
+      at: 1_700_000_000_000 + i * 1000,
+      kind: "user" as const,
+      text: `Prompt ${i}`,
+      promptId: `pid-${i}`,
+    },
+    {
+      id: `assistant-${i}`,
+      version: 1,
+      at: 1_700_000_000_000 + i * 1000 + 500,
+      kind: "assistant" as const,
+      text: `Reply ${i}`,
+    },
+  ]);
+
+  const requestedSeqs: number[] = [];
+  const jumpedRows: string[] = [];
+  const mover: TranscriptMover = {
+    toRow(rowId) {
+      jumpedRows.push(rowId);
+      return true;
+    },
+  };
+
+  await act(async () => {
+    root.render(
+      <ThreadMinimap
+        rows={midRows}
+        layout={makeLayout(midRows.length)}
+        scrollTop={0}
+        scrolls={true}
+        scroller={scroller}
+        viewportHeight={600}
+        width={1000}
+        sessionId="sess-kb"
+        backbone={backbone}
+        loadThrough={async (seq) => {
+          requestedSeqs.push(seq);
+          return false;
+        }}
+        mover={mover}
+      />,
+    );
+  });
+  await act(async () => {
+    drawWaitingTicksForTests();
+  });
+
+  // At scrollTop 0 (turn 3), Next Turn must step to bound turn 4 (not fail past index 9),
+  // and Previous Turn must request unloaded turn 2 (seq -99800), not index 8!
+  await act(async () => {
+    dom.window.dispatchEvent(new dom.window.Event("cmux-acpmux-nextTurn"));
+  });
+  expect(jumpedRows).toEqual([`user-${-100000 + 400}`]);
+
+  await act(async () => {
+    dom.window.dispatchEvent(new dom.window.Event("cmux-acpmux-previousTurn"));
+  });
+  // From step pending on turn 4, previous steps back to turn 3 (bound) or turn 2.
+  expect(jumpedRows.at(-1)).toBe(`user-${-100000 + 300}`);
+
+  await act(async () => {
+    dom.window.dispatchEvent(new dom.window.Event("cmux-acpmux-previousTurn"));
+  });
+  expect(requestedSeqs).toEqual([-99800]);
+
+  await act(async () => root.unmount());
+  host.remove();
 });

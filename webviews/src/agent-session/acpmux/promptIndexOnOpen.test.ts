@@ -69,6 +69,10 @@ test("a chat's open falls back to full paged promptIndex on older daemons and cl
   let target = "";
   let indexReads = 0;
   let endpointCalls = 0;
+  let releaseIndex: (() => void) | undefined;
+  const indexGate = new Promise<void>((resolve) => {
+    releaseIndex = resolve;
+  });
   class LongChat extends MockAcpmuxSocket {
     constructor() {
       super(() => Promise.resolve());
@@ -76,14 +80,15 @@ test("a chat's open falls back to full paged promptIndex on older daemons and cl
       const answer = self.answer.bind(this);
       self.answer = async (method, params) => {
         if (method === "_acpmux/attach") {
-          const result = (await answer(method, params)) as Record<string, unknown>;
           target = params.sessionId;
+          const result = (await answer(method, params)) as Record<string, unknown>;
           const events: EventRecord[] = [];
           for (let seq = TOTAL - ATTACH + 1; seq <= TOTAL; seq += 1) events.push(recordAt(target, seq));
           return { ...result, events, hasMore: true, lastSeq: TOTAL, pageThrough: TOTAL, turnOpener: null };
         }
         if (method === "_acpmux/prompt_index") {
           endpointCalls += 1;
+          await indexGate;
           const err = new Error("method not found") as Error & { code?: number };
           err.code = -32601;
           throw err;
@@ -125,6 +130,7 @@ test("a chat's open falls back to full paged promptIndex on older daemons and cl
     expect(await settle(() => target !== "" && pane.events.length >= ATTACH, 60_000)).toBe(true);
     // Before the full prompt index resolves, the rail stays gated behind `promptIndexPending`.
     expect(snapshot.promptIndexPending).toBe(true);
+    releaseIndex?.();
     // Paint, then the open's eager full index read finishes all pages.
     for (let round = 0; round < 40; round += 1) {
       flush();
@@ -149,6 +155,10 @@ test("a chat's open uses the dedicated _acpmux/prompt_index endpoint in one call
   let target = "";
   let endpointCalls = 0;
   let legacyIndexReads = 0;
+  let releaseEndpoint: (() => void) | undefined;
+  const endpointGate = new Promise<void>((resolve) => {
+    releaseEndpoint = resolve;
+  });
   class EndpointChat extends MockAcpmuxSocket {
     constructor() {
       super(() => Promise.resolve());
@@ -156,14 +166,15 @@ test("a chat's open uses the dedicated _acpmux/prompt_index endpoint in one call
       const answer = self.answer.bind(this);
       self.answer = async (method, params) => {
         if (method === "_acpmux/attach") {
-          const result = (await answer(method, params)) as Record<string, unknown>;
           target = params.sessionId;
+          const result = (await answer(method, params)) as Record<string, unknown>;
           const events: EventRecord[] = [];
           for (let seq = TOTAL - ATTACH + 1; seq <= TOTAL; seq += 1) events.push(recordAt(target, seq));
           return { ...result, events, hasMore: true, lastSeq: TOTAL, pageThrough: TOTAL, turnOpener: null };
         }
         if (method === "_acpmux/prompt_index" && params.sessionId === target) {
           endpointCalls += 1;
+          await endpointGate;
           const prompts: Array<Record<string, unknown>> = [
             { source: "native", seq: -200, at: 1_699_999_000_000, text: "native pre-compaction prompt 1" },
             { source: "native", seq: -100, at: 1_699_999_500_000, text: "native pre-compaction prompt 2" },
@@ -205,6 +216,7 @@ test("a chat's open uses the dedicated _acpmux/prompt_index endpoint in one call
   try {
     expect(await settle(() => target !== "" && pane.events.length >= ATTACH, 60_000)).toBe(true);
     expect(snapshot.promptIndexPending).toBe(true);
+    releaseEndpoint?.();
     for (let round = 0; round < 20; round += 1) {
       flush();
       await tick();
@@ -219,3 +231,63 @@ test("a chat's open uses the dedicated _acpmux/prompt_index endpoint in one call
     AcpmuxDirectClient.scheduleFrame = undefined;
   }
 }, 120_000);
+
+test("session_not_in_pane before attach settles retries immediately on attach landing without poisoning prompt_index", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  let target = "";
+  let attached = false;
+  let endpointCalls = 0;
+  let refusedBeforeAttach = 0;
+  class GatedPaneSocket extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const self = this as unknown as { answer: (method: string, params: any) => Promise<unknown> };
+      const answer = self.answer.bind(this);
+      self.answer = async (method, params) => {
+        if (method === "_acpmux/attach") {
+          target = params.sessionId;
+          // Simulate host finishing attach slightly after the pipelined prompt_index arrives.
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          const result = (await answer(method, params)) as Record<string, unknown>;
+          attached = true;
+          const events: EventRecord[] = [];
+          for (let seq = TOTAL - ATTACH + 1; seq <= TOTAL; seq += 1) events.push(recordAt(target, seq));
+          return { ...result, events, hasMore: true, lastSeq: TOTAL, pageThrough: TOTAL, turnOpener: null };
+        }
+        if (method === "_acpmux/prompt_index") {
+          endpointCalls += 1;
+          if (!attached) {
+            refusedBeforeAttach += 1;
+            const err = new Error("session not in pane") as Error & { code?: string };
+            err.code = "transport.session_not_in_pane";
+            throw err;
+          }
+          const prompts: Array<Record<string, unknown>> = [];
+          for (let seq = 1; seq <= TOTAL; seq += TURN) {
+            prompts.push({ source: "event", seq, at: 1_700_000_000_000 + seq * 1000, text: `turn ${seq}` });
+          }
+          return { sessionId: params.sessionId, complete: true, lastSeq: TOTAL, prompts };
+        }
+        return answer(method, params);
+      };
+    }
+  }
+  type Snapshot = { promptBackbone?: { length: number }; promptIndexPending?: boolean };
+  let snapshot: Snapshot = {};
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (next) => (snapshot = next as unknown as Snapshot),
+    undefined,
+    () => new GatedPaneSocket() as unknown as WebSocket,
+  );
+  try {
+    expect(
+      await settle(() => !snapshot.promptIndexPending && (snapshot.promptBackbone?.length ?? 0) >= 1000, 5_000),
+    ).toBe(true);
+    expect(refusedBeforeAttach).toBeGreaterThanOrEqual(1);
+    expect(endpointCalls).toBe(refusedBeforeAttach + 1);
+  } finally {
+    client.close?.();
+  }
+}, 30_000);

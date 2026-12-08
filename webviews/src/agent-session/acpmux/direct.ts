@@ -665,6 +665,9 @@ type PromptIndexRead = {
   /// Where the next older page starts while the index is read only in part: the rail's ask
   /// (`loadPromptIndex`) reads the rest; the open never does.
   olderCursor?: number;
+  /// True when `_acpmux/prompt_index` was refused with `transport.session_not_in_pane` before
+  /// `_acpmux/attach` completed; resumed immediately once `attachedGeneration === generation`.
+  waitingForAttach?: boolean;
 };
 /// Prompt index read deadline; a peer's is 30 s (`peer_forward.rs`).
 /// How long a chat waits to run its conversation again after it asked the app to take it back from a terminal
@@ -2109,6 +2112,11 @@ export class AcpmuxDirectClient {
   private viewSync: Promise<void> = Promise.resolve();
   /// Generation whose attach landed (resync)
   private attachedGeneration = -1;
+  /// Selection generation whose `_acpmux/attach` frame has been dispatched on the wire.
+  private attachSentGeneration = -1;
+  /// Monotonic counter invalidated on every rail jump / `returnToLatest` / session reset so
+  /// concurrent out-of-order jump RPCs during rapid scrubbing never overwrite newer jumps.
+  private jumpEpoch = 0;
   /// Kept tail ends mid-turn (`keptMidTurn`): published as `tailMidTurn` until acpmux says if it runs.
   private tailMidTurn?: { sessionId: string; generation: number };
   /// Running turn's items at first draw and attach (`noteReadWork`).
@@ -3252,6 +3260,8 @@ export class AcpmuxDirectClient {
     this.newerLeft = undefined;
     this.leftStoreForJump = false;
     this.loadingNewer = undefined;
+    this.jumpEpoch += 1;
+    this.attachSentGeneration = -1;
     this.shedPrompts = PromptHeads.EMPTY;
     this.shedSteerByPromptId.clear();
     this.shedPromptsVersion += 1;
@@ -6775,6 +6785,9 @@ export class AcpmuxDirectClient {
           })
         : plain();
     sent.attaching = attaching;
+    if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
+      this.attachSentGeneration = generation;
+    }
     const out = { sessionId };
     this.attachOut = out;
     const settled = () => {
@@ -6789,6 +6802,24 @@ export class AcpmuxDirectClient {
       () => settled(),
     );
     sent.reads = reads ? this.startAttachReads(sessionId) : undefined;
+    if (
+      this.promptIndexEndpointSupported &&
+      generation === this.selectionGeneration &&
+      this.selectedSessionId === sessionId &&
+      this.socket?.readyState === WebSocket.OPEN
+    ) {
+      const existing = this.promptIndex;
+      const hasActive =
+        existing &&
+        existing.sessionId === sessionId &&
+        existing.generation === generation &&
+        !existing.waitingForAttach &&
+        !existing.failed;
+      if (!hasActive) {
+        const cursor = this.promptHistoryBefore(sessionId) ?? this.firstSeq ?? Number.MAX_SAFE_INTEGER;
+        void this.readPromptIndex(sessionId, cursor, 0, true);
+      }
+    }
     return sent;
   }
 
@@ -7093,6 +7124,7 @@ export class AcpmuxDirectClient {
       this.attachLandings += 1;
       this.takeCursor(sessionId, result);
       if (!sent.reads) this.startAttachReads(sessionId);
+      this.resumePromptIndexAfterAttach(sessionId, generation);
       return [];
     }
     // The first page (`FIRST_PAGE_BYTES`) is byte-cut and starts mid-turn; records before its
@@ -7365,6 +7397,7 @@ export class AcpmuxDirectClient {
     if (!forward && result?.hasMore === false && !appendSkippedOlder) this.historyExhausted = true;
     this.attachedGeneration = generation;
     this.attachLandings += 1;
+    this.resumePromptIndexAfterAttach(sessionId, generation);
     if (repairTo !== undefined) this.applyRewind(sessionId, generation, repairTo, repairHeld);
     this.takeCursor(sessionId, result);
     const pageEnd = page.length > 0 ? Math.max(...page.map((event) => event.seq)) : undefined;
@@ -8848,11 +8881,13 @@ export class AcpmuxDirectClient {
     if (!left || !sessionId) return Promise.resolve();
     if (this.loadingNewer) return this.loadingNewer.then(() => this.returnToLatest());
     const generation = this.selectionGeneration;
+    const epoch = ++this.jumpEpoch;
     const stale = () =>
       this.closed ||
       this.newerLeft !== left ||
       generation !== this.selectionGeneration ||
-      this.selectedSessionId !== sessionId;
+      this.selectedSessionId !== sessionId ||
+      epoch !== this.jumpEpoch;
     const loading = (async () => {
       const result: any = await this.typed("_acpmux/events", {
         sessionId,
@@ -8900,11 +8935,12 @@ export class AcpmuxDirectClient {
   /// Rail jump past the window (`laterPrompts`): the prompt's page plus the prior page's whole turns, one
   /// round trip, become the window; true once held. Without the prior page an older read refolded first
   /// (254-338 ms, bench/chat-fast-scroll.bench.ts rail_click_paint p95).
-  private async jumpNewer(seq: number): Promise<boolean> {
+  private async jumpNewer(seq: number, epoch = ++this.jumpEpoch): Promise<boolean> {
     const left = this.newerLeft;
     const sessionId = this.selectedSessionId;
     if (!left || !sessionId) return false;
     if (this.loadingNewer) await this.loadingNewer.catch(() => undefined);
+    if (epoch !== this.jumpEpoch) return false;
     if (this.newerLeft !== left || seq <= left.after) return this.loadThrough(seq);
     const generation = this.selectionGeneration;
     const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
@@ -8929,7 +8965,8 @@ export class AcpmuxDirectClient {
       return false;
     }
     const prior = await before;
-    if (this.closed || this.newerLeft !== left || generation !== this.selectionGeneration) return false;
+    if (this.closed || this.newerLeft !== left || generation !== this.selectionGeneration || epoch !== this.jumpEpoch)
+      return false;
     const page = records(result?.events)
       .filter((event) => event.seq >= seq)
       .sort((a, b) => a.seq - b.seq);
@@ -12257,6 +12294,7 @@ export class AcpmuxDirectClient {
     tail: boolean;
     attached: boolean;
     failed: boolean;
+    promptIndex: boolean;
   } | null = null;
   private adoptingSelectionGeneration = -1;
 
@@ -12274,9 +12312,24 @@ export class AcpmuxDirectClient {
       tail: false,
       attached: false,
       failed: false,
+      promptIndex: false,
     };
     this.coldOpenDrawn = next;
     return next;
+  }
+
+  private promptIndexReadyForColdOpen(sessionId: string): boolean {
+    const index = this.promptIndex;
+    return Boolean(
+      index &&
+        index.sessionId === sessionId &&
+        index.generation === this.selectionGeneration &&
+        !index.waitingForAttach &&
+        !index.read &&
+        index.heads !== undefined &&
+        index.olderCursor === undefined &&
+        !this.isPromptIndexPending(sessionId),
+    );
   }
 
   private coldOpenMustDraw(connection: string): boolean {
@@ -12284,6 +12337,7 @@ export class AcpmuxDirectClient {
     if (!sessionId) return false;
     const drawn = this.coldOpenState(sessionId);
     if (connection === "failed") return !drawn.failed;
+    if (this.promptIndexReadyForColdOpen(sessionId) && !drawn.promptIndex) return true;
     if (this.attachedGeneration === this.selectionGeneration) return !drawn.attached;
     if (this.drewKeptTail) return !drawn.tail;
     if (this.adoptingSelectionGeneration === this.selectionGeneration) return !drawn.tail && !drawn.attached;
@@ -12294,8 +12348,8 @@ export class AcpmuxDirectClient {
     for (const check of this.runWaits) check();
     // A hidden page can't paint background streaming updates: keep only the newest reason;
     // showChanged() emits once visible. Never swallow the first cold-open/adoption milestones
-    // (kept tail, live attach, or attach failure) for a newly selected chat, or an adopted spare
-    // stalls `pane.painted` / `chatAttached` while hidden.
+    // (kept tail, live attach, prompt index settled, or attach failure) for a newly selected chat,
+    // or an adopted spare stalls `pane.painted` / `chatAttached` / launch rail snapshots while hidden.
     if (!pageShown() && !this.replayMode && !this.coldOpenMustDraw(connection)) {
       this.observeWorking();
       this.hiddenEmit = connection;
@@ -12306,6 +12360,7 @@ export class AcpmuxDirectClient {
       if (connection === "failed") drawn.failed = true;
       if (this.attachedGeneration === this.selectionGeneration) drawn.attached = true;
       if (this.drewKeptTail) drawn.tail = true;
+      if (this.promptIndexReadyForColdOpen(this.selectedSessionId)) drawn.promptIndex = true;
     }
     this.hiddenEmit = undefined;
     acpmuxPerf.timed("client.emit", () => this.emitNow(connection));
@@ -17881,15 +17936,21 @@ export class AcpmuxDirectClient {
     const index = this.promptIndex;
     const current = index && index.sessionId === sessionId && index.generation === this.selectionGeneration;
     const connected = this.socket?.readyState === WebSocket.OPEN;
-    // Wait until the socket is open so a pre-connect kept tail does not poison `promptIndex` with
-    // `failed: true`. A failed read retries past its back-off; if backfill/loadOlder overtook the
-    // initial 1-page index cursor, fetch the remaining prompt-index pages so earlier prompts appear.
-    if (connected) {
+    // Wait until the socket is open (and `_acpmux/attach` has been dispatched for session-scoped
+    // `_acpmux/prompt_index`) so a pre-attach kept-tail draw never triggers `transport.session_not_in_pane`.
+    const attachReady =
+      !this.promptIndexEndpointSupported ||
+      this.attachSentGeneration === this.selectionGeneration ||
+      this.attachedGeneration === this.selectionGeneration;
+    if (connected && attachReady) {
       if (!current) void this.readPromptIndex(sessionId, cursorSeq, 0, true);
+      else if (index.waitingForAttach && this.attachedGeneration === this.selectionGeneration && !index.read)
+        void this.readPromptIndex(sessionId, cursorSeq, index.tries, true);
       else if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt)
         void this.readPromptIndex(sessionId, cursorSeq, index.tries, true);
       else if (
         !index.failed &&
+        !index.waitingForAttach &&
         !index.read &&
         index.olderCursor !== undefined &&
         before <= index.olderCursor &&
@@ -18006,22 +18067,39 @@ export class AcpmuxDirectClient {
     return false;
   }
 
+  private resumePromptIndexAfterAttach(sessionId: string, generation: number): void {
+    if (
+      !this.promptIndexEndpointSupported ||
+      this.closed ||
+      this.selectedSessionId !== sessionId ||
+      this.selectionGeneration !== generation ||
+      this.socket?.readyState !== WebSocket.OPEN
+    )
+      return;
+    const index = this.promptIndex;
+    const current = index && index.sessionId === sessionId && index.generation === generation;
+    if (!current) {
+      const cursor = this.promptHistoryBefore(sessionId) ?? this.firstSeq ?? Number.MAX_SAFE_INTEGER;
+      void this.readPromptIndex(sessionId, cursor, 0, true);
+      return;
+    }
+    if ((index.waitingForAttach || index.failed) && !index.read) {
+      const cursor = this.promptHistoryBefore(sessionId) ?? this.firstSeq ?? Number.MAX_SAFE_INTEGER;
+      void this.readPromptIndex(sessionId, cursor, index.waitingForAttach ? index.tries : 0, true);
+    }
+  }
+
   /// The chat's prompt count from its summary (`turnCount`) while the rail lacks some prompts:
   /// older history is left and the index has not answered, or the daemon has none. The rail gets
   /// full height on the first frame (snapshot `promptCount`; Leo, 2026-11-01: "i also want the left
   /// scroll rail to be starting off to its max height if there truly are that many prompts in the chat").
   private promptCountAwaited(): number | undefined {
     const sessionId = this.selectedSessionId;
-    if (!sessionId || this.promptIndexEndpointSupported || !this.promptHistoryBefore(sessionId)) return undefined;
+    if (!sessionId || !this.promptHistoryBefore(sessionId)) return undefined;
     const index = this.promptIndex;
-    if (
-      index?.heads &&
-      !index.failed &&
-      index.olderCursor === undefined &&
-      index.sessionId === sessionId &&
-      index.generation === this.selectionGeneration
-    )
-      return undefined;
+    const current = index && index.sessionId === sessionId && index.generation === this.selectionGeneration;
+    if (this.promptIndexEndpointSupported && !(current && index.failed)) return undefined;
+    if (current && index.heads && !index.failed && index.olderCursor === undefined) return undefined;
     const summary = this.summary?.sessionId === sessionId ? this.summary : undefined;
     const count = Number(summary?.turnCount ?? 0);
     return count > 0 ? count : undefined;
@@ -18358,6 +18436,28 @@ export class AcpmuxDirectClient {
             return;
           }
           const msg = String(error?.message ?? "");
+          if (error?.code === "transport.session_not_in_pane") {
+            // `_acpmux/prompt_index` is session-scoped in `AgentPaneTransport`: if it raced ahead
+            // of `_acpmux/attach`, wait cleanly for `resumePromptIndexAfterAttach` without burning
+            // retries. If attach already settled yet the transport still refused (e.g. non-gesture
+            // tab switch), fall back for this session to non-session-scoped `_acpmux/events`
+            // without permanently disabling `_acpmux/prompt_index` for other sessions.
+            if (this.attachedGeneration !== entry.generation) {
+              entry.waitingForAttach = true;
+              entry.read = undefined;
+              entry.cancel = undefined;
+              entry.tries = Math.max(0, entry.tries - 1);
+              settle(false);
+              return;
+            }
+            const fallbackBefore = this.promptHistoryBefore(entry.sessionId);
+            if (fallbackBefore) {
+              readPage(fallbackBefore);
+              return;
+            }
+            finishWithHeads([], false, undefined);
+            return;
+          }
           if (
             error?.code === -32601 ||
             error?.code === "transport.intent_invalid" ||
@@ -18610,13 +18710,32 @@ export class AcpmuxDirectClient {
     return "stale";
   }
 
+  /// Computes the next backward `j1:` native cursor for Codex/Pi seeked windows using
+  /// `promptIndex.heads`, stepping back by `SEEK_OLDER_TURNS` prompts so scrolling up past any
+  /// seeked Codex/Pi tick pages older turns seamlessly.
+  private priorNativeSeekCursor(
+    heads: PromptHeads | undefined,
+    beforeHeadIndex: number,
+  ): { before: number; mark: string } | undefined {
+    if (!heads || beforeHeadIndex <= 0) return undefined;
+    const prevIdx = Math.max(0, beforeHeadIndex - 10);
+    const prevLoc = PromptHeads.nativeAt(heads, prevIdx);
+    if (!prevLoc) return undefined;
+    return {
+      before: Math.max(1, prevLoc.before || prevLoc.end),
+      mark: `j1:${prevLoc.family}:${prevLoc.depth}:${prevLoc.offset}`,
+    };
+  }
+
   /// O(1) direct seek into an unadopted native transcript (`claude`, `codex`, or `pi`) using a
   /// `j1:<family>:<depth>:<offset>` cursor on `_acpmux/native_history`. Works seamlessly from
   /// both v1 and v2 `chatRows` views in 1 RPC (~2 ms).
   private async jumpNativeWindow(
     sessionId: string,
     generation: number,
+    epoch: number,
     loc: { family: "claude" | "codex" | "pi"; depth: number; offset: number; end: number; before: number },
+    headAt: number,
   ): Promise<boolean> {
     const before = Math.max(1, loc.before || loc.end);
     const mark = `j1:${loc.family}:${loc.depth}:${loc.offset}`;
@@ -18626,7 +18745,13 @@ export class AcpmuxDirectClient {
     } catch {
       return false;
     }
-    if (this.closed || generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
+    if (
+      this.closed ||
+      generation !== this.selectionGeneration ||
+      this.selectedSessionId !== sessionId ||
+      epoch !== this.jumpEpoch
+    )
+      return false;
     const page = records(result?.events).sort((a, b) => a.seq - b.seq);
     if (page.length === 0) return false;
     if (this.chatRows.holds(sessionId)) {
@@ -18650,10 +18775,15 @@ export class AcpmuxDirectClient {
     this.historyEpoch += 1;
     const nextBefore = Number(result?.before);
     const nextMark = typeof result?.mark === "string" ? result.mark : undefined;
+    const fallbackOlder =
+      !(Number.isFinite(nextBefore) && nextBefore > 0)
+        ? this.priorNativeSeekCursor(this.promptIndex?.heads, headAt)
+        : undefined;
     this.nativeNext = {
       epoch: this.historyEpoch,
-      before: Number.isFinite(nextBefore) && nextBefore > 0 ? nextBefore : 0,
-      mark: nextMark,
+      before:
+        Number.isFinite(nextBefore) && nextBefore > 0 ? nextBefore : (fallbackOlder?.before ?? 0),
+      mark: Number.isFinite(nextBefore) && nextBefore > 0 ? nextMark : fallbackOlder?.mark,
     };
     this.olderCarry = undefined;
     this.cancelOlderPaging();
@@ -18707,18 +18837,19 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     const sessionId = this.selectedSessionId;
     if (!sessionId) return false;
+    const epoch = ++this.jumpEpoch;
     const heads = this.promptIndex?.heads;
     const headAt = heads ? PromptHeads.indexOfSeq(heads, seq) : -1;
 
     // 1. Native transcript prompt (`seq < 1`): O(1) direct seek via `j1:` on `_acpmux/native_history`.
     if (seq < 1 && heads && headAt >= 0) {
       const nativeLoc = PromptHeads.nativeAt(heads, headAt);
-      if (nativeLoc) return this.jumpNativeWindow(sessionId, generation, nativeLoc);
+      if (nativeLoc) return this.jumpNativeWindow(sessionId, generation, epoch, nativeLoc, headAt);
     }
 
     // 2. If we are currently viewing a historical jump window and jumping forward to a newer event:
     if (this.newerLeft && !this.chatRows.holds(sessionId) && seq > this.newerLeft.after) {
-      return this.jumpNewer(seq);
+      return this.jumpNewer(seq, epoch);
     }
 
     // 3. v2 `chatRows` view: if the target is already in the mounted store window, return immediately;
@@ -18732,7 +18863,8 @@ export class AcpmuxDirectClient {
       }
       if (seq >= 1) {
         const page = await this.fetchIndexedSeqPage(sessionId, generation, seq, heads, headAt);
-        if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
+        if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId || epoch !== this.jumpEpoch)
+          return false;
         if (page.some((event) => event.seq === seq) && this.replayThrough === undefined) {
           this.chatRows.leaveForJump(sessionId);
           this.leftStoreForJump = true;
@@ -18746,7 +18878,8 @@ export class AcpmuxDirectClient {
     // 4. v1 view: O(1) direct seek for `events.jsonl` prompts (`seq >= 1`).
     if (headAt >= 0 && seq >= 1) {
       const page = await this.fetchIndexedSeqPage(sessionId, generation, seq, heads, headAt);
-      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
+      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId || epoch !== this.jumpEpoch)
+        return false;
       if (page.some((event) => event.seq === seq)) {
         // Far (or jumping out of a native window): mount the target page directly as the held window.
         if (this.jumpWindow(page, seq, (this.events[0]?.seq ?? 1) < 1)) return held();
@@ -18760,8 +18893,15 @@ export class AcpmuxDirectClient {
     for (;;) {
       const from = this.firstSeq;
       if (held()) return true;
-      if (generation !== this.selectionGeneration || from === undefined || !this.canPageOlder()) return false;
+      if (
+        generation !== this.selectionGeneration ||
+        epoch !== this.jumpEpoch ||
+        from === undefined ||
+        !this.canPageOlder()
+      )
+        return false;
       await this.loadOlder(seq);
+      if (epoch !== this.jumpEpoch) return false;
       if (this.firstSeq === from) return held();
     }
   }
@@ -19180,8 +19320,20 @@ export class AcpmuxDirectClient {
       const next = Number(result?.before);
       // Cursor goes back or ends; resumes chain on (hub/native_history_chain.rs).
       const olderTranscript = result?.olderTranscript !== undefined && result?.olderTranscript !== null;
-      before = Number.isFinite(next) && next > 0 && (next < before || olderTranscript) ? next : 0;
-      mark = typeof result?.mark === "string" ? result.mark : undefined;
+      const askedSeek = typeof mark === "string" && mark.startsWith("j1:");
+      if (Number.isFinite(next) && next > 0 && (next < before || olderTranscript)) {
+        before = next;
+        mark = typeof result?.mark === "string" ? result.mark : undefined;
+      } else if (askedSeek && page.length > 0 && this.promptIndex?.heads) {
+        const firstPrompt = page.find((e) => e.kind === "user_message");
+        const firstIdx = firstPrompt ? PromptHeads.indexOfSeq(this.promptIndex.heads, firstPrompt.seq) : -1;
+        const prior = this.priorNativeSeekCursor(this.promptIndex.heads, firstIdx);
+        before = prior?.before ?? 0;
+        mark = prior?.mark;
+      } else {
+        before = 0;
+        mark = typeof result?.mark === "string" ? result.mark : undefined;
+      }
       if (older.some(startsTurn)) break;
     }
     this.nativeNext = { epoch, before: before ?? 0, mark };

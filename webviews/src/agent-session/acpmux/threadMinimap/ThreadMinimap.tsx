@@ -30,7 +30,7 @@ import {
   stopScroll,
   scrollRunning,
 } from "./scrollMotion";
-import { RAIL_SCROLLS_ATTRIBUTE } from "./railWheel";
+import { RAIL_SCROLLS_ATTRIBUTE, railOwnsWheel } from "./railWheel";
 import { hideOnReaderWheel, ReaderQuiet } from "./readerWheel";
 import type { MoverRide, TranscriptMover } from "./transcriptMover";
 import { wheelPixels } from "../wheelPassThrough";
@@ -157,7 +157,7 @@ type Waiting = {
 };
 /// A prompt row's seq (`user-<seq>`, or an inbox delivery's `user-<seq>:inbox:...`), as bookmarks read it.
 const promptSeq = (id: string) => {
-  const match = /^user-(\d+)/.exec(id);
+  const match = /^user-(-?\d+)/.exec(id);
   return match ? Number(match[1]) : Number.NaN;
 };
 
@@ -435,34 +435,34 @@ function ThreadMinimapView({
     // Default `prompts` mode renders every user/turn prompt in the trajectory (including incoming
     // messages) so the rail never drops turns or disagrees with `promptCount`; explicit `"mine"` or
     // `"received"` filters stay available from the right-click menu.
-    const prompts = () => {
+    const prompts = (fallbackToPrompts = false) => {
       const kept = railEntries(read.turns, read.ticks, 0, "prompts");
-      return { ...own(kept, false), earlier: indexed, later: newer, gaps: false };
+      return { ...own(kept, false), earlier: indexed, later: newer, gaps: false, fallbackToPrompts };
     };
-    if (show === "prompts") return prompts();
+    if (show === "prompts") return prompts(false);
     const persons = { earlier: PromptHeads.persons(indexed), later: PromptHeads.persons(newer) };
     const kept = railEntries(read.turns, read.ticks, 0, show);
     const keptIndexed = keepsIndexed(show) ? (show === "mine" ? persons.earlier : indexed) : PromptHeads.EMPTY;
     const keptNewer = keepsIndexed(show) ? (show === "mine" ? persons.later : newer) : PromptHeads.EMPTY;
     if (kept.ticks.length || keptIndexed.length || keptNewer.length)
-      return { ...own(kept, true), earlier: keptIndexed, later: keptNewer, gaps: true };
-    return prompts();
+      return { ...own(kept, true), earlier: keptIndexed, later: keptNewer, gaps: true, fallbackToPrompts: false };
+    return prompts(true);
   }, [show, read]);
   useLayoutEffect(() => {
     lastEntries.current = named;
   }, [named]);
   // Single source of truth: when `_acpmux/prompt_index` provided an authoritative `backbone` and
-  // we're in compact prompt mode (`prompts` or `mine`), derive the fixed rail directly from
-  // `backbone` and overlay loaded turns onto matching indices instead of splicing arrays.
+  // we're in compact prompt mode (`prompts`, `mine`, or a filter that fell back to `prompts`),
+  // derive the fixed rail directly from `backbone` and overlay loaded turns onto matching indices.
   const activeBackbone = useMemo(() => {
     if (!backbone || backbone.length === 0) return undefined;
-    if (show === "prompts") return backbone;
+    if (show === "prompts" || named.fallbackToPrompts) return backbone;
     if (show === "mine") {
       const persons = PromptHeads.persons(backbone);
       return persons.length > 0 ? persons : backbone;
     }
     return undefined;
-  }, [backbone, show]);
+  }, [backbone, show, named.fallbackToPrompts]);
   const straddled = useMemo(() => {
     if (rows.length === 0) return undefined;
     let firstRowSeq: number | undefined;
@@ -642,6 +642,7 @@ function ThreadMinimapView({
   const [railTarget, setRailTarget] = useState<{ sessionId?: string; row: number } | undefined>(undefined);
   const railTargetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const scrubJumpFrame = useRef<number | undefined>(undefined);
+  const scrubJumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const scrubJumpIndex = useRef<number | undefined>(undefined);
   const clearRailTarget = useCallback(() => {
     if (railTargetTimer.current !== undefined) {
@@ -670,6 +671,7 @@ function ThreadMinimapView({
     () => () => {
       if (railTargetTimer.current !== undefined) clearTimeout(railTargetTimer.current);
       if (scrubJumpFrame.current !== undefined) cancelAnimationFrame(scrubJumpFrame.current);
+      if (scrubJumpTimer.current !== undefined) clearTimeout(scrubJumpTimer.current);
     },
     [],
   );
@@ -944,8 +946,12 @@ function ThreadMinimapView({
     };
     // Captured, so it runs before the transcript's scroll handler and that render finds the band
     // drawn. A wheel glide or jump (scrollMotion.ts) writes the offset in a frame callback whose scroll
-    // event comes a frame late, so it announces its write in that frame too.
-    const manualScroll = () => clearRailTarget();
+    // event comes a frame late, so it announces its write in that frame too. Ignore events originating
+    // inside the rail/strip themselves so browsing the rail never clears an active rail target.
+    const manualScroll = (event: Event) => {
+      if (railOwnsWheel(event) || within(rail.current, event.target) || within(strip.current, event.target)) return;
+      clearRailTarget();
+    };
     node.addEventListener("scroll", scrolled, { capture: true, passive: true });
     node.addEventListener("wheel", manualScroll, { capture: true, passive: true });
     node.addEventListener("touchstart", manualScroll, { capture: true, passive: true });
@@ -1043,11 +1049,12 @@ function ThreadMinimapView({
         earlier: PromptHeads;
         later: PromptHeads;
         promptCount?: number;
+        firstRowSeq?: number;
       }
     | undefined
   >(undefined);
   useLayoutEffect(() => {
-    committedDraw.current = { read, sessionId, earlier, later, promptCount };
+    committedDraw.current = { read, sessionId, earlier, later, promptCount, firstRowSeq: straddled?.firstRowSeq };
   });
   // Whether the transcript's next values change what the rail draws: turns, ticks, or the band of
   // on-screen prompts, read as a render would (`top` above). A token growing the live reply under a
@@ -1069,6 +1076,16 @@ function ThreadMinimapView({
         now.later !== then.later
       )
         return true;
+      if (now.loadedTurns.length === 0) {
+        let nextFirstRowSeq: number | undefined;
+        for (const row of next.rows) {
+          if (typeof row.seq === "number" && Number.isFinite(row.seq)) {
+            nextFirstRowSeq = row.seq;
+            break;
+          }
+        }
+        if (nextFirstRowSeq !== was.firstRowSeq) return true;
+      }
       const {
         turns: all,
         viewportHeight: height,
@@ -1265,7 +1282,10 @@ function ThreadMinimapView({
         waiting.current = pending;
         // A read that stops short of the prompt (no history left, a failed page) drops the jump so it can't fire later.
         const drop = () => {
-          if (waiting.current === pending) waiting.current = undefined;
+          if (waiting.current === pending) {
+            waiting.current = undefined;
+            clearRailTarget();
+          }
         };
         void load(seq).then((held) => {
           if (!held) {
@@ -1393,11 +1413,32 @@ function ThreadMinimapView({
     const index = findPendingIndex(turns);
     if (index < 0) {
       if (pending.held) {
-        const stillUnloaded =
-          (pending.backboneIndex !== undefined && turns.at(pending.backboneIndex) !== undefined) ||
-          (pending.key !== undefined && turns.keyIndex(pending.key) !== undefined) ||
-          turns.keyIndex(`${pending.sessionId ?? ""}#${pending.id}`) !== undefined;
-        if (!stillUnloaded) waiting.current = undefined;
+        // The seek page landed cleanly, yet the exact target index didn't bind (e.g. a rewritten
+        // prompt or filtered turn): land on the nearest bound turn in the loaded window rather than
+        // wedging `waiting.current`, or drop if no bound turn exists.
+        if (pending.backboneIndex !== undefined && turns.boundIndices && turns.boundIndices.length > 0) {
+          let nearest = turns.boundIndices[0]!;
+          let bestDist = Math.abs(nearest - pending.backboneIndex);
+          for (const candidate of turns.boundIndices) {
+            const dist = Math.abs(candidate - pending.backboneIndex);
+            if (dist < bestDist) {
+              bestDist = dist;
+              nearest = candidate;
+            }
+          }
+          waiting.current = undefined;
+          if (moverNow.current) {
+            jump(nearest, pending.how);
+          } else {
+            requestAnimationFrame(() => {
+              if (waiting.current || !rail.current?.isConnected || live.current.sessionId !== pending.sessionId) return;
+              jump(nearest, pending.how);
+            });
+          }
+          return;
+        }
+        waiting.current = undefined;
+        clearRailTarget();
       }
       return;
     }
@@ -1414,7 +1455,7 @@ function ThreadMinimapView({
       const at = findPendingIndex(live.current.turns);
       if (at >= 0) jump(at, pending.how);
     });
-  }, [turns, jump, advance, sessionId]);
+  }, [turns, jump, advance, sessionId, clearRailTarget]);
 
   // Previous/Next Turn (Ctrl-Opt-Up/Down) and Previous/Next Bookmarked Prompt (palette) are bridge commands raising these events. They work with the rail hidden too.
   useEffect(() => {
@@ -1428,20 +1469,47 @@ function ThreadMinimapView({
       const stepping =
         pending.tick !== undefined && performance.now() < pending.until ? tickIndex(keys, pending.tick) : -1;
       const top = Math.min(layoutScrollTop(node), Math.max(0, total - node.clientHeight));
-      // A filtered rail's first kept prompt can lie below the view (model.ts filterTurns): with none at or above the top, forward goes to it (-1) and back has nowhere to go. Unfiltered, that is only the chat's top.
-      const first = all.at(all.pendingCount);
-      const below = filtered && first !== undefined && turnScrollTop(first, tops) > top + LANDING_OFFSET;
-      let reading = below ? -1 : Math.max(0, all.pendingCount - 1);
-      if (stepping >= 0) reading = stepping;
-      else
-        for (let index = all.pendingCount; index < all.length; index += 1)
-          if (turnScrollTop(all.at(index)!, tops) <= top + 1) reading = index;
+      let reading: number;
+      if (stepping >= 0) {
+        reading = stepping;
+      } else if (all.boundIndices) {
+        // Backbone mode: only bound turns have real transcript positions (`index >= 0`); unloaded
+        // turns have `turnScrollTop === 0` and must never match `<= top + 1`.
+        if (all.boundIndices.length > 0) {
+          const firstBound = all.boundIndices[0]!;
+          const firstTurn = all.at(firstBound);
+          const below = filtered && firstTurn !== undefined && turnScrollTop(firstTurn, tops) > top + LANDING_OFFSET;
+          reading = below ? -1 : firstBound;
+          for (const idx of all.boundIndices) {
+            const turn = all.at(idx);
+            if (turn && turn.index >= 0 && turnScrollTop(turn, tops) <= top + 1) reading = idx;
+          }
+        } else if (all.ownerIndex !== undefined) {
+          reading = all.ownerIndex;
+        } else {
+          reading = live.current.onScreen.first;
+        }
+      } else {
+        // A filtered rail's first kept prompt can lie below the view (model.ts filterTurns): with none at or above the top, forward goes to it (-1) and back has nowhere to go. Unfiltered, that is only the chat's top.
+        const first = all.at(all.pendingCount);
+        const below = filtered && first !== undefined && first.index >= 0 && turnScrollTop(first, tops) > top + LANDING_OFFSET;
+        reading = below ? -1 : Math.max(0, all.pendingCount - 1);
+        for (let index = all.pendingCount; index < all.length; index += 1) {
+          const turn = all.at(index);
+          if (turn && turn.index >= 0 && turnScrollTop(turn, tops) <= top + 1) reading = index;
+        }
+      }
+      const readingTurn = reading >= 0 ? all.at(reading) : undefined;
       const start =
         reading < 0
           ? by > 0
             ? 0
             : -1
-          : by > 0 || stepping >= 0 || turnScrollTop(all.at(reading)!, tops) >= top - 1
+          : by > 0 ||
+              stepping >= 0 ||
+              !readingTurn ||
+              readingTurn.index < 0 ||
+              turnScrollTop(readingTurn, tops) >= top - 1
             ? reading + by
             : reading;
       for (let index = start; index >= 0 && index < all.length; index += by) if (matches(index)) return index;
@@ -1464,7 +1532,9 @@ function ThreadMinimapView({
       ["cmux-acpmux-nextBookmarkedPrompt", () => go(target(1, marked), "bookmark")],
     ];
     // The reader's own scroll ends a pending step and any jump awaiting its prompt; its landing would pull them away (cmux#33585).
-    const reader = () => {
+    // Ignore events inside the rail/strip themselves so clicking/wheeling/keying on the rail never aborts an in-flight rail jump.
+    const reader = (event: Event) => {
+      if (railOwnsWheel(event) || within(rail.current, event.target) || within(strip.current, event.target)) return;
       pending.tick = undefined;
       waiting.current = undefined;
     };
@@ -1489,10 +1559,11 @@ function ThreadMinimapView({
   const cardPending = showCard && cardTurn?.pending === true;
   // A card on an indexed turn (no row held) with no reply head reads one bounded page for it, kept per
   // chat in the client's LRU (RFD 0199 4b); the card draws its words once they come.
-  const fallbackSeq =
+  const rawFallbackSeq =
     showCard && cardTurn && !cardTurn.pending && cardTurn.index < 0 && cardTurn.reply.length === 0
       ? turnSeqOf(cardTurn.id)
       : undefined;
+  const fallbackSeq = rawFallbackSeq !== undefined && rawFallbackSeq > 0 ? rawFallbackSeq : undefined;
   const [fallback, setFallback] = useState<{ key: string; reply: ReplyBlock[] } | undefined>(undefined);
   const loadTurnPreviewNow = useRef(loadTurnPreview);
   loadTurnPreviewNow.current = loadTurnPreview;
@@ -1602,11 +1673,15 @@ function ThreadMinimapView({
       const index = Number(row.dataset.tick);
       return Number.isInteger(index) && index >= 0 && index < live.current.turns.length ? index : undefined;
     }
-    // During a fast fling the compositor can bring a virtualized gap spacer under the pointer for
-    // a frame before onScroll commits; resolve its row from `listOrigin` so hover never blinks out.
-    if (clientY !== undefined && target.closest(".acpmux-minimap__gap") !== null && live.current.turns.length > 0) {
-      const under = Math.floor((clientY - listOrigin(node)) / rowPitch);
-      return Math.max(0, Math.min(live.current.turns.length - 1, under));
+    // Any pointer inside the rail list (list padding, `<li>` wrapper, subpixel row gaps, or a
+    // virtualized gap spacer during a fast fling) resolves its row from `listOrigin` so hover,
+    // popover, and clicks never silently drop between rows.
+    const count = live.current.turns.length;
+    if (clientY !== undefined && count > 0) {
+      const relY = clientY - listOrigin(node);
+      if (relY >= 0 && relY < count * rowPitch) {
+        return Math.max(0, Math.min(count - 1, Math.floor(relY / rowPitch)));
+      }
     }
     return undefined;
   };
@@ -1976,6 +2051,10 @@ function ThreadMinimapView({
       cancelAnimationFrame(scrubJumpFrame.current);
       scrubJumpFrame.current = undefined;
     }
+    if (scrubJumpTimer.current !== undefined) {
+      clearTimeout(scrubJumpTimer.current);
+      scrubJumpTimer.current = undefined;
+    }
     const pendingIndex = scrubJumpIndex.current;
     scrubJumpIndex.current = undefined;
     if (pendingIndex !== undefined) {
@@ -2230,7 +2309,7 @@ function ThreadMinimapView({
                 if (!state && hit === undefined) {
                   setHovered(undefined);
                   setCardRow(undefined);
-                  if (!within(card.current, event.relatedTarget)) intend(null);
+                  intend(null);
                   return;
                 }
                 if (!state && hit !== undefined && hit !== hovered) actions.enter(hit);
@@ -2252,19 +2331,39 @@ function ThreadMinimapView({
               setHovered(index);
               setCardRow(index);
               pinRailTarget(index, false);
-              // Decouple right-hand transcript scrolling from pointermove frequency: keep the rail
-              // locked to every pointer event immediately and coalesce transcript jumps to one per frame.
+              // Decouple right-hand transcript scrolling from pointermove frequency: loaded ticks
+              // jump at 1 per frame, while unloaded ticks coalesce on a short dwell timer (and fire
+              // immediately on pointerup in `endScrub`) instead of flooding RPCs every 16 ms.
               scrubJumpIndex.current = index;
-              if (typeof requestAnimationFrame !== "function") {
-                scrubJumpIndex.current = undefined;
-                jump(index, "scrub");
-              } else if (scrubJumpFrame.current === undefined) {
-                scrubJumpFrame.current = requestAnimationFrame(() => {
+              const targetTurn = live.current.turns.at(index);
+              if (targetTurn && targetTurn.index < 0) {
+                if (scrubJumpFrame.current !== undefined) {
+                  cancelAnimationFrame(scrubJumpFrame.current);
                   scrubJumpFrame.current = undefined;
+                }
+                if (scrubJumpTimer.current !== undefined) clearTimeout(scrubJumpTimer.current);
+                scrubJumpTimer.current = setTimeout(() => {
+                  scrubJumpTimer.current = undefined;
                   const latest = scrubJumpIndex.current;
                   scrubJumpIndex.current = undefined;
                   if (latest !== undefined) jump(latest, "scrub");
-                });
+                }, 120);
+              } else {
+                if (scrubJumpTimer.current !== undefined) {
+                  clearTimeout(scrubJumpTimer.current);
+                  scrubJumpTimer.current = undefined;
+                }
+                if (typeof requestAnimationFrame !== "function") {
+                  scrubJumpIndex.current = undefined;
+                  jump(index, "scrub");
+                } else if (scrubJumpFrame.current === undefined) {
+                  scrubJumpFrame.current = requestAnimationFrame(() => {
+                    scrubJumpFrame.current = undefined;
+                    const latest = scrubJumpIndex.current;
+                    scrubJumpIndex.current = undefined;
+                    if (latest !== undefined) jump(latest, "scrub");
+                  });
+                }
               }
             }}
           >

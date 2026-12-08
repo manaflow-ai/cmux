@@ -414,8 +414,8 @@ fn read_seek_window_reader<R: Read>(
 
     let fold_family = if family == TranscriptFamily::Codex { "codex" } else { "claude" };
     let mut fold = Fold::new(fold_family, true);
-    let mut turn_spans: Vec<(u64, u64)> = Vec::new();
-    let mut item_spans: Vec<(u64, u64)> = Vec::new();
+    let mut turn_spans: Vec<(u64, u64, bool)> = Vec::new();
+    let mut item_spans: Vec<(u64, u64, bool)> = Vec::new();
 
     let mut broke_on_lookahead = false;
     while pos < max_end {
@@ -428,21 +428,35 @@ fn read_seek_window_reader<R: Read>(
         pos += n as u64;
         read_bytes += n as u64;
 
+        let is_codex_event = family == TranscriptFamily::Codex
+            && memchr::memmem::find(&line, b"\"event_msg\"").is_some();
         let prev_turns = fold.turns_seen();
         let prev_items = fold.items_seen();
         fold.line(&line);
-        let next_turns = fold.turns_seen();
+        let mut next_turns = fold.turns_seen();
         let next_items = fold.items_seen();
 
         if next_turns > prev_turns {
             for _ in prev_turns..next_turns {
-                turn_spans.push((line_start, pos));
+                turn_spans.push((line_start, pos, is_codex_event));
             }
         }
         if next_items > prev_items {
             for _ in prev_items..next_items {
-                item_spans.push((line_start, pos));
+                item_spans.push((line_start, pos, false));
             }
+        }
+        // When a mid-file Codex direct seek lands on an unannotated `response_item`, promote it
+        // into `turns` immediately so a later annotated item or `event_msg` in the window cannot
+        // discard the clicked target turn in `Fold::finish()`.
+        if family == TranscriptFamily::Codex
+            && turn_spans.is_empty()
+            && next_turns == 0
+            && next_items > 0
+        {
+            fold.promote_codex_items_to_turns();
+            turn_spans.append(&mut item_spans);
+            next_turns = fold.turns_seen();
         }
 
         let started_new = next_turns > prev_turns || next_items > prev_items;
@@ -468,11 +482,50 @@ fn read_seek_window_reader<R: Read>(
     if raw_turns.len() > SEEK_WINDOW_TURNS {
         raw_turns.truncate(SEEK_WINDOW_TURNS);
     }
-    let out = raw_turns
-        .into_iter()
-        .zip(spans.into_iter())
-        .map(|(turn, (offset, end))| SeekTurn { turn, offset, end })
-        .collect();
+
+    let mut out: Vec<SeekTurn> = Vec::with_capacity(raw_turns.len());
+    let mut last_from_event: Option<bool> = None;
+    for (turn, (offset, end, from_event)) in raw_turns.into_iter().zip(spans.into_iter()) {
+        // Match `prompt_index_scan`: skip hidden harness-queued / auto-resume turns (except if
+        // somehow sought directly as the first line with no other turn).
+        if offset > start_offset
+            && (crate::hub::paging::is_auto_resume_prompt_text(&turn.prompt)
+                || (family == TranscriptFamily::Claude
+                    && crate::adopt_replay::harness_queued(&turn.prompt)))
+        {
+            continue;
+        }
+        // Match `prompt_index_scan_codex`: deduplicate consecutive cross-stream dual emissions
+        // (`event_msg/user_message` + annotated `response_item`) for the same turn within 5 s,
+        // folding any tools/answer from the duplicate onto the primary turn.
+        if family == TranscriptFamily::Codex
+            && last_from_event == Some(!from_event)
+            && let Some(prev) = out.last_mut()
+            && prev.turn.prompt.trim() == turn.prompt.trim()
+            && (prev.turn.prompt_at.is_none()
+                || turn.prompt_at.is_none()
+                || (prev.turn.prompt_at.unwrap_or(0) / 1000)
+                    .abs_diff(turn.prompt_at.unwrap_or(0) / 1000)
+                    <= 5)
+        {
+            if !turn.tools.is_empty() {
+                prev.turn.tools.extend(turn.tools);
+            }
+            if !turn.harness.is_empty() {
+                prev.turn.harness.extend(turn.harness);
+            }
+            if !turn.answer.is_empty() {
+                if !prev.turn.answer.is_empty() {
+                    prev.turn.answer.push_str("\n\n");
+                }
+                prev.turn.answer.push_str(&turn.answer);
+                prev.turn.answer_at = turn.answer_at.or(prev.turn.answer_at);
+            }
+            continue;
+        }
+        last_from_event = Some(from_event);
+        out.push(SeekTurn { turn, offset, end });
+    }
     (out, read_bytes)
 }
 

@@ -743,3 +743,165 @@ fn harness_line_origin_rows_are_hidden_from_prompt_index_and_not_person_prompts(
     assert!(!crate::prompt_provenance::persons_prompt_record(&task_note));
     assert!(crate::prompt_provenance::persons_prompt_record(&person));
 }
+
+#[test]
+fn read_seek_window_preserves_claude_image_only_and_codex_mid_file_unannotated_item() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Claude image-only prompt must be seekable directly at its scanned offset.
+    let claude_path = dir.path().join("claude-image.jsonl");
+    {
+        let mut f = File::create(&claude_path).unwrap();
+        writeln!(f, "{}", user_line("first prompt", "2026-12-07T01:00:00.000Z")).unwrap();
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "type": "user",
+                "timestamp": "2026-12-07T01:01:00.000Z",
+                "message": {
+                    "role": "user",
+                    "content": [{ "type": "image", "source": { "type": "base64", "data": "AAAA" } }]
+                }
+            })
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "type": "assistant",
+                "timestamp": "2026-12-07T01:01:05.000Z",
+                "message": { "role": "assistant", "content": [{ "type": "text", "text": "nice screenshot" }] }
+            })
+        )
+        .unwrap();
+    }
+    let meta = std::fs::metadata(&claude_path).unwrap();
+    let (dev, ino) = file_identity(&meta);
+    let scanned = scan_claude_range(&claude_path, 0, meta.len(), false);
+    assert_eq!(scanned.entries.len(), 2);
+    assert_eq!(scanned.entries[1].text, "[image]");
+    let spec = NativeSourceSpec {
+        family: TranscriptFamily::Claude,
+        cache_key: "c-img".into(),
+        depth: 0,
+        path: claude_path,
+        dev,
+        ino,
+        target_len: meta.len(),
+    };
+    let (turns, _) = sources::read_seek_window(&spec, scanned.entries[1].offset).unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].turn.prompt, "[image]");
+    assert_eq!(turns[0].turn.answer, "nice screenshot");
+    assert_eq!(turns[0].offset, scanned.entries[1].offset);
+
+    // 2. Codex mid-file seek landing on an unannotated `response_item` followed by an annotated
+    //    `response_item` + dual-emitted `event_msg` must keep the clicked turn and dedup the pair.
+    let codex_path = dir.path().join("rollout-mixed.jsonl");
+    let target_offset: u64;
+    {
+        let mut f = File::create(&codex_path).unwrap();
+        // Earlier annotated prompt (not read during mid-file seek).
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "type": "response_item",
+                "timestamp": "2026-12-07T02:00:00.000Z",
+                "payload": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{ "type": "input_text", "text": "early annotated" }],
+                    "internal_chat_message_metadata_passthrough": { "content_item_kinds": ["user.text"] }
+                }
+            })
+        )
+        .unwrap();
+        target_offset = f.metadata().unwrap().len();
+        // Unannotated response_item at seek target offset.
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "type": "response_item",
+                "timestamp": "2026-12-07T02:01:00.000Z",
+                "payload": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{ "type": "input_text", "text": "target unannotated" }]
+                }
+            })
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "type": "response_item",
+                "timestamp": "2026-12-07T02:01:05.000Z",
+                "payload": {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{ "type": "output_text", "text": "target answer" }]
+                }
+            })
+        )
+        .unwrap();
+        // Next turn dual-emitted as both event_msg and annotated response_item.
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "type": "event_msg",
+                "timestamp": "2026-12-07T02:02:00.000Z",
+                "payload": { "type": "user_message", "message": "dual turn" }
+            })
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "type": "response_item",
+                "timestamp": "2026-12-07T02:02:01.000Z",
+                "payload": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{ "type": "input_text", "text": "dual turn" }],
+                    "internal_chat_message_metadata_passthrough": { "content_item_kinds": ["user.text"] }
+                }
+            })
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "type": "event_msg",
+                "timestamp": "2026-12-07T02:02:03.000Z",
+                "payload": { "type": "agent_message", "message": "dual answer" }
+            })
+        )
+        .unwrap();
+    }
+    let cmeta = std::fs::metadata(&codex_path).unwrap();
+    let (cdev, cino) = file_identity(&cmeta);
+    let cspec = NativeSourceSpec {
+        family: TranscriptFamily::Codex,
+        cache_key: "cx-mixed".into(),
+        depth: 0,
+        path: codex_path,
+        dev: cdev,
+        ino: cino,
+        target_len: cmeta.len(),
+    };
+    let (cturns, _) = sources::read_seek_window(&cspec, target_offset).unwrap();
+    assert_eq!(cturns.len(), 2, "expected clicked unannotated turn + 1 deduped dual turn");
+    assert_eq!(cturns[0].turn.prompt, "target unannotated");
+    assert_eq!(cturns[0].turn.answer, "target answer");
+    assert_eq!(cturns[0].offset, target_offset);
+    assert_eq!(cturns[1].turn.prompt, "dual turn");
+    assert_eq!(cturns[1].turn.answer, "dual answer");
+}
