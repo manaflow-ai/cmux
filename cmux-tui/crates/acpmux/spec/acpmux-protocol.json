@@ -1297,7 +1297,6 @@
       "name": "_acpmux/wake",
       "params": true,
       "result": true
-
     },
     {
       "kind": "request",
@@ -1808,7 +1807,6 @@
       "result": true
     },
     {
-
       "kind": "request",
       "name": "_acpmux/file_put_status",
       "params": true,
@@ -3200,7 +3198,6 @@
       "name": "_acpmux/read_grant_set",
       "params": true,
       "result": true
-
     },
     {
       "kind": "request",
@@ -3713,7 +3710,6 @@
         "promptFileText": true,
         "promptId": true,
         "promptSuggestion": true,
-
         "provenance": true,
         "reportTo": true,
         "requestId": true,
@@ -4084,7 +4080,6 @@
           "type": [
             "boolean",
             "null"
-
           ]
         },
         "quietHidden": {
@@ -4562,7 +4557,6 @@
         }
       ]
     },
-
     "CustomizeRunParams": {
       "additionalProperties": false,
       "properties": {
@@ -5367,7 +5361,6 @@
         "capsule": true,
         "checkpoint": true,
         "handoffId": true,
-
         "promptId": true,
         "revision": true
       },
@@ -6602,7 +6595,6 @@
         "name",
         "sessionId"
       ],
-
       "type": "object"
     },
     "ModelsParams": {
@@ -10216,7 +10208,6 @@
         },
         "watching": {
           "description": "The family of a conversation another app runs that this chat only shows; null otherwise.",
-
           "type": [
             "string",
             "null"
@@ -11045,7 +11036,6 @@
           ]
         },
         "client": {
-
           "type": "string"
         },
         "prompt": {
