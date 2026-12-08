@@ -9,7 +9,7 @@ use cmux_action_catalog::find;
 use serde_json::Value;
 use std::path::PathBuf;
 
-// affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextActions/Localizable.xcstrings webviews/src/agent-session/acpmux/Localizable.xcstrings.d/chatMenu.copyLink.xcstrings webviews/src/agent-session/acpmux/Localizable.xcstrings.d/sessionInfo.changes.copyLink.xcstrings Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Resources/CloudTeam.xcstrings Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Resources/CmuxHome.xcstrings
+// affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextActions/Localizable.xcstrings webviews/src/agent-session/acpmux/Localizable.xcstrings.d/chatMenu.copyLink.xcstrings webviews/src/agent-session/acpmux/Localizable.xcstrings.d/sessionInfo.changes.copyLink.xcstrings Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Resources/CmuxHome.xcstrings
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }

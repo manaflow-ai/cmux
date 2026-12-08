@@ -862,10 +862,7 @@ class PullRequestTiers(unittest.TestCase):
             self.assertTrue(_runs(line, token, "x.sh"), line)
         self.assertTrue(_runs('source "$(dirname "${BASH_SOURCE[0]}")/lib/x.sh"', "lib/x.sh", "y.sh"))
         self.assertFalse(_runs('cp "${ROOT}/scripts/x.sh" out', "scripts/x.sh", "y.sh"))
-        # Two scripts deep: reload.sh runs build-acpmux.sh, which runs or sources these.
-        self.assertIn("scripts/cmux-next/build-acpmux.sh", reads)
-        self.assertIn("scripts/ci/tailnet-go.sh", reads)
-        self.assertIn("scripts/ci/acpmux-build-features.sh", reads)
+        # reload.sh stopped building acpmux (#77056), so build-acpmux.sh and what it sources are no longer read.
         bundle = route_module.WEBVIEW + route_module.BUNDLE_INPUTS + route_module.CHECKED_WEB_BUNDLES
         in_bundle = lambda path: any(fnmatch.fnmatch(path, p) for p in bundle)  # noqa: E731
         # ci-web's bundle --check stands in for the app compile for the web bundles' own inputs, and for what
@@ -1520,14 +1517,15 @@ class WorkflowRoute(unittest.TestCase):
         self.assertEqual((result["native"], result["scheme"], result["swift"]), ("true", "true", alone["swift"]))
 
     def test_the_job_tiers_cover_what_each_job_gates_on(self):
-        """Each WORKFLOW_JOB_TIERS job is a Mac job of cmux-next.yml, and its tiers include every tier output
-        its `if:` reads, so the tiers a change to it selects make that job run."""
+        """Each WORKFLOW_JOB_TIERS job is a job of cmux-next.yml, and its tiers include every tier output
+        its `if:` reads, so the tiers a change to it selects make that job run. The two compile-fleet jobs ask
+        for plain cmux-linux since #77235: their SwiftPM app compile builds Packages/ only, on the Linux Swift
+        builder, so a Linux-only runs-on is no longer a reason to drop them from the table."""
         from cmux_next_route import WORKFLOW_JOB_TIERS, WORKFLOW_TIER_FIELDS, Route, linux_job
         jobs = yaml_jobs(self.HEAD)
         for job, job_tiers in WORKFLOW_JOB_TIERS.items():
             with self.subTest(job=job):
                 self.assertIn(job, jobs)
-                self.assertFalse(linux_job(jobs[job], ROOT), f"{job} runs only on Linux")
                 self.assertTrue(set(job_tiers) <= set(WORKFLOW_TIER_FIELDS) and all(hasattr(Route(), t) for t in job_tiers))
                 read = set(re.findall(r"needs\.path_route\.outputs\.(\w+)", str(jobs[job].get("if", ""))))
                 self.assertLessEqual(read & set(WORKFLOW_TIER_FIELDS), set(job_tiers))

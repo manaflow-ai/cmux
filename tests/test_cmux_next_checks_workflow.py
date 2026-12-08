@@ -1263,8 +1263,9 @@ class PathRoutingStructure(unittest.TestCase):
         # tip-swift-admission runs first since cmux#73232; the head check is the step with id `head`.
         head = next(step for step in preflight["steps"] if step.get("id") == "head")
         self.assertIn("github.sha", head["env"]["SHA"])
-        self.assertIn("git", head["run"])
-        self.assertIn("ls-remote", head["run"])
+        # #74900 (Leo: stop superseding a push because it is outdated): no branch-head lookup; only the Swift
+        # tip verdict and the post-merge batch window skip a push's Mac work.
+        self.assertNotIn("ls-remote", head["run"])
         self.assertIn("current", preflight["outputs"])
         for job_id in ("macos-placement", "swift-test", "daemon-test", "generated-files", "release-compile", "cmux-scheme-compile"):
             job = jobs[job_id]
@@ -1450,14 +1451,14 @@ class PathRoutingStructure(unittest.TestCase):
         self.assertNotIn("next-batch", jobs["request-cmux-next-dev-publish"]["if"])
 
     def test_branch_lookup_uses_git_https_basic_auth_and_a_timeout(self):
-        for filename, job_id, step_id in (("cmux-next.yml", "push-head-preflight", "head"),
-                                          ("cmux-tui-artifacts.yml", "tree-preflight", "inspect")):
+        # push-head-preflight looks up no branch head since #74900; tree-preflight's tree_fetch still does.
+        for filename, job_id, step_id in (("cmux-tui-artifacts.yml", "tree-preflight", "inspect"),):
             document = load_yaml((WORKFLOW.parent / filename).read_text())
             script = preflight_step(document, job_id, step_id)["run"]
             with self.subTest(workflow=filename):
                 self.assertIn("Authorization: Basic", script)
                 self.assertIn("x-access-token:%s", script)
-                self.assertIn("timeout 15 git", script)
+                self.assertIn("timeout --kill-after=2", script)
                 self.assertNotIn("Authorization: Bearer", script)
 
 
@@ -1697,8 +1698,10 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
     def test_current_push_keeps_native_compile(self):
         self.assertEqual(self.run_preflight()["current"], "true")
 
-    def test_superseded_push_is_not_current(self):
-        self.assertEqual(self.run_preflight(remote="b" * 40)["current"], "false")
+    def test_outdated_push_stays_current(self):
+        # #74900 (Leo: stop superseding a push because it is outdated): a branch head that moved on no longer
+        # turns the older push's Mac work off.
+        self.assertEqual(self.run_preflight(remote="b" * 40)["current"], "true")
 
     def test_ref_lookup_failure_keeps_current_compile_enabled(self):
         self.assertEqual(self.run_preflight(remote="")["current"], "true")
@@ -1733,10 +1736,12 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
         self.assertEqual(output["run_macos"], "true")
         self.assertEqual(output["superseded"], "false")
 
-    def test_same_tree_superseded_push_skips_complete_tree_build(self):
+    def test_same_tree_outdated_push_still_skips_complete_tree_build(self):
+        # #76246: no superseded-push skip in inspect (a started tree build finishes, then the head builds); a
+        # published tree still needs no Mac build, so the outdated push is not marked superseded.
         output = self.run_preflight(artifacts=True, remote="b" * 40, published=True)
         self.assertEqual(output["run_macos"], "false")
-        self.assertEqual(output["superseded"], "true")
+        self.assertEqual(output["superseded"], "false")
 
     def test_distinct_tree_superseded_push_keeps_missing_tree_build(self):
         output = self.run_preflight(artifacts=True, remote="b" * 40, remote_tree_key="3" * 40)
@@ -2077,7 +2082,7 @@ class FastTierBuildsLibghosttyVt(unittest.TestCase):
 
     @staticmethod
     def tier_run(job: dict) -> str:
-        return next(step["run"] for step in job["steps"] if "scripts/cmux-next/fast-tier.py" in step.get("run", ""))
+        return next(step["run"] for step in job["steps"] if "scripts/cmux-next/fast-tier.py --" in step.get("run", ""))
 
     def test_the_cargo_job_can_build_cmux_tui_core(self):
         """cmux-tui-core's ghostty-vt-sys builds libghostty-vt from the ghostty-next gitlink with
