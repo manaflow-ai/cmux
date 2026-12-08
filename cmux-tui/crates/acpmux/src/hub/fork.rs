@@ -1642,21 +1642,9 @@ impl Hub {
                 meta.modes.get_or_insert_with(|| json!({}))["currentModeId"] = json!(mode);
             }
         }
-        // The picked effort when the fork names one (cmux#77313); otherwise the parent chat's
-        // effort where the new harness has that level (dropped, a Claude chat on `low` forked onto
-        // Codex ran at Codex's default, Leo's ask c-0e429cbe77). Claude Code takes plain levels at
-        // spawn; other harnesses (and Ultracode / pooled Claude) take them once up (below).
-        let explicit_effort = target.effort.as_deref().filter(|e| *e != "default");
-        let inherited_effort = if target.effort.is_none() {
-            parent
-                .as_deref()
-                .and_then(|id| self.resolve(id).ok())
-                .and_then(|p| chat_effort(&p.meta()))
-                .filter(|e| e != "default")
-        } else {
-            None
-        };
-        let effort = explicit_effort.map(str::to_owned).or(inherited_effort);
+        // The picked effort when named (cmux#77313), else the parent chat's effort.
+        let (effort, explicit_effort) =
+            self.resolve_retarget_effort(parent.as_deref(), target.effort.as_deref());
         if target.profile.kind == crate::config::HarnessKind::ClaudeStdio
             && let Some(e) =
                 effort.as_deref().filter(|e| crate::claude_stdio::takes_effort_at_spawn(e))
@@ -1702,7 +1690,7 @@ impl Hub {
             );
         }
         if let Some(e) = effort.as_deref() {
-            Box::pin(self.apply_fork_effort(fork, e, explicit_effort.is_some())).await;
+            Box::pin(self.apply_fork_effort(fork, e, explicit_effort)).await;
         }
         // The chat's own level, as a chat it starts inherits it (`start_mode.rs` "Inherit"): its
         // mode where the new harness has it, its full access, its asking, else the harness's own
@@ -1746,80 +1734,6 @@ impl Hub {
         }
         Ok(())
     }
-
-    /// Applies `effort` to a started fork when not already spawned on it. An explicit effort from
-    /// the caller applies whenever the harness lists it or exposes an effort option; an inherited
-    /// parent effort applies only when the target harness lists that level.
-    pub(super) async fn apply_fork_effort(
-        self: &Arc<Self>,
-        fork: &Arc<Session>,
-        effort: &str,
-        explicit: bool,
-    ) {
-        let spawned_on = {
-            let m = fork.meta();
-            m.effort_request.as_deref() == Some(effort)
-                && super::model_options::current_effort(&m).as_deref() == Some(effort)
-        };
-        if spawned_on {
-            fork.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effort =
-                Some(effort.to_owned());
-            return;
-        }
-        if !explicit && chat_effort(&fork.meta()).as_deref() == Some(effort) {
-            return;
-        }
-        let allowed = {
-            let m = fork.meta();
-            effort_listed(&m, effort)
-                || (explicit
-                    && m.config_options
-                        .as_deref()
-                        .and_then(Value::as_array)
-                        .and_then(|opts| super::model_options::effort_option_id(opts))
-                        .is_some())
-        };
-        if !allowed {
-            return;
-        }
-        if let Err(err) = Box::pin(self.set_config(fork, "effort", json!(effort))).await {
-            tracing::warn!(session = %fork.id, effort = %effort, "fork effort skipped: {}", err.message);
-            self.append(
-                fork,
-                "mux",
-                "start_default_skipped",
-                json!({"effort": effort, "error": err.message}),
-            );
-        }
-    }
-}
-
-/// The thinking effort `m` runs at: Claude Code's (Ultracode too), else the value of its effort
-/// option, whatever the harness calls it (`reasoning_effort` in Codex, `thinking_level` in
-/// Antigravity, or category `thought_level`).
-fn chat_effort(m: &SessionMeta) -> Option<String> {
-    super::model_options::current_effort(m).or_else(|| {
-        let opts = m.config_options.as_deref().and_then(Value::as_array)?;
-        let id = super::model_options::effort_option_id(opts)?;
-        super::model_options::current_option(m, &id)
-    })
-}
-
-/// Whether `m`'s effort option lists `effort` as a value (including Claude Code's `ultracode`
-/// when both the `ultracode` switch and `xhigh` are offered).
-fn effort_listed(m: &SessionMeta, effort: &str) -> bool {
-    let Some(opts) = m.config_options.as_deref().and_then(Value::as_array) else { return false };
-    if effort == crate::claude_stdio::ULTRACODE {
-        return opts.iter().any(|o| {
-            o.get("id").and_then(Value::as_str) == Some(crate::claude_stdio::ULTRACODE_OPTION)
-        }) && effort_listed(m, "xhigh");
-    }
-    let Some(id) = super::model_options::effort_option_id(opts) else { return false };
-    opts.iter()
-        .find(|o| o.get("id").and_then(Value::as_str) == Some(id.as_str()))
-        .is_some_and(|o| {
-            crate::model_catalog::choices(o).iter().any(|(value, _)| value == effort)
-        })
 }
 
 /// A fork that is its parent's sub-session ([`Hub::fork_with_boundary`]).
