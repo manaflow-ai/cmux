@@ -447,7 +447,7 @@ export function knownMachines(
     if (peer) add(peer, chat.host ?? peer, !chat.peer);
   }
   // One name, one row: an unlisted chat peer is labelled by its host, which may equal a listed
-  // machine's name. That row then adds its peer ("a fleet host (cmux16-tailnet)"), so no two rows read alike.
+  // machine's name. That row then adds its peer ("a fleet host (a second fleet host)"), so no two rows read alike.
   const named = new Map<string, number>();
   for (const machine of machines) {
     const key = machine.label.toLowerCase();
