@@ -47,7 +47,7 @@ OVERFLOW_SWITCH = re.compile(
     # fallback off container/lane-host runners without Docker.
     # A gate job's fleet fallback may be the gate label on attempt 1 and Namespace on a re-run (owned_linux_spill.rung):
     # Leo, 2026-12-08, "I think it's fine to go to blacksmith or namespace at the least".
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-need-gate(?:-control)?)'|"
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?)'|"
     r"github\.run_attempt\s*==\s*1\s*&&\s*'cmux-need-gate'\s*\|\|\s*'nscloud-ubuntu-[\w.-]+'|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
     r"\s*}}\s*(?:\s#.*)?$")
@@ -207,6 +207,7 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.LINUX_RUNNER || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-has-docker' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
@@ -220,6 +221,12 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertGreater(sum(linux_variable_lines().values()), 0)
+
+    def test_docker_container_routes_use_single_capability_label(self) -> None:
+        values = list(runs_on_values((WORKFLOWS / "cmux-projection-publish.yml").read_text(encoding="utf-8")))
+        projection = next(value for value in values if "cmux-has-docker" in value)
+        self.assertIn("|| 'cmux-has-docker'", projection)
+        self.assertNotIn("fromJSON('[\"cmux-linux\",\"cmux-has-docker\"]')", projection)
 
     def test_a_matrix_runner_is_read_once_per_value(self) -> None:
         text = """jobs:
