@@ -185,15 +185,32 @@ final class ProfileBadgeView: NSView {
 
     override func updateLayer() {
         performWithTheme {
-            let plate = badge?.plate ?? color?.fill ?? Palette.hoverFill
+            let newTab = isInNewTabRow
+            let isDefaultNeutral = badge?.isIncognito != true && color == nil
+            let plate: NSColor = if isDefaultNeutral && newTab {
+                OmnibarStyle.newTabProfilePlate
+            } else {
+                badge?.plate ?? color?.fill ?? Palette.hoverFill
+            }
             layer?.backgroundColor = plate.cgColor
             // The bar's ink on this plate over every ground the bar shows (`OmnibarInk`), not the theme's secondary
             // text, which a color plate or the bar's lift could take under 4.5:1 (issue 50986). Incognito's plate is
             // the primary text, so its glyph takes the ink made for that plate.
-            let ink = badge?.isIncognito == true ? Palette.textOnPrimary : OmnibarStyle.ink.iconColor(on: [plate], bare: false)
+            let ink: NSColor = if badge?.isIncognito == true {
+                Palette.textOnPrimary
+            } else if isDefaultNeutral {
+                newTab ? OmnibarStyle.newTabMutedInk : OmnibarStyle.iconInk
+            } else {
+                OmnibarStyle.ink.iconColor(on: [plate], bare: false)
+            }
             label.textColor = ink
             symbol.contentTintColor = ink
         }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateLayer()
     }
 
     /// A theme repaint skips a badge outside a window: entering one redraws it in the shown theme's ink.

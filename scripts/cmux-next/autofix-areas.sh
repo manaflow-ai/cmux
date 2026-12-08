@@ -63,8 +63,9 @@ area fmt 'cmux-tui/|Native/OptChat/'
 area locks '(.*/)?Cargo\.(toml|lock)$'
 # The acpmux protocol IR and ABI surface (base-autofix.sh --acpmux-ir): everything the IR is made of lives in the
 # acpmux crate, plus schemars in the lockfile (cmux-tui-spec.yml acpmux-protocol-ir); the surface check is
-# cmux-api-compat's.
-area acpmuxir 'cmux-tui/crates/(acpmux|cmux-api-compat)/|cmux-tui/Cargo\.lock$'
+# cmux-api-compat's. The same repair writes the wire manifests (cmux-tui/spec/wire), from acpmux, cmux-remote-protocol
+# and cmux-transport's relay frame, and the manifests themselves (a merge that kept one side).
+area acpmuxir 'cmux-tui/crates/(acpmux|cmux-api-compat|cmux-remote-protocol|cmux-transport|cmux-wire-lockstep)/|cmux-tui/spec/wire/|cmux-tui/Cargo\.lock$'
 # The phone's app-level API contract (base-autofix.sh --phone-api): built from the SDK schema and the acpmux IR, so
 # every input of the sdk and acpmuxir repairs, which regenerate them in the same run, plus hostd's allow lists and
 # the lowering in cmux-mobile-host and cmux-mobile-api, and their workspace's lock.
@@ -79,4 +80,6 @@ area clippy 'cmux-tui/.*\.rs$'
 # The iPhone app's uniffi Swift bindings (scripts/ios-ffi-bindings.sh): the FFI crate, the crates it
 # builds on, their workspace, and the committed copy itself (a merge that kept one side).
 area iosffi 'cmux-next-ios/rust/(Cargo\.(toml|lock)|rust-toolchain\.toml|crates/)|cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/|scripts/ios-ffi-bindings\.sh'
+# The ObjC selector table's probe answers (base-autofix-repair.sh OBJC_PROBE_ANSWERS): the table itself.
+area objcprobe 'scripts/cmux-next/objc-selector-table\.json$'
 area jobinputs '\.github/workflows/|scripts/ci/(fast-check-inputs|affected-jobs|job-inputs-always|pr_router)\.json$|scripts/ci/job_inputs\.py$'

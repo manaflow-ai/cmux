@@ -3,9 +3,9 @@ import Foundation
 /// The rows a full-screen app's area shows while the Mac redraws it at the
 /// page's new rows (design/terminal M-BLACK).
 ///
-/// The soft keyboard never changes the rows (`TerminalGridSizing`), but a
-/// chrome change does (Hide Toolbar, a tab's insets, the composer's resting
-/// height). The grid on screen is still the Mac's old one until the resize's
+/// The soft keyboard (a full-screen app gets the rows above it,
+/// `TerminalGridSizing`) and a chrome change (Hide Toolbar, a tab's insets,
+/// the composer's resting height) change the rows. The grid on screen is still the Mac's old one until the resize's
 /// mirror reset and replay are in (a settle and a round trip later). Sized to
 /// the new rows at once, the area showed the old grid off the composer, or
 /// over a band of black with the letterbox note ("53×25 · set by another

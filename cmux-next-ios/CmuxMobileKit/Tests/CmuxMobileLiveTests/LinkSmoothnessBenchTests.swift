@@ -12,7 +12,11 @@ import Testing
 /// the median time to the answer (or to the error).
 ///
 /// Deadlines are a tenth of the app's (a 2 s read instead of 20 s, a 0.6 s stall instead of 6 s,
-/// a 1 s grace instead of 10 s), so the suite stays quick; the shape is the same.
+/// a 1 s grace instead of 10 s), so the suite stays quick; the shape is the same. The steady
+/// hub's grace and stall watch run on a ``LinkTestClock`` the scenario moves once the read waits on
+/// it, so what they assert is the same on a loaded runner (T38: the grace ran out before a busy
+/// runner brought the channel back, and `during_reconnect` answered 0 of 5); the medians they
+/// print are wall-clock time and only printed.
 @MainActor
 @Suite(.serialized) struct LinkSmoothnessBenchTests {
     static let trials = 5
@@ -66,20 +70,33 @@ import Testing
         var median: Double { millis.sorted()[millis.count / 2] }
     }
 
-    func hub(steady: Bool) -> AcpmuxHub {
+    func hub(steady: Bool, clock: any Clock<Duration> = ContinuousClock()) -> AcpmuxHub {
         let hub = AcpmuxHub()
         hub.steadyReads = steady
         hub.readyGrace = .seconds(1)
         hub.stallAfter = .milliseconds(600)
+        hub.steadyClock = clock
         return hub
     }
 
-    /// One chat-list read as the Chats list asks for it, timed.
-    func read(_ hub: AcpmuxHub, into outcome: inout Outcome) async {
+    /// One chat-list read as the Chats list asks for it, timed. `moving`: once the read waits on
+    /// the hub's steady clock (its stall watch, or its grace for a channel), that clock moves by
+    /// the given time, as the app's would.
+    func read(_ hub: AcpmuxHub, into outcome: inout Outcome, moving: (clock: LinkTestClock, by: Duration)? = nil) async {
         let clock = ContinuousClock()
         let start = clock.now
+        let request = Task { @MainActor in
+            try await hub.request("_acpmux/sessions", .object(["limit": .number(100)]), timeout: Self.readTimeout)
+        }
+        if let moving {
+            var watchdog = AwakeDeadline(.seconds(60))
+            while moving.clock.nextDeadline == nil, watchdog.hasTimeLeft() {
+                try? await Task.sleep(for: .milliseconds(2)) // test: the poll interval of a watchdog wait, not a timing
+            }
+            moving.clock.advance(by: moving.by)
+        }
         do {
-            _ = try await hub.request("_acpmux/sessions", .object(["limit": .number(100)]), timeout: Self.readTimeout)
+            _ = try await request.value
             outcome.answered += 1
         } catch {
             outcome.errors.append((error as? LinkError)?.code ?? "other")
@@ -102,14 +119,19 @@ import Testing
 
     /// The `acpmux` channel goes quiet while the Mac's link stays up (its heartbeat probes the
     /// link, not the channel). Recovery here is what the coordinator does: a fresh channel.
-    func quietChannel(steady: Bool) async -> Outcome {
+    func quietChannel(steady: Bool, stalls: inout Int) async -> Outcome {
         var outcome = Outcome()
         for _ in 0..<Self.trials {
-            let hub = hub(steady: steady)
+            let clock = LinkTestClock()
+            let hub = hub(steady: steady, clock: clock)
             await hub.bind(BenchMac(.quiet))
-            hub.onStall = { await hub.bind(BenchMac(.healthy)) }
-            await read(hub, into: &outcome)
+            var recovered = 0
+            hub.onStall = { recovered += 1; await hub.bind(BenchMac(.healthy)) }
+            // The steady read's stall watch waits on the clock: the read stalls past it.
+            await read(hub, into: &outcome, moving: steady ? (clock, hub.stallAfter) : nil)
+            stalls += recovered
             await hub.bind(nil)
+            clock.stop()
         }
         return outcome
     }
@@ -128,40 +150,50 @@ import Testing
     }
 
     /// The read is asked while the link comes back (every foreground after the app was in the
-    /// background redials): the channel is bound 300 ms later.
+    /// background redials): the channel is bound 300 ms later. The grace's clock does not move
+    /// here, so the steady read waits for the channel however late a busy runner brings it back;
+    /// `aMacThatIsGoneStillSaysSoWithinTheGrace` is the grace's own test.
     func duringReconnect(steady: Bool) async -> Outcome {
         var outcome = Outcome()
         for _ in 0..<Self.trials {
-            let hub = hub(steady: steady)
+            let clock = LinkTestClock()
+            let hub = hub(steady: steady, clock: clock)
             let comesBack = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(300))
+                try? await Task.sleep(for: .milliseconds(300)) // test: the modeled redial, 300 ms
                 await hub.bind(BenchMac(.healthy))
             }
             await read(hub, into: &outcome)
             await comesBack.value
             await hub.bind(nil)
+            clock.stop()
         }
         return outcome
     }
 
-    /// The Mac is really gone: the read still fails, after the grace, never forever.
+    /// The Mac is really gone: the read still fails, after the grace, never forever. The grace
+    /// is on the hub's clock, moved by exactly the grace once the read waits for a channel.
     func macGone(steady: Bool) async -> Outcome {
         var outcome = Outcome()
         for _ in 0..<Self.trials {
-            await read(hub(steady: steady), into: &outcome)
+            let clock = LinkTestClock()
+            let hub = hub(steady: steady, clock: clock)
+            await read(hub, into: &outcome, moving: steady ? (clock, hub.readyGrace) : nil)
+            clock.stop()
         }
         return outcome
     }
 
-    @Test func aQuietChannelIsReplacedAndTheReadAnswers() async {
-        let before = await quietChannel(steady: false)
-        let after = await quietChannel(steady: true)
+    @Test(.timeLimit(.minutes(1))) func aQuietChannelIsReplacedAndTheReadAnswers() async {
+        var stalls = 0
+        let before = await quietChannel(steady: false, stalls: &stalls)
+        #expect(stalls == 0)
+        let after = await quietChannel(steady: true, stalls: &stalls)
         report("quiet_channel", false, before)
         report("quiet_channel", true, after)
         #expect(before.errors.count == Self.trials)
         #expect(after.answered == Self.trials)
-        // Answered well before the read's own deadline (the stall bound plus a rebind).
-        #expect(after.median < 1500)
+        // Each read recovered its channel once, at the stall bound (the clock moved only that far).
+        #expect(stalls == Self.trials)
     }
 
     @Test func aClosedChannelIsReplacedAndTheReadAnswers() async {
@@ -173,7 +205,7 @@ import Testing
         #expect(after.answered == Self.trials)
     }
 
-    @Test func aReadDuringAReconnectWaitsForTheChannel() async {
+    @Test(.timeLimit(.minutes(1))) func aReadDuringAReconnectWaitsForTheChannel() async {
         let before = await duringReconnect(steady: false)
         let after = await duringReconnect(steady: true)
         report("during_reconnect", false, before)
@@ -182,14 +214,15 @@ import Testing
         #expect(after.answered == Self.trials)
     }
 
-    @Test func aMacThatIsGoneStillSaysSoWithinTheGrace() async {
+    /// Within the grace: the hub's clock moves by the grace and no further, and the read fails
+    /// (a read that waited past it would hang to the time limit).
+    @Test(.timeLimit(.minutes(1))) func aMacThatIsGoneStillSaysSoWithinTheGrace() async {
         let before = await macGone(steady: false)
         let after = await macGone(steady: true)
         report("mac_gone", false, before)
         report("mac_gone", true, after)
         #expect(before.answered == 0 && after.answered == 0)
         #expect(after.errors == Array(repeating: "offline", count: Self.trials))
-        #expect(after.median < 2000)
     }
 
     /// A mutation is never sent twice: a quiet channel's `session/new` fails at its deadline,
@@ -252,8 +285,9 @@ import Testing
         let hub = hub(steady: true)
         await hub.bind(BenchMac(.healthy))
         let (connection, id) = try await hub.submit("session/prompt", .object([:]))
-        for _ in 0..<200 where await connection.hasWritesInFlight {
-            try await Task.sleep(for: .milliseconds(10))
+        var watchdog = AwakeDeadline(.seconds(60))
+        while await connection.hasWritesInFlight, watchdog.hasTimeLeft() {
+            try await Task.sleep(for: .milliseconds(10)) // test: the poll interval of a watchdog wait, not a timing
         }
         #expect(await connection.hasWritesInFlight == false)
         _ = try await connection.reply(to: id)

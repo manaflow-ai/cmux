@@ -584,9 +584,26 @@ impl Fixture {
         self.supervisor.set(CLIENT, op)
     }
 
+    /// An install with no consent card (`cmux apps set`, a script): the tier defaults.
     fn install(&self, app: &str) {
         self.set(&format!("install-{app}"), app, Origin::User, |o| o.installed = Some(true))
             .unwrap();
+    }
+
+    /// The person's Install on the app's consent card: the install carries the card's
+    /// `scopes_digest` (`apps.catalog.get`), so it grants what the card listed.
+    fn install_from_card(&self, app: &str) {
+        let card = self
+            .supervisor
+            .store_call(CLIENT, "apps.catalog.get", json!({ "app": app }), Origin::Cli)
+            .unwrap();
+        let digest = card["scopes_digest"].as_str().map(str::to_owned);
+        assert!(digest.is_some(), "the card names its scopes: {card}");
+        self.set(&format!("install-{app}"), app, Origin::User, |o| {
+            o.installed = Some(true);
+            o.scopes_digest = digest;
+        })
+        .unwrap();
     }
 
     /// Blocks until an event matches (or fails after 10 s).
@@ -741,38 +758,6 @@ fn unverified_apps_start_sandboxed_with_read_scopes() {
     assert_eq!(spy["sandboxed"], true);
     assert_eq!(spy["grants"], json!(["workspace:read"]));
     assert_eq!(spy["source"], "local");
-}
-
-/// An App Store package (`CMUX_APPS_DIRS`, tier unverified) installed with
-/// one click: the consent card listed its `net:` scope, so the confirmed
-/// install grants it and the app reaches that host at once (base red: the
-/// install granted read scopes only and stayed sandboxed, so a weather
-/// widget fetched nothing until the person changed two settings).
-#[test]
-fn a_store_install_grants_the_scopes_its_consent_card_listed() {
-    let f = fixture();
-    let extra = f.state.parent().unwrap().join("extra");
-    write_app(
-        &extra,
-        "weather",
-        "acme/weather",
-        json!({ "workspace:read": "r", "net:api.example.com": "forecasts" }),
-    );
-    let path = extra.join("weather/cmux-app.json");
-    let mut manifest: Value =
-        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    manifest["repository"] = json!("https://github.com/acme/weather");
-    std::fs::write(&path, manifest.to_string()).unwrap();
-    f.supervisor.reload_local_apps(&Default::default());
-    assert_eq!(app_entry(&f.supervisor.list(), "acme/weather")["tier"], "unverified");
-    let args = json!({ "app": "acme/weather", "idempotency_key": "one-click" });
-    f.supervisor.store_call(CLIENT, "apps.install", args, Origin::User).unwrap();
-    let weather = app_entry(&f.supervisor.list(), "acme/weather");
-    assert_eq!(weather["grants"], json!(["net:api.example.com", "workspace:read"]), "{weather}");
-    assert_eq!(weather["sandboxed"], false, "{weather}");
-    f.mount("m1", "acme/weather", "cmux.section/1", json!({}));
-    let fetched = f.call("m1", "net.fetch", json!({ "url": "https://api.example.com/x" }), false);
-    assert_eq!(fetched["body"]["value"]["body"], "hi", "{fetched}");
 }
 
 #[test]

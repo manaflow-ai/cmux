@@ -90,12 +90,15 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
+#[path = "agent_login/antigravity.rs"]
+mod antigravity;
 mod cursor_keychain;
 mod device_flow;
 pub(crate) use device_flow::pending;
 use device_flow::{device_stop_error, output_text};
 pub mod github;
 mod hot;
+use antigravity::antigravity_token_paths;
 pub mod machine_sign_out;
 pub mod parse;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -504,7 +507,7 @@ impl Machine {
         let dir = self.home.join(".config/cmux/agent-auth");
         private_dir(&dir)?;
         write_private(&dir.join(agent.name()), b"team\n")?;
-        match std::fs::remove_file(self.home.join(".cache/cmux/agent-access")) {
+        match crate::home_fs::remove_file(self.home.join(".cache/cmux/agent-access")) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(true),
         }
@@ -1078,10 +1081,7 @@ pub(crate) fn google_oauth_status(
     let has_file =
         |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
     let signed_in = match agent {
-        Agent::Antigravity => {
-            has_file(store.join("antigravity-acp/acp_token.json"))
-                || has_file(cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token"))
-        }
+        Agent::Antigravity => antigravity_token_paths(cli, &store).into_iter().any(has_file),
         Agent::Gemini => has_file(store.join("oauth_creds.json")),
         _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
     };

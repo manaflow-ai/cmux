@@ -17,10 +17,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// Extensions the app bundle ships (`CEFBuiltInExtensions`); they do not
     /// turn on the extensions developer mode.
     var builtInExtensions: [String] = []
-    /// Unpacked extensions stay enabled without developer mode: true while
-    /// the built-in uBlock Origin loads or the person has their own unpacked
-    /// copy of it (`CEFBuiltInExtensions.Plan`).
-    var keepsUnpackedEnabled = false
     /// Extra Chromium switches for development and measurement bundles, for
     /// example `show-browser-frame-regions` or `enable-ui-devtools=9223`.
     var extraSwitches: [String] = []
@@ -223,14 +219,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         if !loaded.isEmpty {
             result.append("load-extension=" + loaded.joined(separator: ","))
         }
-        // Chromium records a --load-extension copy as unpacked and disables
-        // unpacked extensions while developer mode is off
-        // (DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION). That policy is off while
-        // the built-in uBlock Origin loads or the person's own unpacked copy
-        // exists; with the setting off, it stays on and disables the old
-        // built-in entry Chromium keeps in the profile. The shim merges this
-        // into CEF's list.
-        if keepsUnpackedEnabled { result.append("disable-features=ExtensionDisableUnsupportedDeveloper") }
         // Chrome style opens one startup profile and makes it the global request context
         // (ChromeBrowserMainExtraPartsCef::PostProfileInit); CefSettings.cache_path does not choose
         // it. Without this switch that profile is `Default`, which no cmux tab uses, yet every regular
@@ -246,8 +234,18 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         if forcesRendererAccessibility { result.append(Self.forceRendererAccessibility) }
         result.append(contentsOf: inTreeFrameSwitches)
         result.append(contentsOf: extraSwitches)
-        return result
+        return result.filter { !Self.variationsSeedFetch.contains(Self.normalizedSwitchName($0)) }
     }
+
+    /// The switches that turn on Chrome's Variations seed fetch in an unbranded build like ours (`IsFetchingEnabled`,
+    /// components/variations/service/variations_service.cc) or skip its seed-signature check. No launch passes them,
+    /// a development build's extra switches included, in any case or dash form (as CEFShim's command_line_switches.h
+    /// matches): the fetch's plain-HTTP fallback is CVE-2026-134401 (fixed in Chrome 158.0.8127.88).
+    static let variationsSeedFetch: Set<String> = [
+        "variations-server-url",
+        "variations-insecure-server-url",
+        "accept-empty-variations-seed-signature",
+    ]
 
     /// The in-tree frame-path switches this launch passes: none unless in-tree pages are on and the engine's fork API
     /// has draw-now (40). A divider or window drag resizes the page in a layout step on the app's main thread; with
@@ -259,13 +257,15 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         guard inTreePages else { return [] }
         var switches: [String] = []
         if forkAPIVersion >= Self.inTreeDrawNowForkAPI { switches.append(Self.inTreeDrawNow) }
-        let overridden = Set(extraSwitches.map(Self.switchName))
-        return switches.filter { !overridden.contains(Self.switchName($0)) }
+        let overridden = Set(extraSwitches.map(Self.normalizedSwitchName))
+        return switches.filter { !overridden.contains(Self.normalizedSwitchName($0)) }
     }
 
-    /// A switch's name, without its value.
-    static func switchName(_ entry: String) -> Substring {
-        entry.prefix { $0 != "=" }
+    /// Canonical ASCII-lowercase switch name without leading dashes or value (byte-level, matching Chromium/CEFShim).
+    static func normalizedSwitchName(_ entry: String) -> String {
+        var bytes = entry.utf8.drop { $0 == 0x2D }[...]
+        if let end = bytes.firstIndex(where: { $0 == 0x3D || $0 == 0 }) { bytes = bytes[..<end] }
+        return String(decoding: bytes.map { (0x41...0x5A).contains($0) ? $0 + 32 : $0 }, as: UTF8.self)
     }
 
     /// Chrome's own promotions, tips and first-run prompts are for Google
@@ -339,7 +339,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         environment: [String: String],
         processArguments: [String] = CommandLine.arguments,
         builtInExtensions: [String] = [],
-        keepsUnpackedEnabled: Bool = false,
         asyncLiveResize: Bool = true,
         initialProfileDirectory: String? = nil,
         keepsCodeSignClone: Bool = false,
@@ -378,7 +377,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
             useMockKeychain: dev && !realKeychain,
             loadExtensions: extensions,
             builtInExtensions: builtInExtensions,
-            keepsUnpackedEnabled: keepsUnpackedEnabled,
             extraSwitches: extra,
             asyncLiveResize: asyncLiveResize,
             noFrameRateLimit: CEFFramePacing.noFrameRateLimit.settledValue,

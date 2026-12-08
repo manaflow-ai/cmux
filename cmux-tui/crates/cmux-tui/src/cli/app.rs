@@ -26,6 +26,7 @@ use events::stream_events;
 use open::{OpenRequest, parse_open};
 #[cfg(test)]
 use open::{is_web_url, open_is_interactive, parse_open_with};
+use options::Options;
 use page::{SCREENSHOT_TIMEOUT, parse_page, save_screenshot, takes_caller};
 pub(super) use run::{
     action_run_params, insert_run_key, request_with_retry, request_with_retry_within,
@@ -52,7 +53,9 @@ mod move_wait;
 mod nightly;
 mod open;
 mod open_link;
+mod options;
 mod page;
+mod passkey;
 mod perf_doctor;
 mod phone;
 mod published;
@@ -218,6 +221,11 @@ pub(super) enum AppCommand {
     },
     /// Local settings completion/schema/validation (`app/settings.rs`).
     Settings(settings::Command),
+    /// `browser.page.passkey`, then its status until the person answers or `limit` passes (app/passkey.rs).
+    PasskeyWait {
+        params: Value,
+        limit: Duration,
+    },
     /// `browser.page.right`'s tab, then `then` (app/right.rs).
     Right {
         params: Value,
@@ -1166,6 +1174,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::Record(request) => return Ran::Done(record::run(global, request)),
         AppCommand::Settings(command) => return Ran::Done(command.run(global)),
         AppCommand::Right { params, then } => return right::run(global, stream, params, *then),
+        AppCommand::PasskeyWait { params, limit } => {
+            return Ran::Done(passkey::run(global, stream, &params, limit));
+        }
         AppCommand::Version => return Ran::Done(version::run(global)),
         AppCommand::Nightly(command) => return Ran::Done(nightly::run(global, &command)),
         AppCommand::Live(command) => {
@@ -1250,14 +1261,19 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
     {
         eprintln!("{note}");
     }
+    // A move says it started at once, not at its end (app/move_wait.rs).
+    if global.output == OutputMode::Human && move_wait::waits(method, &params) {
+        eprintln!("{}", move_wait::start_note(&params));
+    }
     // Tabs before the run, so the new one is the absent one (mac_screen_view).
     let mac_screens_before = super::mac_screen_view::opens_tab(method, &params)
         .then(|| super::mac_screen_view::request_state(stream, None).ok())
         .flatten()
         .map(|state| super::mac_screen_view::keys(&state));
+    let began = Instant::now();
     let response = match wait::request(global, stream, method, &params, timeout)
         .and_then(|response| join_change(global, stream, method, &params, timeout, response))
-        .and_then(|response| settle_move(global, stream, method, &params, timeout, response))
+        .and_then(|response| settle_move(global, stream, method, &params, timeout, began, response))
     {
         Ok(response) => response,
         Err(error) => {
@@ -1366,6 +1382,7 @@ fn settle_move(
     method: &str,
     params: &Value,
     timeout: Option<Duration>,
+    began: Instant,
     response: Result<Value, Value>,
 ) -> Result<Result<Value, Value>, Value> {
     if !move_wait::waits(method, params) {
@@ -1375,7 +1392,9 @@ fn settle_move(
     move_wait::settle(
         response,
         move_wait::MOVE_LIMIT,
+        began,
         Instant::now,
+        std::thread::sleep,
         || match global.output {
             OutputMode::Human => eprintln!("{}", move_wait::note(params)),
             OutputMode::Json | OutputMode::JsonLines | OutputMode::Quiet => {}
@@ -1969,59 +1988,6 @@ pub(super) fn failure(code: &str, message: &str, output: OutputMode, exit_code: 
         output,
         exit_code,
     )
-}
-
-/// `--key value` / `--key=value` options (repeatable) and boolean flags.
-struct Options {
-    values: Vec<(String, String)>,
-    flags: Vec<String>,
-}
-
-impl Options {
-    fn parse(args: &[String], valued: &[&str], flags: &[&str]) -> Result<Self, UsageError> {
-        let messages = &crate::localization::catalog().app_control;
-        let mut options = Options { values: Vec::new(), flags: Vec::new() };
-        let mut index = 0;
-        while index < args.len() {
-            let arg = args[index].as_str();
-            let Some(name) = arg.strip_prefix("--") else {
-                return Err(UsageError::new(messages.unexpected_argument.replace("{value}", arg)));
-            };
-            if let Some((name, value)) = name.split_once('=')
-                && valued.contains(&name)
-            {
-                options.values.push((name.into(), value.into()));
-            } else if valued.contains(&name) {
-                let value = args.get(index + 1).ok_or_else(|| {
-                    UsageError::new(messages.missing_value.replace("{flag}", arg))
-                })?;
-                options.values.push((name.into(), value.clone()));
-                index += 1;
-            } else if flags.contains(&name) {
-                options.flags.push(name.into());
-            } else {
-                return Err(UsageError::new(messages.unexpected_argument.replace("{value}", arg)));
-            }
-            index += 1;
-        }
-        Ok(options)
-    }
-
-    fn value(&self, key: &str) -> Option<&str> {
-        self.values.iter().rev().find(|(name, _)| name == key).map(|(_, value)| value.as_str())
-    }
-
-    fn values(&self, key: &str) -> Vec<&str> {
-        self.values
-            .iter()
-            .filter(|(name, _)| name == key)
-            .map(|(_, value)| value.as_str())
-            .collect()
-    }
-
-    fn flag(&self, key: &str) -> bool {
-        self.flags.iter().any(|flag| flag == key)
-    }
 }
 
 #[cfg(test)]

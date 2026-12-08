@@ -55,9 +55,9 @@ extension PaneContentRidesTests {
             Self.show(view, in: content)
             #expect(content.paneRidesCommitMotion, "a pane that shows \(name) does not ride: an act that changes its pane shows in one frame, for each pane of the act")
             #expect(content.paneCommitMotionHolder === view, "\(name) is not the view that keeps its pane's old picture in a move")
-            // A view that left its pane (its tab is not shown) stops no ride and gives none.
+            // A view that left its pane (its tab is not shown) releases its hold; the non-degenerate area keeps default-on riding.
             view.removeFromSuperview()
-            #expect(!content.paneRidesCommitMotion && content.paneCommitMotionHolder == nil, "\(name) left its pane, and the pane rides or holds")
+            #expect(content.paneRidesCommitMotion && content.paneCommitMotionHolder == nil, "\(name) left its pane and still holds")
         }
     }
 

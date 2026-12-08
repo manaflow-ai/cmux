@@ -32,14 +32,14 @@ nonisolated struct AttachOracle<Link: Hashable & Sendable>: Sendable {
         case .opened(let link, let attempt):
             openAttempts.remove(attempt)
             if detaches[link] == nil { detaches[link] = 0 }
-        case .openFailed(let attempt):
+        case .openFailed(let attempt), .openRefused(let attempt):
             openAttempts.remove(attempt)
         case .input(let data) where !data.isEmpty:
             let dropped = after.droppedInputBytes - before.droppedInputBytes
             if dropped == data.count {
                 droppedChunks += 1
                 let overCap = before.queuedInputBytes + data.count > Machine.maxQueuedInputBytes
-                if !before.isClosed, before.phase != .exited, !overCap, before.liveLink == nil {
+                if !before.isClosed, before.phase != .exited, before.phase != .gone, !overCap, before.liveLink == nil {
                     fail(.inputOrder, "dropped \(data.count) bytes while attaching under the queue cap")
                 }
                 if before.liveLink != nil { fail(.inputOrder, "dropped \(data.count) bytes on a live link") }
@@ -75,7 +75,7 @@ nonisolated struct AttachOracle<Link: Hashable & Sendable>: Sendable {
                 break
             }
         }
-        if after.isClosed || after.phase == .exited {
+        if after.isClosed || after.phase == .exited || after.phase == .gone {
             if !after.queuedInput.isEmpty { fail(.closedIsFinal, "closed with queued input") }
             // What was still unsent is dropped with the close.
             if !unsent.isEmpty {
@@ -95,7 +95,7 @@ nonisolated struct AttachOracle<Link: Hashable & Sendable>: Sendable {
         switch event {
         case .start: "start"
         case .opened(_, let attempt): "opened(\(attempt))"
-        case .openFailed(let attempt): "openFailed(\(attempt))"
+        case .openFailed, .openRefused: event.openEnd.map { "\($0.name)(\($0.attempt))" } ?? ""
         case .replayDelivered: "replay"
         case .input(let data): "input(\(data.count))"
         case .resize(let size): "resize(\(size.cols)x\(size.rows))"

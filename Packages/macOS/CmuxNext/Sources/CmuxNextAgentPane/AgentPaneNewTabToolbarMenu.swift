@@ -154,7 +154,7 @@ final class AgentPaneNewTabToolbarPresenter {
         let menu = NSMenu()
         if enabled.isEmpty {
             let empty = NSMenuItem(
-                title: String(localized: "newTab.extensions.none", defaultValue: "No extensions installed", table: "NewTab"),
+                title: String(localized: "newTab.extensions.none", defaultValue: "No Extensions Installed", table: "NewTab"),
                 action: nil,
                 keyEquivalent: ""
             )

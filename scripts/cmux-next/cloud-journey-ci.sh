@@ -144,7 +144,12 @@ run() { # label, extra args...
   # The credentialed staging job supplies a Linux cmux-tui so the link path is exercised.
   # Keep the existing sync skip for app-less jobs, and let the caller select the model used
   # by the guest chat (the staging smoke uses the local model stub, never a real credential).
-  if [ -n "${CMUX_PATH:-}" ]; then args+=(--cmux "$CMUX_PATH"); else args+=(--skip sync); fi
+  # JOURNEY_SKIP (comma list, cloud-journey.ts --skip): cells the caller leaves out. One --skip: the journey reads the
+  # first, so the sync skip joins it. A deploy gate can pass keys: the clean-room walk is report-only there (no verdict
+  # reads it) yet takes minutes of each journey; the scheduled journeys still walk it.
+  local skip="${JOURNEY_SKIP:-}"
+  if [ -n "${CMUX_PATH:-}" ]; then args+=(--cmux "$CMUX_PATH"); else skip="sync${skip:+,$skip}"; fi
+  if [ -n "$skip" ]; then args+=(--skip "$skip"); fi
   if [ -n "${JOURNEY_MODEL:-}" ]; then args+=(--model "$JOURNEY_MODEL"); fi
   # cmux-autocloud (RFD 0139) chats over the carrier after the journey's own dial; needs --cmux.
   if [ -n "${AUTOCLOUD_TUI_PATH:-}" ] && [ -n "${CMUX_PATH:-}" ]; then args+=(--autocloud-tui "$AUTOCLOUD_TUI_PATH"); fi

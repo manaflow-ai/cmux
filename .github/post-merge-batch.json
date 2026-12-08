@@ -267,7 +267,9 @@
         "Packages/Shared/CmuxHomeCore/**",
         "Packages/Shared/CmuxLiveCode/**",
         "Packages/Shared/CmuxScreenKit/**",
+        "Packages/Shared/CmuxSentryTelemetry/**",
         "Packages/Shared/CmuxSpinner/**",
+        "Packages/Shared/CmuxTelemetryUplink/**",
         "Packages/Shared/CmuxTheme/**",
         "Packages/Shared/CmuxVNC/**",
         "Packages/Shared/CmuxVNCWebRTC/**",
@@ -720,7 +722,8 @@
         "inventory": "inventory",
         "api-compat": "api-compat",
         "acpmux-protocol-ir": "acpmux protocol IR is current",
-        "remote-web-wasm": "cmux remote web wasm"
+        "remote-web-wasm": "cmux remote web wasm",
+        "remote-web-interop": "cmux remote web against the daemon"
       }
     },
     "ghosttykit-release-check": {

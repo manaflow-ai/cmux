@@ -6,9 +6,9 @@ extension DaemonService {
 
     /// One `close-tabs` command for several surfaces when the daemon has
     /// `batch-close-v1`, else `commands` (one per tab).
-    public func closeRuns(surfaces: [SurfaceID], commands: [CloseRun]) -> [CloseRun] {
+    public func closeRuns(surfaces: [SurfaceID], commands: [CloseRun], closeSizing: CloseSizingPolicy? = nil) -> [CloseRun] {
         guard surfaces.count > 1, supports(DaemonCapability.batchClose.rawValue) else { return commands }
-        let close: DaemonCommandBody = { @Sendable [surfaces] connection in _ = try await connection.closeTabs(surfaces, endTerminals: false) }
+        let close: DaemonCommandBody = { @Sendable [surfaces, closeSizing] connection in _ = try await connection.closeTabs(surfaces, endTerminals: false, closeSizing: closeSizing) }
         return [(Self.batchCloseLabel(commands), preparingClose(of: surfaces, then: close))]
     }
 

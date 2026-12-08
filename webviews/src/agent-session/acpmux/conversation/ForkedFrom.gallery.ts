@@ -42,6 +42,28 @@ function forked(parentListed: boolean, fromTranscript = false) {
   );
 }
 
+/// A switch onto another harness's model (the model menu): one line from which model to which, in place of
+/// Forked from and the transcript note (ModelSwitchLine.tsx).
+function switched() {
+  return chat(
+    [
+      ...history,
+      row("notice", 12, {
+        text: "Switched models from Claude Code · Opus 5.5 to Codex · GPT-6-Astra.",
+        modelSwitch: {
+          from: { harness: "claude", model: "claude-opus-5-5" },
+          to: { harness: "codex", model: "gpt-6-astra" },
+        },
+        forkFromHarness: "claude",
+      }),
+      user("Same menu, but make the chicken a grilled halloumi so everything is vegetarian.", 11),
+      assistant("Swapped in grilled halloumi with lemon and oregano; the salad and galette stay.", 10.5),
+      summary(10.4, { status: "completed", durationMs: 12_000, toolCount: 0 }),
+    ],
+    { title: FORK, sessions: [session({ sessionId: SESSION_ID, title: FORK })] },
+  );
+}
+
 const CHIP = ".cv-forked-from .cv-forked-from__chat";
 
 /// Rests the pointer on the parent chat's name: its hover card.
@@ -63,6 +85,10 @@ const variants: Record<string, AgentPaneVariant> = {
   transcript: {
     note: "An agent that could not fork the chat reads its transcript: a second notice line, flush under the first.",
     snapshot: forked(true, true),
+  },
+  switched: {
+    note: "A switch onto another harness's model: from which model to which, with each agent's mark. No Forked from line.",
+    snapshot: switched(),
   },
   gone: {
     note: "The parent chat left the list: the line stays plain text, nothing to open.",

@@ -29,8 +29,10 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_TERMINAL_AGENTS"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore",
+        app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.terminalChatToggle", "YES"]
+        // The address capsule this test drives (Settings › Horizontal tabs off).
+        app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
         app.launch()
         // Mock data's first run: the intro, then "Choose a space" and what setup still asks.
         app.passFirstRunSetup()

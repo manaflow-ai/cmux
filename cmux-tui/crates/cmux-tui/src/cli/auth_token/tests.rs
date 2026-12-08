@@ -160,3 +160,16 @@ fn login_help_names_the_alias() {
     assert_eq!(account_alias_help_note(&words("login")), None);
     assert_eq!(account_alias_help_note(&words("whoami --help")), None);
 }
+
+#[test]
+fn machine_routes_asks_for_the_machines_team_and_never_beside_a_team() {
+    // Chat-move readback, run 46827880157: acpmux's Auto mode needs the team its Cloud machines are in.
+    assert_eq!(
+        parsed(&["auth", "token", "--machine-routes"]).unwrap(),
+        Invocation::MachineRoutesToken
+    );
+    assert_eq!(Value::Object(machine_routes_request()), json!({ "purpose": "machine-routes" }));
+    let both =
+        parsed(&["auth", "token", "--machine-routes", "--team", "team_aaaaaaaaaaaaaaaaaaaa"]);
+    assert!(both.unwrap_err().0.contains("--team"));
+}

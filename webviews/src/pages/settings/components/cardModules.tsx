@@ -94,7 +94,11 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
   server: () =>
     import("./ServerCard").then(({ ServerCard }) => () => <ServerCard />),
   cloudEnvironments: () =>
-    import("./CloudEnvironmentsCard").then(({ CloudEnvironmentsCard }) => () => <CloudEnvironmentsCard />),
+    import("./CloudEnvironmentsCard").then(({ CloudEnvironmentsCard }) => (focus) => (
+      <CloudEnvironmentsCard focus={focus} />
+    )),
+  environmentVault: () =>
+    import("./EnvironmentVaultCard").then(({ EnvironmentVaultCard }) => () => <EnvironmentVaultCard />),
   cloudCompute: () =>
     import("./CloudComputeCard").then(({ CloudComputeCard }) => () => <CloudComputeCard />),
   billing: () =>

@@ -41,7 +41,7 @@ fn families_get_their_own_guidance() {
         }
     }
     // Every chat pays these bytes on every request (Leo, 2026-11-25: "Well we obviously need to
-    // compress the shit out of this and other docs and instructions"). A new rule replaces
+    // really compress this and other docs and instructions"). A new rule replaces
     // words, it does not add a paragraph: 1,215 -> 846 and 1,939 -> 1,462 bytes on 11-25.
     assert!(CLAUDE_GUIDANCE.len() <= 900, "CLAUDE_GUIDANCE is {} bytes", CLAUDE_GUIDANCE.len());
     assert!(AGENT_GUIDANCE.len() <= 1_500, "AGENT_GUIDANCE is {} bytes", AGENT_GUIDANCE.len());

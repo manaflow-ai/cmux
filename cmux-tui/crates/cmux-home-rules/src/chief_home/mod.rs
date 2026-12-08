@@ -54,6 +54,7 @@ pub const OPS: &[&str] = &[
     "acpmux_on_app",
     "acpmux_idle",
     "app_links",
+    "app_links_unclaimed",
     "app_temporary_link",
     // ChiefHomeDirectory.swift
     "directory_home_parents",

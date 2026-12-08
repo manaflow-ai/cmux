@@ -42,8 +42,6 @@ import Testing
         #expect(await eventually { feed.rows?.count == 4 })
         #expect(feed.rows?.map(\.id) == read.rows?.map(\.id))
         #expect(feed.isShowingKeptRows)
-        #expect(HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: "mac-1",
-                                  macsMayExist: true, searching: false, failing: false) == .updating)
 
         // The Mac answers: its list, no longer the kept one.
         await feed.connect(link: MockMacLink { _, request in owner.respond(request) }, macID: "mac-1")
@@ -51,7 +49,7 @@ import Testing
         #expect(feed.rows?.count == 4)
     }
 
-    /// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
+    /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
     /// faster/percievably load faster". A relaunch draws the kept rows in the first frame: they
     /// are on the feed in the same turn as `showKeptRows`, with no await. Before, they came from a
     /// disk read off the main thread, so Home's first frame said "Connecting to <Mac>…".
@@ -71,8 +69,6 @@ import Testing
         feed.showKeptRows(of: "mac-1")
         #expect(feed.rows?.map(\.id) == read.rows?.map(\.id), "the kept rows, in this turn")
         #expect(feed.isShowingKeptRows)
-        #expect(HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: "mac-1",
-                                  macsMayExist: true, searching: false, failing: false) != .connecting)
     }
 
     /// The first frame reads only the head: the first `firstScreenRows` of 200 kept rows. The
@@ -135,11 +131,9 @@ import Testing
         await feed.connect(link: MockMacLink { _, request in owner.respond(request) }, macID: "mac-1")
         #expect(await eventually { feed.rows?.count == 4 })
 
-        // Mac 2 has nothing kept: no rows (Home says it is connecting), not Mac 1's.
+        // Mac 2 has nothing kept: no rows, not Mac 1's.
         feed.forget(unless: "mac-2")
         #expect(feed.rows == nil)
-        #expect(HomeListNote.make(rows: feed.rows, showingKept: false, homeMacID: "mac-2",
-                                  macsMayExist: true, searching: false, failing: false) == .connecting)
 
         // Back to Mac 1 while it is away: its rows in the same turn.
         feed.forget(unless: "mac-1")
@@ -172,22 +166,6 @@ import Testing
         #expect(feed.rows == nil)
         #expect(cache.cached(key) == nil)
         #expect(await MacHomeRowsCache(directory: directory).load(key) == nil)
-    }
-
-    /// No Mac yet and nothing kept: Home says it is loading instead of an empty list; with no
-    /// Mac on the account it says nothing.
-    @Test func homeSaysItIsLoadingRatherThanShowingNothing() {
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: nil, macsMayExist: true,
-                                  searching: false, failing: false) == .loading)
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: nil, macsMayExist: false,
-                                  searching: false, failing: false) == .none)
-        #expect(HomeListNote.make(rows: [], showingKept: false, homeMacID: "m", macsMayExist: true,
-                                  searching: false, failing: false) == .none)
-        // A search or the retry note speaks instead.
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: "m", macsMayExist: true,
-                                  searching: true, failing: false) == .none)
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: "m", macsMayExist: true,
-                                  searching: false, failing: true) == .none)
     }
 
     /// A conversation opened from Home shows its kept messages before its channel opens, under

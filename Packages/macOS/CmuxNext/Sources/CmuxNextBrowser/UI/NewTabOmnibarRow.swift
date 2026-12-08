@@ -4,9 +4,10 @@ import Observation
 
 /// The New Tab page's omnibar row: a browser tab's own chrome (``BrowserChromeView``, one implementation with every
 /// browser tab: layout, density, glass, buttons, field, suggestions and keys), so the bar on a New Tab page is a browser
-/// tab's bar to the pixel. It shows only the toolbar row, with no Back, Forward or Reload (the page has no history),
-/// bound to a ``NewTabPageTab`` that stands for the page: an empty address, and a commit becomes the page's browser
-/// pick. The App puts it over the page and gives it what it needs of the app (``Actions``).
+/// tab's bar to the pixel. It shows muted Back, Forward and Reload (disabled because the page has no history) so
+/// switching between a New Tab page and a browser tab keeps the field stationary, bound to a ``NewTabPageTab`` that
+/// stands for the page: an empty address, no history, and a commit becomes the page's browser pick. The App puts it over
+/// the page and gives it what it needs of the app (``Actions``).
 @MainActor
 public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
     /// What the row asks of the app.
@@ -38,15 +39,21 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
     ///   - key: the New Tab page's tab (``key``).
     ///   - cardClip: the view the suggestion card opens over (the page, as under a browser tab's bar).
     ///   - suggestions: the suggestion engine of the page's profile; `history`: its history.
-    public init(key: String, cardClip: NSView, suggestions: (any BrowserTab) -> OmniboxSuggestionEngine,
-                history: (any BrowserHistoryStore)?, actions: Actions) {
+    public convenience init(key: String, cardClip: NSView, suggestions: (any BrowserTab) -> OmniboxSuggestionEngine,
+                            history: (any BrowserHistoryStore)?, actions: Actions) {
+        self.init(key: key, cardClip: cardClip, suggestions: suggestions, history: history, actions: actions, isPaneField: false)
+    }
+
+    private init(key: String, cardClip: NSView, suggestions: (any BrowserTab) -> OmniboxSuggestionEngine,
+                 history: (any BrowserHistoryStore)?, actions: Actions, isPaneField: Bool) {
         self.actions = actions
         page = NewTabPageTab(id: BrowserTabID(rawValue: key), extensions: actions.extensions())
         let engine = suggestions(page)
         entry = BrowserEntry(tab: page, suggestionEngine: engine, history: history)
-        chrome = BrowserChromeView(tab: page, suggestionEngine: engine, navigation: false)
+        chrome = BrowserChromeView(tab: page, suggestionEngine: engine, navigation: !isPaneField)
         super.init(frame: .zero)
         chrome.handlesDefaultShortcuts = false // shortcuts route through the action registry, as in a browser pane
+        chrome.hosted.rowField.isNewTabRow = !isPaneField
         chrome.cardClip = cardClip
         chrome.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chrome)
@@ -64,6 +71,12 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
         state.onOpenURL = { url, disposition in actions.open(url, disposition != .currentTab) }
         state.onToolbarPress = { [weak self] button in self?.press(button) }
         chrome.bind(page, state: state)
+        if !isPaneField {
+            // Paint muted New Tab inks and transparent rest pill immediately after `isNewTabRow` is set.
+            for button in [chrome.backButton, chrome.forwardButton, chrome.reloadButton] { button.updateFill() }
+            chrome.addressBar.repaintInk()
+            chrome.addressBar.pill.refresh(animated: false)
+        }
     }
 
     @available(*, unavailable)
@@ -90,6 +103,11 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
         chrome.addressBar.focus()
     }
 
+    /// Pixel-grid height of the New Tab omnibar row (`BrowserChromeView.currentToolbarHeight`) for `scale`.
+    public static func toolbarRowHeight(scale: CGFloat) -> CGFloat {
+        OmnibarStyle.toolbarHeight(scale: scale)
+    }
+
     private func press(_ button: BrowserToolbarButton) {
         guard button == .profile || button == .overflow, let anchor = chrome.toolbarButtons.popupAnchor(for: button) else { return }
         actions.press(button, anchor)
@@ -105,6 +123,34 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
     public var meetsTabStrip: Bool {
         get { chrome.meetsTabStrip }
         set { chrome.meetsTabStrip = newValue }
+    }
+}
+
+/// The row's field in the pane's tab row (``OmnibarPlacement``): the row's chrome answers.
+extension NewTabOmnibarRow: PaneTabRowFieldHosting {
+    public func takeTabRowField(_ offer: PaneTabRowFieldOffer?, from pane: AnyObject) -> PaneTabRowFieldTake? { chrome.hosted.rowField.takeTabRowField(offer, from: pane) }
+    public var onTabRowFieldChange: (() -> Void)? {
+        get { chrome.hosted.rowField.onTabRowFieldChange }
+        set { chrome.hosted.rowField.onTabRowFieldChange = newValue }
+    }
+
+    /// A pane's own field row (``OmnibarPlacement/compact``): a tab with no address field of its own (a terminal, a
+    /// chat) shows this one at the start of the tab row, with no toolbar buttons. `open`: a committed address;
+    /// `focusPage`: the keyboard goes back to the pane's content. The address opens in another tab and no page ever
+    /// reports to this field, so after a commit the field shows no address again (``AddressBarView/showPageURL()``):
+    /// the address stayed as the field's page, with a site's chip.
+    public static func paneField(key: String, cardClip: NSView, suggestions: (any BrowserTab) -> OmniboxSuggestionEngine,
+                                 history: (any BrowserHistoryStore)?, open: @escaping @MainActor (URL) -> Void,
+                                 focusPage: @escaping @MainActor () -> Void) -> NewTabOmnibarRow {
+        weak var made: NewTabOmnibarRow?
+        let actions = Actions(open: { url, _ in
+            made?.chrome.addressBar.showPageURL()
+            open(url)
+        }, focusPage: focusPage, press: { _, _ in }, extensions: { nil })
+        let row = NewTabOmnibarRow(key: key, cardClip: cardClip, suggestions: suggestions, history: history, actions: actions, isPaneField: true)
+        made = row
+        row.chrome.hosted.rowField.showFieldOnly()
+        return row
     }
 }
 

@@ -39,7 +39,7 @@ pub fn entries(events: &[AcpmuxEvent]) -> Vec<Entry> {
 
 /// A prompt's text; the host's first prompt to a subagent (the view, then
 /// its task) gives only its task.
-fn prompt_text(msg: &serde_json::Map<String, Value>) -> String {
+pub(crate) fn prompt_text(msg: &serde_json::Map<String, Value>) -> String {
     if let Some(text) = msg.get("text").and_then(Value::as_str) {
         return task_of(text).to_owned();
     }

@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) && DEBUG
 import AVFoundation
 public import CmuxMobileRealtime
 import CmuxVNCWebRTC

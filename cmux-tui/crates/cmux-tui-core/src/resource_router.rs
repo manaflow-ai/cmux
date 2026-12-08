@@ -239,8 +239,8 @@ pub(crate) fn parse_resource_request(
 }
 
 /// The typed envelope of `message` (size limit, then one serde parse that
-/// refuses unknown and duplicate members). Nothing is validated beyond the
-/// types.
+/// refuses duplicate members and drops unknown ones unread, #49743). Nothing
+/// is validated beyond the types.
 fn parse_resource_envelope(message: &str) -> Result<RequestEnvelope, ResourceError> {
     if message.len() > crate::resource::MAX_MESSAGE_BYTES {
         return Err(validation_error(

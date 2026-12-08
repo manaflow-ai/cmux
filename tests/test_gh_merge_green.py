@@ -1556,9 +1556,12 @@ class MergedHeadChecksRegression(unittest.TestCase):
                 + ("import os, signal; os.kill(os.getpid(), signal.SIGTERM)\n" if policy_status == -15
                    else f"sys.exit({policy_status})\n")
             )
-        saved = HEAD, os.environ.get("GH_MERGE_GREEN_REPO_DIR"), os.environ["PATH"], os.environ.get("CHECK_LOG"), os.environ.get("LEO_WORKSPACE")
+        saved = HEAD, os.environ.get("GH_MERGE_GREEN_REPO_DIR"), os.environ["PATH"], os.environ.get("CHECK_LOG"), os.environ.get("LEO_WORKSPACE"), os.environ.get("GH_MERGE_GREEN_CMUX_CI")
         HEAD = head
         os.environ.update(
+            # No fleet client unless the test gives one (run_with_fleet): the PATH below keeps the host's, and on a
+            # machine with cmux-ci installed the gate compiled against this fixture's GitHub and refused as stale.
+            GH_MERGE_GREEN_CMUX_CI=saved[5] or str(Path(directory) / "no-cmux-ci"),
             GH_MERGE_GREEN_REPO_DIR=str(work),
             CHECK_LOG=str(log),
             LEO_WORKSPACE=str(workspace),
@@ -1574,7 +1577,8 @@ class MergedHeadChecksRegression(unittest.TestCase):
         finally:
             HEAD = saved[0]
             os.environ["PATH"] = saved[2]
-            for name, value in (("GH_MERGE_GREEN_REPO_DIR", saved[1]), ("CHECK_LOG", saved[3]), ("LEO_WORKSPACE", saved[4])):
+            for name, value in (("GH_MERGE_GREEN_REPO_DIR", saved[1]), ("CHECK_LOG", saved[3]), ("LEO_WORKSPACE", saved[4]),
+                                ("GH_MERGE_GREEN_CMUX_CI", saved[5])):
                 if value is None:
                     os.environ.pop(name, None)
                 else:
@@ -1693,7 +1697,9 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertTrue(marker.exists())
             self.assertIn(f"--ref {self.MERGE_73303} --app", fleet)
             self.assertIn("--recipe-version 2", fleet)
-            self.assertNotIn("--release", fleet)
+            # the Debug and the Release app, side by side
+            self.assertIn(f"--ref {self.MERGE_73303} --app --package CmuxNext", fleet)
+            self.assertIn(f"--ref {self.MERGE_73303} --app --release --recipe-version 2", fleet)
 
     def test_a_fleet_with_no_verdict_warns_and_merges(self):
         with tempfile.TemporaryDirectory() as directory:

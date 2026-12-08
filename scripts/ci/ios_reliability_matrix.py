@@ -48,8 +48,10 @@ SWIFT_PASS_MARK = re.compile(r"✔ Test (?P<name>\w+)\((?:[^)]*)\) ")
 # Stdout and stderr share the simulator pipe. A MATRIX/diagnostic line can land
 # in the middle of a Swift Testing result, including in the test name:
 # `✔ Test cellNetworkUDPBloMATRIX {...}` / `cked() passed ...`. Recover the
-# verdict once the remainder of that result arrives.
-SWIFT_FRAGMENT_MARK = re.compile(r"(?P<mark>[✔✘]) Test (?P<prefix>\w+?)(?=MATRIX \{|⎙ Attached |20\d\d-\d\d-\d\d )")
+# verdict once the remainder of that result arrives. The cut can come before the
+# name's first letter (`✔ Test MATRIX {...}` / `cellPairingRevokedToken() passed ...`,
+# 2026-12-03), so the prefix may be empty.
+SWIFT_FRAGMENT_MARK = re.compile(r"(?P<mark>[✔✘]) Test (?P<prefix>\w*?)(?=MATRIX \{|⎙ Attached |20\d\d-\d\d-\d\d )")
 SWIFT_STARTED = re.compile(
     r"Test (?:[Cc]ase )?['\"]?(?:-\[[\w.]+ (?P<objc>\w+)\]|(?:[\w.]+[/.])?(?P<name>\w+)\((?:[^)]*)\))['\"]? started"
 )

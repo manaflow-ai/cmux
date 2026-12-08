@@ -1,0 +1,24 @@
+{
+  "id": "terminal-tui-keyboard-resize",
+  "title": "With the keyboard up over a full-screen app (Claude Code, vim, htop) the screen is always one contiguous slice of the app's real grid: no pinned header, no rows composed from elsewhere; each settled toggle resizes the app once and it redraws its own screen; a shell never resizes",
+  "source": [
+    "pr:74483",
+    "aziz:2026-12-04"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/TerminalGridSizingTests",
+    "CmuxMobileTerminalTests/TerminalKeyboardTUIResizeTests",
+    "CmuxMobileTerminalTests/TerminalTUIAreaTests"
+  ],
+  "ui": [
+    "TerminalKeyboardTUIResizeUITests",
+    "TerminalKeyboardToggleFlickerUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalGridSizing.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalTUIGridHold.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/MockTerminalSession.swift",
+    "cmux-next-ios/UITests/TerminalKeyboardTUIResizeUITests.swift"
+  ]
+}

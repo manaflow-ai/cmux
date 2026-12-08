@@ -29,7 +29,7 @@ and are cited by file name only. Do not copy them into the repo.
 | User message is a right-aligned rounded bubble; assistant text has no bubble | `claude-09-chat`, `grok-05-streaming-code`, `chatgpt-17-diff-table-stream` | Gray bubble (Claude and Grok); ChatGPT's tinted blue bubble is rejected (blue). |
 | Code card: language label + copy, mono body, horizontal scroll, no line numbers | `grok-05-streaming-code`, `chatgpt-17-diff-table-stream` | Section 4.6. |
 | Under an answer: small icon action row; `...` menu with a timestamp header | `chatgpt-24-answer-end-actions`, `chatgpt-25-answer-more-menu`, `grok-07-answer-end-actions`, `grok-08-more-menu` | Section 6.7. |
-| Long-press a bubble: lift + menu with timestamp header, Copy, Select text, Share | `chatgpt-19-bubble-context-menu`, `chatgpt-20-select-text` | Native `.contextMenu` with a `Section` header. |
+| Long-press a bubble: lift + menu with timestamp header, Copy, Select text, Share | `chatgpt-19-bubble-context-menu`, `chatgpt-20-select-text` | Rejected (Aziz, 2026-12-03): no transcript row has a long-press menu. A hold selects text in place with handles, the loupe and the edit menu (Copy, Look Up, Share); the row's actions are the answer's action row. |
 | Jump-to-bottom glass circle above the composer, hidden at bottom | `chatgpt-17-diff-table-stream` (centered), `grok-05-streaming-code` (trailing) | Centered (ChatGPT): it does not collide with trailing scroll indicators. |
 | Empty state: centered small glyph, title, one secondary line, white capsule CTA, optional text button | `claude-02-code-empty`, `chatgpt-11-codex-connect-empty`, `chatgpt-28-projects-empty` | Section 7.2. |
 | Failure: inline card in transcript, list-level "Couldn't load ..." + Retry capsule | `grok-09-failure-paywall-card`, `chatgpt-06-codex-error-state` | Section 7.3. |
@@ -203,7 +203,7 @@ the diff viewer's sticky file header.
 | Tabs | Home `house` / `house.fill`; Workspaces `square.stack.3d.up` / `.fill`; Feed `bubble.left.and.text.bubble.right` / `.fill`; Settings `gearshape` / `.fill`; Search (role) `magnifyingglass` |
 | Composer | `plus`, `mic`, `arrow.up` (send), `stop.fill` (stop), `keyboard`, `keyboard.chevron.compact.down` |
 | `+` menu | `camera`, `photo.on.rectangle`, `paperclip` (Files), `checklist` (Plan mode), `lock.shield` (Permission mode), `slash.circle` (Commands) |
-| Answer actions | `doc.on.doc` (copy, swaps to `checkmark` for 1.5 s), `square.and.arrow.up`, `arrow.clockwise`, `ellipsis` |
+| Answer actions | `doc.on.doc` (copy: morphs to `checkmark` with the symbol replace transition and a light tap, holds 1.5 s, morphs back; a crossfade under Reduce Motion), `square.and.arrow.up`, `arrow.clockwise`, `ellipsis` |
 | Tool calls | read `doc.text`, edit `pencil`, write `doc.badge.plus`, bash `terminal`, search `magnifyingglass`, web `globe`, task/agent `person.2`, todo `checklist`, MCP `puzzlepiece.extension`, failed `exclamationmark.triangle.fill` |
 | Permission | `hand.raised.fill` |
 | Question | `questionmark.bubble` |
@@ -291,7 +291,7 @@ CmuxMobileRoot
 Pushed full-screen surfaces (a workspace and its tabs, Agent chat, Terminal, Browser, File preview,
 Diff viewer, a Home conversation) hide the tab bar. Composer screens never show a tab bar under
 the composer (Messages and every AI app agree: a conversation owns the bottom edge). One source of
-truth decides it: `ShellModel.showsTabBar(on:)` (anything pushed on Home, Workspaces or the Feed
+truth decides it: `ShellModel.showsTabBar(on:layout:)` (anything pushed on Home, Workspaces or the Feed
 hides it; Settings pages keep it), applied per tab by `TabBarVisibility`. Pushed screens never set
 it themselves: SwiftUI drops a pushed screen's hide when one update selects a tab and pushes on it
 (a link, a notification tap, the launch restore).
@@ -559,16 +559,18 @@ Layout (expanded or focused), inside a `GlassEffectContainer`:
 ### 4.4 Message rows
 
 - `UserBubble`: section 2.3 metrics; `bubble` fill; `body` text; images above text as a
-  stacked strip (radius 16). Long press: native context menu with header "Today, 11:51 AM"
-  (`chatgpt-19`), items Copy, Select text, Edit and resend (only last), Share.
-  Select text: replaces the bubble with a selectable `Text` and shows the system edit menu
-  (`chatgpt-20-select-text`).
+  stacked strip (radius 16). Long press: selects the held word in place with handles, the
+  loupe while held, and the system edit menu (Copy, Look Up, Share); no lifted bubble and no
+  context menu (Aziz, 2026-12-03). Edit and resend, Bookmark and Read Aloud are in a section of
+  the answer's `...` menu headed by the prompt's time. The same hold selects text in answers,
+  code blocks, tables, thinking, tool cards and diffs.
 - `AssistantBlock`: full width, 20 pt margins, markdown per 2.2; no avatar, no name (all
   three). Agent name appears only in the toolbar title.
 - `ActionRow` (after a completed assistant turn): `IconAction`s copy, share, retry, more; 4 pt
   gap, 12 pt above; trailing `meta` duration ("41s", Grok `5.47s`). More menu header
   "Today, 11:51 AM", items: Copy as Markdown, Fork from here (new session), Retry, Report issue
-  (`chatgpt-25-answer-more-menu`, `grok-08-more-menu`).
+  (`chatgpt-25-answer-more-menu`, `grok-08-more-menu`); then a section headed by the prompt's time
+  with the prompt's Edit and resend, Bookmark and Read Aloud (its bubble has no long-press menu).
 - Footer disclaimer: none (Claude's "Claude is AI and can make mistakes" is the model vendor's).
 - Suggested follow-ups (Grok `grok-07`): not in v1.
 
@@ -699,9 +701,16 @@ and code boxes would vanish:
    the email parses).
 2. Step "Code" (push within the sheet, horizontal slide): "Check your email", "Enter the code we
    sent to name@example.com." Six boxes, each 48 x 56, radius 12, `surfaceRaised`, `title2`
-   mono digits, 8 pt gaps, centered; a hidden `TextField` with `.textContentType(.oneTimeCode)`
-   drives them (Mail autofill works). Focused box: 2 pt `label` stroke. Auto-submits on the 6th
-   digit. Invalid: `shake` + `.error` haptic + boxes clear. "Resend code" `TextCTA` disabled with
+   mono digits, 8 pt gaps, centered; an invisible `UITextField` laid over them with
+   `.textContentType(.oneTimeCode)` drives them (Mail autofill works). Focused box: 2 pt `label`
+   stroke. Paste (Aziz 2026-12-05): a hold on the boxes shows the system edit menu with Paste only;
+   under the empty boxes, 16 pt down, the system `PasteButton` (capsule, icon and title; iOS draws
+   them white, so its fill is `neutralAccent` in light and `surfaceRaised` in dark), which fades
+   out once a character is in and keeps its place. A pasted whole code ("Your code is FWT88N") replaces the boxes, and so does the
+   keyboard's autofilled code; Command-V and VoiceOver's Edit rotor paste the same way. The pasteboard is read only on the person's Paste,
+   never on appear, so iOS never asks "Allow Paste". Auto-submits on the 6th character, typed,
+   pasted or autofilled. The step scrolls at large text sizes. Invalid: `shake` + `.error`
+   haptic + boxes clear. "Resend code" `TextCTA` disabled with
    a 30 s countdown ("Resend in 0:24"). "Use a different email" goes back.
    (Same box component as pairing, 5.6, with a 4+4 layout there.)
 
@@ -767,7 +776,8 @@ After the last planned page: Shell, Home tab, with a one-time crossfade (`gentle
    On detection: corners animate to the code bounds (`snappy`), `.success` haptic, then pair.
 3. Manual (sheet `.medium`, `chatgpt-09-codex-pair-manual`): "Pair manually", "Enter the code
    shown on your Mac.", 4 + 4 boxes (42 x 52 each, 6 pt gaps, a `label3` dash between groups),
-   uppercase alphanumerics excluding 0/O/1/I; paste fills all. Primary "Pair" disabled until 8.
+   uppercase alphanumerics excluding 0/O/1/I; paste fills all (the hold's Paste and the Paste
+   button, as in 5.4; "ABCD-EFGH" fills ABCDEFGH). Primary "Pair" disabled until 8.
 4. Pairing in progress: primary shows a spinner; success: sheet dismisses, the new Mac row
    appears in Workspaces with `snappy`, toast "Paired with <Mac name>".
 5. Failure: inline `danger` footnote under the boxes ("That code expired. Get a new one on your
@@ -796,8 +806,10 @@ pill (Chief model is configured on the Mac). Everything below applies to both un
 - `ScrollView` + `LazyVStack(spacing: 0)` with `.defaultScrollAnchor(.bottom)` and
   `.scrollPosition`; 20 pt margins; turn spacing 24 pt; user bubble to assistant 16 pt; 
   bottom content inset = composer height + 16.
-- Empty (new session): centered glyph (agent avatar 48) + `title3` "What should <agent> do?"
-  + `rowSubtitle` "<workspace> on <Mac>". Composer focused only if the user tapped "new".
+- Empty (new session): `title3` "What should <agent> do?" + `rowSubtitle` "<workspace> on <Mac>",
+  centered in the open area between the header and the composer; no glyph or avatar above it
+  (Aziz 2026-12-03, I51). Nothing else shows before the first message: no notice that the
+  agent hasn't started; the first Send starts it. Composer focused only if the user tapped "new".
   (`claude-05-composer-focused`, Grok "Ask Anything" home `grok-01`.)
 - History loads newest-first in pages of 50 turns; older pages prepend while keeping the scroll
   offset (anchor on the first visible turn id). Top-of-history: `meta` "Session started
@@ -891,8 +903,9 @@ When the agent requests permission (ACP `session/request_permission`):
 inside the composer's `GlassEffectContainer` with a shared `glassEffectID` namespace so it
 emerges from the composer. Visible when distance from bottom > 80 pt; appear/disappear: scale
 0.85 ↔ 1 + opacity with `snap`. Tap: scroll to bottom with `.smooth(duration: 0.35)` and
-re-enable follow. While streaming and not following, the circle shows a 2 pt `label` ring
-pulsing (new content below).
+re-enable follow. The circle is its arrow alone, also while the agent works: no ring, badge or
+spinner (the transcript's working row already shows a running turn; Aziz, 2026-12-04: "Jump to
+bottom buttons should never have these spinners as they're redundant").
 
 ### 6.10 Comparison checklist (agent chat)
 
@@ -982,6 +995,9 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
     with Wake-on-LAN" (when supported, future) / "Retry".
   - Recovered: `checkmark` + "Connected" for 1.5 s then hides.
   Enter/exit: move from y - 12 + opacity, `snappy`. Never more than one banner.
+  It takes its room, never covers (T40): a list at its top moves down by the banner's height and
+  back when it goes, so the first header and row stay readable at every type size up to AX5; a
+  list scrolled into its rows does not move.
 - Stale data: lists keep the last snapshot visible with rows at full opacity; a `meta` "Updated
   2m ago" appears in the section header. Composers disable (4.3) with the reason.
 - Terminal: on disconnect the surface dims to 60% under a centered `FailureCard`-style glass
@@ -989,6 +1005,11 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
   (no local replay).
 - Toasts (`CmuxMobileToast`): glass capsule at the top under the toolbar, `footnote` text, optional
   leading symbol, 3 s, swipe up to dismiss; one at a time, newest replaces.
+- Toast symbols (T64): a toast, banner or page notice that says something went wrong or can't be
+  done leads with the outline `exclamationmark.triangle` (`ToastSymbol.warning`, read "Warning" by
+  VoiceOver): a failed send or request, a tab or workspace closed on the Mac, a Mac that can't be
+  reached. A state keeps its own symbol (`wifi.slash`, the Mac's offline reason, `stop.circle` for
+  an ended shell), and so do a success (`checkmark`) and a pointer to a next step (`desktopcomputer`).
 
 ---
 

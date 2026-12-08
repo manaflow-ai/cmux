@@ -143,12 +143,14 @@ import Testing
         }
         #expect(summary.record(.hang(sent: true), nowNanos: 7 * Self.minute) == nil)
         #expect(summary.record(.spikeSent, nowNanos: 8 * Self.minute) == nil)
+        #expect(summary.record(.spikeUnattributed, nowNanos: 9 * Self.minute) == nil)
         let closed = summary.record(.stall(nanos: 80 * Self.ms), nowNanos: 61 * Self.minute)
         let report = closed
         #expect(report?.windowMinutes == 61)
         #expect(report?.stalls == ["50-100ms": 1, "100-250ms": 1, "250-500ms": 1, "500ms-1s": 1, "1-2s": 1, "2s+": 1])
         #expect(report?.hangsSent == 1)
         #expect(report?.spikesSent == 1)
+        #expect(report?.spikesUnattributed == 1)
         #expect(report?.totalStalls == 6, "a 40 ms stall is under the floor")
         // The new hour holds the stall that closed the old one.
         let atQuit = summary.close(nowNanos: 62 * Self.minute)
@@ -158,8 +160,10 @@ import Testing
     }
 
     @Test func theSummaryEventIsOneIssueWithSearchableCounts() {
-        let report = StallSummaryReport(windowMinutes: 60, stalls: ["50-100ms": 12, "2s+": 1], hangsSent: 1, hangsDropped: 0, spikesSent: 3)
+        let report = StallSummaryReport(windowMinutes: 60, stalls: ["50-100ms": 12, "2s+": 1], hangsSent: 1, hangsDropped: 0, spikesSent: 3,
+                                        spikesUnattributed: 4)
         let event = report.event()
+        #expect(event.extra?["spikes_unattributed"] as? Int == 4)
         #expect(event.level == .info)
         #expect(event.fingerprint == ["main_thread_stall_summary"])
         #expect(event.tags?["hang_source"] == "stall_summary")

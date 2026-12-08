@@ -27,10 +27,10 @@ Each cell asserts:
 
 Two drivers, one matrix:
 
-  --app APP   (CI) launches a tagged DEV build signed in as the agent test account from
+  --app APP   (by hand) launches a tagged DEV build signed in as the agent test account from
               --credentials-file and drives its composer through `debug.agent_pane` (new tab, folder pick,
               run place, Mode menu, Return), the verbs a click or key runs, in a window that never
-              activates. cloud-composer-journey.yml runs it against a nightly's source commit.
+              activates. No workflow runs it: its cells chat with a real model (no LLM in CI/CD).
   --cli CLI   (live) a running app's own CLI, such as "/Applications/cmux NIGHTLY.app/Contents/Resources/
               bin/cmux" with CMUX_BUNDLE_ID=com.cmuxterm.app.nightly. A Release build answers no `app call`,
               so the composer verbs are out of reach there: each cell starts through `cmux chat --on vm:new
@@ -46,7 +46,7 @@ happening?"). Each start's row: when its machine was first listed, when it first
 when its agent's transcript held the reply. No folder, the personal account, the default mode.
 
 Output: journey.json and journey.md (one row per cell) in --out; exit 1 when a cell fails or a machine is
-left. Run on demand on CI: `gh workflow run cloud-composer-journey.yml --ref feat-cmux-next -f nightly_build=4291415492601`.
+left. It never runs in CI (no LLM is called in CI/CD, Lawrence 2026-12-03).
 Live, in a person's NIGHTLY after a fix (one command; CMUX_BUNDLE_ID is read from the bundle):
   python3 scripts/cmux-next/cloud-composer-journey.py \
     --cli "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux" --out /tmp/composer-journey

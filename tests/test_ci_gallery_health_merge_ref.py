@@ -836,7 +836,7 @@ class GalleryHealthTime(unittest.TestCase):
             self.assertEqual(shards(13002, all_="true", ids=""), list(range(17)))
             self.assertEqual(len(shards(10**6, all_="true")), int(size["env"]["MAX_SHARDS"]))
 
-            # A push's full render runs a rotating slice of the full split (Leo, 2026-11-21: "cut shit now and
+            # A push's full render runs a rotating slice of the full split (Leo, 2026-11-21: "cut stuff now and
             # revisit later"); consecutive runs cover every shard. `all` is the off switch.
             self.assertEqual(size["env"]["PUSH_FULL_SHARDS"], "${{ vars.GALLERY_HEALTH_PUSH_FULL_SHARDS || '2' }}")
             push = {"EVENT": "push", "PUSH_FULL_SHARDS": "2"}
