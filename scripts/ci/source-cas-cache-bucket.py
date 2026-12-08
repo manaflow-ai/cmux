@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mint Prism's private, write-only R2 source cache credential.
+"""Mint Source CAS's private, write-only R2 source cache credential.
 
 This is the shared sealed-mint implementation used by the cmux store workflows.
 The dispatching host supplies a base64 DER RSA public key; only the sealed S3
@@ -14,14 +14,14 @@ spec = importlib.util.spec_from_file_location("store", here / "repo-archive-stor
 store = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(store)
 
-store.BUCKET = "prism-ci-cache-next"
+store.BUCKET = "source-cas-cache-next"
 store.PREFIX = "source-cas/v1/"
 store.EXPIRE_DAYS = 30
-store.RULE_ID = "prism-ci-cache-expire-old"
-store.SEALED = "prism-ci-cache"
-store.NOTE = "Prism CI source cache"
+store.RULE_ID = "source-cas-cache-expire-old"
+store.SEALED = "source-cas-cache"
+store.NOTE = "Source CAS source cache"
 store.TOKENS = {
-    "write": ("prism-ci-cache-writer", "Workers R2 Storage Bucket Item Write"),
+    "write": ("source-cas-cache-writer", "Workers R2 Storage Bucket Item Write"),
 }
 store.RULE = {
     "id": store.RULE_ID,
@@ -36,4 +36,4 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["create"] and len(sys.argv) == 3:
         store.create(sys.argv[2])
     else:
-        raise SystemExit("usage: prism-ci-cache-bucket.py check | create OUT_DIR")
+        raise SystemExit("usage: source-cas-cache-bucket.py check | create OUT_DIR")
