@@ -390,7 +390,7 @@ EXPECTED_GUARD_WORKFLOW_DIGEST = "cf76988e8189c87443815d582bc00dea25f469e3b43864
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "5afbf5baadf0737886db1ca1422b4e177ff2660979979170140affc79a64c4ac"
+EXPECTED_GUARD_SCRIPT_DIGEST = "057cfa2ad09196fa4b8c58a773014d50fe8ea8c2f90cc94e0e3c5437818fa045"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.
@@ -4206,11 +4206,15 @@ begin
 rescue APIReadError => error
   warn "::error::#{error.message}"
   exit 1
-rescue PolicyError
+rescue PolicyError => error
   # Candidate-controlled API, YAML, and shell diagnostics must not be copied
   # into a public check annotation. Keep the check deterministic and generic;
   # maintainers can reproduce the exact revision locally from the PR URL.
   warn "::error::CLA policy validation rejected the proposed policy"
+  # Only the guard's own fixed rule text is printed. Under frozen_string_literal
+  # a literal message is frozen and an interpolated one (which can carry
+  # candidate-controlled bytes) is not, so those stay out of the annotation.
+  warn "::error::Rejected by rule: #{error.message}" if error.message.frozen?
   exit 1
 rescue StandardError
   warn "::error::CLA policy validation could not complete"
