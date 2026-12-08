@@ -120,11 +120,14 @@ nonisolated enum CEFStoreBackup {
 
     /// `20261207T190403Z`: sorts by time as text.
     static func timestamp(_ date: Date) -> String {
-        let format = ISO8601DateFormatter()
-        format.timeZone = TimeZone(secondsFromGMT: 0)
-        format.formatOptions = [.withYear, .withMonth, .withDay, .withTime, .withTimeZone]
-        return format.string(from: date)
+        date.formatted(stampStyle)
     }
+
+    private static let stampStyle = Date.ISO8601FormatStyle(dateSeparator: .omitted, dateTimeSeparator: .standard,
+                                                            timeSeparator: .omitted, timeZone: .gmt)
+
+    /// This app's build number (`CFBundleVersion`): a new one is a new version.
+    static var appVersion: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "" }
 
     private static func isCopyName(_ name: String) -> Bool {
         let stamp = name.prefix(16)
