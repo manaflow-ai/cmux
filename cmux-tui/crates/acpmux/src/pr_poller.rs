@@ -1013,24 +1013,18 @@ fn broker_path(path: &str) -> Option<(String, String, std::collections::BTreeMap
 
 /// One GET through the broker: `program call get OWNER/REPO {"path","query"}`, whose answer is
 /// `{"status", "data"}` (no headers: a list's last page is read from its `total_count`).
+///
+/// Through one long-lived `program serve` child when this release of `lane-gh` has that mode (a
+/// poll was a Python start of the whole client, about 58 a minute on a busy desk Mac); else, or
+/// when the child cannot be kept, the process-per-call as before.
 async fn broker_get(program: &std::path::Path, path: &str) -> Result<Reply, String> {
     let (repo, rest, query) =
         broker_path(path).ok_or_else(|| format!("{path} is not a repos/OWNER/REPO/ path"))?;
-    let ask = json!({"path": rest, "query": query}).to_string();
-    let mut cmd = tokio::process::Command::new(program);
-    cmd.args(["call", "get", &repo, &ask])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    let out = match tokio::time::timeout(GH_TIMEOUT, cmd.output()).await {
-        Err(_) => return Err(format!("{BROKER} did not answer in {}s", GH_TIMEOUT.as_secs())),
-        Ok(Err(e)) => return Err(format!("{BROKER} could not run: {e}")),
-        Ok(Ok(out)) => out,
+    let args = json!({"path": rest, "query": query});
+    let (answer, stderr) = match serve_call(program, &repo, &args).await {
+        Some(answer) => (answer?, String::new()),
+        None => spawn_get(program, &repo, &args).await?,
     };
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let answer: Value = serde_json::from_slice(&out.stdout)
-        .map_err(|_| format!("{BROKER} call get gave no JSON: {}", stderr.trim()))?;
     let status = answer.get("status").and_then(Value::as_u64).and_then(|s| u16::try_from(s).ok());
     let Some(status) = status else {
         let why = answer.get("error").and_then(Value::as_str).unwrap_or(stderr.trim());
@@ -1044,6 +1038,138 @@ async fn broker_get(program: &std::path::Path, path: &str) -> Result<Reply, Stri
         .map(|total| u32::try_from(total.div_ceil(per_page).max(1)).unwrap_or(u32::MAX));
     let body = serde_json::to_vec(&data).map_err(|e| e.to_string())?;
     Ok(Reply { status, body, last_page, ..Reply::default() })
+}
+
+/// `program call get REPO ARGS` as one process: its JSON answer and its stderr.
+async fn spawn_get(
+    program: &std::path::Path,
+    repo: &str,
+    args: &Value,
+) -> Result<(Value, String), String> {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(["call", "get", repo, &args.to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let out = match tokio::time::timeout(GH_TIMEOUT, cmd.output()).await {
+        Err(_) => return Err(format!("{BROKER} did not answer in {}s", GH_TIMEOUT.as_secs())),
+        Ok(Err(e)) => return Err(format!("{BROKER} could not run: {e}")),
+        Ok(Ok(out)) => out,
+    };
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let answer: Value = serde_json::from_slice(&out.stdout)
+        .map_err(|_| format!("{BROKER} call get gave no JSON: {}", stderr.trim()))?;
+    Ok((answer, stderr))
+}
+
+/// A kept `lane-gh serve` child: requests go to its stdin a line each, replies come back a line each.
+struct ServeChild {
+    _child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    stdout: tokio::io::BufReader<tokio::process::ChildStdout>,
+    /// Whether it ever answered: a child that dies before its first reply has no `serve` mode.
+    replied: bool,
+}
+
+/// Children kept at most, one request at a time each: a slow read holds one, not them all. A child
+/// is started when a request finds every kept one busy or none started.
+const SERVE_SLOTS: usize = 4;
+static SERVE_SLOT: [tokio::sync::Mutex<Option<ServeChild>>; SERVE_SLOTS] =
+    [const { tokio::sync::Mutex::const_new(None) }; SERVE_SLOTS];
+/// Set when this `lane-gh` has no `serve`: every read after goes the process-per-call way.
+static SERVE_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SERVE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn start_serve(program: &std::path::Path) -> std::io::Result<ServeChild> {
+    let mut child = tokio::process::Command::new(program)
+        .arg("serve")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let missing = || std::io::Error::other("no pipe");
+    let stdin = child.stdin.take().ok_or_else(missing)?;
+    let stdout = tokio::io::BufReader::new(child.stdout.take().ok_or_else(missing)?);
+    Ok(ServeChild { _child: child, stdin, stdout, replied: false })
+}
+
+/// One request and its reply over a kept child; an `Err` is the child's: gone, or silent past
+/// [`GH_TIMEOUT`].
+async fn serve_round(c: &mut ServeChild, repo: &str, args: &Value) -> Result<Value, String> {
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+    let id = SERVE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let line = format!("{}\n", json!({"id": id, "tool": "get", "repo": repo, "args": args}));
+    let round = async {
+        c.stdin.write_all(line.as_bytes()).await.map_err(|e| e.to_string())?;
+        c.stdin.flush().await.map_err(|e| e.to_string())?;
+        let mut reply = String::new();
+        loop {
+            reply.clear();
+            if c.stdout.read_line(&mut reply).await.map_err(|e| e.to_string())? == 0 {
+                return Err("closed".to_owned());
+            }
+            // Only the child's own reply lines: anything else on its stdout is not ours.
+            if let Ok(v) = serde_json::from_str::<Value>(&reply)
+                && v.get("id").and_then(Value::as_u64) == Some(id)
+            {
+                return Ok(v);
+            }
+        }
+    };
+    match tokio::time::timeout(GH_TIMEOUT, round).await {
+        Ok(Ok(v)) => {
+            c.replied = true;
+            Ok(v)
+        }
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err(format!("{BROKER} did not answer in {}s", GH_TIMEOUT.as_secs())),
+    }
+}
+
+/// `lane-gh get` of `repo` and `args` over a kept `serve` child. `None`: no such mode here (an old
+/// `lane-gh`, or a child that died before answering twice), so the caller spawns per call. A child
+/// that died after answering is started again once for this request.
+async fn serve_call(
+    program: &std::path::Path,
+    repo: &str,
+    args: &Value,
+) -> Option<Result<Value, String>> {
+    if SERVE_OFF.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let mut guard = match SERVE_SLOT.iter().find_map(|s| s.try_lock().ok()) {
+        Some(g) => g,
+        None => SERVE_SLOT[0].lock().await,
+    };
+    for _ in 0..2 {
+        if guard.is_none() {
+            match start_serve(program) {
+                Ok(c) => *guard = Some(c),
+                Err(_) => {
+                    SERVE_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return None;
+                }
+            }
+        }
+        let Some(child) = guard.as_mut() else { return None };
+        match serve_round(child, repo, args).await {
+            Ok(answer) => return Some(Ok(answer)),
+            Err(why) => {
+                let never_answered = !child.replied;
+                *guard = None;
+                if never_answered {
+                    SERVE_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return None;
+                }
+                if why.contains("did not answer") {
+                    return Some(Err(why));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// How long one `gh` may run.
