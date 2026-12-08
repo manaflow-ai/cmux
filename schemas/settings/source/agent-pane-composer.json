@@ -453,7 +453,7 @@
         },
         {
           "key": "agentPane.composerLook",
-          "note": "The composer's look in every chat (agentPane.composerLook; composerLook.ts): auto is the app's own composer; studio (opt-in) lays the model, effort and access chips inside the box with an attach paperclip and a round accent Send on the right, as a coding studio's composer does (composerLook.css data-composer-variant). The New Tab page always draws its own. Leo: \"the composer doesn't even look remotely similar\".",
+          "note": "The composer's look in every chat (agentPane.composerLook; composerLook.ts): auto is the app's own composer; studio (opt-in) lays the model, effort and access chips inside the box with an attach paperclip and a round accent Send on the right, as a coding studio's composer does (composerLook.css data-composer-variant); codex is that row with the attach + on the left instead of the paperclip (data-composer-attach=leading). The New Tab page always draws its own. Leo: \"the composer doesn't even look remotely similar\".",
           "title": {
             "key": "settings.agentPane.composerLook",
             "text": "Composer Look"
@@ -479,6 +479,14 @@
                 "text": "Studio"
               },
               "note": "The model, effort and access chips inside the box on the left, the attach paperclip and a round accent Send on the right. The name of a look, not translated."
+            },
+            {
+              "value": "codex",
+              "title": {
+                "key": null,
+                "text": "Codex"
+              },
+              "note": "Studio's in-box row with the attach + leading it on the left and no paperclip, as the Codex app draws its composer (CMUX-642 parity, composer). The name of an app, not translated."
             }
           ],
           "default": "auto",

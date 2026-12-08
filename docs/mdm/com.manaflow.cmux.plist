@@ -13758,6 +13758,7 @@
 			<array>
 				<string>auto</string>
 				<string>studio</string>
+				<string>codex</string>
 			</array>
 			<key>pfm_title</key>
 			<string>Composer Look</string>

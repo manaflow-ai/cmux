@@ -34,7 +34,7 @@
     "appearance.metrics.sidebarRowHeight": 36,
     "appearance.metrics.chromeFontSize": 11,
     "appearance.statusIndicator.style": "arc",
-    "agentPane.composerLook": "studio",
+    "agentPane.composerLook": "codex",
     "agentPane.composerPlaceholder": "Ask for follow-up changes",
     "agentPane.display.modelPickerStyle": "menu",
     "agentPane.display.modelMenu.searchField": "typed",
