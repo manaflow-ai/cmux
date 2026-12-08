@@ -42,6 +42,10 @@ check(schedule == ["2-59/5 * * * *"],
 # GITHUB_TOKEN (cmux-next.yml routes re-runs on its triggering actor).
 check("private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}" in text and "APP_TOKEN: ${{ steps.app-token.outputs.token }}" in text,
       "the dispatcher must read with the manaflow-glaeda-route App token when it can mint one")
+check("SPARE_READ_TOKEN: ${{ steps.pool-read.outputs.token }}" in text,
+      "the dispatcher must give gh_budget_wait the CI pool token as a read-only spare")
+check("spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined" in text,
+      "the dispatcher must move rate-limited GITHUB_TOKEN reads to the CI pool token")
 check("github.rest.git.getRef" not in text and "github.rest.actions.list" not in text,
       "every dispatcher read must go through the App token client")
 check(re.search(r"await github\.rest\.actions\.createWorkflowDispatch\(\{\s*owner,\s*repo,\s*workflow_id: workflow,", text) is not None,
