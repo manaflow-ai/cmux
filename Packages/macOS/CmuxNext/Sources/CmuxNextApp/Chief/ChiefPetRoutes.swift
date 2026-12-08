@@ -20,10 +20,9 @@ struct ChiefPetRoutes {
             appIsActive: { services?.appActiveSource() ?? false })
     }
 
-    /// Chief Pet Settings…: the Chief Settings popover over a Chief's Home on screen (its
-    /// Appearance rows), else Settings on Show Chief Pet. The pet never activates cmux; this does.
+    /// Chief Pet Settings…: Settings on Show Chief Pet (the popover has no pet row). The pet never activates cmux; this does.
     func openSettings() {
-        guard let services, !services.chiefPetHomes.open(noActivate: services.environment.noActivate) else { return }
+        guard let services else { return }
         try? services.settingsWindow.show(section: nil, setting: HomeChiefPetSetting.configPath.joined(separator: "."), focus: true)
         if let window = services.windows.active?.window { WindowActivation.show(window, services.environment.noActivate ? .raise : .focus) }
     }

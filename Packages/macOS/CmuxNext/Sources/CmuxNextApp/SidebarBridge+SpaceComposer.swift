@@ -164,8 +164,7 @@ final class SpaceComposerController {
         })
     }
 
-    /// Set Space Background: the space's own window background (`appearance.set` at the window level), with a live
-    /// preview on its window while the selection moves.
+    /// Set Space Background: the space's own window background, previewed live on its window.
     private func pickBackground() {
         let space = space, themes = services.themes, window = services.windows.controllers.first { $0.state.profileID == space }
         services.palette.show(page: SpaceComposerBackgroundStep.page(
