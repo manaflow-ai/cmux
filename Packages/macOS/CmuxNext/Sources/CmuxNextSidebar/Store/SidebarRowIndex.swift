@@ -66,14 +66,16 @@ nonisolated struct SidebarRowIndex: Sendable {
 
     /// Writes each of `rows` over its listed rows in `sections` in place, through the paths this index holds for
     /// them (each copy keeps its row state and machine, as `patching` does): a row change visits that row's paths
-    /// only, the same at 3,000 rows as at 10.
-    func patch(_ rows: [SidebarWorkspace], in sections: inout [SidebarSection]) {
+    /// only, the same at 3,000 rows as at 10. `keepingDocumentMarks`: each copy also keeps what the sidebar document
+    /// set on its row (archived, pinned in its group), for rows the feed made without the document.
+    func patch(_ rows: some Sequence<SidebarWorkspace>, in sections: inout [SidebarSection], keepingDocumentMarks: Bool = false) {
         for row in rows {
             for path in paths(of: row.id) {
                 let old = Self.workspace(at: path, in: sections)
                 var copy = row
                 copy.rowState = old.rowState
                 copy.machineID = old.machineID
+                if keepingDocumentMarks { (copy.isArchived, copy.isPinnedInGroup) = (old.isArchived, old.isPinnedInGroup) }
                 Self.set(copy, at: path, in: &sections)
             }
         }

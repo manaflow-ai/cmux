@@ -60,6 +60,12 @@ import Foundation
 /// - `layout_rows_read`: rows read back from the layout handle (the rows a splice made: 1 for an insert, 0 for a close).
 /// - `row_contents_made`: workspace row contents made from the row's value (`SidebarLayoutOptions.makeBaseRowContent`),
 ///   cached or not: one for a spliced insert, none for a close.
+/// - `list_reloads_full`: list reloads that laid out every row (no splice and no kept page took the change), each also
+///   counted under why (`reload_full@<reason>`, `SidebarListView.fullReloadReason`): the reasons are the rules the list
+///   still lacks, so their counts say which change costs every row.
+/// - `reload_ns`: main-thread time in `SidebarListView.reload`, nanoseconds, and its parts on a full reload:
+///   `reload_caches_ns` (the row caches), `reload_options_ns` (the layout options), `reload_layout_ns`
+///   (`SidebarLayout.make`), `reload_apply_ns` (applying the layout, any reload), `reload_reason_ns` (finding the reason).
 nonisolated enum SidebarPerfCounters {
     enum Counter: String, CaseIterable, Sendable {
         case rebuilds
@@ -126,6 +132,15 @@ nonisolated enum SidebarPerfCounters {
         case snapshotRows = "snapshot_rows"
         /// The ones of ``snapshotRows`` converted on the main thread: none with `SidebarSnapshot.defersConversion`.
         case snapshotRowsMain = "snapshot_rows_main"
+        /// List reloads that laid out every row; each is also counted under `reload_full@<reason>`.
+        case listReloadsFull = "list_reloads_full"
+        /// Main-thread nanoseconds in `SidebarListView.reload`, and in its parts.
+        case reloadNanoseconds = "reload_ns"
+        case reloadCachesNanoseconds = "reload_caches_ns"
+        case reloadOptionsNanoseconds = "reload_options_ns"
+        case reloadLayoutNanoseconds = "reload_layout_ns"
+        case reloadApplyNanoseconds = "reload_apply_ns"
+        case reloadReasonNanoseconds = "reload_reason_ns"
     }
 
     private static let counts = Mutex<[Counter: Int]>([:])
@@ -167,6 +182,19 @@ nonisolated enum SidebarPerfCounters {
         let start = DispatchTime.now().uptimeNanoseconds
         defer { add(.mainNanoseconds, Int(DispatchTime.now().uptimeNanoseconds &- start)) }
         return try body()
+    }
+
+    /// Runs `body` and adds its duration to `counter`.
+    static func timed<T>(_ counter: Counter, _ body: () throws -> T) rethrows -> T {
+        let start = DispatchTime.now().uptimeNanoseconds
+        defer { add(counter, Int(DispatchTime.now().uptimeNanoseconds &- start)) }
+        return try body()
+    }
+
+    /// One reload that laid out every row, counted under why (`reload_full@<reason>`).
+    static func addFullReload(_ reason: String) {
+        add(.listReloadsFull)
+        sources.withLock { $0["reload_full@\(reason)", default: 0] += 1 }
     }
 
     /// Runs `body` and adds its duration to `mirror_ns`.
