@@ -218,7 +218,8 @@ pub(super) fn run(
             drop(token);
             let _lock = AuditLock::take(&paths.audit)?;
             let mut audit = read_audit(&paths.audit)?;
-            let providers = audit["providers"].as_array_mut().ok_or("bad audit")?;
+            let providers =
+                audit.get_mut("providers").and_then(Value::as_array_mut).ok_or("bad audit")?;
             providers.retain(|p| !(p["provider"] == "planetscale" && p["account"] == org.as_str()));
             providers.push(json!({"provider": "planetscale", "account": org, "connected_at": rfc3339(now_secs()), "by": requester()}));
             write_audit(&paths.audit, &audit)?;
@@ -236,7 +237,8 @@ fn mint_password(
     http: &dyn Http,
     sinks: &dyn Sinks,
 ) -> Result<Value, String> {
-    let connected = read_audit(&paths.audit)?["providers"].as_array().is_some_and(|list| {
+    let audit = read_audit(&paths.audit)?;
+    let connected = audit.get("providers").and_then(Value::as_array).is_some_and(|list| {
         list.iter().any(|p| p["provider"] == "planetscale" && p["account"] == mint.org.as_str())
     });
     if !connected {

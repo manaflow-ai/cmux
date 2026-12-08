@@ -17,5 +17,6 @@ extension BrowserChromeView {
         BrowserPageArea(container: contentContainer).leave(tab.contentView, parks: true)
         addressBar.restore(OmnibarState())
         isAwaitingTab = true
+        syncToolbarChromeTheme(animated: false)
     }
 }

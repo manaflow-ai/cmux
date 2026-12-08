@@ -72,7 +72,7 @@ struct ContextMenuStandardTests {
     }
 
     /// The tab bar's +: the kinds of tab (New Cloud Chat under New Agent Chat, #48202), then the ways to pick one. No Screen Sharing: it is
-    /// palette-only (``PaletteOnlyActions``, Lawrence 2026-12-07). No Point at Element: the + is not an object to point at
+    /// palette-only (``ActionID/isPaletteOnly``, Lawrence 2026-12-07). No Point at Element: the + is not an object to point at
     /// (InspectElementScopeTests).
     @Test func newTabMenuListsTheKindsFirst() {
         let entries = menus.entries(for: .newTab)

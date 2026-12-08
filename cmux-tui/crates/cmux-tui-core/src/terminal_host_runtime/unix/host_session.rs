@@ -100,21 +100,33 @@ pub(crate) const OWNER_FLAG: &str = "--owner";
 /// matches no host.
 pub(crate) fn host_owner_args() -> [String; 2] {
     static OWNER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let owner = OWNER.get_or_init(|| {
+    let owner = OWNER.get_or_init(|| format!("{}@{}", owner_app(), std::process::id()));
+    [OWNER_FLAG.to_owned(), owner.clone()]
+}
+
+/// `--owner <bundle>:<tag>` for a terminal holder's command line: the app
+/// and tag only, never a daemon pid. A holder keeps every terminal of its
+/// session across daemon restarts and updates, so the daemon that started
+/// it is soon gone; a mark that named it showed a live holder, parent
+/// launchd, as the orphan of a dead process, and ending the holder ends
+/// every terminal it keeps. The app and tag stay the same for each daemon
+/// that links the holder.
+pub(crate) fn holder_owner_args() -> [String; 2] {
+    [OWNER_FLAG.to_owned(), owner_app().to_owned()]
+}
+
+/// `<bundle>:<tag>` of this daemon ([`host_owner_args`]).
+fn owner_app() -> &'static str {
+    static APP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    APP.get_or_init(|| {
         let env = |name: &str| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
         let bundle = env("CMUX_BUNDLE_ID").or_else(|| {
             let exe = std::env::current_exe().ok()?;
             exe.components()
                 .find_map(|part| part.as_os_str().to_str()?.strip_suffix(".app").map(str::to_owned))
         });
-        format!(
-            "{}:{}@{}",
-            owner_part(bundle.as_deref()),
-            owner_part(env("CMUX_TAG").as_deref()),
-            std::process::id()
-        )
-    });
-    [OWNER_FLAG.to_owned(), owner.clone()]
+        format!("{}:{}", owner_part(bundle.as_deref()), owner_part(env("CMUX_TAG").as_deref()))
+    })
 }
 
 fn owner_part(value: Option<&str>) -> String {

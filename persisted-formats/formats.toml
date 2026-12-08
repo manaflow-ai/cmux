@@ -159,13 +159,6 @@ name = "shared#SNAPSHOT_VERSION"
 policy = "unreviewed"
 
 [[format]]
-file = "webviews/src/agent-session/acpmux/cloudWakeHint.ts"
-const = "CLOUD_WAKE_HINT_VERSION"
-name = "cloudWakeHint#CLOUD_WAKE_HINT_VERSION"
-policy = "rebuild"
-why = "not stored: the version of the cloudMachine.wakeHint message the page sends the host"
-
-[[format]]
 file = "webviews/src/agent-session/acpmux/session-info/sessionInfoState.ts"
 const = "SECTIONS_VERSION"
 name = "sessionInfoState#SECTIONS_VERSION"
