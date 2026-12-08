@@ -411,8 +411,14 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
         if state == "revoked" {
             continue;
         }
-        let device = reported(row)
-            .unwrap_or_else(|| DeviceKind::from_os(&text(row, "platform").unwrap_or_default()));
+        let is_cloud = row["cloud"].as_bool() == Some(true)
+            || text(row, "label").is_some_and(|l| l.starts_with("cloud:"));
+        let device = if is_cloud {
+            DeviceKind::Cloud
+        } else {
+            reported(row)
+                .unwrap_or_else(|| DeviceKind::from_os(&text(row, "platform").unwrap_or_default()))
+        };
         let name = text(row, "name").unwrap_or_else(|| id.clone());
         let node = node_named(nodes, &name);
         devices.push(Device {
@@ -616,17 +622,20 @@ fn reported(record: &Value) -> Option<DeviceKind> {
     record["device"].as_str().map(DeviceKind::parse)
 }
 
-/// An acpmux peer's kind: a Cloud machine (a `ws://`/`wss://` peer, as the app's location picker
-/// tells them apart) by its source; else what the peer reported in its health; else, for a
-/// machine only the mesh hub reaches (no health), what the device hub says of it (a Linux one
-/// sharing its screen is a Linux desktop); else its OS.
+/// An acpmux peer's kind: a Cloud machine (a `ws://`/`wss://` peer or a mesh-hub peer stamped
+/// `where: "cloud"`, as `mesh_book` marks platform Cloud VMs) by its source; else what the peer
+/// reported in its health; else, for a machine only the mesh hub reaches (no health), what the
+/// device hub says of it (a Linux one sharing its screen is a Linux desktop); else its OS.
 fn peer_device(
     peer: &Value,
     url: &str,
     node: Option<&NetworkNode>,
     hub: Option<&HubScreen>,
 ) -> DeviceKind {
-    if url.starts_with("ws://") || url.starts_with("wss://") {
+    if url.starts_with("ws://")
+        || url.starts_with("wss://")
+        || peer["where"].as_str() == Some("cloud")
+    {
         return DeviceKind::Cloud;
     }
     reported(&peer["health"])

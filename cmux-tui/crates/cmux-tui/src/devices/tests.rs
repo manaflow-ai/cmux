@@ -824,6 +824,37 @@ fn every_row_carries_its_device_kind_and_glyph() {
     }
 }
 
+#[test]
+fn mesh_cloud_peers_and_cloud_joined_machines_classify_as_cloud() {
+    use cmux_device_kind::DeviceKind;
+    let mut src = sources();
+    src.peers["peers"].as_array_mut().unwrap().push(json!({
+        "name": "auto-demo",
+        "via": "hub",
+        "where": "cloud",
+        "connected": true,
+        "health": {"os": "linux", "device": "linux-desktop"},
+    }));
+    src.peers["peers"].as_array_mut().unwrap().push(json!({
+        "name": "home-linux",
+        "via": "hub",
+        "where": "device",
+        "connected": true,
+        "health": {"os": "linux", "device": "linux-desktop"},
+    }));
+    src.joined.as_array_mut().unwrap().push(json!({
+        "id": "m_cloud_1",
+        "name": "cloud-chats-7",
+        "state": "online",
+        "platform": "linux",
+        "label": "cloud:vm_7",
+    }));
+    let listing = model::merge(&src, tailscale_up(), &nodes());
+    assert_eq!(device(&listing, "peer:auto-demo").device, DeviceKind::Cloud);
+    assert_eq!(device(&listing, "peer:home-linux").device, DeviceKind::LinuxDesktop);
+    assert_eq!(device(&listing, "joined:m_cloud_1").device, DeviceKind::Cloud);
+}
+
 /// Leo, 2026-11-15: "and why dont' i see the other linked up vms and such? and [a Linux desktop]?" The
 /// Screen Sharing page lists every linked machine, and each row says what its kind can do there:
 /// a Mac or a Linux desktop is viewed through the device hub, a Cloud machine through its desktop,

@@ -200,7 +200,9 @@ public final class DeviceDirectory {
     /// `(id, name, connected)`, each with its own acpmux record's Full-access setting), with words
     /// a person reads. A phone's acpmux record is not a row of its own.
     public func rows(phones: [(id: String, name: String, connected: Bool)]) -> [DeviceListRow] {
-        var rows = (listing?.devices ?? []).filter { $0.kind != "phone" }.map { device in
+        var rows = (listing?.devices ?? []).filter {
+            $0.kind != "phone" && $0.device?.caseInsensitiveCompare("cloud") != .orderedSame
+        }.map { device in
             let roles = device.roles.map(AddDeviceStrings.role).joined(separator: ", ")
             return DeviceListRow(id: device.id, title: device.name, subtitle: [roles, AddDeviceStrings.state(device.state)].filter { !$0.isEmpty }.joined(separator: " · "),
                              detail: device.detail, state: device.state, removable: true, fullAccess: device.fullAccess,

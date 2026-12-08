@@ -1,6 +1,6 @@
 import { openString, sealString, signEs256, verifyEs256Jws } from "./crypto";
 import { spaceOf, userObjectName } from "./buildSpace";
-import { HOST_RELAY_HEADER, ORIGIN_HEADER, SCOPE_HEADER, SESSION_DEVICE_HEADER, SPACE_HEADER, STACK_TOKEN_HEADER, STACK_TOKEN_SEAL_INFO, USER_HEADER, type Env } from "./env";
+import { DEVICE_CLOUD_HEADER, HOST_RELAY_HEADER, ORIGIN_HEADER, SCOPE_HEADER, SESSION_DEVICE_HEADER, SPACE_HEADER, STACK_TOKEN_HEADER, STACK_TOKEN_SEAL_INFO, USER_HEADER, type Env } from "./env";
 import { ApiError, badRequest, errorResponse, json, notFound, unauthorized } from "./errors";
 import { DEVICE_ID } from "./deviceAuth";
 import { hubUserFor, recordPlatformAlias, verifyMachineCredential } from "./machine";
@@ -81,10 +81,30 @@ async function authMachine(request: Request, env: Env, space: string): Promise<R
   const iat = Math.floor(now / 1000);
   const exp = Math.min(iat + SESSION_TTL_S, Math.floor(machine.expiresAt / 1000));
   if (exp <= iat) throw unauthorized("machine credential expired");
-  const session = await signEs256(env.SESSION_KEY, { iss: SESSION_ISSUER, sub: userId, iat, exp, scp: "machine", did: body.deviceId, mid: machine.machineId, tid: machine.teamId, ...spaceClaim(space) });
+  const session = await signEs256(env.SESSION_KEY, {
+    iss: SESSION_ISSUER,
+    sub: userId,
+    iat,
+    exp,
+    scp: "machine",
+    did: body.deviceId,
+    mid: machine.machineId,
+    tid: machine.teamId,
+    ...(machine.cloud ? { cld: 1 } : {}),
+    ...spaceClaim(space),
+  });
   // The owner is the person who joined it (`ownerKind: "user"`): same-account is decided from
   // that authenticated owner, as for any of their devices.
-  return json({ session, userId, scope: "machine", ownerKind: "user", machineId: machine.machineId, teamId: machine.teamId, expiresAt: exp * 1000 });
+  return json({
+    session,
+    userId,
+    scope: "machine",
+    ownerKind: "user",
+    machineId: machine.machineId,
+    teamId: machine.teamId,
+    ...(machine.cloud ? { cloud: true } : {}),
+    expiresAt: exp * 1000,
+  });
 }
 
 /** The user ids /v1/auth/stack mints: `<projectId>:<sub>`. */
@@ -131,6 +151,8 @@ interface SessionClaims {
   scope: "full" | "host" | "machine";
   device: string | null;
   hostRelay: boolean;
+  /** Whether a machine-scoped session belongs to a managed cmux Cloud VM (`cld: 1`). */
+  deviceCloud: boolean;
 }
 
 /**
@@ -148,20 +170,20 @@ async function requireSession(request: Request, env: Env, space: string): Promis
   if ((payload.bsp ?? "") !== space) throw unauthorized("this session is for another build space");
   if (payload.scp === "host") {
     if (typeof payload.did !== "string" || !payload.did) throw unauthorized("bad session");
-    return { userId: payload.sub, space, stackToken: null, scope: "host", device: payload.did, hostRelay: payload.rel === 1 };
+    return { userId: payload.sub, space, stackToken: null, scope: "host", device: payload.did, hostRelay: payload.rel === 1, deviceCloud: false };
   }
   if (payload.scp === "machine") {
     if (typeof payload.did !== "string" || !payload.did) throw unauthorized("bad session");
-    return { userId: payload.sub, space, stackToken: null, scope: "machine", device: payload.did, hostRelay: false };
+    return { userId: payload.sub, space, stackToken: null, scope: "machine", device: payload.did, hostRelay: false, deviceCloud: payload.cld === 1 };
   }
   // Sessions from before the relay check carry no Stack token. They still work
   // (the app's socket would otherwise stay refused until the session ends),
   // but get no cmux relay: the billing check fails closed without a token.
   // They are gone within the 1 h session lifetime.
-  if (payload.stk === undefined) return { userId: payload.sub, space, stackToken: null, scope: "full", device: null, hostRelay: false };
+  if (payload.stk === undefined) return { userId: payload.sub, space, stackToken: null, scope: "full", device: null, hostRelay: false, deviceCloud: false };
   const stackToken = typeof payload.stk === "string" ? await openString(env.SESSION_KEY, STACK_TOKEN_SEAL_INFO, payload.stk) : null;
   if (!stackToken) throw unauthorized("bad session");
-  return { userId: payload.sub, space, stackToken, scope: "full", device: null, hostRelay: false };
+  return { userId: payload.sub, space, stackToken, scope: "full", device: null, hostRelay: false, deviceCloud: false };
 }
 
 async function route(request: Request, env: Env): Promise<Response> {
@@ -194,12 +216,13 @@ async function route(request: Request, env: Env): Promise<Response> {
     headers.delete(SCOPE_HEADER);
     headers.delete(SESSION_DEVICE_HEADER);
     headers.delete(HOST_RELAY_HEADER);
+    headers.delete(DEVICE_CLOUD_HEADER);
     headers.delete(SPACE_HEADER);
     const stub = env.SESSION_DO.get(env.SESSION_DO.idFromName(ws[1]!));
     return stub.fetch(new Request(request.url, { method: request.method, headers }));
   }
   if (!path.startsWith("/v1/")) throw notFound();
-  const { userId, stackToken, scope, device, hostRelay } = await requireSession(request, env, space);
+  const { userId, stackToken, scope, device, hostRelay, deviceCloud } = await requireSession(request, env, space);
   const headers = new Headers(request.headers);
   headers.set(USER_HEADER, userId);
   headers.set(SPACE_HEADER, space);
@@ -207,6 +230,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (device) headers.set(SESSION_DEVICE_HEADER, device);
   else headers.delete(SESSION_DEVICE_HEADER);
   headers.set(HOST_RELAY_HEADER, hostRelay ? "1" : "0");
+  headers.set(DEVICE_CLOUD_HEADER, deviceCloud ? "1" : "0");
   headers.set(ORIGIN_HEADER, publicOrigin(env, url));
   if (stackToken) headers.set(STACK_TOKEN_HEADER, stackToken);
   else headers.delete(STACK_TOKEN_HEADER);

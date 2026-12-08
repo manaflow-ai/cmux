@@ -225,3 +225,53 @@ fn a_hub_or_socket_that_fails_is_a_reason_not_none() {
         assert_eq!(discovery(&ready(connection)), Discovery::Failed { reason, detail: None });
     }
 }
+
+#[test]
+fn cloud_devices_and_legacy_lease_vms_are_excluded_from_others_while_personal_devices_remain() {
+    let devices = [
+        device("me", "This Mac"),
+        device("macbook", "MacBook Pro (171)"),
+        Device {
+            platform: Some("linux".into()),
+            kind: Some("linux-desktop".into()),
+            online: true,
+            ..device("personal-linux", "home-ubuntu")
+        },
+        Device {
+            platform: Some("linux".into()),
+            kind: None,
+            ..device("tailscale-dev", "cloud-dev")
+        },
+        Device {
+            platform: Some("linux".into()),
+            kind: Some("linux-server".into()),
+            ..device("lease-host", "lease-server")
+        },
+        Device {
+            platform: Some("linux".into()),
+            kind: Some("cloud".into()),
+            online: true,
+            ..device("cloud-1", "auto-demo")
+        },
+        Device {
+            platform: Some("linux".into()),
+            kind: Some("cloud".into()),
+            ..device("cloud-2", "cloud-chats-7")
+        },
+        Device {
+            platform: Some("linux".into()),
+            kind: None,
+            ..device("lease-1", "lease-lease_18a_b166cc4a")
+        },
+        Device {
+            platform: Some("linux".into()),
+            kind: Some("linux-desktop".into()),
+            ..device("lease-2", "lease-lease_18g_77cf0b4c")
+        },
+    ];
+    let listing = listing(&this("me"), &devices);
+    assert_eq!(
+        listing.others.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["macbook", "personal-linux", "tailscale-dev", "lease-host"]
+    );
+}

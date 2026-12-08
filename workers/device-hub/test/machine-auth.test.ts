@@ -241,4 +241,33 @@ describe("a joined machine and another account", () => {
     const mine = await own.call("POST", "/v1/sessions", { hostId: machine.id, scope: "view" });
     expect(mine.status, JSON.stringify(mine.json)).toBe(200);
   });
+
+  it("stamps cloud-enrolled machines as kind=cloud while keeping personal Linux machines' reported kind", async () => {
+    const person = await signIn();
+    const byFlag = await joinedMachine(person.sub, STACK_PROJECT, { cloud: true });
+    const byLabel = await joinedMachine(person.sub, STACK_PROJECT, { label: "cloud:vm_77146" });
+    const personal = await joinedMachine(person.sub, STACK_PROJECT, { label: "home-box" });
+
+    async function registerWith(credential: string, name: string, kind: string | undefined) {
+      const desktop = await Device.create({ userId: person.userId, session: "" }, name, "linux");
+      const signInRes = await machineSignIn(credential, desktop.id);
+      expect(signInRes.status, JSON.stringify(signInRes.json)).toBe(200);
+      const machine = await Device.create({ userId: person.userId, session: signInRes.json.session }, name, "linux");
+      Object.assign(machine, { id: desktop.id, signing: desktop.signing, signingKey: desktop.signingKey, agreementKey: desktop.agreementKey });
+      const reg = await machine.register(kind ? { kind } : {});
+      return { signInRes, reg };
+    }
+
+    const rFlag = await registerWith(byFlag, "auto-demo", "linux-desktop");
+    expect(rFlag.signInRes.json.cloud).toBe(true);
+    expect(rFlag.reg.json.device.kind).toBe("cloud");
+
+    const rLabel = await registerWith(byLabel, "cloud-chats-7", undefined);
+    expect(rLabel.signInRes.json.cloud).toBe(true);
+    expect(rLabel.reg.json.device.kind).toBe("cloud");
+
+    const rPersonal = await registerWith(personal, "home-ubuntu", "linux-desktop");
+    expect(rPersonal.signInRes.json.cloud).toBeUndefined();
+    expect(rPersonal.reg.json.device.kind).toBe("linux-desktop");
+  });
 });

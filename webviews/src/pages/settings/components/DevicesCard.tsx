@@ -3,17 +3,20 @@
 // Mac Screen activity. Cloud VMs belong in Settings > Cloud and are excluded from Other Devices.
 // The host sends the screen as data with every text localized (`cmux.settings.devices.state`, live
 // through `cmux.settings.devices.changed`) and runs each gesture (`cmux.settings.devices.run`).
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { RemoteHostsExperiment } from "./RemoteHostsExperiment";
 import { EmptyCallout } from "./EmptyCallout";
 import { Button } from "../../../ui/Button";
 import { DEVICE_SYMBOLS, deviceKindOf, type DeviceKind } from "../../../ui/deviceKinds";
+import type { CloudMachine } from "../../cloud/ops";
 import { Icon } from "../icons";
 import { Input } from "../../../ui/Input";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { useSettingsState, useStore } from "../context";
 import { revealRow } from "../keyboard";
 import { joinConsentKey } from "../search";
+import { cloudMachinesQuery } from "../sectionQueries";
+import type { SettingsStore } from "../store";
 import { t } from "../strings";
 import { Select } from "../editors/Select";
 import { Switch } from "../editors/ToggleEditor";
@@ -26,6 +29,7 @@ import type {
   DevicesState,
 } from "../ops";
 import { Highlight } from "./Highlight";
+import { isCloudOtherDevice } from "./devicesFilter";
 
 function stripEllipsis(label: string): string {
   return label.replace(/(\.\.\.|…)+$/u, "").trim();
@@ -252,6 +256,41 @@ function RunError({ error }: { error: string | null }) {
   ) : null;
 }
 
+function useCloudMachines(store: SettingsStore, enabled: boolean): readonly CloudMachine[] | null {
+  const options = useMemo(() => cloudMachinesQuery(store), [store]);
+  const readCached = useCallback(
+    () => store.queryClient.getQueryData<CloudMachine[] | null>(options.queryKey) ?? null,
+    [store, options],
+  );
+  const [machines, setMachines] = useState<readonly CloudMachine[] | null>(readCached);
+  useEffect(() => {
+    let active = true;
+    setMachines(readCached());
+    const unsubscribe = store.queryClient.getQueryCache().subscribe((event) => {
+      if (
+        active &&
+        event.query.queryKey[0] === options.queryKey[0] &&
+        event.query.queryKey[1] === options.queryKey[1]
+      ) {
+        setMachines(readCached());
+      }
+    });
+    if (enabled) {
+      void store.queryClient
+        .ensureQueryData({ ...options, revalidateIfStale: true })
+        .then((data) => {
+          if (active) setMachines(data ?? null);
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [store, options, enabled, readCached]);
+  return machines;
+}
+
 function DevicesBody({
   state,
   join,
@@ -261,7 +300,14 @@ function DevicesBody({
   join: DevicesJoinState | null;
   focus: string | null;
 }) {
+  const store = useStore();
   const [error, run] = useRun();
+  const cloudMachines = useCloudMachines(store, state.available);
+  // Cloud VMs live under Settings > Cloud; Other Devices stays focused on persistent personal hardware.
+  const otherDevices = useMemo(
+    () => state.others.filter((device) => !isCloudOtherDevice(device, cloudMachines)),
+    [state.others, cloudMachines],
+  );
   const { labels } = state;
   const needsBannerCard = !state.available || Boolean(state.signIn) || Boolean(state.error) || Boolean(error);
 
@@ -309,9 +355,6 @@ function DevicesBody({
         {join && <JoinGroup join={join} focus={focus} />}
       </>
     );
-
-  // Cloud VMs live under Settings > Cloud; Other Devices stays focused on persistent personal hardware.
-  const otherDevices = state.others.filter((device) => deviceKindOf(device.kind) !== "cloud");
 
   return (
     <>

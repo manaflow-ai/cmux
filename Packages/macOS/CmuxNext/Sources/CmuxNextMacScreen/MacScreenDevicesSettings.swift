@@ -119,9 +119,11 @@ public final class MacScreenDevicesSettings {
             var removeConfirm: Confirm
             /// What kind of device it is (`macbook`, `iphone`), as its hub record says; null when it never said.
             var kind: String?
+            /// Unlocalized hub platform (`macos`, `ios`, `linux`, `windows`), or null when absent.
+            var platformKey: String? = nil
 
             enum CodingKeys: String, CodingKey {
-                case id, name, platform, fingerprint, fingerprintFull, online, presence, thisDevice, sharesText, access, screenAction, removeConfirm, kind
+                case id, name, platform, fingerprint, fingerprintFull, online, presence, thisDevice, sharesText, access, screenAction, removeConfirm, kind, platformKey
             }
 
             /// The page reads null for an absent value, never a missing key.
@@ -140,6 +142,7 @@ public final class MacScreenDevicesSettings {
                 try c.encode(screenAction, forKey: .screenAction)
                 try c.encode(removeConfirm, forKey: .removeConfirm)
                 try c.encode(kind, forKey: .kind)
+                try c.encode(platformKey, forKey: .platformKey)
             }
         }
 
@@ -261,8 +264,9 @@ public final class MacScreenDevicesSettings {
                          thisDevice: nil, others: [], sharing: nil, relays: [], history: [])
         }
         let me = hub.identity.id
+        let otherHubDevices = hub.otherDevices.filter { !$0.isCloudDevice }
         // Other Devices with no row: "sign in on your other Macs" only after a list read succeeded (ask-6a79af928f).
-        switch DeviceDiscovery.of(hub, shown: hub.otherDevices.count) {
+        switch DeviceDiscovery.of(hub, shown: otherHubDevices.count) {
         case .list, .noDevices: break
         case .finding: labels.noOthers = L.t("macScreen.home.devicesLoading", "Loading your devices…")
         case let .failed(reason, detail): labels.noOthers = reason.words(detail: detail)
@@ -285,7 +289,7 @@ public final class MacScreenDevicesSettings {
                         checking: checking.contains(relay.id), check: checks[relay.id])
         }
         return State(available: true, status: quietStatus(hub), signIn: nil, error: error ?? hubHost.lastError, labels: labels,
-                     thisDevice: this, others: hub.otherDevices.map { device(for: $0, hub: hub, me: me) }, sharing: sharing,
+                     thisDevice: this, others: otherHubDevices.map { device(for: $0, hub: hub, me: me) }, sharing: sharing,
                      relays: relays, history: Self.historyRows(hub.audit, names: names))
     }
 
@@ -348,7 +352,8 @@ public final class MacScreenDevicesSettings {
             access: isMe ? nil : hub.scope(host: me, viewer: device.id).rawValue,
             screenAction: row?.screen.map { .init(kind: $0.kind, title: $0.title.string, disabled: $0.disabled) },
             removeConfirm: .init(title: confirm["title"]?.string ?? "", body: confirm["body"]?.string ?? "", confirm: confirm["confirm"]?.string ?? ""),
-            kind: device.kind ?? (device.platform == .ios ? "iphone" : nil))
+            kind: device.kind ?? (device.platform == .ios ? "iphone" : nil),
+            platformKey: device.platform?.rawValue)
     }
 
     /// The `rd_devices_*` answers this card reads: a device row (its words, screen button and Remove

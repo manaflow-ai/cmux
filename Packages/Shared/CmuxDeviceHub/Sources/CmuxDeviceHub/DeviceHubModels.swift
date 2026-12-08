@@ -62,6 +62,31 @@ public struct HubDevice: Codable, Sendable, Equatable, Identifiable {
     /// The glyph its kind draws; nil (draw the old icon) when the kind is absent or unknown.
     public var glyph: DeviceGlyphKind? { DeviceGlyphKind(name: kind) }
 
+    /// Whether this record belongs to a managed cmux Cloud VM rather than a personal device.
+    public var isCloudDevice: Bool {
+        if kind?.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("cloud") == .orderedSame {
+            return true
+        }
+        return platform == .linux && Self.isLegacyCloudLeaseName(name)
+    }
+
+    /// Whether `name` matches the exact cmux-platform ephemeral lease VM format (`lease-lease_<base36>_<8hex>`).
+    public static func isLegacyCloudLeaseName(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "lease-lease_"
+        guard trimmed.count > prefix.count,
+              trimmed.prefix(prefix.count).caseInsensitiveCompare(prefix) == .orderedSame else {
+            return false
+        }
+        let rest = trimmed.dropFirst(prefix.count)
+        guard let separator = rest.firstIndex(of: "_") else { return false }
+        let seq = rest[..<separator]
+        let suffix = rest[rest.index(after: separator)...]
+        guard !seq.isEmpty, suffix.count == 8 else { return false }
+        return seq.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+            && suffix.allSatisfy { $0.isASCII && $0.isHexDigit }
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, name, platform, signingKey, agreementKey, createdAt, lastSeenAt, macScreenShared, kind, online
     }

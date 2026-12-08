@@ -30,6 +30,8 @@ public nonisolated struct DeviceListing: Equatable, Sendable, Decodable {
         public var name: String
         /// `computer` or `phone`.
         public var kind: String
+        /// Hardware/source kind (`mac-mini`, `linux-desktop`, `cloud`, `iphone`), when reported by `cmux device list`.
+        public var device: String?
         /// `runs-agents`, `uses-this` or `watch-only`.
         public var roles: [String]
         /// `connected`, `offline`, `pending` or `error`.
@@ -57,12 +59,13 @@ public nonisolated struct DeviceListing: Equatable, Sendable, Decodable {
             }
         }
 
-        public init(id: String, name: String, kind: String = "computer", roles: [String], state: String,
+        public init(id: String, name: String, kind: String = "computer", device: String? = nil, roles: [String], state: String,
                     os: String? = nil, detail: String? = nil, addedAt: String? = nil, fullAccess: Bool? = nil,
                     screen: Screen? = nil) {
             self.id = id
             self.name = name
             self.kind = kind
+            self.device = device
             self.roles = roles
             self.state = state
             self.os = os
@@ -73,7 +76,7 @@ public nonisolated struct DeviceListing: Equatable, Sendable, Decodable {
         }
 
         nonisolated enum CodingKeys: String, CodingKey {
-            case id, name, kind, roles, state, os, detail, screen
+            case id, name, kind, device, roles, state, os, detail, screen
             case addedAt = "added_at"
             case fullAccess = "full_access"
         }

@@ -32,11 +32,19 @@ test("a status read names this machine and each peer", () => {
       { name: "odd", health: { device: "toaster" } },
       { name: "vm", transport: "wss", health: { device: "linux-server" } },
       { name: "direct-vm", url: "wss://relay.example/vm", health: { device: "linux-server" } },
+      { name: "mesh-cloud-vm", where: "cloud", health: { device: "linux-desktop" } },
+      { name: "mesh-personal-box", where: "device", health: { device: "linux-desktop" } },
     ],
   };
   expect(deviceKindsFromStatus(status)).toEqual({
     local: "mac-mini",
-    peers: { "gpu-box": "linux-server", vm: "cloud", "direct-vm": "cloud" },
+    peers: {
+      "gpu-box": "linux-server",
+      vm: "cloud",
+      "direct-vm": "cloud",
+      "mesh-cloud-vm": "cloud",
+      "mesh-personal-box": "linux-desktop",
+    },
   });
 });
 
