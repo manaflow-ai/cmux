@@ -371,7 +371,7 @@ FLING_POINTS = sum(abs(dy) for deltas in fling_plan() for dy in deltas)
 # Points the events of a scenario ask the list to travel (reported beside the rows it realized).
 POINTS_SENT = {"fling": FLING_POINTS, "wheel_fling": FLING_POINTS, "wheel_fling_pointer": FLING_POINTS, "flick": 2 * FLICK[0] * FLICK[1] * FLICK_ROUNDS, "slow": 2 * SLOW[0] * SLOW[1]}
 MIN_MOVES_PER_EVENT = 0.25
-SETTLE_S = 90.0
+SETTLE_S = 60.0
 
 
 def slow(times, delivered, arm):
@@ -445,30 +445,47 @@ def run(arm) -> dict:
     rows = out["scenarios"]
     arm.ensure_targets("scroll_frames")
     to_top(arm)
-    # Does the gesture move this list at all: thirty events down, the clip view's moves counted, the first rows read,
-    # and back. A list that does not move is tried again for up to SETTLE_S (run 20261208T024238Z-4692: straight after
-    # the seed, 4 of 6 apps did not move for the first thirty events; the same app scrolled after its relaunch). Told,
-    # not judged: each scenario fails by itself when its events never moved the clip view.
+    # Does the gesture move this list at all: thirty events down, the clip view's moves counted, where the list is read
+    # before and after, and back to the top. Straight after the seed 4 of 6 apps did not move for these first thirty
+    # events and scrolled in every scenario after them (run 20261208T024238Z-4692; base, 531a457 and tip alike), so a
+    # list that does not move is tried again in the ways that tell why: `frame_probe` with the frame probe's display
+    # link running, as every scenario has it; `up_first` after thirty events up, for a list that sat at its bottom
+    # end; then plainly every few seconds up to SETTLE_S. Told, not judged: each scenario fails by itself when its
+    # events never moved the clip view.
     tries, began = [], time.monotonic()
-    while True:
+    for how in ("plain", "frame_probe", "up_first", *["again"] * 12):
         before, at_rest = top_rows(arm), list_probe(arm)
+        up_moves = None
+        if how == "up_first":
+            arm.call("debug.sidebar_perf", {"reset": True})
+            gesture(arm, 30, FLICK[1], [], set())
+            up_moves = number((arm.call("debug.sidebar_perf", {"reset": False}) or {}).get("scroll_realizes"))
+        if how == "frame_probe":
+            arm.call("debug.frames", {"action": "start"})
         arm.call("debug.sidebar_perf", {"reset": True})
         reached: set = set()
         gesture(arm, 30, -FLICK[1], [], reached)
         time.sleep(0.5)
+        if how == "frame_probe":
+            arm.call("debug.frames", {"action": "stop"}, timeout=120)
         moved, scrolled = top_rows(arm), list_probe(arm)
         counted = arm.call("debug.sidebar_perf", {"reset": False}) or {}
         to_top(arm)
-        tries.append({"at_s": round(time.monotonic() - began, 1), "clip_moves": number(counted.get("scroll_realizes")),
-                      "rows_changed": bool(before and moved and before != moved), "delivered_to": sorted(reached),
-                      "at_rest": at_rest, "after_events": scrolled})
+        tries.append({"how": how, "at_s": round(time.monotonic() - began, 1), "clip_moves": number(counted.get("scroll_realizes")),
+                      "clip_moves_up": up_moves, "rows_changed": bool(before and moved and before != moved),
+                      "delivered_to": sorted(reached), "at_rest": at_rest, "after_events": scrolled})
         if tries[-1]["clip_moves"] or time.monotonic() - began > SETTLE_S:
             break
-        time.sleep(2.0)
+        if how == "again":
+            time.sleep(3.0)
     out["moves_the_list"] = {"top_before": before, "top_after_30_events": moved, "moved": bool(tries[-1]["clip_moves"]),
                              "rows_changed": tries[-1]["rows_changed"], "tries": tries}
-    arm.say(f"scroll_frames: thirty events moved the clip view: {out['moves_the_list']['moved']} after {len(tries)} tries "
-            f"({tries[-1]['at_s']} s), first try {tries[0]}")
+    arm.say(f"scroll_frames: thirty events moved the clip view: {out['moves_the_list']['moved']} at try {len(tries)} "
+            f"({tries[-1]['how']}, {tries[-1]['at_s']} s); tries: "
+            + "; ".join(f"{t['how']} moves {t['clip_moves']}" + (f" (up {t['clip_moves_up']})" if t['clip_moves_up'] is not None else "")
+                        + f" first row y {t['at_rest'].get('first_row_window_y')} -> {t['after_events'].get('first_row_window_y')}"
+                        f" selected y {t['at_rest'].get('selected_window_y')} rows {t['at_rest'].get('rows')}/{t['at_rest'].get('with_view')}"
+                        for t in tries[:4]))
 
     spec = str(getattr(arm.opts, "scroll_host_load", "") or "")
     if spec:
