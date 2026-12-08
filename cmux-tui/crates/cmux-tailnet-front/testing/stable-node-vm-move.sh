@@ -479,6 +479,14 @@ if [[ $(jq -r .first <<<"$REACH" 2>/dev/null || true) == A ]]; then
 else
   echo "    $REACH" | tail -5
   front_log | redact | grep -iE 'tailnet front|placement|dial' | tail -10 || true
+  # Where the dial stops: the path to the node, its port 22 by IP, and both nodes' own logs.
+  FRONT_IP=$(jq -r '.ips[0] // empty' <<<"$ID1" 2>/dev/null || true)
+  ts client ping -c 3 --timeout 5s "${FRONT_IP:-cmux.test.cmux}" 2>&1 | tail -4 | sed 's/^/    ping: /' || true
+  ts client ping --tsmp -c 2 --timeout 5s "${FRONT_IP:-cmux.test.cmux}" 2>&1 | tail -3 | sed 's/^/    tsmp: /' || true
+  [[ -n $FRONT_IP ]] && { probe "$FRONT_IP" 22 0.3 0.1 2>&1 | tail -1 | sed 's/^/    by IP: /' || true; }
+  ts client status 2>&1 | redact | sed 's/^/    status: /' || true
+  front_log | redact | grep -viE '^\s*$' | tail -40 | sed 's/^/    front: /' || true
+  redact <"$WORK/ts-client/log" 2>/dev/null | grep -iE 'netstack|socks|dial|acl|filter|refus|reject|derp|magicsock' | tail -25 | sed 's/^/    client: /' || true
   result FAIL reach "cmux:22 did not reach backend A"
 fi
 
