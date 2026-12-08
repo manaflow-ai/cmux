@@ -236,10 +236,17 @@ final class PaletteRowCell: NSTableCellView {
     private var isSelected = false
     private var swatches: [ThemeRGB] = []
     private var ball: PaletteBall?
+    /// Runs the row (the list's click path), set by the list; accessibility's press runs it too.
+    var onPress: (() -> Void)?
+    private var isPressable = true
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         identifier = Self.identifier
+        // A row is one pressable element for accessibility (computer-use probes could not press the Git URL row of
+        // Add project: a plain table cell is an unindexed container with no press).
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
         icon.imageScaling = .scaleProportionallyDown
         // Its text's right end is the row's right edge, where a key would end.
         accessory.alignment = .right
@@ -291,9 +298,17 @@ final class PaletteRowCell: NSTableCellView {
         toggleBadge.isHidden = item.toggleState == nil || !toggleStyle.drawsBadge
         alphaValue = item.isEnabled ? 1 : 0.45
         setAccessibilityLabel(item.title)
+        setAccessibilityEnabled(item.isEnabled)
+        isPressable = item.isEnabled
         // VoiceOver reads the state with the title in every style ("Toggle Left Sidebar, On").
         setAccessibilityValue(item.toggleState.map { $0 ? PaletteStrings.on : PaletteStrings.off })
         needsLayout = true
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isPressable, let onPress else { return false }
+        onPress()
+        return true
     }
 
     func setSelected(_ selected: Bool) {
