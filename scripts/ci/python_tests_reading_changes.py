@@ -24,10 +24,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import focused_tests  # noqa: E402
+from run_python_test_lane import recorded_seconds, shard, shard_argument  # noqa: E402
 
 LANE = "linux-guard"
 INPUTS = "ci/test-reads.txt"  # the step's `inputs_from`: every path a linux-guard test reads, derived
 HEAD_OUT_ENV = "CMUX_NEW_RED_ONLY_HEAD_OUT"
+SHARD_ENV = "CMUX_PYTHON_CHANGED_SHARD"
 MAX_JOBS = 16
 _HEADER_RE = re.compile(r"^==> (\S+) (ok|FAILED \(exit -?\d+\)) in [0-9.]+s$")
 _SUMMARY_HEADER_RE = re.compile(r"^==> \d+ tests in [0-9.]+s ")
@@ -62,7 +64,7 @@ def changed(paths_file: str | None) -> list[str]:
 
 
 def select(files: list[str], root: Path = ROOT) -> list[dict]:
-    plan = focused_tests.plan(root, files)
+    plan = focused_tests.plan(root, files, names_data=False)
     return [t for t in plan["python"] if t["lane"] == LANE]
 
 
@@ -167,6 +169,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE"))
     parser.add_argument("--write", action="store_true", help=f"regenerate {INPUTS} from the tests")
     parser.add_argument("--list", action="store_true", help="print the selection, run nothing")
+    parser.add_argument("--shard", type=shard_argument, default=os.environ.get(SHARD_ENV),
+                        metavar="K/N", help=f"select one duration-balanced shard (also settable with {SHARD_ENV})")
     args = parser.parse_args(argv)
     if args.write:
         (ROOT / INPUTS).write_text(render(), encoding="utf-8")
@@ -187,6 +191,12 @@ def main(argv: list[str]) -> int:
             print(f"{len(files)} path(s) since the last green tip select {len(tests)} {LANE} tests, past the {CAP} "
                   f"a {event} run finishes in the step's time: selecting from this merge's own {len(own)} path(s)")
             files, tests = own, select(own)
+    # Base replay already selects by the head log. Rebalancing that smaller set would move tests between shards
+    # and could omit the failed test the wrapper is trying to compare.
+    if args.shard and (not head_out or args.list):
+        paths = [t["path"] for t in tests]
+        selected = set(shard(paths, recorded_seconds(), *args.shard))
+        tests = [t for t in tests if t["path"] in selected]
     for t in tests:
         print(f"{t['path']}  <- {t['why']}")
     print(f"{len(files)} changed path(s) select {len(tests)} {LANE} test(s)")
@@ -196,7 +206,9 @@ def main(argv: list[str]) -> int:
            "--jobs", str(worker_jobs(os.cpu_count()))]
     for t in tests:
         cmd += ["--path", t["path"]]
-    child_env = {k: v for k, v in os.environ.items() if k != HEAD_OUT_ENV}
+    child_env = {k: v for k, v in os.environ.items() if k not in (HEAD_OUT_ENV, SHARD_ENV)}
+    # Keep the selection list from splitting the first test header in a captured log.
+    sys.stdout.flush()
     return subprocess.run(cmd, cwd=ROOT, env=child_env).returncode
 
 
