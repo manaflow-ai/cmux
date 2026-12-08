@@ -376,12 +376,18 @@ RECONNECT:
 and tries again, within a redial budget; it never exits on its own.
 --reconnect-attempts is still accepted but no longer limits this.
 "#,
-    ssh_help: r#"USAGE: cmux remote ssh [USER@]HOST[:PORT] [OPTIONS]
+    ssh_help: r#"USAGE: cmux ssh [USER@]HOST[:PORT] [OPTIONS]
+       cmux remote ssh [USER@]HOST[:PORT] [OPTIONS]
+
+Inside cmux NEXT, `cmux ssh [USER@]HOST` opens a new native workspace connected
+to the SSH host. Pass --tui (or run `cmux remote ssh`) to attach the terminal
+TUI inside the current pane instead.
 
 When HOST is the bare name of one of your machines that this machine's hub
 lists (`acpmux machine ls`), and no other option is given, cmux attaches to that
 machine's cmux session over your hub carrier: no sshd, no keys, nothing to
 install there. When the carrier refuses, cmux prints why and uses system ssh.
+  --tui      attach the terminal TUI inside this pane instead of opening a native workspace
   --carrier  the hub carrier only; a refusal ends here
   --ssh      system ssh only, skipping the carrier
 
@@ -679,12 +685,18 @@ ID とセッション:
 待って再試行します (再接続の予算内)。自分から終了することはありません。
 --reconnect-attempts は引き続き受け付けますが、この回数を制限しません。
 "#,
-    ssh_help: r#"使用方法: cmux remote ssh [ユーザー@]ホスト[:ポート] [オプション]
+    ssh_help: r#"使用方法: cmux ssh [ユーザー@]ホスト[:ポート] [オプション]
+          cmux remote ssh [ユーザー@]ホスト[:ポート] [オプション]
+
+cmux NEXT 内では `cmux ssh [ユーザー@]ホスト` はその SSH ホストに接続された
+ネイティブワークスペースを新しく開きます。現在のペインにターミナル TUI を
+接続するには --tui (または `cmux remote ssh`) を指定してください。
 
 ホストがこのマシンのハブに表示される自分のマシンの名前 (`acpmux machine ls`) だけで、
 他のオプションがない場合、cmux はハブの搬送路でそのマシンの cmux セッションに
 接続します。sshd、鍵、インストールは不要です。搬送路が拒否した場合は理由を表示し、
 システムの ssh を使います。
+  --tui      ネイティブワークスペースを開かず現在のペインに TUI を接続します
   --carrier  ハブの搬送路のみ。拒否されたらそこで終了します
   --ssh      システムの ssh のみ。搬送路を使いません
 

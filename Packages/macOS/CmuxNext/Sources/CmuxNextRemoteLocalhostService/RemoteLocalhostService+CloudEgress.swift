@@ -1,4 +1,6 @@
 public import CmuxNextBrowser
+import CmuxNextDaemon
+import CmuxNextDaemonService
 public import CmuxNextRemoteLocalhost
 public import Foundation
 
@@ -18,17 +20,43 @@ extension RemoteLocalhostService {
         loadedCloudEgress()[id] ?? .automatic
     }
 
-    /// The Cloud browser machine of browser tab `key` and its egress choice; nil for any other tab (a tab of this
-    /// Mac, an SSH or remote Mac machine's tab, a proxy machine that carries only its own localhost), which shows
-    /// no switch.
+    /// The Cloud or SSH browser machine of browser tab `key` and its egress choice; nil for any other tab (a tab
+    /// of this Mac, an older remote machine without `remote-egress-v1`, or a proxy machine that carries only its
+    /// own localhost), which shows no switch.
     public func cloudBrowser(ofTab key: String) -> (machine: String, name: String, egress: CloudBrowserEgress)? {
-        guard let machine = boundMachine(ofTab: key), let proxied = proxyMachines[machine], proxied.everyHost else { return nil }
-        return (machine, proxied.name, cloudBrowserEgress(machine: machine))
+        if let machine = boundMachine(ofTab: key), let proxied = proxyMachines[machine], proxied.everyHost {
+            return (machine, proxied.name, cloudBrowserEgress(machine: machine))
+        }
+        guard boundTabs[key] == nil, let tab = tab(id: key) else { return nil }
+        let daemon = machines.daemon(forTab: tab)
+        guard !daemon.isLocal,
+              daemon.supports(DaemonCapability.loopbackForward.rawValue),
+              daemon.supports(DaemonCapability.remoteEgress.rawValue) else { return nil }
+        let workspace = daemon.store.pane(containing: tab.surface).flatMap { daemon.store.workspace(containing: $0.handle) }
+        guard isEnabled(workspace: workspace?.id) else { return nil }
+        return (daemon.machineID, machineName(of: daemon), cloudBrowserEgress(machine: daemon.machineID))
     }
 
     /// Browser tabs bound to machine `id` (each gets the switch's change: a reload and a new icon).
     public func tabs(boundTo id: String) -> [String] {
         boundTabs.compactMap { $0.value.machine == id ? $0.key : nil }.sorted()
+    }
+
+    /// Browser tabs affected by an egress change on machine `id`: bound tabs plus browser tabs in a remote daemon's workspaces.
+    func egressTabs(forMachine id: String) -> [String] {
+        var result = Set(tabs(boundTo: id))
+        if let daemon = machines.daemon(machine: id), !daemon.isLocal {
+            for workspace in daemon.store.workspaces {
+                for screen in workspace.screens {
+                    for pane in screen.panes {
+                        for tab in pane.tabs where tab.kind == .browser && boundTabs[tab.id] == nil {
+                            result.insert(tab.id)
+                        }
+                    }
+                }
+            }
+        }
+        return result.sorted()
     }
 
     /// The Chromium store and proxy listener key of machine `id` under `egress`: the machine's own key, or a second
@@ -48,30 +76,56 @@ extension RemoteLocalhostService {
         case recreate
     }
 
-    /// Sets Cloud browser machine `id`'s egress. A listener of the store it uses takes the new route at once, and
-    /// the connections opened on the old route end.
+    /// Sets Cloud or SSH browser machine `id`'s egress. A listener of the store it uses takes the new route at
+    /// once, and the connections opened on the old route end.
     @discardableResult
     public func setCloudBrowserEgress(_ egress: CloudBrowserEgress, machine id: String) async -> EgressChange {
-        guard let proxied = proxyMachines[id], proxied.everyHost else { return .none }
+        if let proxied = proxyMachines[id], proxied.everyHost {
+            let old = cloudBrowserEgress(machine: id)
+            guard old != egress else { return .none }
+            var choices = loadedCloudEgress()
+            choices[id] = egress == .automatic ? nil : egress
+            cloudEgress = choices
+            saveCloudEgress(choices)
+            let oldKey = cloudStoreKey(machine: id, egress: old), newKey = cloudStoreKey(machine: id, egress: egress)
+            if proxy.machinePorts[newKey] != nil {
+                // A failed listen leaves the next page of the machine to bind it again with the new route.
+                _ = try? await proxy.listen(for: newKey, route: proxyRoute(proxied, machine: id))
+            }
+            if oldKey == newKey {
+                proxy.dropConnections(for: oldKey)
+                return .reload
+            }
+            // Store key changed (to or from `.local`): close the old store's listener completely so
+            // lingering Service Workers or unrecreated tabs cannot keep using the old route.
+            proxy.closeListener(for: oldKey)
+            return .recreate
+        }
+        guard let daemon = machines.daemon(machine: id), !daemon.isLocal,
+              daemon.supports(DaemonCapability.loopbackForward.rawValue),
+              daemon.supports(DaemonCapability.remoteEgress.rawValue) else { return .none }
         let old = cloudBrowserEgress(machine: id)
         guard old != egress else { return .none }
         var choices = loadedCloudEgress()
         choices[id] = egress == .automatic ? nil : egress
         cloudEgress = choices
         saveCloudEgress(choices)
-        let oldKey = cloudStoreKey(machine: id, egress: old), newKey = cloudStoreKey(machine: id, egress: egress)
+        let registryID = daemon.store.registryID ?? id
+        let oldKey = cloudStoreKey(machine: registryID, egress: old)
+        let newKey = cloudStoreKey(machine: registryID, egress: egress)
+        let name = machineName(of: daemon)
+        let opener = DaemonLoopbackOpener(client: client(for: daemon))
         if proxy.machinePorts[newKey] != nil {
-            // A failed listen leaves the next page of the machine to bind it again with the new route.
-            _ = try? await proxy.listen(for: newKey, route: proxyRoute(proxied, machine: id))
+            _ = try? await proxy.listen(for: newKey, route: egress.route(machineName: name, opener: opener))
         }
-        if oldKey == newKey {
+        if oldKey != newKey {
+            proxy.closeListener(for: oldKey)
+        } else {
             proxy.dropConnections(for: oldKey)
-            return .reload
         }
-        // Store key changed (to or from `.local`): close the old store's listener completely so
-        // lingering Service Workers or unrecreated tabs cannot keep using the old route.
-        proxy.closeListener(for: oldKey)
-        return .recreate
+        // In `.automatic`, non-loopback SSH workspace tabs live in the profile store rather than the derived store,
+        // so moving to or from `.automatic` recreates tabs to place them in the right store.
+        return (oldKey != newKey || old == .automatic || egress == .automatic) ? .recreate : .reload
     }
 
     /// Gives browser tab `key`'s chrome state the omnibar's egress switch, read on every render (a tab bound to its
@@ -103,7 +157,7 @@ extension RemoteLocalhostService {
             guard let self else { return }
             let change = await setCloudBrowserEgress(egress, machine: cloud.machine)
             guard change != .none else { return }
-            for tab in tabs(boundTo: cloud.machine) {
+            for tab in egressTabs(forMachine: cloud.machine) {
                 guard let entry = browser(tab) else { continue }
                 entry.state.refreshEgressSwitch()
                 if change == .recreate {
@@ -122,9 +176,51 @@ extension RemoteLocalhostService {
         return cloudBrowserEgress(machine: id).route(machineName: proxied.name, opener: proxied.opener)
     }
 
-    /// `debug.remote-localhost`'s `cloud_egress`: each Cloud browser machine known now and its choice.
+    /// Remote daemon (SSH) egress configuration when the machine's egress switch is set to `.cloud` or `.local`.
+    func daemonEgressConfigurationIfNeeded(for tab: TabModel, route: RemoteLocalhostRoute,
+                                           base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
+        guard boundTabs[tab.id] == nil, case .machine(let name) = route else { return nil }
+        let daemon = machines.daemon(forTab: tab)
+        guard !daemon.isLocal, daemon.supports(DaemonCapability.remoteEgress.rawValue) else { return nil }
+        let egress = cloudBrowserEgress(machine: daemon.machineID)
+        guard egress != .automatic else { return nil }
+        return await daemonEgressConfiguration(base, daemon: daemon, name: name, egress: egress)
+    }
+
+    func daemonEgressConfiguration(_ base: BrowserTabConfiguration, daemon: DaemonService, name: String,
+                                   egress: CloudBrowserEgress) async -> BrowserTabConfiguration? {
+        guard let registryID = daemon.store.registryID else { return nil }
+        let key = cloudStoreKey(machine: registryID, egress: egress)
+        let opener = DaemonLoopbackOpener(client: client(for: daemon))
+        let port: UInt16
+        do {
+            port = try await proxy.listen(for: key, route: egress.route(machineName: name, opener: opener))
+            if cloudBrowserEgress(machine: daemon.machineID) != egress {
+                let latest = cloudBrowserEgress(machine: daemon.machineID)
+                if cloudStoreKey(machine: registryID, egress: latest) != key {
+                    proxy.closeListener(for: key)
+                }
+                if latest == .automatic { return await derivedConfiguration(base, daemon: daemon, name: name) }
+                return await daemonEgressConfiguration(base, daemon: daemon, name: name, egress: latest)
+            }
+        } catch {
+            return nil
+        }
+        var configuration = base
+        configuration.machineStore = BrowserMachineStore(machineKey: key, machineName: name, proxyPort: port)
+        configuration.navigationGuard = .none
+        return configuration
+    }
+
+    /// `debug.remote-localhost`'s `cloud_egress`: each Cloud or SSH browser machine known now and its choice.
     func cloudEgressReport() -> [String: String] {
-        Dictionary(uniqueKeysWithValues: proxyMachines.filter(\.value.everyHost).keys.map { ($0, cloudBrowserEgress(machine: $0).rawValue) })
+        var report = Dictionary(uniqueKeysWithValues: proxyMachines.filter(\.value.everyHost).keys.map { ($0, cloudBrowserEgress(machine: $0).rawValue) })
+        for daemon in machines.daemons where !daemon.isLocal
+            && daemon.supports(DaemonCapability.loopbackForward.rawValue)
+            && daemon.supports(DaemonCapability.remoteEgress.rawValue) {
+            report[daemon.machineID] = cloudBrowserEgress(machine: daemon.machineID).rawValue
+        }
+        return report
     }
 
     private func loadedCloudEgress() -> [String: CloudBrowserEgress] {

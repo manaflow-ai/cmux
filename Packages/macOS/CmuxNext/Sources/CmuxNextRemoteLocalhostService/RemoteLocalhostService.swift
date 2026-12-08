@@ -118,10 +118,9 @@ public final class RemoteLocalhostService {
     public func configuration(for tab: TabModel, url: URL?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
         var configuration = base
         // A tab of the Cloud's browser: every page of it, public ones too, loads through its machine.
-        if let bound = boundTabs[tab.id]?.machine, proxyMachines[bound]?.everyHost == true {
-            return await proxiedConfiguration(configuration, machine: bound)
-        }
+        if let bound = boundTabs[tab.id]?.machine, proxyMachines[bound]?.everyHost == true { return await proxiedConfiguration(configuration, machine: bound) }
         let route = route(for: tab, engine: .cef, url: url)
+        if let config = await daemonEgressConfigurationIfNeeded(for: tab, route: route, base: configuration) { return config }
         let plan = storePlan(for: tab, url: url)
         if case .thisMac = route {} else {
             plans[tab.id] = "\(plan) \(url?.host(percentEncoded: false) ?? "-")"
@@ -375,7 +374,7 @@ public final class RemoteLocalhostService {
 
     // MARK: Transport
 
-    private func client(for daemon: DaemonService) -> LoopbackForwardClient {
+    func client(for daemon: DaemonService) -> LoopbackForwardClient {
         let key = ObjectIdentifier(daemon)
         if let client = clients[key] { return client }
         let client = LoopbackForwardClient { [weak daemon] in

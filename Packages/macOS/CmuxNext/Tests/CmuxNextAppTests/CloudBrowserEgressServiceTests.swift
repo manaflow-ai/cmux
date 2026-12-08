@@ -3,6 +3,7 @@ import CmuxNextBrowser
 import CmuxNextBrowserCore
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextRemote
 @testable import CmuxNextRemoteLocalhost
 @testable import CmuxNextRemoteLocalhostService
 import CmuxNextTestSupport
@@ -158,5 +159,80 @@ struct CloudBrowserEgressServiceTests {
         #expect(relaunched.storePlan(for: tab, url: localhost) == .blank)
         #expect(await relaunched.configuration(for: tab, url: github, base: BrowserTabConfiguration()) == nil)
         #expect(await relaunched.configuration(for: tab, url: localhost, base: BrowserTabConfiguration()) == nil)
+    }
+
+    @Test func sshWorkspaceBrowserTabsReuseCloudEgressSwitchAndProxy() async throws {
+        _ = NSApplication.shared
+        let defaults = ChatMachineSignInBindingTests.defaults()
+        let appServices = AppServices(environment: AppEnvironment.current([:]))
+        let machines = MachineRegistry(local: DaemonService())
+        let host = try SSHHost(destination: SSHDestination(parsing: "dev@devbox.example")).named("devbox")
+        let ssh = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"),
+                                    paths: SSHPaths(root: URL(fileURLWithPath: "/private/tmp/cn-ssh-egress-unused")),
+                                    environment: { [:] }, mainWork: appServices.mainWork)
+        machines.add(ssh)
+        ssh.daemon.store.noteHandshake(DaemonIdentity(
+            capabilities: [DaemonCapability.loopbackForward.rawValue, DaemonCapability.remoteEgress.rawValue],
+            registryID: "reg-ssh-devbox",
+            generation: "ssh-egress"
+        ))
+        let browserSnap = TabSnapshot(surface: SurfaceID(rawValue: 42), kind: .browser)
+        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [browserSnap])])
+        ssh.daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "dev", screens: [screen])]))
+        let tab = try #require(ssh.daemon.store.workspaces.first?.screens.first?.panes.first?.tabs.first)
+
+        let service = RemoteLocalhostService(machines: machines, environment: [:], defaults: defaults)
+        defer { service.proxy.stop() }
+
+        let localhost = try #require(URL(string: "http://localhost:3000/"))
+        let internalDev = try #require(URL(string: "http://internal-dev.corp:8080/"))
+
+        // Starts in automatic mode: egress switch is available for the SSH workspace tab.
+        #expect(service.cloudBrowser(ofTab: tab.id)?.machine == ssh.machineID)
+        #expect(service.cloudBrowser(ofTab: tab.id)?.egress == .automatic)
+        #expect(service.egressSwitch(ofTab: tab.id, url: localhost)?.leavesFromCloud == true)
+        #expect(service.egressSwitch(ofTab: tab.id, url: internalDev)?.leavesFromCloud == false)
+
+        // In automatic mode, localhost uses the SSH host's derived proxy store.
+        let autoLocal = try #require(await service.configuration(for: tab, url: localhost, base: BrowserTabConfiguration()))
+        #expect(autoLocal.machineStore?.machineName == "devbox")
+        #expect(autoLocal.navigationGuard == .loopbackOnly)
+
+        // Switching egress to `.cloud` routes remote-only URLs through the SSH host's proxy with tunnelsEveryHost.
+        #expect(await service.setCloudBrowserEgress(.cloud, machine: ssh.machineID) == .recreate)
+        #expect(service.egressSwitch(ofTab: tab.id, url: internalDev)?.leavesFromCloud == true)
+        let proxiedInternal = try #require(await service.configuration(for: tab, url: internalDev, base: BrowserTabConfiguration()))
+        let proxyPort = try #require(proxiedInternal.machineStore?.proxyPort)
+        #expect(proxiedInternal.navigationGuard == .none)
+        #expect(service.proxy.route(forListenerPort: proxyPort)?.tunnelsEveryHost == true)
+        #expect(service.proxy.route(forListenerPort: proxyPort)?.destination(host: "internal-dev.corp") == .machine)
+
+        // Switching to `.local` uses a separate store and closes the old listener.
+        #expect(await service.setCloudBrowserEgress(.local, machine: ssh.machineID) == .recreate)
+        #expect(service.proxy.route(forListenerPort: proxyPort) == nil)
+    }
+
+    @Test func remoteDaemonWithoutRemoteEgressCapabilityHidesEgressSwitch() throws {
+        _ = NSApplication.shared
+        let defaults = ChatMachineSignInBindingTests.defaults()
+        let appServices = AppServices(environment: AppEnvironment.current([:]))
+        let machines = MachineRegistry(local: DaemonService())
+        let host = try SSHHost(destination: SSHDestination(parsing: "dev@oldbox.example")).named("oldbox")
+        let ssh = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"),
+                                    paths: SSHPaths(root: URL(fileURLWithPath: "/private/tmp/cn-ssh-oldbox-unused")),
+                                    environment: { [:] }, mainWork: appServices.mainWork)
+        machines.add(ssh)
+        ssh.daemon.store.noteHandshake(DaemonIdentity(
+            capabilities: [DaemonCapability.loopbackForward.rawValue],
+            registryID: "reg-ssh-oldbox",
+            generation: "ssh-old"
+        ))
+        let browserSnap = TabSnapshot(surface: SurfaceID(rawValue: 43), kind: .browser)
+        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [browserSnap])])
+        ssh.daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "old", screens: [screen])]))
+        let tab = try #require(ssh.daemon.store.workspaces.first?.screens.first?.panes.first?.tabs.first)
+
+        let service = RemoteLocalhostService(machines: machines, environment: [:], defaults: defaults)
+        #expect(service.cloudBrowser(ofTab: tab.id) == nil)
     }
 }
