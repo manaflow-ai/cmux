@@ -22,7 +22,8 @@ export const FOLDER_MAX_FILES = 100_000;
 
 /** On `CreateThreadRequest.folder`: the folder whose manifest `POST /v1/folders/:id` brings. */
 /** `projected`: the folder is not copied; the machine reads it from the computer as it goes (below). */
-export type FolderStart = { id: string; name: string; projected?: boolean };
+/** `projection`: carried inline so `beforeSessionStart` mounts the folder without waiting for a second HTTP round trip. */
+export type FolderStart = { id: string; name: string; projected?: boolean; projection?: FolderProjection };
 
 // ---- projection: a folder too big to copy ----
 //
@@ -52,7 +53,28 @@ export const PROJECTION_LIST_ENTRIES = 20_000;
 export type ProjectedEntry = { n: string; t: "f" | "d" | "l"; m: number; s: number; mt: number; l?: string };
 /** What the folder itself is: sent once, with the start. */
 /** `fold`: the computer's disk takes names without regard to case, so a name is also found by another spelling of its case. */
-export type FolderProjection = { v: 1; name: string; root: ProjectedEntry; fold?: boolean };
+/** `home`: where the folder is from the person's home directory (`folderHome`); the machine makes the chat's folder at that path from its own. */
+export type FolderProjection = { v: 1; name: string; root: ProjectedEntry; fold?: boolean; home?: string };
+
+/**
+ * Where `cwd` is from `home` ("manaflow/cmuxterm-hq"), when it is below it: a Cloud chat's folder is made at the same
+ * path from the machine's home, so its terminal, its prompt and its agent show the project where it is on the Mac
+ * (`~/manaflow/cmuxterm-hq`), not a folder of the machine's own (`~/chats/folders/<session>/<name>`).
+ */
+export function folderHome(cwd: string, home: string): string | undefined {
+  const h = home.replace(/\/+$/, "");
+  if (!h || !cwd.startsWith(`${h}/`)) return undefined;
+  const rel = cwd.slice(h.length + 1).replace(/\/+$/, "");
+  return folderHomeParts(rel) ? rel : undefined;
+}
+
+/** The names of a `home` path a machine may make: plain names, none hidden at the top (no `.ssh`, `.cloud-ts`); null for any other. */
+export function folderHomeParts(home: unknown): string[] | null {
+  if (typeof home !== "string" || !home || home.length > 1024) return null;
+  const parts = home.split("/");
+  if (parts.length > 32 || parts.some((p) => !p || p === "." || p === ".." || p.includes("\0") || /[\n\r]/.test(p))) return null;
+  return parts[0]!.startsWith(".") || parts[0] === "chats" ? null : parts;
+}
 
 /** The most paths one question names in `forgot`; a machine that dropped more says `[""]` (everything). */
 export const PROJECTION_FORGOT_PATHS = 2000;
@@ -115,8 +137,8 @@ export const PROJECTION_CHANGED_DIRS = 2000;
 export type ProjectionChanges = { at: string; dirs?: string[]; all?: true };
 /** The Ext `fetch` body the computer gets. */
 export type ProjectionAsk = ProjectionFetch & { req: string; id: string };
-/** A `list` answer: the asked directory, and as many directories near it as fit (below it, then beside it, then further up), each by its path from the folder ("" for the folder). */
-export type ProjectionListing = { dirs: Record<string, ProjectedEntry[]> };
+/** A `list` answer: the asked directory, and as many directories near it as fit (below it, then beside it, then further up), each by its path from the folder ("" for the folder). `next`: the next directory in a walk, so the machine can pipeline it while walking this batch. */
+export type ProjectionListing = { dirs: Record<string, ProjectedEntry[]>; next?: string };
 /** Why a fetch failed, as the errno the machine's read ends with. */
 export type ProjectionErrorCode = "ENOENT" | "ENOTDIR" | "EISDIR" | "EACCES" | "EIO";
 
@@ -139,6 +161,8 @@ export type FolderManifest = {
   v: 1;
   /** The folder's name; the machine's cwd has the same basename. */
   name: string;
+  /** Where the folder is from the person's home directory (`folderHome`). */
+  home?: string;
   kind: "git" | "files";
   /** A git pack (kind "git") or a tar.gz of the files (kind "files"). */
   payload: BlobRef;

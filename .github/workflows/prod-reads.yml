@@ -15,15 +15,6 @@ name: Production reads
 # Dispatch only, from feat-cmux-next. Existing credentials only: Cloudflare read and the HQ-only issues-write
 # App token used by cmux-next-quality-report.yml. A mint, privacy-check or upload failure has no public fallback.
 #
-# == cmux-mobile-link-stats (was .github/workflows/cmux-mobile-link-stats.yml)
-# Which path does a phone's link to its Mac take, and how fast is it? Each phone reports its link (transport,
-# path, RTT, lost pings, setup time) on its signaling socket and its hub writes one `link_stat` line to the
-# mobile Worker's persisted Workers Logs (cmux-next-ios/PROTOCOL.md "Link stats"). This reads one UTC window
-# of them and prints RTT p50/p95/p99, loss, setup and path share per (transport, path, continent, hub colo).
-# The lines carry no user, device or address, and the output is aggregates only: per continent, never per
-# country, and a group fewer than 5 links came up in folds into "*" with no row of its own.
-# Dispatch only, from feat-cmux-next. Existing credentials only: the Cloudflare read token.
-#
 # == pair-machine-join-check (was .github/workflows/pair-machine-join-check.yml)
 # Why a code-paired box got no machine credential in production (cmux#36687: cmux-api mints the box's join token on
 # cmux-platform-production over the PLATFORM binding with INTERNAL_TOKEN; any refusal pairs the box without one).
@@ -54,7 +45,7 @@ on:
         description: "Which production read to run"
         type: choice
         required: true
-        options: [cmux-api-prod-logs, cmux-mobile-link-stats, pair-machine-join-check, platform-fleet-inventory]
+        options: [cmux-api-prod-logs, pair-machine-join-check, platform-fleet-inventory]
       service:
         description: "Worker to read: cmux-api (production) or cmux-api-staging"
         type: "choice"
@@ -68,7 +59,7 @@ on:
         required: false
         default: ""
       minutes:
-        description: "window length in minutes (1-60); cmux-mobile-link-stats: window length in minutes (1-10080) (empty: each read's default)"
+        description: "window length in minutes (1-60) (empty: each read's default)"
         required: false
         default: ""
       needles:
@@ -98,7 +89,7 @@ jobs:
     concurrency:
       group: cmux-api-prod-logs-${{ github.run_id }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment: cmux-next-production
     timeout-minutes: 10
     steps:
@@ -134,48 +125,13 @@ jobs:
             --from "$from" --minutes "${MINUTES:-30}" --needles-from-event "$GITHUB_EVENT_PATH" | tee "$RUNNER_TEMP/log-pointer.json"
           cat "$RUNNER_TEMP/log-pointer.json" >> "$GITHUB_STEP_SUMMARY"
 
-  cmux-mobile-link-stats:
-    name: cmux mobile link stats
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && inputs.read == 'cmux-mobile-link-stats'
-    concurrency:
-      group: cmux-mobile-link-stats-${{ github.run_id }}
-      cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    environment: cmux-next-production
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            scripts/cmux-next/link-stats.py
-            .gitmodules
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: Query the window
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          ENV_NAME: ${{ inputs.env }}
-          FROM: ${{ inputs.start }}
-          MINUTES: ${{ inputs.minutes }}
-        run: |
-          set -euo pipefail
-          case "${ENV_NAME:-prod}" in prod|dev) ;; *) echo "env must be prod or dev" >&2; exit 2 ;; esac
-          case "${MINUTES:-1440}" in ''|*[!0-9]*) echo "minutes must be a number" >&2; exit 2 ;; esac
-          args=(--env "${ENV_NAME:-prod}" --minutes "${MINUTES:-1440}")
-          if [ -n "${FROM:-}" ]; then
-            [[ "$FROM" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "start must be YYYY-MM-DDTHH:MM:SSZ" >&2; exit 2; }
-            args+=(--from "$FROM")
-          fi
-          printf '%s\n' "$CLOUDFLARE_API_TOKEN" | python3 -I scripts/cmux-next/link-stats.py "${args[@]}" | tee "$RUNNER_TEMP/link-stats.md"
-          { echo '```json'; head -1 "$RUNNER_TEMP/link-stats.md"; echo '```'; tail -n +2 "$RUNNER_TEMP/link-stats.md"; } >> "$GITHUB_STEP_SUMMARY"
-
   pair-machine-join-check:
     name: Pairing machine join check
     if: (github.ref == 'refs/heads/feat-cmux-next') && (github.event_name == 'push' || inputs.read == 'pair-machine-join-check')
     concurrency:
       group: pair-machine-join-check
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment: cmux-next-production
     timeout-minutes: 25
     steps:
@@ -247,7 +203,7 @@ jobs:
     concurrency:
       group: platform-fleet-inventory
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment: cmux-next-production
     timeout-minutes: 30
     steps:

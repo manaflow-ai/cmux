@@ -2843,19 +2843,6 @@
           ]
         },
         {
-          "key": "agentPane.display.layout.messages",
-          "title": "Message Layout",
-          "help": "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left.",
-          "kind": "choice",
-          "default": "bubbles",
-          "group": "Agent Chat",
-          "values": [
-            "bubbles",
-            "flat",
-            "card"
-          ]
-        },
-        {
           "key": "agentPane.display.liveLineTokens",
           "title": "Tokens on the Working Line",
           "help": "Show how many tokens a running turn has written so far, after its time.",
@@ -2877,7 +2864,6 @@
           "group": "Agent Chat",
           "values": [
             "compact",
-            "full",
             "off"
           ]
         },
@@ -6512,6 +6498,14 @@
             "calm",
             "still"
           ]
+        },
+        {
+          "key": "ui.haptics.dragReorder",
+          "title": "Drag-to-Reorder Haptics",
+          "help": "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Motion"
         },
         {
           "key": "ui.paneAnimations",

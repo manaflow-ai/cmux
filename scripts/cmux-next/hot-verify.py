@@ -1996,10 +1996,10 @@ LS_REMOTE_SECONDS = 20
 
 
 def origin_heads(repo: Path, head: str, pr: int | None = None) -> list[str]:
-    """The commits origin's branches point at: `git ls-remote` within LS_REMOTE_SECONDS, else the local
-    `refs/remotes/origin/*`, plus a pull request's head when GitHub says it is on origin (not a fork)."""
+    """The commits origin's branches point at. On timeout, use local `refs/remotes/origin/*` and the PR head
+    if GitHub confirms it is on origin. A nonzero `git ls-remote` exit raises Usage."""
     try:
-        return git(repo, "ls-remote", "--heads", "origin", check=False, timeout=LS_REMOTE_SECONDS).split()
+        return git(repo, "ls-remote", "--heads", "origin", timeout=LS_REMOTE_SECONDS).split()
     except subprocess.TimeoutExpired:
         pass
     tips = git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin", check=False).split()
@@ -2052,6 +2052,10 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
             shutil.rmtree(tree, ignore_errors=True)
     if not (tree / ".git").exists():
         tree.parent.mkdir(parents=True, exist_ok=True)
+        # A pooled tree whose folder went away (a cache sweep, a killed look) stays registered in REPO, and
+        # `worktree add` then refuses it: "is a missing but already registered worktree" (cmux#75271's look on
+        # a gui-01 Mac mini, 2026-12-08). Prune the stale record first.
+        git(repo, "worktree", "prune", check=False)
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
         git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
         git(tree, "checkout", "-q", head)
@@ -2300,12 +2304,19 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         widen_sparse(tree)
     if tree is None:
         # A dev server runs the head's own code here: only a head on a branch of origin or already merged.
-        tips = origin_heads(repo, head, planned.get("pr"))
+        origin_query_failed = False
+        try:
+            tips = origin_heads(repo, head, planned.get("pr"))
+        except Usage:
+            origin_query_failed = True
+            tips = []
         merged = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", head, base_tip(repo)],
                                 capture_output=True).returncode == 0
         if head not in tips and not merged:
             merged = squash_landed(repo, planned.get("pr"))
         if head not in tips and not merged:
+            if origin_query_failed:
+                raise LookError(f"could not list origin branches to verify {head[:12]} for local dev server execution")
             raise LookError(f"{head[:12]} is on no branch of origin (a fork?): its dev server would run its code here")
         tree = web_checkout(repo, head, scratch, cache_dir() / "web-trees" / side.name, side.state())
         side.remember(worktree=str(tree), repo=str(repo))
@@ -3645,11 +3656,19 @@ def command_run(args) -> int:
                     side.run(*make, timeout=600)
                 finally:
                     golden_held.close()
+            now_s = int(time.time())
+            try:
+                idle_ttl_s = int(os.environ.get("CMUX_SIDE_TRY_IDLE_TTL_S", "7200"))
+            except ValueError:
+                idle_ttl_s = 7200
+            owner_pid = os.environ.get("CMUX_SIDE_TRY_OWNER_PID", "").strip()
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
                           try_app=app_info(the_app) if built_app is None else {"built": planned["head"]},
-                          try_label=label, try_layers=layers)
+                          try_label=label, try_layers=layers,
+                          started_at=now_s, last_activity_at=now_s, idle_ttl_s=idle_ttl_s,
+                          **({"owner_pid": int(owner_pid)} if owner_pid.isdigit() else {}))
         try:
             handed = None
             # Swap Rust into the stopped copy before launch: the app boots cmux-tui and acpmux

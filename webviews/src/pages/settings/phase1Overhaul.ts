@@ -5,7 +5,7 @@ import type { CategoryCard } from "./categories";
 import rawLayout from "./phase1Layout.json";
 
 export type Phase1LeadWidget = "updateHero" | "textSize" | "backgroundShelf";
-export type Phase1CustomRowKey = "general.storage" | "general.resetAll" | "updates.changelog";
+export type Phase1CustomRowKey = "general.storage" | "general.resetAll" | "updates.changelog" | "keyboard.shortcuts";
 
 export type Phase1ConditionalSpec = {
   parent: string;
@@ -45,10 +45,26 @@ export const PHASE1_CUSTOM_ROW_KEYS: ReadonlySet<string> = new Set<Phase1CustomR
   "general.storage",
   "general.resetAll",
   "updates.changelog",
+  "keyboard.shortcuts",
 ]);
 
 export function isPhase1CustomRowKey(key: string): key is Phase1CustomRowKey {
   return PHASE1_CUSTOM_ROW_KEYS.has(key);
+}
+
+const customRowSections: Record<string, string> = {};
+for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
+  for (const section of page.sections) {
+    for (const row of section.rows) {
+      if (isPhase1CustomRowKey(row.key)) {
+        customRowSections[row.key] = pageId;
+      }
+    }
+  }
+}
+
+export function phase1CustomRowSection(key: string): string | null {
+  return customRowSections[key] ?? null;
 }
 
 export type Phase1SectionSpec = {
@@ -106,12 +122,12 @@ export const PHASE1_CARDS: Readonly<
     trail: ["agentCustomization", "agentSkills", "agentTools", "worktreeSetup"],
     actions: [],
   },
-  cloud: { lead: ["cloudModels", "environmentVault", "cloudCompute"], trail: [], actions: [] },
+  cloud: { lead: ["cloudModels"], trail: ["cloudCompute"], actions: [] },
   projects: { lead: ["cloudEnvironments"], trail: [], actions: [] },
   computerUse: { lead: ["computerUse"], trail: [], actions: [] },
   models: { lead: ["models"], trail: [], actions: [] },
   mcpServers: { lead: ["mcpServers"], trail: [], actions: [] },
-  accounts: { lead: ["accounts"], trail: [], actions: [] },
+  accounts: { lead: ["accounts", "billing"], trail: [], actions: [] },
   notifications: { lead: [], trail: [], actions: [] },
   keyboard: { lead: [], trail: [], actions: ["keyboard"] },
   mobile: { lead: [], trail: ["mobile"], actions: [] },

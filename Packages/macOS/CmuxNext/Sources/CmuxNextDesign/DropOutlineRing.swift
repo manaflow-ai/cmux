@@ -69,10 +69,21 @@ public final class DropOutlineRing {
         self.rect = rect
     }
 
+    /// Fades the ring out where it shows now, or removes it at once. A ring already fading out still goes at once
+    /// on an unanimated hide (a drop or a cancel after a refused target).
     public func hide(animated: Bool) {
-        guard rect != nil else { return }
+        guard rect != nil else {
+            if !animated { setNow("opacity", NSNumber(value: 0)) }
+            return
+        }
         rect = nil
-        if animated { Motion.panes.set(layer, "opacity", to: NSNumber(value: 0), fade: .fadeOut) } else { setNow("opacity", NSNumber(value: 0)) }
+        guard animated else { return setNow("opacity", NSNumber(value: 0)) }
+        // A show just before this hide (a target the App refuses) moved the ring's springs there: it would slide onto
+        // that target while it fades. It stops where it shows and fades in place.
+        for key in ["bounds", "position", "cornerRadius"] {
+            if let shown = Motion.presentationValue(layer, key) { setNow(key, shown) }
+        }
+        Motion.panes.set(layer, "opacity", to: NSNumber(value: 0), fade: .fadeOut)
     }
 
     /// Re-reads the colors; call inside the host view's theme scope.

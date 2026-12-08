@@ -7,7 +7,6 @@ use super::batch_close_terminals_json;
 
 use super::MutationRequest;
 use super::PaneRef;
-use super::SplitRespawnRequest;
 use super::TabRef;
 use super::close_tabs_command;
 use super::column_anchor;
@@ -16,6 +15,7 @@ use super::frontend_browser_history;
 use super::optional_surface_size;
 use super::pane_tab_group_json;
 use super::resolve_tab_refs;
+use super::split_respawn;
 use super::split_tab;
 use super::tab_column;
 use super::tab_create_wire;
@@ -101,21 +101,34 @@ pub(super) fn move_tab_to_workspace(
     Ok(json!({"surface": surface, "workspace": workspace, "pane": pane, "undoable": false}))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn move_tab_to_split(
     mux: &Arc<Mux>,
     client: u64,
-    surface: SurfaceId,
-    pane: PaneId,
-    edge: String,
-    ratio: Option<f32>,
-    sizing: Option<crate::SplitSizingPolicy>,
-    respawn: Option<SplitRespawnRequest>,
-    keep_focus: bool,
-    transaction: Option<String>,
+    params: split_respawn::MoveTabToSplitParams,
 ) -> anyhow::Result<Value> {
+    let split_respawn::MoveTabToSplitParams {
+        surface,
+        pane,
+        edge,
+        ratio,
+        sizing,
+        respawn,
+        keep_focus,
+        pane_id,
+        transaction,
+    } = params;
     validate_client_transaction(transaction.as_deref())?;
-    get_surface(mux, surface)?;
+    let pane_id = pane_id
+        .map(|requested| {
+            crate::resource::PanePublicId::parse(requested.clone())
+                .map_err(|_| anyhow::anyhow!("bad request: pane_id {requested:?} is not a pane id"))
+        })
+        .transpose()?;
+    // Allow moving a placed dead tab (e.g. failed PTY launch) as `move_tab` does.
+    let placed = mux.with_state(|state| state.pane_of(surface).is_some());
+    if !placed {
+        get_surface(mux, surface)?;
+    }
     let edge = crate::TabDropEdge::parse(&edge)?;
     let outcome = split_tab(
         mux,
@@ -127,6 +140,7 @@ pub(super) fn move_tab_to_split(
         sizing,
         respawn,
         keep_focus,
+        pane_id,
         transaction,
     )?;
     Ok(tab_drag_outcome_json(&outcome))
@@ -150,7 +164,11 @@ pub(super) fn move_tab_to_new_workspace(
     transaction: Option<String>,
 ) -> anyhow::Result<Value> {
     validate_client_transaction(transaction.as_deref())?;
-    get_surface(mux, surface)?;
+    // Allow moving a placed dead tab (e.g. failed PTY launch) as `move_tab` does.
+    let placed = mux.with_state(|state| state.pane_of(surface).is_some());
+    if !placed {
+        get_surface(mux, surface)?;
+    }
     let source_key = mux.placed_workspace_key(surface);
     let workspace =
         mux.move_tab_to_new_workspace_as(&actor, surface, group.clone(), index, name)?;
@@ -463,7 +481,9 @@ pub(super) fn set_tab_pinned(
     surface: SurfaceId,
     pinned: bool,
 ) -> anyhow::Result<Value> {
-    get_surface(mux, surface)?;
+    if !surface_has_view_placement(mux, surface) {
+        get_surface(mux, surface)?;
+    }
     let change = mux.set_tab_pinned_as(&actor, surface, pinned)?;
     Ok(json!({
         "surface": surface,

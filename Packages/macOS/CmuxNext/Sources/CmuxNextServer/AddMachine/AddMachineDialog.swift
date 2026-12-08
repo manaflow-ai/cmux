@@ -118,11 +118,16 @@ final class AddMachineDialog {
 
     /// The person typed or picked: a picked machine fills the host field, and Add works once ssh takes the host.
     private func edited(_ values: [String: CmuxDialogValue], in card: CmuxDialogView) {
-        if let id = values[AddMachineCardSpec.ID.candidate]?.text, id != appliedPick, case let .loaded(list) = candidates,
-           let candidate = list.first(where: { $0.id == id }), candidate.isPickable {
-            appliedPick = id
-            picked = candidate.alreadyPeer ? candidate : nil
-            card.dialog.setValue(.text(candidate.destination), for: AddMachineCardSpec.ID.destination)
+        if let id = values[AddMachineCardSpec.ID.candidate]?.text {
+            if id.isEmpty {
+                appliedPick = nil
+                picked = nil
+            } else if id != appliedPick, case let .loaded(list) = candidates,
+                      let candidate = list.first(where: { $0.id == id }), candidate.isPickable {
+                appliedPick = id
+                picked = candidate.alreadyPeer ? candidate : nil
+                card.dialog.setValue(.text(candidate.destination), for: AddMachineCardSpec.ID.destination)
+            }
         }
         let destination = card.dialog.values[AddMachineCardSpec.ID.destination]?.text ?? ""
         card.buttonView(AddMachineCardSpec.ID.add)?.isEnabled = runs.parse(destination) != nil

@@ -14,7 +14,7 @@ import os
 extension PageWebView {
     var chromiumZoomScript: String {
         PageChromiumDocumentScripts.pageZoomScript(
-            backingScale: Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1))
+            backingScale: Double(window?.backingScaleFactor ?? WindowlessScale.current ?? 1))
     }
 
     /// Re-syncs every Chromium page in a view subtree with its AppKit state.
@@ -586,6 +586,9 @@ extension PageWebView {
     /// `bundledOnly` keeps imports beside a document served directly by the shim, outside the live loop.
     public static func liveChromiumResource(_ url: URL, range: String?, page: PageDescriptor, root: URL,
                                            bundledOnly: Bool = false) async -> PageChromiumResponse {
+        if PageArtifactFrame.parentIDs.contains(page.id.lowercased()), PageArtifactFrame.isFrame(url) {
+            return PageSchemeHandler.chromiumResponse(PageSchemeHandler.artifactReply(url: url))
+        }
         guard PageSchemeHandler.dynamicRequest(for: url, page: page) == nil else { return .notFound }
         if bundledOnly {
             guard let file = PageSchemeHandler.fileURL(for: url, page: page, root: root),
