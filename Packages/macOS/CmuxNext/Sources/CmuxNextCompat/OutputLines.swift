@@ -165,8 +165,7 @@ public nonisolated final class OutputLines: Sendable {
             state.draining = true
             return true
         }
-        // On the caller's thread, as `FileHandle.standardError.write` was: the next commit hands it to `writer`.
-        if schedule { drain() }
+        if schedule { writer.async { self.drain() } }
     }
 
     /// Returns, holding no thread, once every line handed over before this call was written (or refused): for the
