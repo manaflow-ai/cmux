@@ -1557,7 +1557,7 @@ fi
 # (#21515, 2026-10-18; the fleet's verify-cmux-bundle.py refuses anything else). No separately built
 # acpmux goes into the app, so a reload resolves none: before, a build host (CI, a fleet build,
 # nx-remote) ran a whole acpmux Cargo build here (resolve-acpmux.sh) whose binary the bundle then
-# dropped; on fleet Macs, 466 of 633 cmux debug builds 2026-12-04..08 compiled it, p50 892 s each.
+# dropped, a Rust compile longer than the app's Swift compile.
 # Leo (2026-12-08) asked why the debug build still compiles Rust and to split the Swift from the Rust
 # now. A caller's CMUX_NEXT_ACPMUX_BIN still names the provenance
 # (its .ref) that bundle-acpmux.sh writes to acpmux.version.
