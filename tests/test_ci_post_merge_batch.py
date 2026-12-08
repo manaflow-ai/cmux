@@ -2604,6 +2604,13 @@ class JudgeDeferTest(unittest.TestCase):
                     "steps": [{"name": pmb.DEFER_STEP, "conclusion": "failure"}]}
         self.assertIsNotNone(pmb.deferred_judge([deferred]))
 
+    def test_the_tick_does_not_read_probe_jobs_for_deferred_judges(self) -> None:
+        probe = {**run(9, "b" * 40, ago(40), title=f"probe web web-tests at {'b' * 40}"), "conclusion": "success"}
+        args = Namespace(repo="o/r", dry_run=True)
+        got = pmb.rerun_deferred_judges(args, [probe], datetime.now(timezone.utc),
+                                        lambda rid: self.fail("probe jobs must not be read"))
+        self.assertEqual(got, [probe])
+
     def test_a_judge_that_failed_for_another_reason_is_not_rerun(self) -> None:
         jobs = [{"id": 5, "name": "judge", "conclusion": "failure",
                  "steps": [{"name": pmb.DEFER_STEP, "conclusion": "skipped"}]}]

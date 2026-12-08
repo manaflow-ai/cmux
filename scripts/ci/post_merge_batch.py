@@ -963,7 +963,7 @@ def rerun_deferred_judges(args: argparse.Namespace, runs: list[dict], now: datet
     out = []
     for r in runs:
         age_h = (now - parse_time(r.get("created_at") or "")).total_seconds() / 3600 if r.get("created_at") else 99
-        if (r.get("status") != "completed" or r.get("id") == self_run_id
+        if (not is_batch(r) or r.get("status") != "completed" or r.get("id") == self_run_id
                 or age_h > DEFER_LOOKBACK_HOURS or int(r.get("run_attempt") or 1) >= DEFER_MAX_ATTEMPTS):
             out.append(r)
             continue
