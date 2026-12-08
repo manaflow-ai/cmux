@@ -21,14 +21,25 @@ A pr-control or gate literal may follow the overflow switch (`vars.CI_OVERFLOW_L
 when the job holds no secret. The CI owner's call (2026-12-07): "ephemeral-required: untrusted
 input" is met by the overflow label, a fresh VM per job. tests/test_ci_overflow_holds_no_secret.py refuses a secret
 on such a runs-on.
+
+A one-job owned label written as owned_linux_spill.rung() (`github.run_attempt == 1 && 'LABEL' || 'nscloud-...'`) is read
+here as attempt 1 sees it (unrung): the lead rule judges the owned label; the re-run's Namespace label (a fresh VM per job,
+no owned or persistent runner registers nscloud-*) is judged by tests/test_ci_owned_linux_spill.py. Leo, 2026-12-08, on
+secret jobs overflowing: "yes, pls do so for blacksmith/namespace". The CI test and gate secrets that exposes to Namespace
+on a re-run: CI_CACHE_R2_*, CI_POOL_TOKEN_1..5, CMUX_CI_POOL_KEYS, CMUX_BOT_APP_KEY, GLAEDA_ROUTE_APP_KEY,
+CMUX_PR_AUTOFIX_APP_ID/KEY, PR_MEDIA_PRIVATE_TERMS. Deploy, release and signing jobs (owned_linux_spill.keeps_owned,
+the secret-deploy and secret-nightly labels) keep their label on every attempt.
 """
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Namespace re-run is owned_linux_spill's)
 WORKFLOWS = ROOT / ".github" / "workflows"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 FORK_PR = re.compile(r"(?:github\.event_name == 'pull_request' && )?github\.event\.pull_request\.head\.repo\.full_name "
@@ -77,7 +88,7 @@ def marked_jobs() -> list[tuple[str, int, str]]:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             stripped = line.strip()
             if stripped.startswith("runs-on:") and "# ephemeral-required" in stripped:
-                found.append((path.name, number, stripped.removeprefix("runs-on:").split(" # ", 1)[0].strip()))
+                found.append((path.name, number, unrung(stripped.removeprefix("runs-on:").split(" # ", 1)[0].strip())))
     return found
 
 

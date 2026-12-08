@@ -62,8 +62,13 @@ if (import.meta.main) {
     entries.push("/src/agent-session/acpmux/dev.tsx", "/src/pages/settings/main.tsx", "/src/pages/editor/main.tsx");
 
   const started = Date.now();
-  const deadline = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), timeoutS * 1000));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), timeoutS * 1000);
+    timer.unref?.();
+  });
   const result = await Promise.race([warm(base, entries), deadline]);
+  clearTimeout(timer);
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   if (result === "timeout") {
     console.error(`dev server still compiling after ${timeoutS} s`);
