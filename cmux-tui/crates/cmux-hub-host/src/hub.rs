@@ -22,7 +22,7 @@ const CMUX_VM_ID_VAR: &str = "CMUX_VM_ID";
 /// on a cmux Cloud VM, else the locally detected hardware kind (`macbook`, `linux-desktop`, …).
 pub(crate) fn registered_kind() -> &'static str {
     static KIND: OnceLock<&'static str> = OnceLock::new();
-    *KIND.get_or_init(|| {
+    KIND.get_or_init(|| {
         let vm_id = std::env::var(CMUX_VM_ID_VAR).ok();
         registered_kind_in(
             Path::new(CLOUD_ETC),
