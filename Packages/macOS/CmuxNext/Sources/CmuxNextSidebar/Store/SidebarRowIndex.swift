@@ -185,9 +185,9 @@ extension SidebarListView {
                 let nodeID = modelRows[path.section].nodes[path.node].id
                 if sections[sectionID].map({ SidebarRowIndex.lists(ws.id, in: nodeID, node: path.node, member: path.member, in: $0.nodes) }) == true {
                     sections[sectionID]?.setRow(listed, node: path.node, member: path.member)
-                } else if !awaitsRemovalSplice(in: sectionID), !earlier {
+                } else if !awaitsRemovalSplice(in: sectionID), !earlier, !reloadDelta.isOn {
                     sections[sectionID] = modelRows[path.section] // another arrangement than the shown one: as the model has it
-                }
+                } // With the delta the list keeps the arrangement it drew: the next reload reads the change from it.
                 // A group header draws its members' activity and unread total when
                 // collapsed, where the member has no row: configure it whatever shows.
                 if let member = path.member, case let .group(modelGroup) = modelRows[path.section].nodes[path.node] {

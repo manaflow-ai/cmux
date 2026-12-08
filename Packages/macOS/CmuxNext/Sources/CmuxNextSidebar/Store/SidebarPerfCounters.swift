@@ -144,6 +144,11 @@ nonisolated enum SidebarPerfCounters {
         case reloadLayoutNanoseconds = "reload_layout_ns"
         case reloadApplyNanoseconds = "reload_apply_ns"
         case reloadReasonNanoseconds = "reload_reason_ns"
+        /// Reloads that laid out only the groups whose members changed (`SidebarListView.spliceDelta`), the time that
+        /// took (refused tries too), and the nodes and members its compare read.
+        case listReloadsDelta = "list_reloads_delta"
+        case reloadDeltaNanoseconds = "reload_delta_ns"
+        case deltaNodesRead = "delta_nodes_read"
     }
 
     private static let counts = Mutex<[Counter: Int]>([:])
@@ -198,6 +203,11 @@ nonisolated enum SidebarPerfCounters {
     static func addFullReload(_ reason: String) {
         add(.listReloadsFull)
         sources.withLock { $0["reload_full@\(reason)", default: 0] += 1 }
+    }
+
+    /// One reload the delta was tried on and refused, counted under why (`reload_delta_refused@<reason>`).
+    static func addDeltaRefusal(_ reason: String) {
+        sources.withLock { $0["reload_delta_refused@\(reason)", default: 0] += 1 }
     }
 
     /// Runs `body` and adds its duration to `mirror_ns`.

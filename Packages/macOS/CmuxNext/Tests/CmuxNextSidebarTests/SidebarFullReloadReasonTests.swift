@@ -65,6 +65,8 @@ import Testing
         var made: SidebarView?
         let first = Self.fullReloads {
             let sidebar = SidebarView(model: model, design: DesignSettings())
+            // What a reload costs without the delta, whatever the environment of this run says (`SidebarReloadDelta`).
+            sidebar.list.reloadDelta.isOn = false
             window.contentView = sidebar
             sidebar.frame = NSRect(x: 0, y: 0, width: 260, height: 600)
             window.orderFrontRegardless()

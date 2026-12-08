@@ -49,6 +49,7 @@ extension SidebarListViewComponents {
         // the model, so its sections have this fold as its layout has.
         spacePages.cachesTookChange(at: model.structureRevision)
         sections[section.id] = section
+        deltaFollowsFold()
         applyFold(from: old, group: id)
     }
 

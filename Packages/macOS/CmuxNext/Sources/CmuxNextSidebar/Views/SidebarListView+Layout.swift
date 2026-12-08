@@ -26,8 +26,8 @@ extension SidebarListViewComponents {
         // One loose row closed or moved: taken out (and put back), the caches changed for it alone.
         let removed = spliced == nil ? spliceRemoval() : nil
         // Several loose rows added and closed (a batch, a move to another list), or rows whose new content changed their
-        // height: spliced the same way, the caches changed for those rows alone (cmuxterm-hq#13493).
-        let edited = spliced == nil && removed == nil ? spliceEdits() ?? spliceHeights() : nil
+        // height: spliced the same way, the caches changed for those rows alone (cmuxterm-hq#13493); `spliceDelta` is behind `SidebarReloadDelta`.
+        let edited = spliced == nil && removed == nil ? spliceEdits() ?? spliceHeights() ?? spliceDelta() : nil
         pendingHeights = nil // this reload shows every row's height as the model has it
         // A space shown again with the rows it was left with: its kept layout and row caches (`SidebarSpacePage`).
         let page = spliced == nil && removed == nil && edited == nil ? takeSpacePage() : nil
