@@ -7,8 +7,10 @@
 // live-code-swiftui-probe.sh checks it against the other redraws (a new identity loses @State).
 //
 // Observation, not SwiftUI: macOS UI is AppKit (plans/cmux-next/no-swiftui-DESIGN.md), so this file
-// adds no SwiftUI import. Only a Debug, bench or live code build reads the tick; in any other build
-// observe() does nothing, so a view depends on nothing new.
+// adds no SwiftUI import. Only a live code build (Info.plist CMUXLiveCodeBuild, what a tagged DEV build
+// is by default) reads the tick; in any other build, a plain Debug build included, observe() does
+// nothing, so a view depends on nothing new.
+public import Foundation
 public import Observation
 
 /// Moves once per live code patch applied or undone. Main actor, as the views that read it are.
@@ -20,6 +22,10 @@ public final class LiveCodeTick {
 
     private init() {}
 
+    /// A live code build: read once, from the app's Info.plist.
+    public nonisolated static let isLiveCodeBuild =
+        Bundle.main.object(forInfoDictionaryKey: "CMUXLiveCodeBuild") as? Bool == true
+
     public func advance() {
         generation += 1
     }
@@ -29,7 +35,7 @@ public final class LiveCodeTick {
     @inline(__always)
     public static func observe() {
         #if DEBUG || CMUX_BENCH_HOOKS || CMUX_LIVE_CODE
-        _ = shared.generation
+        if isLiveCodeBuild { _ = shared.generation }
         #endif
     }
 }
