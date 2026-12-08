@@ -17,19 +17,19 @@ enum ChatIndicatorMode: String {
     static let standard: Self = .app
 
     /// What was chosen, whatever VoiceOver says: a bench's launch environment
-    /// (`CMUX_MOBILE_CHAT_INDICATOR`) and the developer switch where a build has them, then cmux
-    /// INTERNAL's own choice (Settings > Internal, `InternalSettings.chatIndicator`). With
-    /// neither, a developer build has `standard` and every other build `pages`.
+    /// (`CMUX_MOBILE_CHAT_INDICATOR`, DEBUG and Demo builds), the developer switch where a build
+    /// has one (other builds remove every stored switch at launch), then cmux INTERNAL's own
+    /// choice (Settings > Internal, `InternalSettings.chatIndicator`), then `standard`, in every
+    /// build. The classic list (`ChatListEngine`) has the system's on the turns it holds whatever
+    /// is chosen.
     static var chosen: Self {
         #if DEBUG
         if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_INDICATOR"].flatMap(Self.init(rawValue:)) { return asked }
+        #endif
         if let mode = UserDefaults.standard.string(forKey: DevSwitches.key(ChatListLength.switchName)).flatMap(Self.init(rawValue:)) {
             return mode
         }
         return InternalSettings.chatIndicator().flatMap(Self.init(rawValue:)) ?? standard
-        #else
-        return InternalSettings.chatIndicator().flatMap(Self.init(rawValue:)) ?? .pages
-        #endif
     }
 
     /// The mode in use. With VoiceOver on the list keeps its own length and the system's

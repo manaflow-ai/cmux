@@ -56,13 +56,12 @@ public enum InternalSettings {
 
     /// `UserDefaults` key: what the chat transcript's scroll indicator shows its place in.
     public static let chatIndicatorKey = "cmuxMobile.internal.chatIndicator"
-    /// The choice when nothing is stored: the system's indicator on the turns the list holds, on
-    /// the classic list, as every build but a developer's has it.
-    public static let chatIndicatorDefault = "pages"
+    /// The choice when nothing is stored: every build's (`ChatIndicatorMode.standard`).
+    public static let chatIndicatorDefault = "app"
     /// What the section offers, in picker order. `app`: cmux draws the indicator, at the place in
     /// the whole chat. `length`: the system's own, on a list as long as the whole chat. `pages`:
-    /// the system's, at the place in the turns the list holds. `app` and `length` are the steady
-    /// list's (`ChatListEngine`), which cmux INTERNAL runs only with one of them chosen.
+    /// the system's, at the place in the turns the list holds. The whole-chat ones are the steady
+    /// list's (`ChatListEngine`); the classic list has the system's on the turns it holds.
     public static let chatIndicators: [(value: String, title: String)] = [
         ("app", "Drawn by cmux"),
         ("length", "System, on the Full-Length List"),
@@ -75,11 +74,5 @@ public enum InternalSettings {
         guard available, let value = defaults.string(forKey: chatIndicatorKey),
               chatIndicators.contains(where: { $0.value == value }) else { return nil }
         return value
-    }
-
-    /// Whether the stored choice is one the steady chat list alone has (`app`, `length`).
-    public static func chatIndicatorNeedsSteadyList(in defaults: UserDefaults = .standard, available: Bool = isAvailable) -> Bool {
-        let choice = chatIndicator(in: defaults, available: available)
-        return choice == "app" || choice == "length"
     }
 }

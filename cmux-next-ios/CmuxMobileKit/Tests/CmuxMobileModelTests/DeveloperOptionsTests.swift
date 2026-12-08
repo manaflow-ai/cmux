@@ -58,17 +58,10 @@ import Testing
         defaults.set("length", forKey: InternalSettings.chatIndicatorKey)
         #expect(InternalSettings.chatIndicator(in: defaults, available: true) == "length")
         #expect(InternalSettings.chatIndicator(in: defaults, available: false) == nil)
-        // The whole-chat indicators are the steady list's: cmux INTERNAL runs it with one of them chosen.
-        #expect(InternalSettings.chatIndicatorNeedsSteadyList(in: defaults, available: true))
-        #expect(!InternalSettings.chatIndicatorNeedsSteadyList(in: defaults, available: false))
         defaults.set("app", forKey: InternalSettings.chatIndicatorKey)
         #expect(InternalSettings.chatIndicator(in: defaults, available: true) == "app")
-        #expect(InternalSettings.chatIndicatorNeedsSteadyList(in: defaults, available: true))
-        defaults.set("pages", forKey: InternalSettings.chatIndicatorKey)
-        #expect(!InternalSettings.chatIndicatorNeedsSteadyList(in: defaults, available: true))
         defaults.set("proxy", forKey: InternalSettings.chatIndicatorKey)
         #expect(InternalSettings.chatIndicator(in: defaults, available: true) == nil)
-        #expect(!InternalSettings.chatIndicatorNeedsSteadyList(in: defaults, available: true))
         #expect(InternalSettings.chatIndicators.map(\.value).contains(InternalSettings.chatIndicatorDefault))
     }
 

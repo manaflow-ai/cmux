@@ -10,7 +10,9 @@ extension DevSwitch {
     /// system's indicator is at the place in the whole chat and a finger drags it through all of
     /// it (`ChatListLength`). `pages`: the system's indicator on the list as long as the turns it
     /// holds, so it shows the place in those. `app` and `length` are the steady list's
-    /// (`chat.list`); the classic list has the system's on the turns it holds.
+    /// (`chat.list`); the classic list has the system's on the turns it holds. Every build's
+    /// default is `app` (`ChatIndicatorMode.standard`); cmux INTERNAL chooses among the three in
+    /// Settings > Internal.
     public static let chatIndicator = DevSwitch("chat.indicator", title: "Chat Scroll Indicator", default: "app", [
         "app": "Drawn by cmux: the place in the whole chat (steady list)",
         "length": "The system's, on a list as long as the whole chat (steady list)",
