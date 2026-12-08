@@ -53,6 +53,39 @@ public nonisolated enum SidebarEdits {
         }
     }
 
+    /// Applies a document-backed group field edit (`.renameGroup`, `.setGroupColor`, `.setGroupIcon`) to every
+    /// matching `.group(id)` across `sections` (a multi-machine band group lists in each owning machine's section).
+    /// Returns true when the caller should redraw (including empty band groups not present in `sections`); custom
+    /// asset icons (`WorkspaceIcon.parse == nil`) return false so the current icon stays until asset lookup runs.
+    @discardableResult
+    public static func applyDocumentGroupEdit(_ intent: SidebarIntent, groupID: (String) -> GroupID,
+                                              to sections: inout [SidebarSection]) -> Bool {
+        let target: GroupID
+        let mutate: (inout SidebarGroup) -> Void
+        switch intent {
+        case let .renameGroup(group, name):
+            target = groupID(group.rawValue)
+            mutate = { $0.name = name }
+        case let .setGroupColor(group, color):
+            target = groupID(group.rawValue)
+            mutate = { $0.tint = color }
+        case let .setGroupIcon(group, icon):
+            if let icon, WorkspaceIcon.parse(icon) == nil { return false }
+            target = groupID(group.rawValue)
+            mutate = { $0.icon = icon.flatMap { WorkspaceIcon.parse($0) } }
+        default:
+            return false
+        }
+        for s in sections.indices {
+            for n in sections[s].nodes.indices {
+                guard case var .group(found) = sections[s].nodes[n], found.id == target else { continue }
+                mutate(&found)
+                sections[s].nodes[n] = .group(found)
+            }
+        }
+        return true
+    }
+
     /// Runs a structural intent through the shared rules; false for one with no tree edit or a refused one.
     /// `made`: a group the edit creates. `prunes` false keeps a group the move empties (a drag's shown result:
     /// an emptied group is still a drop target).
