@@ -1993,6 +1993,9 @@ def main(argv=None) -> int:
                          "an app-server per chat; the report's mock.pool says which ran, and agents.phases counts the "
                          "shared servers (mock_pool_server) and relays (codex_link)")
     ap.add_argument("--no-relaunch", action="store_true")
+    ap.add_argument("--scroll-host-load", default="", metavar="CPU,MEM_GIB",
+                    help="the scroll_frames lane with this Mac itself loaded (large_session_host_load.py): CPU one-core "
+                         "spinners and a memory taker held at the warn pressure level, e.g. 40,40; off by default")
     ap.add_argument("--scroll-only", action="store_true", help="seed, then the scroll_frames lane and the relaunch alone "
                     "(large_session_lane_scroll_frames.py): a comparison of two builds' sidebar scroll frames")
     ap.add_argument("--symbols", help="a folder of this app's dSYMs: the stalls' frames are named with them (atos)")

@@ -4,7 +4,8 @@
   large_session_scroll_noise.py --out large_session_scroll_noise.json RUN[:SIDE] [RUN[:SIDE] ...]
 
 RUN is a folder of large-session-run-here.sh (`<side>-<n>/report.json`); SIDE is `base` or `head` (both when left
-out). Each side of each run is one control: the same app, the same host, run after run. For every scroll-frames metric
+out). Each side of each run is one control: the same app, the same host, run after run. `RUN:SIDE+RUN:SIDE` joins
+the reports of one build measured over several runs into one control (refused when the commits differ). For every scroll-frames metric
 the threshold is 1.5 times the widest range any control showed (large_session_summary.scroll_noise), so the file says
 how far a metric moves with no change at all, and the gate asks for more than that. Run it again when the lane, the
 host or the gestures change; commit the file it writes.
@@ -21,25 +22,28 @@ import large_session_summary as summary  # noqa: E402
 def controls(specs: list) -> tuple[list, list]:
     sides, sources = [], []
     for spec in specs:
-        run, _, only = spec.partition(":")
-        for side in ((only,) if only else ("base", "head")):
+        if "+" in spec:  # one build measured over several runs: their reports are one control
+            groups = [[tuple(part.partition(":")[::2]) for part in spec.split("+")]]
+        else:
+            run, _, only = spec.partition(":")
+            groups = [[(run, side)] for side in ((only,) if only else ("base", "head"))]
+        for group in groups:
             values: dict = {}
-            paths = sorted(glob.glob(os.path.join(run, f"{side}-*", "report.json")))
+            paths = [path for run, side in group for path in sorted(glob.glob(os.path.join(run, f"{side or 'head'}-*", "report.json")))]
+            commits = set()
             for path in paths:
                 with open(path) as handle:
                     report = json.load(handle)
+                commits.add(str((report.get("run_here") or {}).get("commit") or "")[:12])
                 for metric, value in summary.flatten(report).items():
                     if ".scroll_frames." in metric:
                         values.setdefault(metric, []).append(value)
+            if len(commits) > 1:
+                raise SystemExit(f"large-session-scroll-noise: {spec} mixes builds ({sorted(commits)}): a control is one build")
             if values:
                 sides.append(values)
-                commit = ""
-                try:
-                    with open(paths[0]) as handle:
-                        commit = str((json.load(handle).get("run_here") or {}).get("commit") or "")[:12]
-                except (OSError, ValueError):
-                    pass
-                sources.append({"run": os.path.basename(os.path.normpath(run)), "side": side, "runs": len(paths), "commit": commit})
+                sources.append({"runs_from": [f"{os.path.basename(os.path.normpath(run))}:{side or 'head'}" for run, side in group],
+                                "runs": len(paths), "commit": next(iter(commits), "")})
     return sides, sources
 
 

@@ -43,11 +43,17 @@ Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
   pinned_flick                   five workspaces pinned (`palette.toggleWorkspacePin`), then unpinned
   after_relaunch.launch_flick    the flick as soon as the relaunched app lists the session (the relaunch phase)
 The stressed wheel fling is the headline: a person's session is never idle.
+
+A loaded host (`--scroll-host-load CPU,MEM_GIB`, off by default): every scenario above with the Mac itself busy, CPU
+one-core spinners and a process that holds memory at the `warn` pressure level (large_session_host_load.py). It asks
+whether a busy Mac alone drops the frames, with the app unchanged. The load starts and ends inside the lane, the lane
+waits for the Mac to recover before it returns, and `host_load` in the result says what the Mac was before, during
+and after. Each scenario's `host` holds the load average, pressure level and swap as it ended, loaded or not.
 """
 
 from __future__ import annotations
 
-import json, os, statistics, threading, time
+import json, os, statistics, subprocess, sys, threading, time
 
 POINT = (120, 400)          # window points from the top left: over the sidebar's list, as the suite's wheel calls
 EVENT_HZ = 60.0             # a trackpad's event rate
@@ -155,6 +161,79 @@ def top_rows(arm) -> list:
     return [str(r.get("key"))[:60] for r in sorted(rows, key=lambda r: r["window_frame"].get("y", 0))[:3]]
 
 
+def host_state() -> dict:
+    """This Mac's own state, read by the bench (it runs on the Mac it measures): the load average, the memory
+    pressure level (1 normal, 2 warn, 4 critical), swap in use, memory free and disk free."""
+    def read(*command):
+        try:
+            return subprocess.run(list(command), capture_output=True, text=True, timeout=20).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    free = next((int(word.rstrip("%")) for line in read("memory_pressure", "-Q").splitlines() if "free percentage" in line
+                 for word in line.split() if word.rstrip("%").isdigit()), None)
+    level = read("sysctl", "-n", "kern.memorystatus_vm_pressure_level")
+    disk = os.statvfs(os.path.expanduser("~"))
+    return {"load1": round(os.getloadavg()[0], 1), "pressure_level": int(level) if level.isdigit() else None,
+            "swap": read("sysctl", "-n", "vm.swapusage")[:120], "memory_free_pct": free,
+            "disk_free_gib": round(disk.f_bavail * disk.f_frsize / 2**30, 1)}
+
+
+HOST_LOAD_TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "large_session_host_load.py")
+HOST_LOAD_S, HOST_RAMP_S, HOST_RECOVER_S, HOST_RECOVERED_FREE_PCT = 1200, 60, 600, 70
+
+
+def host_load_tool(arm, verb: str, *more) -> dict:
+    done = subprocess.run([sys.executable, HOST_LOAD_TOOL, verb, "--pids", os.path.join(arm.out, "host-load.pids"), *more],
+                          capture_output=True, text=True, timeout=120)
+    try:
+        return json.loads(done.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"error": (done.stderr or done.stdout or "no answer")[-300:]}
+
+
+def host_load_start(arm, spec: str) -> dict:
+    """`--scroll-host-load CPU,MEM_GIB`: the Mac itself loaded for the lane's scenarios (large_session_host_load.py):
+    CPU one-core spinners and a process that takes memory up to the `warn` pressure level. Started here, inside the
+    run's measurement lock; the scenarios begin after HOST_RAMP_S, when the load average and the memory are up."""
+    cpu, _, mem = spec.partition(",")
+    record = {"asked": {"cpu": int(cpu or 0), "mem_gib": int(mem or 0)}, "before": host_state()}
+    record["started"] = host_load_tool(arm, "start", "--cpu", str(record["asked"]["cpu"]), "--mem-gib", str(record["asked"]["mem_gib"]),
+                                       "--seconds", str(HOST_LOAD_S))
+    time.sleep(HOST_RAMP_S)  # the load's own ramp, not a wait for the app
+    record["loaded"] = dict(host_state(), tool=host_load_tool(arm, "status"))
+    arm.say(f"scroll_frames: host load on: {record['started']}; after {HOST_RAMP_S} s: {record['loaded']}")
+    return record
+
+
+def host_load_stop(arm, record: dict) -> None:
+    """Ends every process of the load by its own pid, then waits (bounded) until none is alive and the Mac's memory
+    is free again, so the lock is not given back on a Mac that is still paging. Writes what it saw beside the report."""
+    record["at_end"] = dict(host_state(), tool=host_load_tool(arm, "status"))
+    record["stopped"] = host_load_tool(arm, "stop")
+    began = time.monotonic()
+    while True:
+        status, state = host_load_tool(arm, "status"), host_state()
+        clear = status.get("alive") == 0 and (state.get("memory_free_pct") or 0) > HOST_RECOVERED_FREE_PCT
+        if clear or time.monotonic() - began > HOST_RECOVER_S:
+            break
+        time.sleep(5)
+    record.update({"after": state, "left_alive": status.get("alive"), "recovered": bool(clear), "recover_s": round(time.monotonic() - began, 1)})
+    try:
+        with open(os.path.join(arm.out, "host-load.pids.log")) as handle:
+            lines = [json.loads(line) for line in handle if line.strip()]
+        record["memory_taker"] = {"most_gib": max((l.get("most_gib") or 0 for l in lines), default=0),
+                                  "highest_pressure": max((l.get("pressure") or 0 for l in lines), default=0),
+                                  "highest_swap_gib": max((l.get("swap_gib") or 0 for l in lines), default=0),
+                                  "least_disk_free_gib": min((l.get("disk_free_gib") or 0 for l in lines), default=None),
+                                  "said": sorted({str(l.get("what")) for l in lines})}
+    except (OSError, ValueError):
+        record["memory_taker"] = None
+    with open(os.path.join(arm.out, "host-load.json"), "w") as handle:
+        json.dump(record, handle, indent=1)
+    arm.say(f"scroll_frames: host load off: stopped {record['stopped']}, recovered {record['recovered']} in {record['recover_s']} s, "
+            f"before {record['before']}, at the end {record['at_end']}, after {record['after']}, memory taker {record['memory_taker']}")
+
+
 def list_probe(arm) -> dict:
     """Where the list is, for the precheck's record: its rows, how many have a view, how far the first workspace row
     sits from its place at rest (`offset`: the list's scroll, from the row's own frame and its frame in the window),
@@ -189,6 +268,7 @@ def measured(arm, name: str, body, points: float | None = None) -> dict:
     stalls = full_stalls(arm, window["after"])
     hangs = arm.hang_close(window)
     row = frame_metrics(stats)
+    row["host"] = host_state()  # after the window: the Mac's load and memory as the scenario ended
     frames = row.get("frames") or 0
     counts = {key: number(counters.get(key)) for key in COUNTERS if number(counters.get(key)) is not None}
     row.update({
@@ -390,50 +470,56 @@ def run(arm) -> dict:
     arm.say(f"scroll_frames: thirty events moved the clip view: {out['moves_the_list']['moved']} after {len(tries)} tries "
             f"({tries[-1]['at_s']} s), first try {tries[0]}")
 
-    def scenario(name, body, points=None):
-        to_top(arm)
-        rows[name] = measured(arm, name, lambda times, delivered: body(times, delivered, arm),
-                              points if points is not None else POINTS_SENT.get(getattr(body, "__name__", "")))
+    spec = str(getattr(arm.opts, "scroll_host_load", "") or "")
+    if spec:
+        out["host_load"] = host_load_start(arm, spec)
+    try:
+        def scenario(name, body, points=None):
+            to_top(arm)
+            rows[name] = measured(arm, name, lambda times, delivered: body(times, delivered, arm),
+                                  points if points is not None else POINTS_SENT.get(getattr(body, "__name__", "")))
 
-    scenario("idle_wheel_fling", wheel_fling)
-    scenario("idle_flick", flick)
-    scenario("idle_slow", slow)
-    if arm.report["agents"].get("chats"):
-        load = Load(arm, 220)
-        try:
-            time.sleep(4)  # the first turns have started
-            scenario("stress_wheel_fling", wheel_fling)
-            scenario("stress_wheel_fling_pointer", wheel_fling_pointer)
-            scenario("stress_flick", flick)
-            scenario("stress_slow", slow)
-            scenario("stress_burst", burst)
-        finally:
-            out["load"] = load.end()
-    else:
-        out["stress_not_measured"] = "no mock chat in this arm (no mock agent was built): nothing streams"
-    arm.ensure_targets("scroll_frames collapsed")
-    folded = arm.act("workspaceGroup.collapseAll", focus=True)
-    if folded.get("error"):
-        rows["collapsed_flick"] = {"frames": None, "error": f"workspaceGroup.collapseAll: {str(folded['error'])[:200]}"}
-    else:
-        time.sleep(1)
-        collapsed = list_probe(arm)  # how long the list is with every group collapsed: one that fits cannot scroll
-        scenario("collapsed_flick", lambda times, delivered, a: flick(times, delivered, a, rounds=1))
-        rows["collapsed_flick"]["list"] = collapsed
-        arm.act("workspaceGroup.expandAll", focus=True)
-        time.sleep(1)
-    pinned = []
-    for ref in [r for r in arm.created if r not in (arm.bench_ws, arm.far_ws)][:5]:
-        if not arm.act("palette.toggleWorkspacePin", target=f"workspace:{ref}", focus=False).get("error"):
-            pinned.append(ref)
-    if pinned:
-        time.sleep(1)
-        scenario("pinned_flick", lambda times, delivered, a: flick(times, delivered, a, rounds=1))
-        rows["pinned_flick"]["pinned"] = len(pinned)
-        for ref in pinned:
-            arm.act("palette.toggleWorkspacePin", target=f"workspace:{ref}", focus=False)
-    else:
-        rows["pinned_flick"] = {"frames": None, "error": "no workspace could be pinned by target"}
+        scenario("idle_wheel_fling", wheel_fling)
+        scenario("idle_flick", flick)
+        scenario("idle_slow", slow)
+        if arm.report["agents"].get("chats"):
+            load = Load(arm, 420 if spec else 220)  # a loaded Mac takes longer over the same events
+            try:
+                time.sleep(4)  # the first turns have started
+                for name, body in (("stress_wheel_fling", wheel_fling), ("stress_wheel_fling_pointer", wheel_fling_pointer),
+                                   ("stress_flick", flick), ("stress_slow", slow), ("stress_burst", burst)):
+                    scenario(name, body)
+                    rows[name]["turns_still_running"] = load.driver.poll() is None  # the chats were taking turns to its end
+            finally:
+                out["load"] = load.end()
+        else:
+            out["stress_not_measured"] = "no mock chat in this arm (no mock agent was built): nothing streams"
+        arm.ensure_targets("scroll_frames collapsed")
+        folded = arm.act("workspaceGroup.collapseAll", focus=True)
+        if folded.get("error"):
+            rows["collapsed_flick"] = {"frames": None, "error": f"workspaceGroup.collapseAll: {str(folded['error'])[:200]}"}
+        else:
+            time.sleep(1)
+            collapsed = list_probe(arm)  # how long the list is with every group collapsed: one that fits cannot scroll
+            scenario("collapsed_flick", lambda times, delivered, a: flick(times, delivered, a, rounds=1))
+            rows["collapsed_flick"]["list"] = collapsed
+            arm.act("workspaceGroup.expandAll", focus=True)
+            time.sleep(1)
+        pinned = []
+        for ref in [r for r in arm.created if r not in (arm.bench_ws, arm.far_ws)][:5]:
+            if not arm.act("palette.toggleWorkspacePin", target=f"workspace:{ref}", focus=False).get("error"):
+                pinned.append(ref)
+        if pinned:
+            time.sleep(1)
+            scenario("pinned_flick", lambda times, delivered, a: flick(times, delivered, a, rounds=1))
+            rows["pinned_flick"]["pinned"] = len(pinned)
+            for ref in pinned:
+                arm.act("palette.toggleWorkspacePin", target=f"workspace:{ref}", focus=False)
+        else:
+            rows["pinned_flick"] = {"frames": None, "error": "no workspace could be pinned by target"}
+    finally:
+        if spec:
+            host_load_stop(arm, out["host_load"])
     to_top(arm)
     arm.ensure_targets("the end of scroll_frames")
     with open(os.path.join(arm.out, "scroll-frames.json"), "w") as handle:
