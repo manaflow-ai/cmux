@@ -181,7 +181,7 @@ class BlindSpots(unittest.TestCase):
             "gh pr view 1 --repo o/r",
             "gh pr diff -p 1 -R o/r",
             "gh pr checks --interval 5 1 -R o/r",
-            "gh issue view --json number 1 -R o/r",
+            "gh issue view --json number '#1' -R o/r",
             "gh run list -R o/r",
         )
         done = self.spill_step("; ".join(commands))
@@ -216,6 +216,9 @@ class BlindSpots(unittest.TestCase):
             "gh pr view -R o/r user:head-branch",
             "gh pr view -R o/r",
             "gh pr checks -R o/r --interval 10",
+            "gh pr list -R o/r --search 'repo:o/another'",
+            "gh issue list -R o/r -S 'repo:o/another'",
+            "gh pr list -R o/r --search=repo:o/another",
             "gh pr checks -R o/r --interval 10 HTTPS://github.com/o/different/pull/1",
             "gh pr checks -R o/r 1 --interval HTTPS://github.com/o/different/pull/1",
             "GH_HOST=enterprise.example gh api repos/o/r/pulls/1",

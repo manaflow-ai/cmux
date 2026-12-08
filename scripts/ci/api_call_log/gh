@@ -60,9 +60,9 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 {
   cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take="" repo="" other="" rawep=""
   for a in "$@"; do
-    # Check raw arguments before consuming flag values. A positional URL
-    # can override the repository selected by --repo.
-    case $a in *://* | //*) other=1 ;; esac
+    # URLs and free-form search can override the repository selected by --repo.
+    # Check raw arguments before consuming flag values.
+    case $a in *://* | //* | -S* | --search | --search=*) other=1 ;; esac
     if [ -n "$skip" ]; then
       [ "$take" = method ] && meth=$a
       [ "$take" = repo ] && repo=$a
@@ -95,7 +95,7 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
     else
       case "$cmd $sub" in
         "pr view" | "pr diff" | "pr checks" | "issue view")
-          case $a in *[!0-9]* | "") other=1 ;; *) [ "$n" = 3 ] || other=1 ;; esac
+          case ${a#'#'} in *[!0-9]* | "") other=1 ;; *) [ "$n" = 3 ] || other=1 ;; esac
           ;;
       esac
     fi
