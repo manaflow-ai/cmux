@@ -13,7 +13,7 @@ extension HomeService {
     /// app proved as the person asks; no answer within ``personStartPassDeadline`` and the message
     /// goes out without one (Leo-ask c5e5fc139e).
     @MainActor static func grantPersonStart(_ home: ChiefHome?, clientMsgID: String) async {
-        guard let home, let environment = AgentTabStore.environment(home: home),
+        guard let home, let environment = ChiefHomeAcpmux.environment(home: home),
               let line = await AcpmuxPersonLine.open(environment, deadline: personStartPassDeadline) else { return }
         defer { line.close() }
         guard line.isPerson else { return }
