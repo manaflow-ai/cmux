@@ -1,6 +1,6 @@
 public import Foundation
 
-/// A hand's permission level (docs/chief-hands.md). The rules (which change is a raise) are
+/// A hand's permission level (cmuxterm-hq docs/design/chief-hands.md). The rules (which change is a raise) are
 /// cmux-tui's `cmux_cloud_wire::hands`; the app only names a level.
 public enum HandLevel: String, Sendable, CaseIterable, Codable {
     case full, auto, ask
