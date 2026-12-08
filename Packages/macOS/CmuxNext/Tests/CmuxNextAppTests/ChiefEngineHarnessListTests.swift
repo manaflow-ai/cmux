@@ -18,32 +18,39 @@ import Testing
         #expect(AgentHarnessCenter.chiefEngines(in: harnesses) == ["claude", "claude-sr2", "codex", "opencode"])
     }
 
-    /// acpmux keeps `codex-acp` and `codex-app-server` as aliases of the `codex` bridge: one engine,
-    /// offered once, under its official id. Profiles that only share argv (another env or model) stay apart.
+    /// acpmux keeps `codex-acp` and `codex-app-server` as aliases of the `codex` bridge, and
+    /// `github-copilot` is opencode with a default model: one engine each, offered once, under the
+    /// official (else shortest) id. A profile with its own env (`particle`, `claude-work`) stays.
     @Test func aliasesOfOneLaunchAreOfferedOnce() {
         let bridge: JSONValue = ["/usr/local/bin/codex", "app-server"]
+        let opencode: JSONValue = ["/opt/homebrew/bin/opencode", "acp"]
         let harnesses: [String: JSONValue] = [
-            "codex": ["kind": "acp", "argv": bridge, "description": "Codex through codex app-server, in process"],
-            "codex-acp": ["kind": "acp", "argv": bridge, "description": "(same as codex)"],
-            "codex-app-server": ["kind": "acp", "argv": bridge, "description": "(same as codex)"],
+            "codex": ["argv": bridge, "description": "Codex through codex app-server, in process"],
+            "codex-acp": ["argv": bridge, "description": "(same as codex)"],
+            "codex-app-server": ["argv": bridge, "description": "(same as codex)"],
             "claude": ["kind": "claude-stdio", "argv": ["claude"]],
             "claude-work": ["kind": "claude-stdio", "argv": ["claude"], "env": ["CLAUDE_CONFIG_DIR": "/w"]],
-            "gemini": ["kind": "acp", "argv": ["gemini", "--experimental-acp"]],
-            "antigravity": ["kind": "acp", "argv": ["agy", "acp"]],
-            "opencode": ["kind": "acp", "argv": ["opencode", "acp"]],
-            "particle": ["kind": "acp", "argv": ["opencode", "acp"], "defaults": ["model": "byo/particle-1"]],
+            "antigravity": ["argv": ["agy", "acp"]],
+            "opencode": ["argv": opencode],
+            "github-copilot": ["argv": opencode, "model": "github-copilot/gpt-5-mini"],
+            "particle": ["argv": opencode, "env": ["ACPMUX_OWN_ENDPOINT": "https://x"], "model": "byo/particle-1"],
         ]
         #expect(AgentHarnessCenter.chiefEngines(in: harnesses)
-            == ["antigravity", "claude", "claude-work", "codex", "gemini", "opencode", "particle"])
+            == ["antigravity", "claude", "claude-work", "codex", "opencode", "particle"])
     }
 
-    /// A harness acpmux marks unavailable (its launcher is missing) is refused by the brain's gate.
-    @Test func unavailableHarnessesAreNotOffered() {
+    /// Not offered: a harness acpmux marks unavailable, the Cloud v2 chat bridge, and another
+    /// harness whose probe failed (not signed in). An official engine whose probe failed stays, so
+    /// the card can say how to sign in.
+    @Test func harnessesThatCannotRunAChiefTurnAreNotOffered() {
         let harnesses: [String: JSONValue] = [
-            "opencode": ["kind": "acp", "argv": ["opencode", "acp"]],
-            "particle": ["kind": "acp", "argv": ["particle"], "unavailable": "particle is not on PATH"],
-            "pi": ["kind": "acp", "argv": ["pi"], "unavailable": false],
+            "opencode": ["argv": ["opencode", "acp"]],
+            "particle": ["argv": ["particle"], "unavailable": "particle is not on PATH"],
+            "pi": ["argv": ["pi"], "unavailable": false],
+            "cloud-v2": ["family": "cloud-v2", "argv": ["cmux", "cloud-v2-bridge"]],
+            "gemini": ["argv": ["gemini", "--experimental-acp"], "probeError": "Gemini API key is missing"],
+            "unii": ["argv": ["acpmux", "uniichat-agent"], "probeError": "not signed in to uniichat.com"],
         ]
-        #expect(AgentHarnessCenter.chiefEngines(in: harnesses) == ["opencode", "pi"])
+        #expect(AgentHarnessCenter.chiefEngines(in: harnesses) == ["opencode", "pi", "unii"])
     }
 }

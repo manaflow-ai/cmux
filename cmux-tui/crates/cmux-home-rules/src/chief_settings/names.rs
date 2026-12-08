@@ -97,8 +97,16 @@ pub fn backend_badge(harness: Option<&str>, strings: &Strings) -> Option<String>
 /// The harness picker's ids: the official engines, then this Mac's other acpmux harnesses. The
 /// CodeRouter Claude route (`claude-cr`) is no longer offered (Leo: "For cmux next, just rip it
 /// out for now then"); `route_configured` stays in the signature until the app stops sending it.
+/// With this Mac's list (`listed` not empty) an official engine it lacks is not offered, as a
+/// Chief turn could not run on it (Muse Code's `muse` found only as a terminal harness, say);
+/// Claude, the default, always is. Without a list (a paired server's brain) every one is.
 pub fn harnesses(_route_configured: bool, listed: &[String]) -> Vec<String> {
-    let mut offered: Vec<String> = OFFICIAL.iter().map(|(id, _)| (*id).to_owned()).collect();
+    let mut offered: Vec<String> = OFFICIAL
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| listed.is_empty() || *id == "claude" || listed.iter().any(|l| l == id))
+        .map(str::to_owned)
+        .collect();
     for id in listed {
         if !id.is_empty() && !offered.contains(id) {
             offered.push(id.clone());
@@ -141,6 +149,7 @@ pub fn harness_items(route_configured: bool, listed: &[String], strings: &String
 const ROUTES: &[(&str, &str)] = &[("cr", "CodeRouter"), ("sr", "Subrouter")];
 const BUILTINS: &[(&str, &str)] = &[
     ("aider", "Aider"),
+    ("github", "GitHub"),
     ("gemini", "Antigravity"),
     ("muse", "Muse Code"),
     ("opencode", "OpenCode"),
@@ -188,9 +197,13 @@ pub fn harness_name(id: &str, strings: &Strings) -> String {
     let lead = official_title(&lower, strings)
         .or_else(|| lookup(BUILTINS, &lower))
         .unwrap_or_else(|| word(first));
+    // A word the lead already says is not said again (`muse-code` is "Muse Code", not
+    // "Muse Code (Code)").
+    let said: Vec<String> = lead.split_whitespace().map(str::to_lowercase).collect();
     let rest: Vec<String> = parts
         .iter()
         .skip(1)
+        .filter(|part| !said.contains(&part.to_lowercase()))
         .map(|part| lookup(ROUTES, &part.to_lowercase()).unwrap_or_else(|| word(part)))
         .collect();
     if rest.is_empty() { lead } else { format!("{lead} ({})", rest.join(" ")) }
