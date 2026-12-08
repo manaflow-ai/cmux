@@ -234,7 +234,7 @@ pub fn unread(pr: &Value) -> Option<&serde_json::Map<String, Value>> {
 }
 
 /// Upper bound on the `gh` processes one machine's daemon starts for revalidating kept bodies
-/// (a 304 is not charged to [`Budget`], so nothing else bounds them): 2026-12-08, cosmic-gray ran
+/// (a 304 is not charged to [`Budget`], so nothing else bounds them): 2026-12-08, one dev machine ran
 /// ~80 `gh api --include` shim calls a minute from the daemon at load 320 on 15 cores.
 pub const REVALIDATE_BURST: f64 = 12.0;
 /// Revalidations a minute the daemon sustains once the burst is spent.
