@@ -23,13 +23,53 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
     /// cmux on the Mac is still starting (``ClosingDaemonDialer/startsDaemon``): what the phone writes waits
     /// here, and the Mac's host says so (`mac-starting`), until ``finishStarting()``.
     private var held: [Data]?
+    /// What the Mac sent that a slow path has not delivered yet (``ClosingDaemonDialer/dripsDaemon``).
+    private let slowPath: SlowPath
+
+    /// Holds what the Mac sends until the test lets it through, a few bytes at a time: a path that
+    /// delivers a large list slowly (cellular, a relay).
+    final class SlowPath: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pending: Data?
+        private var output: AsyncStream<Data>.Continuation?
+
+        init(dripping: Bool) { pending = dripping ? Data() : nil }
+
+        func attach(_ output: AsyncStream<Data>.Continuation) { lock.withLock { self.output = output } }
+
+        /// The Mac's bytes: through at once, or held while the path drips.
+        func arrived(_ data: Data) {
+            let through = lock.withLock { () -> Bool in
+                guard pending != nil else { return true }
+                pending?.append(data)
+                return false
+            }
+            if through { lock.withLock { output }?.yield(data) }
+        }
+
+        /// Held bytes not delivered yet.
+        var held: Int { lock.withLock { pending?.count ?? 0 } }
+
+        /// Delivers the next `count` held bytes (all of them when `count` is nil); with `all`, the
+        /// path stops dripping.
+        func deliver(_ count: Int? = nil, all: Bool = false) {
+            let (chunk, output) = lock.withLock { () -> (Data, AsyncStream<Data>.Continuation?) in
+                let held = pending ?? Data()
+                let n = min(count ?? held.count, held.count)
+                let chunk = Data(held.prefix(n))
+                pending = all ? nil : Data(held.dropFirst(n))
+                return (chunk, self.output)
+            }
+            if !chunk.isEmpty { output?.yield(chunk) }
+        }
+    }
 
     /// Bytes the phone wrote on it (a bound channel's setup is its first).
     var bytesSent: Int { lock.withLock { wrote } }
     /// The phone closed it.
     var closedByPhone: Bool { lock.withLock { closedHere } }
 
-    init(_ inner: any LinkChannel, starting: Bool = false, sent: @escaping @Sendable (Data) -> Void) {
+    init(_ inner: any LinkChannel, starting: Bool = false, dripping: Bool = false, sent: @escaping @Sendable (Data) -> Void) {
         id = inner.id
         held = starting ? [] : nil
         self.inner = inner
@@ -37,11 +77,23 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
         let (inbox, continuation) = AsyncStream<Data>.makeStream()
         self.continuation = continuation
         iterator = inbox.makeAsyncIterator()
+        let slowPath = SlowPath(dripping: dripping)
+        slowPath.attach(continuation)
+        self.slowPath = slowPath
         pump = Task {
-            while let data = try? await inner.receive() { continuation.yield(data) }
+            while let data = try? await inner.receive() { slowPath.arrived(data) }
             continuation.finish()
         }
     }
+
+    /// What the Mac sent that the slow path still holds.
+    var heldBytes: Int { slowPath.held }
+    /// The slow path delivers the next `count` bytes it holds.
+    func deliver(_ count: Int) { slowPath.deliver(count) }
+    /// The slow path delivers all it holds, and what comes after at once.
+    func deliverAll() { slowPath.deliver(all: true) }
+    /// The Mac sends an event on this channel now (a tree delta), past any slow path.
+    func sendEvent(_ line: String) { continuation.yield(Data(line.utf8) + Data([0x0A])) }
 
     func send(_ data: Data) async throws {
         let holds = lock.withLock { () -> Bool in
@@ -89,10 +141,12 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         var opens: [ObjectIdentifier: Int] = [:]
         var updates: [ObjectIdentifier: Int] = [:]
         var refusesDaemon = false
+        var refusalCode = "refused"
         var holdsDaemon = false
         var closesNewDaemonChannels = false
         var mutesDaemon = false
         var startsDaemon = false
+        var dripsDaemon = false
         var silent = false
         var holdsDials = false
         var heldOpens: [CheckedContinuation<Void, Never>] = []
@@ -108,6 +162,11 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     var refusesDaemon: Bool {
         get { locked { $0.refusesDaemon } }
         set { locked { $0.refusesDaemon = newValue } }
+    }
+    /// The code the Mac's host refuses a `daemon` channel with (``refusesDaemon``): `unpaired`, `unavailable`, ...
+    var refusalCode: String {
+        get { locked { $0.refusalCode } }
+        set { locked { $0.refusalCode = newValue } }
     }
     /// Each new `daemon` open waits for ``releaseHeld()``.
     var holdsDaemon: Bool {
@@ -130,6 +189,12 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     var startsDaemon: Bool {
         get { locked { $0.startsDaemon } }
         set { locked { $0.startsDaemon = newValue } }
+    }
+    /// New `daemon` channels come over a slow path: what the Mac sends waits until the test delivers
+    /// it (``MacClosableChannel/deliver(_:)``).
+    var dripsDaemon: Bool {
+        get { locked { $0.dripsDaemon } }
+        set { locked { $0.dripsDaemon = newValue } }
     }
     /// The links stop answering probes.
     var silent: Bool {
@@ -211,14 +276,14 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
 
     fileprivate func openDaemon(on link: Link) async throws -> any LinkChannel {
         let key = ObjectIdentifier(link)
-        let (refuses, holds) = locked { state -> (Bool, Bool) in
+        let (refuses, holds, code) = locked { state -> (Bool, Bool, String) in
             state.opens[key, default: 0] += 1
-            return (state.refusesDaemon, state.holdsDaemon)
+            return (state.refusesDaemon, state.holdsDaemon, state.refusalCode)
         }
         if holds { await withCheckedContinuation { continuation in locked { $0.heldOpens.append(continuation) } } }
-        if refuses { throw LinkError(code: "refused", message: "the Mac refused the daemon channel") }
+        if refuses { throw LinkError(code: code, message: "the Mac refused the daemon channel") }
         let channel = try await link.inner.openChannel(service: "daemon", args: [:])
-        let closable = MacClosableChannel(channel, starting: startsDaemon) { [weak self] data in self?.saw(data, on: key) }
+        let closable = MacClosableChannel(channel, starting: startsDaemon, dripping: dripsDaemon) { [weak self] data in self?.saw(data, on: key) }
         let closes = locked { state -> Bool in
             state.channels.append((key, closable))
             return state.closesNewDaemonChannels
@@ -1056,6 +1121,185 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         }
         #expect(rig.dialer.daemonOpens(on: next) == 1, "a second open beside the new bind")
         #expect(rig.session.daemonError == nil)
+    }
+
+    // MARK: A list judged by what arrives, not by how long all of it takes (2026-12-07)
+
+    /// Reply bytes the list's current channel has delivered to the phone.
+    func replyBytes(_ rig: Rig) async -> UInt64 {
+        await rig.session.workspaces.daemon?.replyBytes ?? 0
+    }
+
+    /// The slow path delivers `count` more bytes, and the phone has read them.
+    func deliver(_ count: Int, on channel: MacClosableChannel, _ rig: Rig) async throws {
+        let before = await replyBytes(rig)
+        channel.deliver(count)
+        var watchdog = AwakeDeadline(.seconds(10))
+        while await replyBytes(rig) <= before, watchdog.hasTimeLeft() { try await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
+        try #require(await replyBytes(rig) > before, "the phone never read the delivered reply bytes")
+    }
+
+    /// A user switched from Wi-Fi to cellular with 1,280 workspaces (about 5.6 MB, 88 pages): the
+    /// list kept arriving, slowly, and the fixed 10 s bound failed it every time ("workspaces did not
+    /// arrive in time" exactly 10 s after the link was served), so its rows went dimmed while the Mac
+    /// showed online. A list still arriving is never failed, however long it takes: four windows of
+    /// the bound (four times the old deadline) with bytes in each, then the rest, and it goes live
+    /// on its one try.
+    @Test func aListStillArrivingOverASlowPathIsNeverFailedAndGoesLive() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        rig.dialer.dripsDaemon = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "the first try")
+        try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
+        let channel = try #require(rig.dialer.channels(on: link).last)
+        try await eventually("the try's channel to be the list's") { rig.session.workspaces.daemon != nil }
+        try await eventually("the Mac's answers to wait on the slow path") { channel.heldBytes > 0 }
+        for window in 1...4 {
+            try await deliver(16, on: channel, rig)
+            try await nextTry(rig, in: Self.deadline, "window \(window) of the list's bound")
+            try await letWokenTasksRun()
+            #expect(!channel.closedByPhone, "a list still arriving was cut in window \(window)")
+            #expect(!rig.saidNotAnswering, "said Offline in window \(window)")
+            #expect(rig.phase == .cached(.connecting), "window \(window)")
+        }
+        channel.deliverAll()
+        try await eventually("the list to go live") { rig.phase == .live && rig.session.workspaces.daemon != nil }
+        #expect(rig.dialer.daemonOpens == opened + 1, "the list was asked for again")
+        #expect(!rig.offersRetry)
+    }
+
+    /// A slow path that stops delivering is still a list that does not come: the try ends one bound
+    /// after the last bytes arrived, as a Mac that never answers does.
+    @Test func aSlowPathThatGoesSilentEndsTheTryOneBoundAfterItsLastBytes() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        rig.dialer.dripsDaemon = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "the first try")
+        try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
+        let channel = try #require(rig.dialer.channels(on: link).last)
+        try await eventually("the try's channel to be the list's") { rig.session.workspaces.daemon != nil }
+        try await eventually("the Mac's answers to wait on the slow path") { channel.heldBytes > 0 }
+        try await deliver(16, on: channel, rig)
+        try await nextTry(rig, in: Self.deadline, "the first window, with bytes")
+        try await letWokenTasksRun()
+        #expect(!channel.closedByPhone, "cut while bytes still came")
+        try await nextTry(rig, in: Self.deadline, "a window with nothing")
+        try await eventually("the silent try's channel to close") { channel.closedByPhone }
+        #expect(!rig.saidNotAnswering, "one failed try is not the last")
+    }
+
+    /// Review of cmux#76945: a busy Mac keeps sending tree deltas (a spinner's title) on the list's
+    /// channel while its setup, list included, is never answered. Events are not the list: the try
+    /// ends at the list's bound, as for a Mac that sends nothing, instead of waiting out the setup's
+    /// own bound (about 31 min) on every try.
+    @Test func eventsOnAChannelWhoseListNeverComesDoNotHoldTheTry() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        rig.dialer.mutesDaemon = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "the first try")
+        try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
+        let channel = try #require(rig.dialer.channels(on: link).last)
+        try await eventually("the try's setup to go out") { channel.bytesSent > 0 }
+        let deadline = rig.clock.now.advanced(by: Self.deadline)
+        try await eventually("the try's bound to wait") { rig.clock.isSleeping(until: deadline) }
+        for title in ["⠋ thinking", "⠙ thinking", "⠹ thinking"] {
+            channel.sendEvent(#"{"event":"tree","delta":{"surface":1,"title":"\#(title)"}}"#)
+        }
+        try await letWokenTasksRun()
+        rig.clock.advance(by: Self.deadline)
+        try await eventually("the try to end at the list's bound") { channel.closedByPhone }
+        #expect(await replyBytes(rig) == 0)
+        #expect(!rig.saidNotAnswering, "one failed try is not the last")
+    }
+
+    /// The link's path flickers to no route and back (a path monitor's blip) after the tries ran out:
+    /// not a drop, so the six tries do not start over at each flicker. A route lost for longer than
+    /// the bound is a network switch, and its return binds the list.
+    @Test func aRouteFlickerIsNotADropButASwitchIs() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        rig.dialer.refusesDaemon = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        for (index, delay) in Self.tries.enumerated() {
+            try await nextTry(rig, in: delay, "try \(index + 1)")
+            try await eventually("try \(index + 1)'s open") { rig.dialer.daemonOpens == opened + index + 1 }
+        }
+        try await eventually("the last try's failure") { rig.saidNotAnswering }
+        rig.dialer.refusesDaemon = false
+        let generation = rig.session.link.dialGeneration
+        func path(_ path: LinkPathKind) {
+            rig.session.link.send(.linkUpdated(generation: generation, path: path, rttMillis: 9))
+        }
+        // A flicker: no route, and back before the bound.
+        path(.noPath)
+        try await eventually("the coordinator to see no route") { rig.session.workspacesNoPathSince != nil }
+        path(.direct)
+        try await eventually("the coordinator to see the route back") { rig.session.workspacesNoPathSince == nil }
+        try await letWokenTasksRun()
+        #expect(rig.session.workspacesRebind == nil, "a flicker started the tries over")
+        #expect(rig.session.workspacesAwaitLinkDrop)
+        #expect(rig.dialer.daemonOpens == opened + Self.tries.count)
+
+        // A switch: no route for the bound, then a route.
+        path(.noPath)
+        try await eventually("the coordinator to see no route") { rig.session.workspacesNoPathSince != nil }
+        rig.clock.advance(by: LiveCoordinator.noPathDrop)
+        path(.direct)
+        try await nextTry(rig, in: Self.tries[0], "a first try after the switch")
+        try await eventually("the list to bind after the switch") {
+            rig.phase == .live && rig.session.workspaces.daemon != nil
+        }
+    }
+
+    /// The tries ran out on a link that stayed up: nothing tries again while that link stays up, but
+    /// once it drops and comes back the list binds again by itself. Before, running out switched the
+    /// link's return off (`workspacesLost` cleared), so only Retry brought the list back, and its rows
+    /// stayed dimmed while the Mac showed online.
+    @Test func aListWhoseTriesRanOutBindsAgainWhenItsLinkComesBack() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        rig.dialer.refusesDaemon = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        for (index, delay) in Self.tries.enumerated() {
+            try await nextTry(rig, in: delay, "try \(index + 1)")
+            try await eventually("try \(index + 1)'s open") { rig.dialer.daemonOpens == opened + index + 1 }
+        }
+        try await eventually("the last try's failure") { rig.saidNotAnswering }
+        #expect(rig.session.workspacesLost, "a list whose tries ran out is still lost")
+        rig.clock.advance(by: .seconds(60))
+        try await letWokenTasksRun()
+        #expect(rig.dialer.daemonOpens == opened + Self.tries.count, "a try while the link stayed up")
+
+        // The Mac's daemon is back; the link drops (a missed probe) and comes back.
+        rig.dialer.refusesDaemon = false
+        rig.dialer.silent = true
+        rig.dialer.holdsDials = true
+        let kept = rig.session.link.dialGeneration
+        rig.session.link.send(.probeFailed(generation: kept, reason: "probe timed out"))
+        try await eventually("the link to drop") { !rig.session.link.phase.isConnected }
+        // The coordinator hears phase changes one observation hop later: the drop is its once it
+        // stops waiting for one (a return before that would be a link it never saw go).
+        try await eventually("the coordinator to see the drop") { !rig.session.workspacesAwaitLinkDrop }
+        rig.dialer.silent = false
+        rig.session.link.send(.standbyAlive(generation: kept, path: .direct, rttMillis: 9))
+        try await nextTry(rig, in: Self.tries[0], "a first try on the link that came back")
+        try await eventually("the list to bind on the link that came back") {
+            rig.phase == .live && rig.session.workspaces.daemon != nil
+        }
+        #expect(rig.session.currentLink === link)
+        #expect(!rig.offersRetry)
     }
 }
 
