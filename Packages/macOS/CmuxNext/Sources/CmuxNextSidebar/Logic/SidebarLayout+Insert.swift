@@ -54,6 +54,8 @@ nonisolated extension SidebarLayout {
     /// and the list must be laid out again: the same cases as `insertLoose`, a section left with no row, or a row that
     /// is not its node's own row at the top level of the section in node order.
     mutating func removeLoose(_ removal: SidebarRowRemoval, metrics base: SidebarLayoutMetrics, options o: SidebarLayoutOptions) -> Bool {
+        // A close ends no layout pass, so the row's content leaves the cache here; a move's row comes back and keeps it.
+        if removal.insertion == nil { o.rowContents.forget(removal.workspace.id) }
         let op = SidebarLayoutChange.Remove(section: .init(removal.section), node: removal.node, workspace: .init(removal.workspace),
                                             active: o.activeWorkspaceID?.rawValue, keycaps: !o.keycaps.isEmpty)
         guard SidebarLayoutChange(metrics: base, options: o).apply(op, rows: 1, earlier: true, to: &self, content: { _ in nil }) else { return false }

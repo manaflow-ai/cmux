@@ -15,7 +15,7 @@ import os
 /// id and answered only when the whole key is equal, so a changed row takes its old content's place and a list of any
 /// size is answered. Kept by the whole key, the cache started over at ``limit`` contents: a list of 5,000 rows (2,100
 /// with the order's layout beside the list's) made every row's content again on every pass. Rows that left the list
-/// leave the cache at the end of a layout pass (`Table.passEnded`).
+/// leave the cache at the end of a layout pass (`Table.passEnded`), and a row a splice closes when it does (`forget`).
 nonisolated final class RowContentCache: Hashable, Sendable {
     /// The options a row's content reads: one layout pass asks with one look for every row.
     struct Look: Hashable {
@@ -69,6 +69,16 @@ nonisolated final class RowContentCache: Hashable, Sendable {
             for at in state.tables.indices where state.tables[at].asked > 0 { state.tables[at].passEnded() }
         }
     }
+
+    /// The row left the list with no layout pass to end (`SidebarLayout.removeLoose`, a spliced close): every look lets
+    /// its content go now. A create, the row's first patch and a close can follow each other with no pass between them.
+    /// Kept by the whole key nothing is held by row, and the cache starts over at ``limit``.
+    func forget(_ id: WorkspaceID) {
+        guard byRow else { return }
+        state.withLock { state in
+            for at in state.tables.indices { state.tables[at].forget(id) }
+        }
+    }
 }
 
 nonisolated private extension RowContentCache {
@@ -113,6 +123,11 @@ nonisolated private extension RowContentCache {
         mutating func keep(_ content: WorkspaceRowContent, for key: Key) {
             let row = Row(workspace: key.workspace, machine: key.machine, content: content, pass: pass)
             if rows.updateValue(row, forKey: key.workspace.id)?.pass != pass { asked += 1 }
+        }
+
+        /// The row left the list outside a pass; `asked` stays the count of the rows the pass under way asked for.
+        mutating func forget(_ id: WorkspaceID) {
+            if rows.removeValue(forKey: id)?.pass == pass { asked -= 1 }
         }
 
         /// A pass that asked this look ended. Under `room` rows nothing goes. From there on, the rows that neither this

@@ -196,6 +196,78 @@ struct SidebarRowContentByRowTests {
         #expect(cache.held <= 2 * RowContentCache.limit)
     }
 
+    /// A row that leaves the list outside a pass is forgotten then: no pass's end would let it go. A list of 5,000 rows
+    /// with a cache-full and more of rows that open, are asked for once and close holds its 5,000, and they are answered.
+    @Test func aForgottenRowLeavesEveryLook() {
+        let (cache, blank) = (RowContentCache(byRow: true), SidebarLayoutOptions().rowContent(Self.workspace("blank"), machine: nil))
+        let listed = (0 ..< 5_000).map { Self.workspace("a-\($0)") }
+        #expect(Self.pass(cache, listed, blank) == 5_000)
+        var other = Self.look
+        other.expanded = true
+        for round in 0 ..< RowContentCache.limit + 500 {
+            let ws = Self.workspace("n-\(round)")
+            for look in [Self.look, other] { _ = cache.content(.init(workspace: ws, machine: nil, look: look)) { blank } }
+            #expect(cache.held == 5_002)
+            cache.forget(ws.id)
+            #expect(cache.held == 5_000)
+        }
+        #expect(Self.pass(cache, listed, blank) == 0, "a listed row's content went with the closed rows")
+        // The pass that ended counted its own rows only: the next one lets nothing go either.
+        #expect(Self.pass(cache, listed, blank) == 0 && cache.held == 5_000)
+
+        // Kept by the whole key there is no row to forget.
+        let byKey = RowContentCache(byRow: false)
+        _ = byKey.content(.init(workspace: listed[0], machine: nil, look: Self.look)) { blank }
+        byKey.forget(listed[0].id)
+        #expect(byKey.held == 1)
+    }
+
+    /// A row a splice closes leaves the cache: a create, the row's first patch and a close follow each other with no
+    /// layout pass between them (`SidebarLayout.insertLoose`, the list's row patch, `removeLoose`), and by row every
+    /// such cycle left a content behind. A move's row comes back, so its content stays.
+    @Test func aRowASpliceClosesLeavesTheCache() {
+        var options = SidebarLayoutOptions()
+        options.rowContents = RowContentCache(byRow: true)
+        let cache = options.rowContents
+        var section = Self.sections(40)[0]
+        var layout = SidebarLayout.make(sections: [section], metrics: .standard, options: options)
+        #expect(cache.held == 40)
+        let rounds = RowContentCache.limit + 500
+        var (spliced, most) = (0, cache.held)
+        for round in 0 ..< rounds {
+            let ws = Self.workspace("new-\(round)")
+            section.nodes.insert(.workspace(ws), at: 20)
+            let created = SidebarRowInsertion(from: 0, to: 1, content: 0, section: section, node: 20)
+            if layout.insertLoose(created, metrics: .standard, options: options) { spliced += 1 }
+            // The row's first patch asks the cache (`SidebarListView.patchRows`), which keeps the content.
+            _ = options.rowContent(ws, machine: nil)
+            most = max(most, cache.held)
+            section.nodes.remove(at: 20)
+            let closed = SidebarRowRemoval(from: 0, to: 1, content: 0, section: section, node: 20, workspace: ws, insertion: nil)
+            if layout.removeLoose(closed, metrics: .standard, options: options) { spliced += 1 }
+        }
+        print("SIDEBAR-ROW-CONTENT \(rounds) rows opened, patched and closed by splices in a list of 40: at most \(most) "
+            + "contents held, \(cache.held) at the end, \(spliced) of \(2 * rounds) splices applied")
+        #expect(spliced == 2 * rounds, "a create or a close was not spliced: the list would have been laid out in full")
+        #expect(most == 41 && cache.held == 40)
+        #expect(layout == SidebarLayout.make(sections: [section], metrics: .standard, options: options))
+
+        // A move: the row out and back in at its new place (`SidebarListView.spliceRemoval`). Its content is kept.
+        guard case let .workspace(mover) = section.nodes[5] else { return }
+        var without = section
+        without.nodes.remove(at: 5)
+        section = without
+        section.nodes.insert(.workspace(mover), at: 30)
+        let back = SidebarRowInsertion(from: 0, to: 1, content: 0, section: section, node: 30)
+        let out = SidebarRowRemoval(from: 0, to: 1, content: 0, section: without, node: 5, workspace: mover, insertion: back)
+        let wentOut = layout.removeLoose(out, metrics: .standard, options: options)
+        let cameBack = layout.insertLoose(back, metrics: .standard, options: options)
+        #expect(wentOut && cameBack)
+        #expect(cache.held == 40)
+        let askedAgain = Self.made(cache) { _ = options.rowContent(mover, machine: nil) }
+        #expect(askedAgain.contents == 0)
+    }
+
     /// A hit is the whole key: an equal row made apart is answered, another machine label or another value is made, and
     /// a look past the ones kept takes the place of the one asked longest ago.
     @Test func aHitIsTheWholeKey() {
