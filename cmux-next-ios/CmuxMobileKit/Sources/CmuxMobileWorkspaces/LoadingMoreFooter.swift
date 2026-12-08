@@ -5,25 +5,32 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// The line under a Mac's rows while the rest of its list is read (`WorkspacesListItem.loadingMore`).
-/// One view, so its look can change in one place. A one-line row high (the row's own minimum height
-/// and insets), so the rows that replace it as they come never move the list.
+/// The line under a Mac's rows while the rest of its list is read (`WorkspacesListItem.loadingMore`),
+/// never in place of rows: the rows above it are whole and in the Mac's order. The quiet spinner of the
+/// footer prototype (`aziz/ios-workspaces-loading-footer-proto`, option 1): one row tall (a row's
+/// minimum height in a row's insets, so the rows that replace it never move the list), centred, a small
+/// spinner and "Loading workspaces…" in secondary text, a still ellipsis under Reduce Motion, no
+/// touches, one VoiceOver element. One view, so its look changes in one place.
 struct LoadingMoreFooter: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            CmuxSpinner()
+        HStack(spacing: 8) {
+            if reduceMotion {
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(theme.colors.label3)
+            } else {
+                CmuxSpinner()
+                    .controlSize(.small)
+            }
             Text("Loading workspaces…")
-                .font(theme.type.rowTitle)
+                .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
-                .lineLimit(1)
         }
-        .padding(.leading, WorkspaceRow.textLeading(typeSize))
-        .frame(minHeight: 32, alignment: .center)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: WorkspaceRow.minHeight - 20)
         .allowsHitTesting(false)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Loading more workspaces"))
         .accessibilityIdentifier("workspaces.loadingMore")
     }
 }
