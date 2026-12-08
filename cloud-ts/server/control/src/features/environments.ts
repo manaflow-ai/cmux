@@ -13,6 +13,7 @@ import {
 } from "@cloud-ts/protocol/ext/env";
 import type { RepoEnsureResult, RepoThreadRequest } from "@cloud-ts/protocol/ext/repo";
 import { visibleTo } from "../control.ts";
+import { sealed, type Sealed } from "../seal.ts";
 import { type ResolvedRepo, ensureOnMachine, gitCredential, note, resolveRepo, runOnMachine, sessionEnvHooks, threadRepo } from "./repos.ts";
 import { snapshotMachine } from "./snapshot-hooks.ts";
 import type { Feature, FeatureCtx, Routes } from "./types.ts";
@@ -93,6 +94,15 @@ class Envs {
   private logChars = new Map<string, number>();
   private refills = new Map<string, Promise<void>>();
   private setups = new Map<string, Promise<void>>();
+  /**
+   * Environment git tokens live in memory only (or AES-256-GCM sealed when CLOUD_TS_SEAL_KEY is set).
+   * They are NEVER written to plain SQLite (`env_environments.json` always stores `gitToken: null`).
+   */
+  private gitTokens = new Map<string, string>();
+  private tokenStore: Sealed<string>;
+  /** When CLOUD_TS_SEAL_KEY is set, environment variable values are sealed rather than stored in plain SQLite. */
+  private envVars = new Map<string, Record<string, string>>();
+  private envStore: Sealed<Record<string, string>>;
 
   constructor(private readonly ctx: FeatureCtx) {
     ctx.sql.exec(`
@@ -103,10 +113,12 @@ class Envs {
       CREATE TABLE IF NOT EXISTS env_prepared (machine_id TEXT NOT NULL, env_id TEXT NOT NULL, spec_hash TEXT NOT NULL, PRIMARY KEY (machine_id, env_id));
       CREATE TABLE IF NOT EXISTS env_threads (thread_id TEXT PRIMARY KEY, env_id TEXT NOT NULL);
     `);
+    this.tokenStore = sealed<string>(ctx, "env.gitTokens");
+    this.envStore = sealed<Record<string, string>>(ctx, "env.vars");
   }
 
-  /** After a restart: builds that were running are over, and spares whose machine is gone are forgotten. */
-  recover() {
+  /** After a restart: builds that were running are over, spares whose machine is gone are forgotten, and any legacy plaintext gitToken rows are scrubbed. */
+  recover(): Promise<void> | void {
     const { sql, control } = this.ctx;
     for (const r of sql.all<{ json: string }>("SELECT json FROM env_builds")) {
       const b = JSON.parse(r.json) as Build;
@@ -115,13 +127,49 @@ class Envs {
     }
     for (const r of sql.all<{ machine_id: string }>("SELECT machine_id FROM env_spares"))
       if (!control.getMachine(r.machine_id)) sql.run("DELETE FROM env_spares WHERE machine_id = ?", r.machine_id);
+    // Scrub any legacy plaintext gitToken (and env vars when sealing is enabled) stored in env_environments.
+    for (const r of sql.all<{ id: string; team_id: string | null; name: string; json: string }>("SELECT id, team_id, name, json FROM env_environments")) {
+      const e = JSON.parse(r.json) as Env;
+      let dirty = false;
+      if (e.gitToken) {
+        this.gitTokens.set(e.id, e.gitToken);
+        this.tokenStore.put(e.id, e.gitToken);
+        dirty = true;
+      }
+      let persistedEnv = e.env;
+      if (this.envStore.on && e.env && Object.keys(e.env).length > 0) {
+        this.envVars.set(e.id, e.env);
+        this.envStore.put(e.id, e.env);
+        persistedEnv = {};
+        dirty = true;
+      }
+      if (dirty) {
+        const scrubbed: Env = { ...e, env: persistedEnv, gitToken: null };
+        sql.run("INSERT OR REPLACE INTO env_environments (id, team_id, name, json) VALUES (?, ?, ?, ?)", r.id, r.team_id, r.name, JSON.stringify(scrubbed));
+      }
+    }
+    if (!this.tokenStore.on && !this.envStore.on) return;
+    return (async () => {
+      if (this.tokenStore.on) {
+        for (const [id, tok] of await this.tokenStore.load()) if (!this.gitTokens.has(id)) this.gitTokens.set(id, tok);
+      }
+      if (this.envStore.on) {
+        for (const [id, vars] of await this.envStore.load()) if (!this.envVars.has(id)) this.envVars.set(id, vars);
+      }
+    })();
   }
 
   // ---------- records ----------
 
+  private hydrate(raw: Env): Env {
+    const gitToken = this.gitTokens.get(raw.id) ?? null;
+    const env = this.envStore.on ? (this.envVars.get(raw.id) ?? raw.env) : raw.env;
+    return { ...raw, env, gitToken };
+  }
+
   get(id: string): Env | undefined {
     const r = this.ctx.sql.get<{ json: string }>("SELECT json FROM env_environments WHERE id = ?", id);
-    return r && (JSON.parse(r.json) as Env);
+    return r && this.hydrate(JSON.parse(r.json) as Env);
   }
 
   /** By id or by name, among the environments the principal may see. */
@@ -134,13 +182,29 @@ class Envs {
   list(p: Principal | null): Env[] {
     return this.ctx.sql
       .all<{ json: string }>("SELECT json FROM env_environments")
-      .map((r) => JSON.parse(r.json) as Env)
+      .map((r) => this.hydrate(JSON.parse(r.json) as Env))
       .filter((e) => visibleTo(p, e.teamId))
       .sort((a, b) => a.createdAt - b.createdAt);
   }
 
   save(e: Env) {
-    this.ctx.sql.run("INSERT OR REPLACE INTO env_environments (id, team_id, name, json) VALUES (?, ?, ?, ?)", e.id, e.teamId, e.name, JSON.stringify(e));
+    if (e.gitToken) {
+      this.gitTokens.set(e.id, e.gitToken);
+      this.tokenStore.put(e.id, e.gitToken);
+    } else {
+      this.gitTokens.delete(e.id);
+      this.tokenStore.del(e.id);
+    }
+    let persistedEnv = e.env;
+    if (this.envStore.on) {
+      this.envVars.set(e.id, e.env);
+      this.envStore.put(e.id, e.env);
+      // Do not write secret env values in plaintext SQLite when a sealing key is configured.
+      persistedEnv = {};
+    }
+    // NEVER store gitToken in plain SQLite.
+    const safe: Env = { ...e, env: persistedEnv, gitToken: null };
+    this.ctx.sql.run("INSERT OR REPLACE INTO env_environments (id, team_id, name, json) VALUES (?, ?, ?, ?)", e.id, e.teamId, e.name, JSON.stringify(safe));
   }
 
   private saveBuild(b: Build) {
@@ -223,9 +287,9 @@ class Envs {
     };
   }
 
-  /** The env a session of this environment gets (also the setup script's). */
-  sessionEnv(e: Env, token: string | null | undefined): Record<string, string> {
-    return { ...e.env, ...(token ? { GIT_TOKEN: token } : {}) };
+  /** The env a session of this environment gets (also the setup script's). Never leaks GIT_TOKEN into long-lived session env. */
+  sessionEnv(e: Env): Record<string, string> {
+    return { ...e.env };
   }
 
   // ---------- definition ----------
@@ -356,7 +420,7 @@ class Envs {
       if (e.setup.trim()) {
         this.step(b, "setup", "running the setup script");
         const timeoutMs = Number(ctx.env.CLOUD_TS_ENV_SETUP_TIMEOUT_MS ?? DEFAULT_SETUP_TIMEOUT_MS);
-        const r = await runOnMachine(ctx, m.id, { script: e.setup, cwd: res.cwd, env: this.sessionEnv(e, e.gitToken), timeoutMs }, (d) => this.log(b, d));
+        const r = await runOnMachine(ctx, m.id, { script: e.setup, cwd: res.cwd, env: this.sessionEnv(e), timeoutMs }, (d) => this.log(b, d));
         if (r.timedOut) throw new Error(`setup timed out after ${timeoutMs} ms`);
         if (r.code !== 0) throw new Error(`setup exited with code ${r.code}`);
         this.log(b, `[build] setup done (${r.ms} ms)\n`);
@@ -496,7 +560,7 @@ class Envs {
     ctx.sql.run("INSERT OR REPLACE INTO env_threads (thread_id, env_id) VALUES (?, ?)", thread.id, e.id);
     const hash = specHash(e);
     const token = req.gitToken ?? e.gitToken;
-    const env = this.sessionEnv(e, token);
+    const env = this.sessionEnv(e);
     if (!e.repo.url) {
       if (e.setup.trim()) await this.setupOnce(e, hash, machine.id, ".", env);
       return { env: Object.keys(env).length ? env : undefined };
@@ -556,10 +620,14 @@ class Envs {
   envForThread(thread: ThreadInfo): Record<string, string> | undefined {
     const r = this.ctx.sql.get<{ env_id: string }>("SELECT env_id FROM env_threads WHERE thread_id = ?", thread.id);
     const e = r && this.get(r.env_id);
-    return e ? this.sessionEnv(e, e.gitToken) : undefined;
+    return e ? this.sessionEnv(e) : undefined;
   }
 
   async remove(e: Env) {
+    this.gitTokens.delete(e.id);
+    this.tokenStore.del(e.id);
+    this.envVars.delete(e.id);
+    this.envStore.del(e.id);
     const { sql } = this.ctx;
     sql.transaction(() => {
       sql.run("DELETE FROM env_environments WHERE id = ?", e.id);

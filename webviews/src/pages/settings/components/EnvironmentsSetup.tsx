@@ -60,7 +60,8 @@ const failureCode = (error: unknown) =>
 const accountsOf = (state: SettingsState) => state.accounts;
 
 /** `title`: the heading over the list; the host names it for where it is mounted. */
-export function EnvironmentsSetup({ title }: { title: string }) {
+/** `focus`: the environment the page opens on (the route's focus, `projects/<environment id>`); none: the Default. */
+export function EnvironmentsSetup({ title, focus = null }: { title: string; focus?: string | null }) {
   const store = useStore();
   const accounts = useSettingsSelector(accountsOf);
   const [accountsRead, setAccountsRead] = useState(!!accounts);
@@ -88,7 +89,7 @@ export function EnvironmentsSetup({ title }: { title: string }) {
         </section>
       )}
       {/* Mounted only once signed in: leaving it (a sign-out) closes the editor, which drops every value typed. */}
-      {access === "open" && <Environments title={title} />}
+      {access === "open" && <Environments title={title} focus={focus} />}
     </div>
   );
 }
@@ -126,12 +127,18 @@ function SignInPrompt() {
   );
 }
 
-function Environments({ title }: { title: string }) {
+function Environments({ title, focus }: { title: string; focus: string | null }) {
   const store = useStore();
   const [client] = useState(() => settingsEnvironmentClient(store));
   const [editor] = useState(() => new EnvironmentStore(client));
   const [listing, setListing] = useState<Listing>({ kind: "loading" });
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(focus);
+  // A link that names another environment while the page is open (the composer's Open Projects & Setup again).
+  const [linked, setLinked] = useState(focus);
+  if (focus !== linked) {
+    setLinked(focus);
+    if (focus) setPicked(focus);
+  }
   const [busy, setBusy] = useState(false);
   const [createFailed, setCreateFailed] = useState(false);
   // Only the newest read lands: Refresh during the read a save starts must not let the older reply overwrite it.

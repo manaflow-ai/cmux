@@ -17,6 +17,11 @@
 //! resurrected by restoring Web control, re-importing the chat, or a second daemon restart.
 use super::*;
 
+/// The oldest failed turn with no retry record that a restart still continues: the window
+/// between a `turn_result` and its schedule is milliseconds, and a daemon is back within
+/// minutes of an update or a crash.
+const SYNTHESIS_MAX_AGE_MS: u64 = 3_600_000;
+
 impl Hub {
     /// After this session's log and queue have been restored, before held messages retry.
     /// Startup/import can resume queues repeatedly; claim this session instance only once.
@@ -282,6 +287,22 @@ impl Hub {
                 "mux",
                 "auto_resume_settled",
                 json!({"turnId": turn_id, "promptId": last.msg.get("promptId"), "why": "off"}),
+            );
+            return;
+        }
+        // A failure with no retry record that is older than the window below was not cut off
+        // by this restart: it is one the daemon of its day did not class as transient (a cause
+        // a later build learned to read, as "codex app-server stopped: it exited" was), and
+        // the person has left it since. It is settled, not sent a turn nobody asked for.
+        if retry.is_none()
+            && !has_retry_marker
+            && crate::hub::now_ms().saturating_sub(last.at) > SYNTHESIS_MAX_AGE_MS
+        {
+            self.append(
+                session,
+                "mux",
+                "auto_resume_settled",
+                json!({"turnId": turn_id, "promptId": last.msg.get("promptId"), "why": "stale"}),
             );
             return;
         }

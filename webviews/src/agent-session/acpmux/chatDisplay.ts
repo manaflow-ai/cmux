@@ -189,17 +189,8 @@ export const MINIMAP_KEY = "agentPane.display.minimap";
 /// Settings > Updates > Show Feature Tips (featureTips.tsx), off unless true. Sent with the chat's keys
 /// (Swift AgentPaneDisplaySetting.followedAppPaths). Not in ChatDisplay.
 export const FEATURE_TIPS_KEY = "updates.showFeatureTips";
-/// AutoCloud (autoCloud.ts): hidden in cmux-next.json, off unless true. Sent with the chat's keys
-/// (Swift AgentPaneDisplaySetting.followedAppPaths). Not in ChatDisplay.
-export const AUTO_CLOUD_KEY = "cloud.autoCloud";
-/// The AutoCloud feature flag (autoCloudLab.ts, Labs, default off): off, AutoCloud is gated for launch and AUTO_CLOUD_KEY counts as off.
+/// The AutoCloud feature flag (autoCloudLab.ts, Labs, default off): off, AutoCloud / moved-chat controls are gated for launch.
 export { LABS_AUTO_CLOUD_KEY };
-/// Settings > Cloud > Default Image: the environment a new Cloud chat starts from, "auto" (default) or
-/// an id (chatCloudEnvironment.ts). Sent with the chat's keys (Swift AgentPaneDisplaySetting.followedAppPaths).
-/// Not in ChatDisplay.
-export const DEFAULT_IMAGE_KEY = "cloud.defaultImage";
-/// A Cloud environment id, as the cmux platform makes them.
-const CLOUD_ENVIRONMENT_ID = /^d?env_[0-9a-f]{24}$/;
 /// cmux-next.json only: command rules and presets naming background commands in the running tray
 /// (session-info/commandLabelSettings.ts; Swift CommandLabelsSetting). Not in ChatDisplay.
 export const COMMAND_LABELS_KEY = "agentPane.display.commandLabels";
@@ -593,9 +584,7 @@ let unreadBanner: UnreadBannerMode = "off";
 let threadMinimapArm: ThreadMinimapArm | null = null;
 let chatDetail: ChatDetail = "normal";
 let featureTipsOn = false;
-let autoCloudOn = false;
 let autoCloudLab = false;
-let defaultImage = "auto";
 let commandLabels = "null";
 /// Session Info sections the person turned off (session-info/shownSections.ts); none by default.
 const NO_HIDDEN_SECTIONS: readonly PickableSessionInfoSection[] = [];
@@ -746,12 +735,7 @@ function showChatDisplay(values: Values): void {
   const threadMinimap = resolveThreadMinimapArm(raw);
   const detail = defaultDetailOf(raw);
   const tips = raw[FEATURE_TIPS_KEY] === true;
-  // Feature flag: AutoCloud is gated for launch; `cloud.autoCloud` counts only with `labs.autoCloud` on.
   const lab = raw[LABS_AUTO_CLOUD_KEY] === true;
-  const autoCloud = lab && raw[AUTO_CLOUD_KEY] === true;
-  const storedImage = raw[DEFAULT_IMAGE_KEY];
-  // Only a Cloud environment id (`env_` or `denv_` plus 24 hex digits, cmux-tui start_chat_cli.rs valid_environment); any other value (e.g. a CLI typo) would fail every Cloud send, so it reads as Auto.
-  const image = typeof storedImage === "string" && CLOUD_ENVIRONMENT_ID.test(storedImage) ? storedImage : "auto";
   const labels = JSON.stringify(raw[COMMAND_LABELS_KEY] ?? null);
   const hiddenSections = hiddenSessionInfoSections(raw);
   const sameHiddenSections = hiddenSections.join(",") === sessionInfoHidden.join(",");
@@ -800,9 +784,7 @@ function showChatDisplay(values: Values): void {
     threadMinimap === threadMinimapArm &&
     detail === chatDetail &&
     tips === featureTipsOn &&
-    autoCloud === autoCloudOn &&
     lab === autoCloudLab &&
-    image === defaultImage &&
     labels === commandLabels &&
     environmentCard === environmentCardOn &&
     changesPill === changesPillOn &&
@@ -838,10 +820,8 @@ function showChatDisplay(values: Values): void {
   threadMinimapArm = threadMinimap;
   chatDetail = detail;
   featureTipsOn = tips;
-  autoCloudOn = autoCloud;
   autoCloudLab = lab;
   setAutoCloudLab(lab);
-  defaultImage = image;
   if (same) {
     // The faces changed what the measure stacks name until they load.
     if (facesChanged) current = { ...current };
@@ -984,16 +964,10 @@ export const defaultPresentation = (): Presentation => presentationOfDetail(chat
 export const useDefaultPresentation = (): Presentation =>
   useSyncExternalStore(subscribe, presentationSnapshot, presentationSnapshot);
 const featureTipsSnapshot = () => featureTipsOn;
-const autoCloudSnapshot = () => autoCloudOn;
-/// Whether `cloud.autoCloud` is on in cmux-next.json (AUTO_CLOUD_KEY): the Where menu's Auto chevron and Cloud leg (autoCloud.ts) show only with it and the plan.
-export const useAutoCloudKey = (): boolean => useSyncExternalStore(subscribe, autoCloudSnapshot, autoCloudSnapshot);
 const autoCloudLabSnapshot = () => autoCloudLab;
 /// Whether the AutoCloud feature flag (LABS_AUTO_CLOUD_KEY, default off) is on: off, no Auto / AutoCloud place is offered anywhere.
 export const useAutoCloudLab = (): boolean =>
   useSyncExternalStore(subscribe, autoCloudLabSnapshot, autoCloudLabSnapshot);
-/// Settings > Cloud > Default Image (DEFAULT_IMAGE_KEY): "auto" or the environment id a new Cloud chat starts from when it picks none (chatCloudEnvironment.ts).
-export const defaultCloudImage = (): string => defaultImage;
-export const useDefaultCloudImage = (): string => useSyncExternalStore(subscribe, defaultCloudImage, defaultCloudImage);
 const renderPipelineSnapshot = () => renderPipelineOn;
 export const useChatRenderPipeline = (): boolean =>
   useSyncExternalStore(subscribe, renderPipelineSnapshot, renderPipelineSnapshot);

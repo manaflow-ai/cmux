@@ -46,7 +46,7 @@ final class ProxyConnection: Sendable {
     private func run() async {
         defer {
             client.cancel()
-            proxy.connectionEnded()
+            proxy.connectionEnded(client, localPort: localPort)
         }
         let client = client
         deadline.schedule(after: Self.headDeadline) { client.cancel() }
@@ -63,13 +63,14 @@ final class ProxyConnection: Sendable {
             try? await client.sendAll(ProxyResponses.authenticationRequired)
             return
         }
-        if route.tunnelsEveryHost || LoopbackHost(head.host).isLoopback {
+        switch route.destination(host: head.host) {
+        case .machine:
             await tunnel(head, rest: rest, route: route)
-        } else if !route.allowsDirectDestinations {
+        case .refused:
             proxy.note("refused direct \(head.host):\(head.port) for \(route.machineName)")
             try? await client.sendAll(ProxyResponses.status(403, "Forbidden"))
-        } else {
-            await direct(head, rest: rest)
+        case .thisMac(let loopback):
+            await direct(head, rest: rest, loopback: loopback, privateNetworks: route.reachesPrivateNetworks)
         }
     }
 
@@ -179,25 +180,61 @@ final class ProxyConnection: Sendable {
 
     // MARK: Everything else: direct from this Mac
 
-    private func direct(_ head: ProxyRequestHead, rest: Data) async {
-        let tcp = NWProtocolTCP.Options()
-        tcp.connectionTimeout = 15
-        tcp.noDelay = true
+    /// `loopback`: the page named this Mac's loopback outright and the route sends it here
+    /// (`Route.loopbackFromThisMac`), so a loopback peer is the target, not a rebinding. The proxy's own listeners
+    /// stay out of reach.
+    /// `privateNetworks` false: a peer on this Mac's private networks is refused as loopback is
+    /// (`Route.reachesPrivateNetworks`).
+    private func direct(_ head: ProxyRequestHead, rest: Data, loopback: Bool = false, privateNetworks: Bool = true) async {
+        if loopback, proxy.isOwnListener(port: head.port) {
+            proxy.count(\.refusedLocal)
+            proxy.note("refused \(head.host):\(head.port): the proxy itself")
+            try? await client.sendAll(ProxyResponses.status(403, "Forbidden"))
+            return
+        }
         guard let port = NWEndpoint.Port(rawValue: head.port) else { return }
-        CmuxEgress.allowNamed(head.host)   // the page the person is browsing through the remote machine's proxy
-        let upstream = CmuxEgress.connection(host: proxy.directHost(head.host), port: port, using: NWParameters(tls: nil, tcp: tcp), site: "CmuxNextRemoteLocalhost.ProxyConnection")
-        defer { upstream.cancel() }
-        guard await upstream.ready(on: proxy.queue) else {
+        // Resolve up front and check every candidate IP before opening a socket: refused
+        // loopback/private targets never receive a TCP SYN (no port-scan oracle), and dialing
+        // a validated numeric IP avoids polluting the process-global CmuxEgress.allowNamed list.
+        let resolved = await proxy.resolveDirect(head.host, head.port)
+        guard !resolved.isEmpty else {
             proxy.count(\.failures)
             try? await client.sendAll(ProxyResponses.status(502, "Bad Gateway"))
             return
         }
-        // A public name that resolved to this Mac's loopback: refuse, so a
-        // page served by the remote machine cannot reach this Mac.
-        if case .hostPort(let host, _)? = upstream.currentPath?.remoteEndpoint, Self.isLocalOnly(host) {
+        let allowed = resolved.filter { Self.isAddressAllowed($0, loopback: loopback, privateNetworks: privateNetworks) }
+        guard !allowed.isEmpty else {
             proxy.count(\.refusedLocal)
-            proxy.note("refused \(head.host):\(head.port): resolves to this Mac")
-            proxy.logger.info("remote-localhost refused \(head.host, privacy: .public): resolves to this Mac")
+            proxy.note("refused \(head.host):\(head.port): resolves to this Mac or its network")
+            proxy.logger.info("remote-localhost refused \(head.host, privacy: .public): resolves to this Mac or its network")
+            try? await client.sendAll(ProxyResponses.status(403, "Forbidden"))
+            return
+        }
+        let tcp = NWProtocolTCP.Options()
+        tcp.connectionTimeout = 15
+        tcp.noDelay = true
+        let parameters = NWParameters(tls: nil, tcp: tcp)
+        var connected: NWConnection?
+        for candidate in allowed.prefix(4) {
+            let attempt = CmuxEgress.connection(host: candidate, port: port, using: parameters, site: "CmuxNextRemoteLocalhost.ProxyConnection")
+            if await attempt.ready(on: proxy.queue) {
+                connected = attempt
+                break
+            }
+            attempt.cancel()
+        }
+        guard let upstream = connected else {
+            proxy.count(\.failures)
+            try? await client.sendAll(ProxyResponses.status(502, "Bad Gateway"))
+            return
+        }
+        defer { upstream.cancel() }
+        // Defense-in-depth (fail closed): the established peer must be an allowed numeric address.
+        guard case .hostPort(let host, _)? = upstream.currentPath?.remoteEndpoint,
+              Self.isAddressAllowed(host, loopback: loopback, privateNetworks: privateNetworks) else {
+            proxy.count(\.refusedLocal)
+            proxy.note("refused \(head.host):\(head.port): peer endpoint not allowed")
+            proxy.logger.info("remote-localhost refused \(head.host, privacy: .public): peer endpoint not allowed")
             try? await client.sendAll(ProxyResponses.status(403, "Forbidden"))
             return
         }
@@ -220,10 +257,27 @@ final class ProxyConnection: Sendable {
         }
     }
 
-    private static func isLocalOnly(_ host: NWEndpoint.Host) -> Bool {
+    /// Whether a resolved endpoint `host` may be dialed directly under this route. Fails closed
+    /// on unresolved `.name` or unknown endpoint kinds.
+    static func isAddressAllowed(_ host: NWEndpoint.Host, loopback: Bool, privateNetworks: Bool) -> Bool {
         switch host {
-        case .ipv4(let address): address.isLocalOnly
-        case .ipv6(let address): address.isLocalOnly
+        case .ipv4(let address):
+            if loopback { return address.isLoopback }
+            return !address.isLocalOnly && (privateNetworks || !address.isPrivateNetwork)
+        case .ipv6(let address):
+            if loopback { return address.isLoopbackOrMappedLoopback }
+            return !address.isLocalOnly && (privateNetworks || !address.isPrivateNetwork)
+        case .name:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
+    static func isPrivateNetwork(_ host: NWEndpoint.Host) -> Bool {
+        switch host {
+        case .ipv4(let address): address.isPrivateNetwork
+        case .ipv6(let address): address.isPrivateNetwork
         case .name: false
         @unknown default: false
         }
