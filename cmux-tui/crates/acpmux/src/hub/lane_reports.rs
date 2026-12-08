@@ -272,6 +272,10 @@ pub(super) struct Report {
     /// Still-waiting turns before this one whose reports it replaced.
     #[serde(default)]
     pub(super) quiet_turns: u32,
+    /// As its turn ended the lane had its own wake to come: a background task that brings its
+    /// end to the chat, or a watch of its own ([`quiet`]).
+    #[serde(default)]
+    pub(super) pending: bool,
 }
 
 impl Report {
@@ -402,7 +406,7 @@ fn says_only_waiting(reply: &str) -> bool {
 fn state(summary: &Value) -> String {
     let s = |k: &str| summary.get(k).and_then(Value::as_str).unwrap_or_default();
     if summary.get("turn").is_some_and(|t| !t.is_null()) || s("status") == "running" {
-        return "working on its next prompt".into();
+        return WORKING.into();
     }
     match summary.get("waitingOn").and_then(Value::as_str) {
         Some("question") => {
@@ -887,7 +891,7 @@ impl Hub {
             session: session.id.clone(),
             turn,
             state,
-            reply: if reply.is_empty() { "(no reply)".into() } else { reply },
+            reply: if reply.is_empty() { NO_REPLY.into() } else { reply },
             prs,
             shas,
             for_subagent,
@@ -895,6 +899,7 @@ impl Hub {
             interim,
             quiet_turns: 0,
             released: false,
+            pending: self.lane_own_work_runs(session) || self.watches.wakes(&session.id),
         }
     }
 
@@ -1022,14 +1027,26 @@ impl Hub {
     ) -> Result<(), RpcError> {
         let provenance = self.lane_report_provenance(&p.id, lane, report);
         let blocks = vec![json!({"type": "text", "text": report.text()})];
+        // No news (`quiet`): an FYI in the parent's inbox, which starts no turn and steers into
+        // none; it goes in with the parent's next notice.
+        // With the inbox off (`agentInbox`) it queues as every report did.
+        let quiet = report.for_subagent.is_none()
+            && quiet(report, self.watches.watching(&p.id, lane))
+            && self.config.read().await.agent_inbox();
+        let class = if quiet {
+            crate::prompt_class::PromptClass::Fyi
+        } else {
+            // A lane's report says what its turn did (`prompt_class.rs`).
+            crate::prompt_class::PromptClass::Result
+        };
         let (tx, rx) = oneshot::channel();
         let opts = PromptOptions {
             prompt_id: Some(report.prompt_id.clone()),
             resend: true,
             provenance: Some(provenance),
             agent: Some(report.name.clone()),
-            // A lane's report says what its turn did (`prompt_class.rs`).
-            class: Some(crate::prompt_class::PromptClass::Result),
+            class: Some(class),
+            inbox: quiet,
             on_accepted: Some(Box::new(move |v| {
                 let _ = tx.send(v);
             })),
@@ -1055,6 +1072,39 @@ impl Hub {
             Err(e) => Err(RpcError::internal(e.to_string())),
         }
     }
+}
+
+/// Whether `report` carries nothing its parent must act on, so it goes as an FYI to the
+/// parent's inbox instead of a turn or a steer (`inbox.rs`: an FYI wakes no idle chat and steers
+/// into a running turn only with other news). It is still kept, listed and read with the parent's
+/// next notice. `watched`: the parent holds a watch on the lane, so it asked to hear of it.
+///
+/// Quiet: an idle or still-working end that names no pull request and asks nothing, and either
+/// said nothing (`(no reply)`), or whose lane has its own wake to come ([`Report::pending`]), or
+/// whose lane is already working on its next prompt. An idle end with nothing to come still wakes
+/// the parent: that is how it learns its lane stopped. An errored, blocked, paused or waiting
+/// end is never quiet. In 24 h on one host, 576 reports went to 39 parents: 126 started a turn,
+/// 450 steered into a running one, 71 said nothing and 229 came while the lane was already on its
+/// next prompt (2026-11-30).
+fn quiet(report: &Report, watched: bool) -> bool {
+    let idle = report.state == "idle";
+    let working = report.state == WORKING;
+    !watched
+        && !report.subagent_ended
+        && report.prs.is_empty()
+        && (idle || working)
+        && !asks(&report.reply)
+        && (report.reply == NO_REPLY || working || report.pending)
+}
+
+/// What a report's reply says when its turn wrote nothing.
+const NO_REPLY: &str = "(no reply)";
+/// The state of a lane already working on its next prompt ([`state`]).
+const WORKING: &str = "working on its next prompt";
+
+/// Whether `reply` asks its reader something: a line of it ends with a question mark.
+fn asks(reply: &str) -> bool {
+    reply.lines().any(|l| l.trim_end().trim_end_matches(['*', '_', '`', ')', '"']).ends_with('?'))
 }
 
 /// The records of the last turn, from its `turn_started` on (or as far back as

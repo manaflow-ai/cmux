@@ -482,6 +482,15 @@ fn plain_kind(provenance: Option<&Value>) -> bool {
     }
 }
 
+/// Whether a prompt is a lane's report the hub sent as an FYI (`lane_reports.rs` `quiet`): a
+/// report that carries no news goes to the parent's inbox, which keeps and lists it and brings it
+/// with the next notice, instead of a turn or a steer of its own. Every other report still queues.
+pub(super) fn quiet_report(provenance: Option<&Value>, class: Option<PromptClass>) -> bool {
+    class == Some(PromptClass::Fyi)
+        && provenance.and_then(|p| p.get("kind")).and_then(Value::as_str)
+            == Some(super::lane_reports::KIND)
+}
+
 /// Whether a prompt is an inbox item: another agent's message of text only, from no Web
 /// connection, that is no slash command, no sub-session family message and no notice.
 pub(super) fn takes(
