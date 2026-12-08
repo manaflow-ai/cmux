@@ -260,8 +260,11 @@ pub struct Pairing {
     replaced: StdMutex<HashMap<String, std::collections::VecDeque<String>>>,
 }
 
-/// How many replaced credentials of one phone [`Pairing::current_phone`] still follows.
-const REPLACED_KEPT: usize = 4;
+/// How many replaced credentials of one phone [`Pairing::current_phone`] still follows: a bound
+/// on memory only, past what a queued prompt or a running turn meets. The app reissues at each
+/// launch and each reconnect of its sync, and that reconnects at most every 30 s even while acpmux
+/// refuses it, so 256 is over two hours of such a loop.
+const REPLACED_KEPT: usize = 256;
 
 /// How many narrowings [`Pairing::unvouch`] keeps before it drops those over
 /// [`NARROWED_KEPT_MS`] older than the newest.
@@ -529,8 +532,11 @@ impl Pairing {
         if id.starts_with(VOUCHED_PHONE_PREFIX) {
             return self.vouched().get(id).copied().unwrap_or(false);
         }
-        // A phone's replaced credential reads as the phone's record now (`current_phone`).
-        let id = self.current_phone(id).unwrap_or_else(|| id.to_owned());
+        // A phone's replaced credential reads as the phone's record now (`current_phone`), in one
+        // reading of it.
+        if let Some((_, on)) = self.resolved_phone(id) {
+            return on;
+        }
         self.lock().store.devices.iter().any(|d| d.id == id && d.grants_full_access())
     }
 
@@ -539,16 +545,40 @@ impl Pairing {
     /// phone record under the exact record name it was replaced under. None once that phone was
     /// removed, for a replaced id past the last [`REPLACED_KEPT`], and for any other id.
     pub fn current_phone(&self, id: &str) -> Option<String> {
-        let live = |d: &Device| d.role == Role::Phone && d.revoked_ms.is_none();
-        if self.lock().store.devices.iter().any(|d| d.id == id && live(d)) {
-            return Some(id.to_owned());
-        }
+        self.resolved_phone(id).map(|(id, _)| id)
+    }
+
+    /// [`Pairing::current_phone`] and that record's Full-access setting, read under one lock of
+    /// each, `replaced` first as [`Pairing::issue_phone`] and [`Pairing::revoke`] take them: a
+    /// reissue or a removal is wholly before or wholly after it, never between its two reads.
+    fn resolved_phone(&self, id: &str) -> Option<(String, bool)> {
         let kept = self.replaced.lock().unwrap_or_else(|e| e.into_inner());
-        let name = kept.iter().find(|(_, ids)| ids.iter().any(|old| old == id)).map(|(n, _)| n);
-        let name = name?.clone();
-        drop(kept);
         let inner = self.lock();
-        inner.store.devices.iter().find(|d| d.name == name && live(d)).map(|d| d.id.clone())
+        let live = |d: &&Device| d.role == Role::Phone && d.revoked_ms.is_none();
+        let found = |d: &Device| (d.id.clone(), d.grants_full_access());
+        if let Some(d) = inner.store.devices.iter().filter(live).find(|d| d.id == id) {
+            return Some(found(d));
+        }
+        let name = kept.iter().find(|(_, ids)| ids.iter().any(|old| old == id)).map(|(n, _)| n)?;
+        inner.store.devices.iter().filter(live).find(|d| &d.name == name).map(found)
+    }
+
+    /// Whether `id` is a phone credential the Mac app replaced with a newer one
+    /// ([`Pairing::issue_phone`]) and that phone is still paired: its open connections are
+    /// closing ([`Pairing::ended`]) and run nothing more (`server/pairing.rs` `gate`), while what
+    /// the phone sent under it before reads as its record now ([`Pairing::current_phone`]).
+    pub fn replaced_phone(&self, id: &str) -> bool {
+        self.replaced.lock().unwrap_or_else(|e| e.into_inner()).values().flatten().any(|o| o == id)
+    }
+
+    /// Whether `id` is itself a live phone record, and its Full-access setting: what a connection
+    /// on that very credential is served by. A replaced one is not, though work the phone sent
+    /// under it reads as its record now ([`Pairing::current_phone`]): its connections are closing,
+    /// and peers were told it ended (`server/pairing.rs` `issue`).
+    pub fn phone_credential(&self, id: &str) -> Option<bool> {
+        let inner = self.lock();
+        let live = |d: &&Device| d.id == id && d.role == Role::Phone && d.revoked_ms.is_none();
+        inner.store.devices.iter().find(live).map(Device::grants_full_access)
     }
 
     /// Whether device `id` is the owner's own paired phone now: a live `phone` record. Only the
@@ -588,14 +618,23 @@ impl Pairing {
     /// record and how many open connections the revocation closes.
     pub fn revoke(&self, key: &str) -> Result<Value, RpcError> {
         let now = crate::store::now_ms();
-        let revoked = self.change(|s| s.revoke(key, now))?;
+        let revoked = {
+            // Held across the change, as `issue_phone` holds it: a lookup sees the removal and
+            // the dropped names together (`resolved_phone`).
+            let mut kept = self.replaced.lock().unwrap_or_else(|e| e.into_inner());
+            let revoked = self.change(|s| s.revoke(key, now))?;
+            // A removed phone's replaced credentials are no one's: a phone paired again under the
+            // same name is a new one. Only the live record's removal: revoking a record already
+            // revoked (an earlier pairing under that name) leaves the phone paired now as it is.
+            if let store::Revoked::Device(d, false) = &revoked
+                && d.role == Role::Phone
+            {
+                kept.remove(&d.name);
+            }
+            revoked
+        };
         let open = match &revoked {
             store::Revoked::Device(d, _) => {
-                // A removed phone's replaced credentials are no one's: a phone paired again
-                // under the same name is a new one.
-                if d.role == Role::Phone {
-                    self.replaced.lock().unwrap_or_else(|e| e.into_inner()).remove(&d.name);
-                }
                 self.revoked_ids.lock().unwrap_or_else(|e| e.into_inner()).insert(d.id.clone());
                 self.lock().open.get(&d.id).copied().unwrap_or(0)
             }

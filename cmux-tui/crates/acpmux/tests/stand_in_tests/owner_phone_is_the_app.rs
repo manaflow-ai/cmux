@@ -834,6 +834,63 @@ async fn a_phones_running_turn_outlives_its_credential_being_reissued() {
     let _ = std::fs::remove_dir_all(&f.d);
 }
 
+/// A steer the phone sent as the app that Claude Code reads only after the person's turn it went
+/// into ended starts the agent's own next turn, the phone's (`Hub::carried_turn`). The phone's Full
+/// access went off before that turn starts, so it is cancelled at its start (`start_carried`), as a
+/// prompt the phone queued is refused; the person's own turn ends as it would.
+#[tokio::test]
+async fn a_carried_turn_on_the_phones_steer_ends_once_its_full_access_went_off() {
+    let mut f = fixture("carried-off").await;
+    let s = f.person.started(&f.d, "claude").await;
+    let gates = f.d.join("gates");
+    let gated = format!("gated: {}", gates.display());
+    let turn = f.person.send(method::SESSION_PROMPT, prompt(&s, &gated)).await;
+    wait_events(&mut f.person, &s, "gated turn 1").await;
+    let steer = json!({"sessionId": s, "prompt": [{"type": "text", "text": "PHONE-STEER"}],
+                       "_meta": {"acpmux": {"promptId": "p-phone", "steer": true}}});
+    let _steer = f.phone.send(method::SESSION_PROMPT, steer).await;
+    // Written to Claude Code's stdin, where it waits for the gate (`fake_claude.py` "gated").
+    let written = |e: &acpmux::store::EventRecord| {
+        e.kind == "claude.stdin" && e.msg.to_string().contains("PHONE-STEER")
+    };
+    let mut on_stdin = false;
+    for _ in 0..400 {
+        on_stdin = f.hub.events(&s, 0, 10_000).unwrap().iter().any(written);
+        if on_stdin {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(on_stdin, "the phone's steer never reached Claude Code");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let off = json!({"id": f.phone_id, "fullAccess": false});
+    let r = f.person.call(method::MUX_PAIR_SET, off).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let open = |n: u32, how: &str| {
+        let tmp = gates.with_extension(format!("{n}.tmp"));
+        std::fs::write(&tmp, how).unwrap();
+        std::fs::rename(&tmp, format!("{}.{n}", gates.display())).unwrap();
+    };
+    open(1, "end");
+    let r = f.person.reply(turn).await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "the person's turn: {r}");
+    wait_events(&mut f.person, &s, "remote_floor_cancel").await;
+    let events = f.person.call("_acpmux/events", json!({"sessionId": s, "limit": 500})).await;
+    let mux = |kind: &str| -> Vec<Value> {
+        let all = events["result"]["events"].as_array().cloned().unwrap_or_default();
+        all.into_iter().filter(|e| e["kind"] == kind).map(|e| e["msg"].clone()).collect()
+    };
+    let started = mux("turn_started");
+    let carried = started.iter().find(|t| !t["carried"].is_null()).expect("a carried turn");
+    let cancels = mux("remote_floor_cancel");
+    assert_eq!(cancels.len(), 1, "{cancels:?}");
+    assert_eq!(cancels[0]["reason"], "remote.full_access_ended", "{cancels:?}");
+    assert_eq!(cancels[0]["turnId"], carried["turnId"], "the carried turn: {started:?}");
+    open(2, "end");
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
 /// MDM (or the team policy) turning `sessions.allowFullAccess` off holds the owner's phone as it
 /// holds the Mac app: no switch into a mode that skips approvals, no approve-all start.
 #[tokio::test]
