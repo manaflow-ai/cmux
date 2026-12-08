@@ -43,7 +43,7 @@ public final class MockBrowserEngine: BrowserEngine {
 /// A fake page. Commands are recorded; navigation events can be driven by
 /// hand with `simulate` to reproduce engine callback orders.
 @Observable
-public final class MockBrowserTab: BrowserTab {
+public final class MockBrowserTab: BrowserTab, BrowserSwapPaintReporting {
     /// The back/forward list `navigationList()` reports (tests set it).
     @ObservationIgnored public var navigation: BrowserNavigationList?
     /// Sessions handed to `restoreSession`, in order.
@@ -104,6 +104,8 @@ public final class MockBrowserTab: BrowserTab {
     @ObservationIgnored public private(set) var isContentHidden = false
 
     /// The hovered link's text (`BrowserTab.linkStatus`); tests set it.
+    @ObservationIgnored var awaitsSwapPaint = false; @ObservationIgnored var onSwapSettled: (@MainActor () -> Void)?
+    func notifySwapSettled() { awaitsSwapPaint = false; let done = onSwapSettled; onSwapSettled = nil; done?() }
     public var linkStatus: String?
     /// Page text used by `find`.
     public var pageText = ""

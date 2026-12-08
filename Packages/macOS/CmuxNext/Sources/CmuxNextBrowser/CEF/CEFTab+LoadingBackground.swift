@@ -124,10 +124,10 @@ extension CEFTab {
     /// The committed document painted content (`documentDidPaint`), or its
     /// load ended with nothing painted: it owns the page area from now on, so
     /// the base stops standing in for it.
+    func finishSwapWait() { let done = onSwapSettled; onSwapSettled = nil; done?() }
     func documentDidSettle() {
         guard pastFirstRealPage, !documentSettled else { return }
-        documentSettled = true
-        applyPageBackground()
+        documentSettled = true; applyPageBackground(); finishSwapWait()
     }
 
     /// A real page committed, or a page opened this tab (a popup,

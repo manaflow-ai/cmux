@@ -11,7 +11,7 @@ import CmuxNextWakeups
 /// cost nothing until selected.
 @Observable
 public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtensionActionHosting, BrowserDevToolsHosting, BrowserHangAnswering,
-    BrowserAgentFileChoosing, BrowserCacheBypassingReload {
+    BrowserAgentFileChoosing, BrowserCacheBypassingReload, BrowserSwapPaintReporting {
     public let id: BrowserTabID
     public let engineKind: BrowserEngineKind = .cef
     public let profileID: BrowserProfileID
@@ -195,7 +195,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The committed document's load settled, so the page area is its own.
     /// Until then the page is see-through on the pane's own ground, not the
     /// engine's white (`CEFTab+LoadingBackground`).
-    @ObservationIgnored var documentSettled = false
+    @ObservationIgnored var documentSettled = false; @ObservationIgnored var onSwapSettled: (@MainActor () -> Void)?
+    var awaitsSwapPaint: Bool { !documentSettled }
     /// The `prefers-color-scheme` a live renderer was last told, so a tab
     /// switch (every one calls `pageThemeDidChange`) costs no DevTools round
     /// trip when nothing changed. Nil whenever no page can be holding that
@@ -601,9 +602,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     }
 
     func creationFailed() {
-        isCreationPending = false
-        loadAwaitsBrowser = false
-        agentRelay.resumeWaiters(false)
+        isCreationPending = false; loadAwaitsBrowser = false
+        agentRelay.resumeWaiters(false); finishSwapWait()
         let error = BrowserLoadError(domain: "CEF", code: -1, message: Strings.cefUnavailable, failingURL: pendingURL)
         let id = makeNavigationID()
         machine.apply(.started(id, url: pendingURL))
@@ -614,7 +614,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// closed it (`CEFRuntime.shutdown`): the engine ends, the tab stays in
     /// the daemon and reopens at relaunch.
     func browserDidClose(closesTab: Bool = true) {
-        browserID = nil
+        browserID = nil; finishSwapWait()
         hideExtensionPopups() // its action popup went with the browser: the press monitor ends with it
         runtime.arriving.ended(id)
         paintAsk?.cancel()
@@ -938,7 +938,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func close() {
         guard !isClosed else { return }
-        isClosed = true
+        isClosed = true; finishSwapWait()
         runtime.arriving.ended(id)
         agentRelay.resumeWaiters(false)
         agentFiles.withdraw()

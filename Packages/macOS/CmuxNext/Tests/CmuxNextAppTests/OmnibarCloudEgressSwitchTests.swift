@@ -91,4 +91,35 @@ import Testing
         state.egressSwitch = nil
         #expect(chrome.addressBar.egressButton.isHidden)
     }
+
+    @Test func egressToggleAnimatesIconFlipWhileTabSwitchSnapsCleanly() {
+        let (chrome, window) = chrome(url: "http://localhost:3000/")
+        defer { window.close() }
+        let state = BrowserChromeTabState()
+        var choice = BrowserEgressSwitch.Choice.automatic
+        state.egressSwitch = { url in
+            BrowserEgressSwitch(choice: choice, leavesFromCloud: choice == .cloud || (choice == .automatic && url?.host() == "localhost"),
+                                machineName: "Cloud")
+        }
+        chrome.bind(chrome.tab, state: state)
+        chrome.layoutSubtreeIfNeeded()
+        let button = chrome.addressBar.egressButton
+        #expect(button.shownIcon == .cloud)
+        #expect(button.animatedTransitions == 0)
+
+        // Switching egress animates the icon flip once.
+        choice = .local
+        state.refreshEgressSwitch()
+        #expect(button.shownIcon == .machineLocal)
+        #expect(button.animatedTransitions == 1)
+
+        // Re-applying the same state (e.g. reroute rebind) does not replay or restart the transition.
+        state.refreshEgressSwitch()
+        #expect(button.animatedTransitions == 1)
+
+        // A non-animated update (tab switch / URL navigation) updates the icon without running a toggle animation.
+        chrome.addressBar.setEgressSwitch(BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "Cloud"), animated: false)
+        #expect(button.shownIcon == .cloud)
+        #expect(button.animatedTransitions == 1)
+    }
 }

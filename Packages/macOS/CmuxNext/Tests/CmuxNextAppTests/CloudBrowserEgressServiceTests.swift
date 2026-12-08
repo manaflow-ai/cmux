@@ -246,26 +246,39 @@ struct CloudBrowserEgressServiceTests {
         #expect(requestedURLs == [pageURL])
         #expect(cache.browsers[key]?.tab === initialTab)
         #expect(bar.displayedText == "http://localhost:3000")
+        #expect(bar.chip.indicator.label == .notSecure)
         #expect(!bar.egressButton.isHidden && bar.egressButton.shownIcon == .machineLocal)
+        #expect(bar.egressButton.animatedTransitions == 1, "egress toggle triggers the animated icon flip once")
         #expect(!bar.annotateButton.isHidden, "Annotate Page must stay visible while store swap runs")
         #expect(!bar.starButton.isHidden && bar.bookmarkStarState == .off, "Bookmark star must stay visible while store swap runs")
         #expect(chrome.toolbarButtons.button(.profile)?.isHidden == false)
         #expect(chrome.toolbarButtons.button(.overflow)?.isHidden == false)
 
-        // Finish makeCEFTab with a freshly created tab that starts blank (as a waking CEFTab does before commit).
+        // Finish makeCEFTab with an unpainted tab that starts blank (as a waking CEFTab does before first paint).
         let replacement = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        replacement.awaitsSwapPaint = true
         pendingMakes.removeFirst().resume(returning: replacement)
         for _ in 0..<40 where cache.browsers[key]?.tab !== replacement { await Task.yield() }
         #expect(cache.browsers[key]?.tab === replacement)
-        #expect(initialTab.isClosed)
+        #expect(!initialTab.isClosed, "old painted page stays held on screen until replacement paints")
+        #expect(chrome.pageSwapHold.isActive)
+        replacement.simulate(.addressPending(pageURL))
+        replacement.simulate(.started(replacement.makeNavigationID(), url: pageURL))
         replacement.simulate(.urlChanged(try #require(URL(string: "about:blank"))))
         chrome.layoutSubtreeIfNeeded()
         #expect(bar.displayedText == "http://localhost:3000")
+        #expect(bar.chip.indicator.label == .notSecure, "Not secure chip stays steady across provisional load")
         #expect(!bar.egressButton.isHidden && bar.egressButton.shownIcon == .machineLocal)
+        #expect(bar.egressButton.animatedTransitions == 1, "reroute rebind must not replay the icon animation")
         #expect(!bar.annotateButton.isHidden, "Annotate Page must stay visible after reroute binds the new tab")
         #expect(!bar.starButton.isHidden && bar.bookmarkStarState == .off, "Bookmark star must stay visible after reroute binds the new tab")
         #expect(chrome.toolbarButtons.button(.profile)?.isHidden == false)
         #expect(chrome.toolbarButtons.button(.overflow)?.isHidden == false)
+
+        // First paint settles: old page removes and closes atomically.
+        replacement.notifySwapSettled()
+        #expect(!chrome.pageSwapHold.isActive)
+        #expect(initialTab.isClosed)
 
         // Toggle again while replacement is still waking (`about:blank`): effectiveURL keeps `pageURL` instead of nil.
         bar.egressButton.press()
@@ -277,6 +290,7 @@ struct CloudBrowserEgressServiceTests {
         #expect(cache.browsers[key]?.tab === third)
         #expect(bar.displayedText == "http://localhost:3000")
         #expect(!bar.egressButton.isHidden && bar.egressButton.shownIcon == .cloud)
+        #expect(bar.egressButton.animatedTransitions == 2)
         #expect(!bar.annotateButton.isHidden)
         #expect(!bar.starButton.isHidden && bar.bookmarkStarState == .off)
     }

@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 
 /// What one browser tab shows in its pane's chrome, kept with the tab while another tab of the pane shows
 /// (Chrome's model: one `BrowserView` and `ToolbarView` per window, and per tab only the state the toolbar
@@ -64,8 +65,8 @@ public final class BrowserChromeTabState: Sendable {
     public var egressSwitch: ((URL?) -> BrowserEgressSwitch?)? { didSet { chrome?.updateMachineBadge() } }
     /// A choice made with the egress switch.
     public var onEgressChoice: ((BrowserEgressSwitch.Choice) -> Void)? { didSet { chrome?.addressBar.onEgressChoice = onEgressChoice } }
-    /// Reads the egress switch again (its machine's choice changed).
-    public func refreshEgressSwitch() { chrome?.updateMachineBadge() }
+    /// Reads the egress switch again (its machine's choice changed), animating the icon swap in place.
+    public func refreshEgressSwitch() { chrome?.updateMachineBadge(animatedEgress: true) }
     public var bookmarkStar: BookmarkStarState = .hidden { didSet { chrome?.addressBar.setBookmarkStar(bookmarkStar) } }
     public var onBookmarkStar: ((NSView) -> Void)? { didSet { chrome?.addressBar.onBookmarkStar = onBookmarkStar } }
     public var onPageURLChange: ((URL?) -> Void)? { didSet { chrome?.addressBar.onPageURLChange = onPageURLChange } }
@@ -121,6 +122,8 @@ public final class BrowserChromeTabState: Sendable {
     var find: (query: String, matchCase: Bool)?
     var isOmnibarHidden = false
     var wakingAddress: BrowserTabState?
+    /// Outgoing entry handed over by a same-tab store swap (`reroute`) so the painted page stays up until first paint.
+    public var pendingPageSwap: BrowserPageSwapHandoff?
     /// Last website chrome color and host shown for this tab so hibernation, wakes, and tab switches never flash.
     public private(set) var lastSiteChromeARGB: UInt32?
     private var lastSiteChromeHost: String?
@@ -182,8 +185,19 @@ struct BrowserChromeTabSwitch {
             return
         }
         let leaving = chrome.tab, parks = chrome.boundState != nil
+        let swapHandoff = state.takePendingPageSwap(replacing: leaving)
         if let previous = chrome.boundState {
-            if !awaited { save(into: previous) }
+            if !awaited {
+                if swapHandoff == nil {
+                    save(into: previous)
+                } else {
+                    let bar = chrome.addressBar
+                    if bar.field.currentEditor() != nil, let window = chrome.window {
+                        FocusRoute(.system, "a rerouted tab's omnibar edit ends").moveKeyboard(in: window, to: nil)
+                    }
+                    if bar.controller.state.hasFocus { bar.controller.send(.focusLost) }
+                }
+            }
             previous.chrome = nil
         }
         // The tab moved here from another pane: that chrome hands over what it shows for it (a cookie import offer it
@@ -199,13 +213,16 @@ struct BrowserChromeTabSwitch {
         // Before the page binds: the toolbar's modes become this tab's, and the leaving tab's stay as they were.
         chrome.toolbarButtons.bind(tab, modes: state.modes)
         if tab === leaving {
+            swapHandoff?.closeIfUnclaimed()
             chrome.attach(tab, replacing: tab)
         } else {
             // A chrome that let its tab go shows an empty page (`release`): it leaves; a tab's page stays, hidden.
-            if !parks { BrowserPageArea(container: chrome.contentContainer).leave(leaving.contentView, parks: false) }
+            if swapHandoff == nil, !parks { BrowserPageArea(container: chrome.contentContainer).leave(leaving.contentView, parks: false) }
+            chrome.pageSwapHold.pendingHandoff = swapHandoff
             chrome.parksLeavingPage = true
             chrome.tab = tab
             chrome.parksLeavingPage = false
+            swapHandoff?.closeIfUnclaimed()
         }
         restoreFind(state)
         restoreCookieOffer(state, moved: movedOffer)

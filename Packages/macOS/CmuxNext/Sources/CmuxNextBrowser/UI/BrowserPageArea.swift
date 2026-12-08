@@ -14,11 +14,19 @@ struct BrowserPageArea {
     }
 
     /// `page` shows, filling the area: unhidden when it is parked here, else added.
-    func show(_ page: NSView) {
+    func show(_ page: NSView, below sibling: NSView? = nil) {
         page.isHidden = false
-        guard page.superview !== container else { return }
+        let hasSibling = sibling != nil && sibling?.superview === container && sibling !== page
+        if page.superview === container {
+            if hasSibling { container.addSubview(page, positioned: .below, relativeTo: sibling) }
+            return
+        }
         page.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(page)
+        if hasSibling {
+            container.addSubview(page, positioned: .below, relativeTo: sibling)
+        } else {
+            container.addSubview(page)
+        }
         NSLayoutConstraint.activate([
             page.topAnchor.constraint(equalTo: container.topAnchor),
             page.leadingAnchor.constraint(equalTo: container.leadingAnchor),

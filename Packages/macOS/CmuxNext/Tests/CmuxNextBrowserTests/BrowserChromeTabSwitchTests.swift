@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextBrowser
 import CmuxNextTestSupport
+import CmuxNextWakeupsTestSupport
 import Foundation
 import Testing
 
@@ -157,9 +158,11 @@ import Testing
         #expect(!bar.annotateButton.isHidden)
         #expect(!bar.starButton.isHidden)
 
-        // A freshly created Chromium tab applies `.addressPending(pageURL)` before its native browser attaches and may
-        // then emit `about:blank` while starting: the hold must survive `.addressPending` and keep every trailing icon.
+        // A freshly created Chromium tab applies `.addressPending(pageURL)` before its native browser attaches, then
+        // enters `.provisional` on `.started(id, url: pageURL)` (with `security == .none`) and may emit `about:blank`:
+        // the hold must survive all three so neither the URL, security chip, nor trailing icons flicker before commit.
         waking.simulate(.addressPending(pageURL))
+        waking.simulate(.started(waking.makeNavigationID(), url: pageURL))
         waking.simulate(.urlChanged(try #require(URL(string: "about:blank"))))
         #expect(bar.displayedText == "example.com/app")
         #expect(!bar.egressButton.isHidden)
@@ -170,5 +173,168 @@ import Testing
         waking.load(otherURL)
         #expect(bar.displayedText == "other.example")
         #expect(!bar.annotateButton.isHidden)
+    }
+
+    @Test func wakingAddressPreservesNotSecureChipAcrossProvisionalLocalhostLoad() throws {
+        let engine = MockBrowserEngine(kind: .cef)
+        let localhostURL = try #require(URL(string: "http://localhost:3000/"))
+        let waking = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        let state = BrowserChromeTabState()
+        let chrome = BrowserChromeView(tab: waking)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            window.close()
+            BrowserPageRetirement(tab: waking, chrome: chrome).retire()
+        }
+        chrome.frame = window.contentLayoutRect
+        window.contentView = chrome
+        chrome.bind(waking, state: state)
+        chrome.holdAddress(whileWaking: BrowserTabState(url: localhostURL, title: "Directory listing", security: .notSecure))
+
+        #expect(chrome.addressBar.chip.indicator.label == .notSecure)
+        let navID = waking.makeNavigationID()
+        waking.simulate(.addressPending(localhostURL))
+        waking.simulate(.started(navID, url: localhostURL))
+        #expect(chrome.addressBar.chip.indicator.label == .notSecure, "provisional load must not drop Not secure before commit")
+        waking.simulate(.committed(navID, url: localhostURL))
+        #expect(chrome.addressBar.chip.indicator.label == .notSecure)
+    }
+
+    @Test func pageSwapHoldKeepsPaintedPageAboveUnpaintedReplacementAndHandlesRapidDoubleSwap() throws {
+        let engine = MockBrowserEngine(kind: .cef)
+        let pageURL = try #require(URL(string: "http://localhost:3000/"))
+        let pinned = CEFExtensionAction(id: "ext-1", name: "Pinned", title: "Pinned", isEnabled: true, isPinned: true)
+        let favicon = NSImage(size: NSSize(width: 16, height: 16))
+
+        let oldTab = engine.makeMockTab(BrowserTabConfiguration(initialURL: pageURL))
+        oldTab.showsExtensionToolbar = true
+        oldTab.extensionActions = [pinned]
+        oldTab.favicon = favicon
+        let oldEntry = BrowserEntry(tab: oldTab)
+        oldEntry.state.bookmarkStar = .off
+        oldEntry.state.egressSwitch = { _ in BrowserEgressSwitch(choice: .local, leavesFromCloud: false, machineName: "Cloud") }
+
+        let chrome = BrowserChromeView(tab: oldTab)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        chrome.frame = window.contentLayoutRect
+        window.contentView = chrome
+        chrome.bind(oldTab, state: oldEntry.state)
+        chrome.layoutSubtreeIfNeeded()
+
+        let replacement = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        replacement.showsExtensionToolbar = true
+        replacement.awaitsSwapPaint = true
+        BrowserChromeTabState.seedReroutePage(replacement, from: oldTab, sameHost: true)
+        let replacementEntry = BrowserEntry(tab: replacement)
+        replacementEntry.state.egressSwitch = oldEntry.state.egressSwitch
+        replacementEntry.state.carryPresentation(from: oldEntry, targetURL: pageURL)
+        replacementEntry.state.holdAddress(whileWaking: oldEntry.effectiveState)
+        let firstHandoff = BrowserPageSwapHandoff(outgoing: oldEntry)
+        replacementEntry.state.pendingPageSwap = firstHandoff
+
+        chrome.bind(replacement, state: replacementEntry.state)
+        firstHandoff.closeIfUnclaimed()
+        chrome.layoutSubtreeIfNeeded()
+
+        #expect(chrome.pageSwapHold.isActive)
+        #expect(!oldTab.isClosed, "old painted page stays open until replacement paints")
+        #expect(replacement.favicon === favicon)
+        #expect(chrome.extensionToolbar.visibleIDs == ["ext-1"], "pinned extension stays mounted across reroute")
+        #expect(chrome.addressBar.displayedText == "http://localhost:3000")
+        #expect(chrome.addressBar.chip.indicator.label == .notSecure)
+        #expect(!chrome.addressBar.egressButton.isHidden && !chrome.addressBar.annotateButton.isHidden && !chrome.addressBar.starButton.isHidden)
+        let subviews = chrome.contentContainer.subviews
+        let oldIndex = try #require(subviews.firstIndex { $0 === oldTab.contentView })
+        let newIndex = try #require(subviews.firstIndex { $0 === replacement.contentView })
+        #expect(newIndex < oldIndex, "unpainted replacement boots underneath the still-painted old page")
+        #expect(!oldTab.contentView.isHidden && !replacement.contentView.isHidden)
+
+        // Rapid second toggle while still held: close intermediate unpainted page immediately and keep original old page on top.
+        let third = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        third.showsExtensionToolbar = true
+        third.awaitsSwapPaint = true
+        BrowserChromeTabState.seedReroutePage(third, from: replacement, sameHost: true)
+        let thirdEntry = BrowserEntry(tab: third)
+        thirdEntry.state.egressSwitch = { _ in BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "Cloud") }
+        thirdEntry.state.carryPresentation(from: replacementEntry, targetURL: pageURL)
+        thirdEntry.state.holdAddress(whileWaking: replacementEntry.effectiveState)
+        let secondHandoff = BrowserPageSwapHandoff(outgoing: replacementEntry)
+        thirdEntry.state.pendingPageSwap = secondHandoff
+
+        chrome.bind(third, state: thirdEntry.state)
+        secondHandoff.closeIfUnclaimed()
+
+        #expect(replacement.isClosed, "unpainted intermediate page retires immediately on rapid double-swap")
+        #expect(!oldTab.isClosed, "original painted page remains on top while third page boots")
+        #expect(chrome.contentContainer.subviews.contains { $0 === oldTab.contentView })
+        #expect(chrome.contentContainer.subviews.contains { $0 === third.contentView })
+
+        // First paint settles: old page removes and closes atomically.
+        third.notifySwapSettled()
+        #expect(!chrome.pageSwapHold.isActive)
+        #expect(oldTab.isClosed)
+        #expect(oldTab.contentView.superview == nil)
+        #expect(third.contentView.superview === chrome.contentContainer)
+
+        window.close()
+        BrowserPageRetirement(tab: third, chrome: chrome).retire()
+    }
+
+    @Test func pageSwapHoldRevealsOnDeadlineAndCancelsOnTabSwitchOrUnclaimedHandoff() async throws {
+        let engine = MockBrowserEngine(kind: .cef)
+        let pageURL = try #require(URL(string: "http://localhost:3000/"))
+
+        // Unclaimed handoff (e.g. background tab) closes immediately.
+        let background = engine.makeMockTab(BrowserTabConfiguration(initialURL: pageURL))
+        let unclaimed = BrowserPageSwapHandoff(outgoing: BrowserEntry(tab: background))
+        unclaimed.closeIfUnclaimed()
+        #expect(background.isClosed)
+
+        // Deadline reveal using a manual clock.
+        let clock = ManualClock()
+        let oldA = engine.makeMockTab(BrowserTabConfiguration(initialURL: pageURL))
+        let oldEntryA = BrowserEntry(tab: oldA)
+        let chrome = BrowserChromeView(tab: oldA)
+        chrome.pageSwapHold.clock = clock
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        chrome.frame = window.contentLayoutRect
+        window.contentView = chrome
+        chrome.bind(oldA, state: oldEntryA.state)
+
+        let slow = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        slow.awaitsSwapPaint = true
+        let slowEntry = BrowserEntry(tab: slow)
+        let handoffA = BrowserPageSwapHandoff(outgoing: oldEntryA)
+        slowEntry.state.pendingPageSwap = handoffA
+        chrome.bind(slow, state: slowEntry.state)
+        handoffA.closeIfUnclaimed()
+        #expect(chrome.pageSwapHold.isActive && !oldA.isClosed)
+
+        try await clock.waitForSleeper()
+        clock.advance(by: BrowserPageSwapHold.defaultLimit)
+        for _ in 0..<50 where chrome.pageSwapHold.isActive { await Task.yield() }
+        #expect(!chrome.pageSwapHold.isActive && oldA.isClosed)
+
+        // Switching to another tab cancels an active hold immediately.
+        let slow2 = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        slow2.awaitsSwapPaint = true
+        let slow2Entry = BrowserEntry(tab: slow2)
+        let handoffB = BrowserPageSwapHandoff(outgoing: slowEntry)
+        slow2Entry.state.pendingPageSwap = handoffB
+        chrome.bind(slow2, state: slow2Entry.state)
+        handoffB.closeIfUnclaimed()
+        #expect(chrome.pageSwapHold.isActive && !slow.isClosed)
+
+        let otherTab = engine.makeMockTab(BrowserTabConfiguration(initialURL: try #require(URL(string: "https://other.example/"))))
+        let otherState = BrowserChromeTabState()
+        chrome.bind(otherTab, state: otherState)
+        #expect(!chrome.pageSwapHold.isActive && slow.isClosed)
+
+        window.close()
+        BrowserPageRetirement(tab: otherTab, chrome: chrome).retire()
+        slow2.close()
     }
 }

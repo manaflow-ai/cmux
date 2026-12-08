@@ -46,6 +46,13 @@ public struct BrowserEgressSwitch: Equatable, Sendable {
 /// included. The plate, size and hover are the star's, as Annotate Page's.
 final class CloudEgressButton: NSView, PointerHoverReporting {
     private let image = InkCenteredGlyphView()
+    /// Transient outgoing glyph view while animating an icon flip between Cloud and This Mac.
+    private var outgoingImage: InkCenteredGlyphView?
+    private var transitionGeneration = 0
+    /// Number of animated egress icon transitions started (tests).
+    private(set) var animatedTransitions = 0
+    /// True while a glyph transition is in flight (tests).
+    var isAnimatingTransition: Bool { outgoingImage != nil }
     private var hover: PointerHover?
     private var isHovered: Bool { hover?.isHovering ?? false }
     var isPointerHovering: Bool { isHovered }
@@ -64,7 +71,9 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerCurve = .circular
+        layer?.masksToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
+        image.wantsLayer = true
         image.autoresizingMask = [.width, .height]
         addSubview(image)
         NSLayoutConstraint.activate([
@@ -85,16 +94,92 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Shows `state` (nil hides nothing here: the bar hides the view).
-    func show(_ state: BrowserEgressSwitch?) {
+    /// Shows `state` (nil hides nothing here: the bar hides the view). When `animated` is true and the icon
+    /// flips between Cloud and This Mac while visible, glides and crossfades the glyph smoothly inside the plate.
+    func show(_ state: BrowserEgressSwitch?, animated: Bool = false) {
         guard state != shown else { return }
+        let previousIcon = shownIcon
+        let previousGlyph = image.glyph
         shown = state
-        guard let state else { return }
+        guard let state else {
+            cancelTransition()
+            return
+        }
         toolTip = state.help
         setAccessibilityLabel(state.label)
         setAccessibilityValue(state.choice.rawValue)
         setAccessibilityHelp(state.help)
+        let nextIcon = shownIcon
+        let shouldAnimate = animated
+            && previousIcon != nil
+            && previousIcon != nextIcon
+            && window != nil
+            && !isHidden
+            && !bounds.isEmpty
+            && (Motion.feedback.animatesMovement(in: window) || Motion.feedback.animatesFades)
+        guard shouldAnimate, let previousGlyph, let nextIcon else {
+            cancelTransition()
+            applyImage()
+            return
+        }
+        animateIconSwap(from: previousGlyph, to: nextIcon)
+    }
+
+    private func animateIconSwap(from previousGlyph: NSImage, to nextIcon: IconName) {
+        transitionGeneration &+= 1
+        let gen = transitionGeneration
+        animatedTransitions += 1
+        outgoingImage?.removeFromSuperview()
+        let startFrame = image.layer?.presentation()?.frame ?? image.frame
+        let startAlpha = image.layer?.presentation().map { CGFloat($0.opacity) } ?? image.alphaValue
+        let outgoing = InkCenteredGlyphView(frame: startFrame)
+        outgoing.wantsLayer = true
+        outgoing.glyph = previousGlyph
+        outgoing.contentTintColor = image.contentTintColor
+        outgoing.alphaValue = startAlpha
+        addSubview(outgoing)
+        outgoingImage = outgoing
+
         applyImage()
+        let animatesMove = Motion.feedback.animatesMovement(in: window)
+        let travel: CGFloat = animatesMove ? (bounds.height * 0.30).rounded() : 0
+        // Cloud rises upward (+y in unflipped AppKit coords); This Mac settles downward (-y).
+        let deltaY = nextIcon == .cloud ? travel : -travel
+        let targetBounds = bounds
+        let outgoingTarget = targetBounds.offsetBy(dx: 0, dy: deltaY)
+        Motion.withoutAnimation {
+            image.frame = targetBounds.offsetBy(dx: 0, dy: -deltaY)
+            image.alphaValue = 0
+        }
+
+        let finish: @MainActor @Sendable () -> Void = { [weak self, weak outgoing] in
+            outgoing?.removeFromSuperview()
+            guard let self, self.transitionGeneration == gen else { return }
+            if self.outgoingImage === outgoing { self.outgoingImage = nil }
+            self.image.frame = self.bounds
+            self.image.alphaValue = 1
+        }
+        if animatesMove {
+            Motion.feedback.animate(.move, in: self, {
+                outgoing.animator().frame = outgoingTarget
+                outgoing.animator().alphaValue = 0
+                image.animator().frame = targetBounds
+                image.animator().alphaValue = 1
+            }, completion: finish)
+        } else {
+            Motion.feedback.animate(.crossfade, in: self, {
+                outgoing.animator().alphaValue = 0
+                image.animator().alphaValue = 1
+            }, completion: finish)
+        }
+    }
+
+    private func cancelTransition() {
+        transitionGeneration &+= 1
+        outgoingImage?.removeFromSuperview()
+        outgoingImage = nil
+        image.frame = bounds
+        image.alphaValue = 1
     }
 
     /// The glyph shown now (tests).
@@ -113,7 +198,7 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
     override func layout() {
         super.layout()
         layer?.cornerRadius = OmnibarStyle.starPlateCornerRadius(side: min(bounds.width, bounds.height))
-        image.frame = bounds
+        if outgoingImage == nil { image.frame = bounds }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
@@ -175,6 +260,7 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     override func viewDidHide() {
         super.viewDidHide()
+        cancelTransition()
         hover?.refresh()
     }
 
@@ -185,6 +271,7 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window == nil { cancelTransition() }
         applySpacing()
         hover?.refresh()
         if window != nil { needsDisplay = true }
@@ -199,7 +286,11 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     override func updateLayer() {
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
-        performWithTheme { image.contentTintColor = OmnibarStyle.iconInk }
+        performWithTheme {
+            let ink = OmnibarStyle.iconInk
+            image.contentTintColor = ink
+            outgoingImage?.contentTintColor = ink
+        }
     }
 
     private func paintFill(animated: Bool) {
