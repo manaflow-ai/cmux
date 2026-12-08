@@ -33,6 +33,9 @@ GATEWAY_MAC = frozenset({
     "cmux-next.yml#daemon-test-fleet",
     "cmux-next.yml#dev-release-fleet",
     "cmux-next.yml#swift-test-fleet",
+    # The fast tier fallback when the Linux fleet client has no verdict: one ledger-admitted fleet Mac step, frozen to the
+    # label like its siblings above (the controller is tailnet-only: no cmux-linux route; 2026-12-05-fast-tier-grant-label.md).
+    "cmux-next.yml#fast-tier-mac-fleet",
     # #68742: the CEF shim compile on the pull request that changes it, one fleet step; its client is the
     # controller's, sha256-checked (tests/test_ci_cmux_ci_client_guarded.py FALLBACK).
     "cmux-next-cef-shim-compile.yml#shim-compile-fleet",
@@ -44,7 +47,6 @@ GATEWAY_MAC = frozenset({
     "cmux-next-web-perf.yml#stress-measure",
     "cmux-next-tab-switch.yml#frames",
     "fleet-compile-check.yml#compile-check",
-    "ios-base-bisect.yml#bisect",
     "ios-sim-linux-build.yml#build-fleet",
     "ios-sim-linux-build.yml#shots-fleet",  # #57700 took it by vars.CI_EVAL_STEP_GATEWAY; #54437 froze it to the label
     "screen-stream-eval.yml#eval",
@@ -52,7 +54,6 @@ GATEWAY_MAC = frozenset({
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
     "bench-baselines-nightly.yml#record-mac-fleet",
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
-    "cloud-mvp-nightly-readback.yml#readback-fleet",  # #65798, as chat-move
     # #74952: a signed-in Cloud move matrix, one fleet step and a wait, the same shape as readback-fleet.
     "cloud-move-matrix.yml#matrix-fleet",
     "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
@@ -69,7 +70,6 @@ GATEWAY_MAC = frozenset({
     "rivals-nightly.yml#record-rivals-fleet",
     # #65798: the NIGHTLY readbacks submit one fleet step and wait; cmux-linux timed out fetching the client.
     "chat-move-nightly-readback.yml#readback-fleet",
-    "cloud-mvp-nightly-readback.yml#readback-fleet",
     # Already on the gateway by vars.CI_EVAL_STEP_GATEWAY; linux-pickers-gone (host pins) froze them to the label.
     "cmux-next-ios-gestures.yml#gestures-fleet",
     "cmux-next-ios-try-ahead.yml#build-ahead",
@@ -133,7 +133,6 @@ HOOK_NAMED = frozenset({
 HOOK_UNNAMED_KNOWN = frozenset({
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
-    "ios-base-bisect.yml#bisect",
 })
 
 
@@ -251,6 +250,21 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
                          "&& 'mac-gateway' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
+
+    def test_a_gate_renamed_to_fleet_keeps_the_name_its_slack_lane_reads(self) -> None:
+        """stable-next.yml's lane jobs (env LANE) post the annotations of the run's job named LANE
+        (stable_next_slack.py job_reasons matches by name). A gate whose id took -fleet for the hook keeps
+        `name: LANE`, so its Slack lane still finds its reasons and the check run keeps its name."""
+        document = yaml.safe_load((WORKFLOWS / "stable-next.yml").read_text())
+        jobs = document["jobs"]
+        lanes = {job_id: job for job_id, job in jobs.items() if (job.get("env") or {}).get("LANE")}
+        self.assertIn("slack-perf-budgets", lanes)
+        for job_id, job in lanes.items():
+            lane = job["env"]["LANE"]
+            with self.subTest(job=job_id):
+                gates = [need for need in job.get("needs") or [] if jobs[need].get("name", need) == lane]
+                self.assertEqual(len(gates), 1, f"{job_id} needs one job named {lane}: {job.get('needs')}")
+        self.assertEqual(jobs["perf-budgets-fleet"].get("name"), "perf-budgets")
 
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")

@@ -168,3 +168,40 @@ test("the section is on the Models page, above the connections, and not on Cloud
   await settle();
   expect(section(page)).toBeNull();
 });
+
+test("Included models loads Settings' paneStrings table and renders no raw keys", async () => {
+  const { readFileSync } = await import("node:fs");
+  expect(readFileSync(new URL("./components/IncludedModelsSection.tsx", import.meta.url), "utf8")).toContain(
+    'import "../paneStrings"',
+  );
+  const subset = JSON.parse(readFileSync(new URL("./generated/pane-strings.json", import.meta.url), "utf8"));
+  const before = globalThis.__cmuxPaneStrings;
+  globalThis.__cmuxPaneStrings = subset;
+  try {
+    const rendered = await render(status({ team_required: true, team_enabled: true, can_manage_team: true }));
+    const element = section(rendered)!;
+    expect(element.textContent).toContain("Included models");
+    expect(element.textContent).toContain("Zero data retention");
+    expect(element.textContent).toContain("Allow shared-data mode for your team");
+    expect(element.textContent).not.toContain("cloudIncluded.");
+    expect(element.textContent).not.toContain("inferenceConsent.");
+  } finally {
+    globalThis.__cmuxPaneStrings = before;
+  }
+});
+
+test("switching the active team refetches Included models for the newly selected team", async () => {
+  const { act } = await import("react");
+  const rendered = await render({ state: "unavailable" });
+  expect(section(rendered)).toBeNull();
+  const nextTeam = rendered.provider.accounts.teams!.options.find((option) => !option.active)!;
+  rendered.provider.inference = status();
+  await act(async () => {
+    await rendered.store.runAccounts({ action: "selectTeam", team: nextTeam.id });
+  });
+  await settle();
+  expect(section(rendered)).not.toBeNull();
+  expect(
+    rendered.provider.log.filter((call) => call.op === "cmux.settings.cloud.inference.get").length,
+  ).toBeGreaterThanOrEqual(2);
+});

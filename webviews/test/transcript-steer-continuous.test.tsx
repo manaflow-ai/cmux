@@ -325,10 +325,10 @@ test("a native steer's turn has ended once its one summary comes, and its edits 
   expect(turnRows(rows, "a1").map((each) => each.id)).toEqual(["u", "a1", "s", "a2", "sum"]);
   const read = await readTurnFromRows(rows, "a1", async () => ({ complete: true }));
   expect(read && "checkpoint_id" in read ? read.checkpoint_id : undefined).toBe("cp-1..cp-2");
-  // Running groups of the turn, and the minimap's one turn.
+  // Running groups still span the steered turn, while the prompt rail ticks every prompt the person typed.
   const group = row("g", SUBAGENTS, { subagents: [{ id: "x", name: "x", state: "running" } as any] });
   expect(runningGroups([rows[0]!, group, rows[2]!, rows[3]!])).toEqual(["g"]);
-  expect(minimapTurns(rows).turns).toHaveLength(1);
+  expect(minimapTurns(rows).turns.map((turn) => turn.id)).toEqual(["u", "s"]);
 });
 
 test("Find and a shell's row open the fold the turn draws, and the hover footer is the chain's", async () => {

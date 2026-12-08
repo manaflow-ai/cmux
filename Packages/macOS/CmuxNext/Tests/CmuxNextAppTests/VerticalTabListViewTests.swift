@@ -159,4 +159,41 @@ import Testing
         harness.list.endHoverExpansion()
         #expect(changes == [true, false])
     }
+
+    @Test func reorderingPlaysHapticOnEffectiveSlotChangesOnly() throws {
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        var clicks = 0
+        harness.list.performReorderHaptic = { _ in clicks += 1 }
+        let row0 = try #require(harness.list.listLayout.rows.first { $0.kind == .tab(TabID("t0")) })
+        let row1 = try #require(harness.list.listLayout.rows.first { $0.kind == .tab(TabID("t1")) })
+        let row2 = try #require(harness.list.listLayout.rows.first { $0.kind == .tab(TabID("t2")) })
+        func winPoint(y: CGFloat) -> CGPoint {
+            harness.list.convert(CGPoint(x: 20, y: y), to: nil)
+        }
+        // Start dragging t0 near its top and cross its own midline: still no-op, zero clicks.
+        let start = winPoint(y: row0.frame.minY + 4)
+        harness.list.mouseDown(with: try harness.event(.leftMouseDown, at: start))
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row0.frame.maxY - 2)))
+        #expect(clicks == 0, "crossing dragged tab's own midline should not click")
+        // Cross past t1's midline: snaps after t1 -> 1 click.
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row1.frame.maxY - 2)))
+        #expect(clicks == 1)
+        // Small move within the same drop slot -> still 1 click.
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row2.frame.minY + 2)))
+        #expect(clicks == 1)
+        // Cross past t2's midline -> 2 clicks.
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row2.frame.maxY - 2)))
+        #expect(clicks == 2)
+        // Drag back up to home above t1 -> clicks when passing t2 and when snapping back home.
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row1.frame.maxY - 2)))
+        #expect(clicks == 3)
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row0.frame.maxY - 2)))
+        #expect(clicks == 4)
+        // Crossing own midline again at home -> no extra click.
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row0.frame.minY + 4)))
+        #expect(clicks == 4)
+        harness.list.mouseUp(with: try harness.event(.leftMouseUp, at: winPoint(y: row0.frame.minY + 4)))
+        #expect(clicks == 4)
+    }
 }
