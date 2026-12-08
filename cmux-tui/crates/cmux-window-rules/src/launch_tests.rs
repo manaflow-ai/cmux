@@ -411,15 +411,15 @@ fn a_relaunch_before_home_is_ensured_waits_then_reopens_the_saved_front() {
 fn a_home_only_relaunch_whose_ensure_home_named_none_lands_on_the_listed_home() {
     let listed = FreshFacts { empty_tree: true, home_listed: true, ..FreshFacts::default() };
     assert_eq!(fresh_landing(&listed), FreshLanding::Home);
-    let none_open = FreshFacts { no_saved_window_open: true, ..listed.clone() };
+    let none_open = FreshFacts { no_saved_window_open: true, ..listed };
     assert_eq!(fresh_landing(&none_open), FreshLanding::Home);
-    let ensured_too = FreshFacts { home_ensured: true, ..listed.clone() };
+    let ensured_too = FreshFacts { home_ensured: true, ..listed };
     assert_eq!(fresh_landing(&ensured_too), FreshLanding::Home);
-    let classic = FreshFacts { classic_home: true, ..listed.clone() };
+    let classic = FreshFacts { classic_home: true, ..listed };
     assert_eq!(fresh_landing(&classic), FreshLanding::NewTab);
-    let own = FreshFacts { empty_tree: false, ..listed.clone() };
+    let own = FreshFacts { empty_tree: false, ..listed };
     assert_eq!(fresh_landing(&own), FreshLanding::Saved);
-    let waiting = FreshFacts { home_not_ensured_yet: true, ..listed.clone() };
+    let waiting = FreshFacts { home_not_ensured_yet: true, ..listed };
     assert_eq!(fresh_landing(&waiting), FreshLanding::WaitForHome);
     // Neither ensured nor listed: no Home to land on, a New Tab workspace as before.
     let no_home = FreshFacts { home_listed: false, ..listed };
