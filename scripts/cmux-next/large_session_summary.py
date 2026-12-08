@@ -93,6 +93,12 @@ def flatten(report: dict) -> dict:
         back = lanes.get("sidebar_relaunch") or {}
         for key in ("wrong_values_shown", "settled_diffs", "lost"):
             put(f"{arm}.sidebar_relaunch.{key}", back.get(key))
+        # The scroll-frames lane (large_session_lane_scroll_frames.py): per scenario, the frames and the counted work.
+        scroll = lanes.get("scroll_frames") or {}
+        for part in (scroll, scroll.get("after_relaunch") or {}):
+            for scenario, row in ((part.get("summary") if isinstance(part, dict) else None) or {}).items():
+                for key, value in (row or {}).items():
+                    put(f"{arm}.scroll_frames.{scenario}.{key}", value)
         put(f"{arm}.seed.s_per_workspace", (body.get("seed") or {}).get("s_per_workspace"))
         put(f"{arm}.scroll.frame_p95_ms", (body.get("scroll") or {}).get("frame_p95_ms"))
     return out

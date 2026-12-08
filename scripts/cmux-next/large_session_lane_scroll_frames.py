@@ -1,0 +1,343 @@
+"""The scroll-frames lane of the large-session stress check: the sidebar scrolled as a person scrolls it, a sustained
+trackpad gesture from the top of the list towards its end and back, and what each display refresh of that scroll got.
+`--lanes=scroll_frames` selects it; `--scroll-only` (large-session-bench.py) runs the seed, this lane and the relaunch
+and nothing else, for a comparison of two builds on this one question.
+
+How a frame is counted. `debug.frames` (DebugFrameProbe) runs a display link of the app's screen between `start` and
+`stop` and records, for every tick delivered to the main thread, the time since the tick before (`intervals_ms`) and
+the main run loop's awake time in between (`main_ms`). A refresh the main thread could not take shows as one interval
+of two or more refresh periods. So `frames` is the refreshes the main thread served, `dropped_slots` the refreshes
+that passed unserved (sum over intervals of round(interval / refresh) - 1), `long_frames` the intervals of 2 refresh
+periods or more (over 16.7 ms at 60 Hz) and `very_long_frames` those of 3 or more (over 33.3 ms). It is the app's own
+display-link clock, not the window server's presentation log: a frame the app committed on time and the compositor
+showed late is not seen here. The display's rate is the report's `refresh_ms` (mini-cmux15: 16.67 ms, 60 Hz).
+
+How the scroll is sent. One `debug.mouse` `scroll` event per call, 60 calls a second, with a trackpad gesture's
+phases (began, changed..., ended): the app builds an NSEvent and hands it to the view under the point, whose
+responder chain is the sidebar's NSScrollView (`scrollWheel(with:)`), inside the app's input dispatch as a real event's
+`sendEvent` is. Nothing is posted system-wide, the app is not fronted. A main thread that falls behind answers late, so
+the next event is sent late (as a late run loop reads a real queue late): `event_ms` holds each call's time.
+
+Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
+  idle_flick, idle_slow          no agent turn running: 180 pt per event (10,800 pt/s) and 10 pt per event (600 pt/s)
+  stress_flick, stress_slow      the same two gestures while the mock chats take turns (`stress-mock run`), lane chats
+                                 tick (`debug.scale_fixture`), and a terminal tab opens and closes in the bench workspace
+  stress_burst                   the suite's sidebar burst steps (flings, jumps, short scrolls; `debug.sidebar_wheel`,
+                                 many events per call, sent back to back) under the same load, with frames
+  collapsed_flick                every group collapsed (`workspaceGroup.collapseAll`), then expanded again
+  pinned_flick                   five workspaces pinned (`palette.toggleWorkspacePin`), then unpinned
+  after_relaunch.launch_flick    the flick as soon as the relaunched app lists the session (the relaunch phase)
+The stressed scenarios are the headline: a person's session is never idle.
+"""
+
+from __future__ import annotations
+
+import json, os, statistics, threading, time
+
+POINT = (120, 400)          # window points from the top left: over the sidebar's list, as the suite's wheel calls
+EVENT_HZ = 60.0             # a trackpad's event rate
+FLICK = (240, 180.0)        # events each way, points per event: 43,200 pt in 4 s (1,500 rows of about 30 pt)
+SLOW = (300, 10.0)          # 3,000 pt in 5 s
+FLICK_ROUNDS = 2
+STACK_FRAMES = 48           # frames kept of each stall's stack (innermost first); the journal holds the whole stack
+KEPT_STALLS = 24            # stalls kept with their stacks per scenario, longest first
+COUNTERS = ("rows_made", "rows_walked", "row_configures", "scroll_realizes", "row_maps", "row_patches", "row_invalidations",
+            "ffi_calls", "list_reloads", "section_sets", "rebuilds", "layout_rows", "row_cache_rows", "row_frames",
+            "row_views_made", "row_contents_made", "stuck_header_updates", "viewport_rows", "layout_rows_sent",
+            "layout_rows_read", "layout_seeds", "main_ns", "mirror_ns")
+# What a summary and a gate read of a scenario (large_session_summary.flatten): higher is worse for every one.
+GATED = ("dropped_pct", "long_frames_pct", "very_long_frames", "worst_ms", "frame_p95_ms", "main_p95_ms", "main_ms_per_frame",
+         "stall_ms", "rows_made_per_frame", "rows_walked_per_frame", "row_configures_per_frame", "ffi_calls_per_frame",
+         "list_reloads", "section_sets")
+
+
+def number(value):
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def pct(values, q):
+    if not values:
+        return None
+    ordered = sorted(values)
+    return round(ordered[min(len(ordered) - 1, int(q * len(ordered)))], 2)
+
+
+def frame_metrics(stats: dict) -> dict:
+    """The frames of one window from a `debug.frames` stop reply with `raw` (pure). None values when the reply holds
+    no interval: an unmeasured window is never a zero."""
+    intervals = [v for v in stats.get("intervals_ms") or [] if number(v) is not None]
+    busy = [v for v in stats.get("main_ms") or [] if number(v) is not None]
+    refresh = number(stats.get("refresh_ms")) or 0
+    if not intervals or refresh <= 0:
+        return {"frames": None, "error": str(stats.get("error") or "debug.frames returned no interval")[:200]}
+    duration = sum(intervals)
+    slots = [max(1, int(v / refresh + 0.5)) for v in intervals]
+    dropped = sum(s - 1 for s in slots)
+    expected = len(intervals) + dropped
+    out = {
+        "frames": len(intervals), "refresh_ms": round(refresh, 3), "display_hz": round(1000 / refresh, 1),
+        "duration_ms": round(duration, 1), "expected_frames": expected, "dropped_slots": dropped,
+        "dropped_pct": round(dropped * 100 / expected, 2),
+        "long_frames": sum(1 for s in slots if s >= 2), "very_long_frames": sum(1 for s in slots if s >= 3),
+        "long_frames_pct": round(sum(1 for s in slots if s >= 2) * 100 / len(slots), 2),
+        "worst_ms": round(max(intervals), 1), "frame_p50_ms": pct(intervals, .5), "frame_p95_ms": pct(intervals, .95),
+        "frame_p99_ms": pct(intervals, .99), "fps": round(len(intervals) * 1000 / duration, 2),
+        "main_p50_ms": pct(busy, .5), "main_p95_ms": pct(busy, .95), "main_max_ms": pct(busy, 1),
+        "main_ms_per_frame": round(sum(busy) / len(busy), 3) if busy else None,
+        "main_over_refresh": sum(1 for v in busy if v > refresh),
+        "missed_split": stats.get("missed_split"), "probe_running": stats.get("running"),
+    }
+    # The frames themselves, for the report's strip: [interval ms, main busy ms] per frame.
+    out["per_frame"] = [[round(v, 1), round(busy[i], 1) if i < len(busy) else None] for i, v in enumerate(intervals)]
+    return out
+
+
+def full_stalls(arm, after: int) -> list:
+    """The journal's stalls with a sequence over `after`, each with its whole stack (the suite's own reader keeps four
+    frames: the scroll's callers are far outside them)."""
+    reply = arm.call("debug.hangs", {"after": after, "limit": 128}, timeout=120)
+    out = []
+    for record in reply.get("records") or []:
+        if not isinstance(record, dict) or (record.get("kind") or "stall") != "stall":
+            continue
+        if int(number(record.get("sequence")) or 0) <= after:
+            continue
+        frames = [str(f)[:200] for f in (record.get("frames") or [])]
+        out.append({"sequence": int(number(record.get("sequence")) or 0), "ms": round(number(record.get("duration_ms")) or 0, 1),
+                    "cpu_ms": round(number(record.get("cpu_ms")) or 0, 1), "owner": str(record.get("task_owner") or "none").split("/")[-1],
+                    "verdict": record.get("verdict"), "depth": len(frames), "frames": frames[:STACK_FRAMES],
+                    "in_scroll": any(word in f for f in frames for word in ("scrollWheel", "NSScrollView", "NSClipView", "ScrollingBehavior"))})
+    return sorted(out, key=lambda r: -r["ms"])
+
+
+def gesture(arm, events: int, dy: float, times: list, delivered: set) -> None:
+    """One trackpad gesture: `events` scroll events of `dy` points, one per call, EVENT_HZ a second."""
+    for index in range(events):
+        phase = "began" if index == 0 else "ended" if index == events - 1 else "changed"
+        began = time.perf_counter()
+        reply = arm.call("debug.mouse", {"action": "scroll", "x": POINT[0], "y": POINT[1], "dy": dy, "phase": phase}, timeout=60)
+        took = time.perf_counter() - began
+        times.append(round(took * 1000, 2))
+        delivered.add(str(reply.get("delivered_to") or reply.get("error") or "window"))
+        rest = 1 / EVENT_HZ - took
+        if rest > 0:
+            time.sleep(rest)  # the event rate of the gesture, not a wait for the app
+
+
+def to_top(arm) -> None:
+    """The list back at its top: wheel events with no phase, which the scroll view clamps (a gesture this long past
+    the top would leave it stretched). Outside every measured window."""
+    for _ in range(3):
+        arm.call("debug.mouse", {"action": "scroll", "x": POINT[0], "y": POINT[1], "dy": 100000}, timeout=60)
+    time.sleep(1.0)
+
+
+def top_rows(arm) -> list:
+    """The keys of the first workspace rows the list holds views for (where the list is)."""
+    windows = (arm.call("debug.sidebar_rows", timeout=120) or {}).get("windows") or []
+    rows = [r for r in (windows[0].get("rows") if windows else None) or [] if str(r.get("key", "")).startswith("workspace(")]
+    rows = [r for r in rows if isinstance(r.get("window_frame"), dict) and r["window_frame"].get("y", -1) >= 0]
+    return [str(r.get("key"))[:60] for r in sorted(rows, key=lambda r: r["window_frame"].get("y", 0))[:3]]
+
+
+def measured(arm, name: str, body) -> dict:
+    """`body(times, delivered)` under the frame probe, the sidebar's counters and the stall journal."""
+    arm.call("debug.sidebar_perf", {"reset": True})
+    window = arm.hang_window()
+    arm.call("debug.frames", {"action": "start"})
+    times, delivered = [], set()
+    began = time.monotonic()
+    error = None
+    try:
+        body(times, delivered)
+    except Exception as failure:  # noqa: BLE001  one scenario's failure must not lose the others
+        error = f"{type(failure).__name__}: {failure}"[:300]
+    wall = time.monotonic() - began
+    stats = arm.call("debug.frames", {"action": "stop", "raw": True}, timeout=120)
+    counters = arm.call("debug.sidebar_perf", {"reset": False})
+    stalls = full_stalls(arm, window["after"])
+    hangs = arm.hang_close(window)
+    row = frame_metrics(stats)
+    frames = row.get("frames") or 0
+    counts = {key: number(counters.get(key)) for key in COUNTERS if number(counters.get(key)) is not None}
+    row.update({
+        "wall_s": round(wall, 2), "events": len(times), "event_ms_p50": pct(times, .5), "event_ms_p95": pct(times, .95),
+        "event_ms_max": pct(times, 1), "delivered_to": sorted(delivered), "counts": counts,
+        "stalls": hangs.get("stalls"), "stall_ms": hangs.get("stall_ms"), "stall_max_ms": hangs.get("max_ms"),
+        "stalls_over_100ms": hangs.get("over_100ms"), "max_gap_ms": hangs.get("max_gap_ms"), "stalls_lost": hangs.get("lost"),
+        "stall_owners_ms": hangs.get("owners_ms"), "stalls_in_scroll": sum(1 for s in stalls if s["in_scroll"]),
+        "stall_stacks": stalls[:KEPT_STALLS],
+    })
+    for key in ("rows_made", "rows_walked", "row_configures", "ffi_calls", "scroll_realizes"):
+        row[f"{key}_per_frame"] = round(counts[key] / frames, 3) if frames and key in counts else None
+    for key in ("list_reloads", "section_sets", "rebuilds"):
+        row[key] = counts.get(key)
+    if counts.get("main_ns") is not None:
+        row["sidebar_main_ms"] = round(counts["main_ns"] / 1e6, 1)
+    if error:
+        row["error"] = error
+    elif not counts.get("scroll_realizes") and not counts.get("row_configures") and name != "stress_burst":
+        row["warning"] = "the sidebar counted no scroll work in this window: the events may not have reached its list"
+    arm.say(f"scroll_frames {name}: frames {row.get('frames')}/{row.get('expected_frames')} dropped {row.get('dropped_pct')}% "
+            f"long {row.get('long_frames')} (>33 ms {row.get('very_long_frames')}) worst {row.get('worst_ms')} ms "
+            f"main p95 {row.get('main_p95_ms')} ms, stalls {row.get('stalls')} ({row.get('stall_ms')} ms), "
+            f"rows made/walked per frame {row.get('rows_made_per_frame')}/{row.get('rows_walked_per_frame')}"
+            + (f" ERROR {error}" if error else ""))
+    return row
+
+
+def flick(times, delivered, arm, rounds=FLICK_ROUNDS):
+    for _ in range(rounds):
+        gesture(arm, FLICK[0], -FLICK[1], times, delivered)
+        gesture(arm, FLICK[0], FLICK[1], times, delivered)
+
+
+def slow(times, delivered, arm):
+    gesture(arm, SLOW[0], -SLOW[1], times, delivered)
+    gesture(arm, SLOW[0], SLOW[1], times, delivered)
+
+
+def burst(times, delivered, arm, seconds=10.0):
+    """The suite's sidebar burst steps (large-session-bench.py `combos`), back to back, no pacing."""
+    def wheel(dy, count):
+        began = time.perf_counter()
+        reply = arm.call("debug.sidebar_wheel", {"x": POINT[0], "y": POINT[1], "dy": dy, "count": count}, timeout=60)
+        times.append(round((time.perf_counter() - began) * 1000, 2))
+        delivered.add(str(reply.get("hit") or reply.get("error") or "window"))
+    steps = [(-400, 12)] * 6 + [(400, 12)] * 6 + [(-4000, 40), (4000, 40)] + [(-40, 3)] * 8 + [(40, 3)] * 8
+    began = time.monotonic()
+    while time.monotonic() - began < seconds:
+        for dy, count in steps:
+            wheel(dy, count)
+
+
+class Load:
+    """What a working session does while its sidebar is scrolled: the mock chats take turns, lane chats tick, and a
+    terminal tab opens and closes in the bench workspace."""
+
+    def __init__(self, arm, seconds):
+        self.arm, self.stop, self.done = arm, threading.Event(), {"ticks": 0, "tabs_opened": 0, "tabs_closed": 0, "errors": []}
+        self.driver, self.log = arm.start_turns(seconds, "scroll_frames")
+        self.worker = threading.Thread(target=self.background, daemon=True)
+        self.worker.start()
+
+    def background(self):
+        arm, done, turn = self.arm, self.done, 0
+        while not self.stop.is_set():
+            reply = arm.call("debug.scale_fixture", {"tick": arm.opts.tick_lanes})
+            done["ticks"] += 0 if reply.get("error") else 1
+            turn += 1
+            if turn % 8 == 0:  # about every 2 s: a tab made, the next round it is closed
+                opened = arm.act("newSurface")
+                if opened.get("error"):
+                    done["errors"] = (done["errors"] + [str(opened["error"])[:160]])[:4]
+                else:
+                    done["tabs_opened"] += 1
+            elif turn % 8 == 4 and done["tabs_opened"] > done["tabs_closed"]:
+                closed = arm.act("closeTab")
+                if not closed.get("error"):
+                    done["tabs_closed"] += 1
+            self.stop.wait(0.25)
+
+    def end(self) -> dict:
+        self.stop.set()
+        self.worker.join(20)
+        while self.done["tabs_opened"] > self.done["tabs_closed"]:  # the bench workspace as it was
+            if self.arm.act("closeTab").get("error"):
+                break
+            self.done["tabs_closed"] += 1
+        turns = self.arm.end_turns(self.driver, self.log, wait=5) if self.driver else None
+        return dict(self.done, turns={k: (turns or {}).get(k) for k in ("turns", "failed", "cut", "exit")},
+                    mock_chats=self.arm.report["agents"].get("chats"))
+
+
+def run(arm) -> dict:
+    out: dict = {"how_counted": "debug.frames display-link ticks on the main thread; dropped = refreshes that passed "
+                                "with no tick; long = an interval of 2+ refresh periods; one debug.mouse scroll event "
+                                "per call at 60 Hz with trackpad phases, delivered to the view under the point",
+                 "gestures": {"flick": {"events_each_way": FLICK[0], "points_per_event": FLICK[1], "rounds": FLICK_ROUNDS},
+                              "slow": {"events_each_way": SLOW[0], "points_per_event": SLOW[1]}, "event_hz": EVENT_HZ},
+                 "scenarios": {}}
+    rows = out["scenarios"]
+    arm.ensure_targets("scroll_frames")
+    to_top(arm)
+    # Does the gesture move this list at all: thirty events down, the first rows read, and back.
+    before = top_rows(arm)
+    gesture(arm, 30, -FLICK[1], [], set())
+    time.sleep(0.5)
+    moved = top_rows(arm)
+    to_top(arm)
+    out["moves_the_list"] = {"top_before": before, "top_after_30_events": moved, "moved": bool(before and moved and before != moved)}
+    if not out["moves_the_list"]["moved"]:
+        out["error"] = f"thirty scroll events at {POINT} did not move the sidebar's list: nothing was measured"
+        return out
+
+    def scenario(name, body):
+        to_top(arm)
+        rows[name] = measured(arm, name, lambda times, delivered: body(times, delivered, arm))
+
+    scenario("idle_flick", flick)
+    scenario("idle_slow", slow)
+    if arm.report["agents"].get("chats"):
+        load = Load(arm, 150)
+        try:
+            time.sleep(4)  # the first turns have started
+            scenario("stress_flick", flick)
+            scenario("stress_slow", slow)
+            scenario("stress_burst", burst)
+        finally:
+            out["load"] = load.end()
+    else:
+        out["stress_not_measured"] = "no mock chat in this arm (no mock agent was built): nothing streams"
+    arm.ensure_targets("scroll_frames collapsed")
+    folded = arm.act("workspaceGroup.collapseAll", focus=True)
+    if folded.get("error"):
+        rows["collapsed_flick"] = {"frames": None, "error": f"workspaceGroup.collapseAll: {str(folded['error'])[:200]}"}
+    else:
+        time.sleep(1)
+        scenario("collapsed_flick", lambda times, delivered, a: flick(times, delivered, a, rounds=1))
+        arm.act("workspaceGroup.expandAll", focus=True)
+        time.sleep(1)
+    pinned = []
+    for ref in [r for r in arm.created if r not in (arm.bench_ws, arm.far_ws)][:5]:
+        if not arm.act("palette.toggleWorkspacePin", target=f"workspace:{ref}", focus=False).get("error"):
+            pinned.append(ref)
+    if pinned:
+        time.sleep(1)
+        scenario("pinned_flick", lambda times, delivered, a: flick(times, delivered, a, rounds=1))
+        rows["pinned_flick"]["pinned"] = len(pinned)
+        for ref in pinned:
+            arm.act("palette.toggleWorkspacePin", target=f"workspace:{ref}", focus=False)
+    else:
+        rows["pinned_flick"] = {"frames": None, "error": "no workspace could be pinned by target"}
+    to_top(arm)
+    arm.ensure_targets("the end of scroll_frames")
+    with open(os.path.join(arm.out, "scroll-frames.json"), "w") as handle:
+        json.dump(out, handle)
+    # The report keeps the frames' strip of the headline scenarios only (two numbers per frame, a few thousand frames).
+    for name, row in rows.items():
+        if name not in ("stress_flick", "idle_flick"):
+            row.pop("per_frame", None)
+    out["summary"] = summary(rows)
+    return out
+
+
+def summary(rows: dict) -> dict:
+    """The gated numbers of each scenario, flat (pure)."""
+    return {name: {key: row.get(key) for key in ("frames", "expected_frames", *GATED) if number(row.get(key)) is not None}
+            for name, row in rows.items() if isinstance(row, dict)}
+
+
+def after_relaunch(arm, began) -> dict:
+    """The flick right after the relaunched app lists the session: the first scroll of a person's morning."""
+    to_top(arm)
+    row = measured(arm, "launch_flick", lambda times, delivered: flick(times, delivered, arm, rounds=1))
+    row["seconds_after_launch_began"] = round(time.monotonic() - began, 1)
+    row.pop("per_frame", None)
+    to_top(arm)
+    return {"scenarios": {"launch_flick": row}, "summary": summary({"launch_flick": row})}
+
+
+def median_of(values):
+    values = [v for v in values if number(v) is not None]
+    return statistics.median(values) if values else None

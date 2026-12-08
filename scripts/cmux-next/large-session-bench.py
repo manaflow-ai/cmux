@@ -1825,6 +1825,17 @@ class Arm:
             self.report["seed"]["mix"] = large_session_kinds.seed_mix(self)  # other kinds, across the session
             self.dress_far()
             self.report["seed"]["census"] = large_session_kinds.census(self.topo())
+            if self.opts.scroll_only:
+                # One question, two builds: the seeded session, the scroll-frames lane, the relaunch, nothing else.
+                self.report["scroll_only"] = True
+                self.call("perf.probes.enable", {"on": True, "ttl_s": 3600})
+                self.opts.only_lanes = "scroll_frames"
+                self.ensure_targets("lanes")
+                self.lanes()
+                self.survived("lanes")
+                if not self.opts.no_relaunch:
+                    self.relaunch()
+                return self.report
             self.report["idle"] = self.doctor(self.opts.idle_seconds, "idle")
             self.say(f"idle: {json.dumps({k: self.report['idle'].get(k) for k in ('app_cpu_pct', 'daemon_cpu_pct', 'disk_write_bytes_per_s', 'stall_ms_per_min', 'processes')})}")
             self.note_agents("idle")
@@ -1982,6 +1993,8 @@ def main(argv=None) -> int:
                          "an app-server per chat; the report's mock.pool says which ran, and agents.phases counts the "
                          "shared servers (mock_pool_server) and relays (codex_link)")
     ap.add_argument("--no-relaunch", action="store_true")
+    ap.add_argument("--scroll-only", action="store_true", help="seed, then the scroll_frames lane and the relaunch alone "
+                    "(large_session_lane_scroll_frames.py): a comparison of two builds' sidebar scroll frames")
     ap.add_argument("--symbols", help="a folder of this app's dSYMs: the stalls' frames are named with them (atos)")
     ap.add_argument("--gate", action="store_true", help="exit 1 on fail or crashed, 2 on blind (default: always 0)")
     opts, _ = ap.parse_known_args(argv)
