@@ -127,6 +127,13 @@ SAMPLE_SUM_PCT = 5.0        # the read thread's idle + busy must be the sample's
 # 2026-12-08: 8,213 samples in 13.03 s; 3,522 in 6.01 s; 3,506 in 6.05 s). A larger process's longer cycle is, by this
 # estimate, the time the app is stopped for each sample.
 SAMPLE_SMALL_CYCLE_MS = (1.59, 1.73)
+# A stall of a sampled window that is the sampling tool's, not the app's: `/usr/bin/sample` holds the app stopped
+# while it reads a binary it has not read before, and the app's watchdog then sees its main thread stand still. Seen
+# 2026-12-08 on five sides, each the first sampled side of an app on that Mac: 2,163 to 2,711 ms long with 13 to 29 ms
+# of them on the CPU, and about a thousand samples fewer than a side without it. A stall the app made itself burns
+# CPU or waits far less long: a second or more with under 5 % of it on the CPU is the tool's.
+SAMPLER_STOP_MS = 1000.0
+SAMPLER_STOP_CPU_PCT = 5.0
 # The New Tab spare pool's work in a stall: the journal's tag (`NewTabSparePool.fit`, `.warm`, `.refill`, ...) or one of the
 # pool's functions on the stack. A scroll that enters by the app's own event path pushes the pool's warm back
 # (AgentPaneSpareWarm.watchInput, a local event monitor); the short path's scroll did not.
@@ -480,11 +487,41 @@ def sampler_cost(sample: dict) -> dict | None:
             "note": "this slice's dropped % is not comparable with a slice that was not sampled"}
 
 
+def sampler_stops(stalls: list | None) -> list:
+    """The stalls that are the sampling tool holding the app stopped (pure): SAMPLER_STOP_MS or longer with under
+    SAMPLER_STOP_CPU_PCT % of it on the CPU. [{"sequence", "ms", "cpu_ms", "journal_owner"}]; a stall with no CPU
+    figure is never one (it cannot be told from the app's own)."""
+    out = []
+    for stall in stalls or []:
+        ms, cpu = number(stall.get("ms")), number(stall.get("cpu_ms"))
+        if ms is not None and cpu is not None and ms >= SAMPLER_STOP_MS and cpu * 100 < SAMPLER_STOP_CPU_PCT * ms:
+            out.append({"sequence": stall.get("sequence"), "ms": ms, "cpu_ms": cpu, "journal_owner": stall.get("owner")})
+    return out
+
+
 def mark_sampled(row: dict) -> None:
     """Puts what the sampler is estimated to have cost beside the slice it ran in (in place: `row["sampler_cost"]`, and
     `sampled` with the same cost on every slice from `sampled_slice` on), so nobody holds a sampled slice's dropped %
-    against a clean slice's."""
+    against a clean slice's. A stall that is the tool's own stop (`sampler_stops`) is marked `sampler_stop` in
+    `stall_stacks`, listed in `row["sampler_stops"]`, and `row["without_sampler_stops"]` gives the scenario's stalls
+    without it: the owners' table (`own_stalls`) then names the app's stalls only. `unsampled_worst_ms`: the worst
+    frame of the slices before the sampled one."""
     row["sampler_cost"] = cost = sampler_cost(row.get("main_thread_sample") or {})
+    stops = row["sampler_stops"] = sampler_stops(row.get("stall_stacks")) if row.get("sampled_slice") else []
+    if stops:
+        theirs = {stop["sequence"] for stop in stops}
+        rest = []
+        for stall in row.get("stall_stacks") or []:
+            if stall.get("sequence") in theirs:
+                stall["sampler_stop"] = True
+            else:
+                rest.append(number(stall.get("ms")) or 0.0)
+        row["without_sampler_stops"] = {"stalls": len(rest), "stall_ms": round(sum(rest), 1), "stall_max_ms": round(max(rest, default=0.0), 1)}
+    if row.get("sampled_slice"):
+        # The tool's stop is not always in the watchdog's journal (2026-12-08, one side: a 2,348 ms frame and no such
+        # stall): the worst frame of the slices the tool was not in is the still's own worst, whatever the journal has.
+        row["unsampled_worst_ms"] = max((part.get("worst_ms") or 0.0 for part in row.get("slices") or []
+                                         if part.get("slice", 0) < row["sampled_slice"]), default=None)
     for part in row.get("slices") or []:
         if row.get("sampled_slice") and part.get("slice", 0) >= row["sampled_slice"]:
             part["sampled"] = True
@@ -1172,7 +1209,7 @@ def own_stalls(arm, out: dict) -> None:
         if not isinstance(row, dict) or not isinstance(row.get("stall_stacks"), list):
             continue
         try:
-            row["stall_owners"] = stall_owners(row["stall_stacks"])
+            row["stall_owners"] = stall_owners([stall for stall in row["stall_stacks"] if not stall.get("sampler_stop")])
         except Exception as failure:  # noqa: BLE001  the table is told beside the numbers, never instead of them
             row["stall_owners_error"] = f"{type(failure).__name__}: {failure}"[:200]
         try:
@@ -1353,6 +1390,10 @@ def run(arm) -> dict:
                         # counted by the app's own display link do not come from the sample and stay.
                         out["sample_failed"] = late["main_thread_sample"].get("error")
                         arm.say(f"scroll_frames SAMPLE FAILED: {out['sample_failed']}")
+                    if late.get("sampler_stops"):
+                        arm.say(f"scroll_frames stress_still_late: the sampling tool held the app stopped {len(late['sampler_stops'])} time(s), "
+                                f"{[(stop['ms'], stop['cpu_ms']) for stop in late['sampler_stops']]} (ms, of them on the CPU): not the app's stall; "
+                                f"without it {json.dumps(late['without_sampler_stops'])}; worst frame of the unsampled slices {late.get('unsampled_worst_ms')} ms")
                     arm.say(f"scroll_frames stress_still_late: dropped % per slice {[r.get('dropped_pct') for r in late.get('slices') or []]} "
                             f"(the last sampled, the sampler's estimated cost {json.dumps(late['sampler_cost'])}; the first three together "
                             f"{late['unsampled_dropped_pct']}%); main-thread sample: "

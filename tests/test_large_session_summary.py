@@ -771,6 +771,49 @@ Total number in stack (recursive counted multiple, when >=5):
                                  "6.8 to 14.4% of the sampled time; at most 46.1%"):
                 self.assertIn(word, text)
 
+    def test_a_stop_by_the_sampling_tool_is_set_apart_from_the_app_s_stalls(self):
+        """`/usr/bin/sample` holds the app stopped while it reads a binary it has not read before; the app's watchdog
+        then names whatever the main thread stood in (2026-12-08, cut 1's twin: AgentLaneStore.syncCells, 2,306.7 ms
+        with 16.1 ms of them on the CPU). That is not the app's stall and must not be read as one."""
+        lane = self.lane
+        frames = ["libswiftCore.dylib Swift.Hasher.combine + 512", "AgentLaneStore.syncCells() (in CmuxNextApp) (AgentLaneStore.swift:283)",
+                  "static SidebarScaleFixture.handle(_:localHost:workspaces:lanes:turns:) (in CmuxNextApp) (SidebarScaleFixture.swift:40)"]
+        work = ["DesignCore.Cache.value<A, B>(_:_:as:else:) (in CmuxNextApp) (DesignCore.swift:115)",
+                "SidebarView.observe() (in CmuxNextApp) (SidebarView.swift:90)"]
+        stalls = [{"sequence": 765, "ms": 2306.7, "cpu_ms": 16.1, "owner": "debug.scale_fixture", "frames": frames},
+                  {"sequence": 770, "ms": 65.1, "cpu_ms": 44.1, "owner": "none", "frames": work},
+                  {"sequence": 769, "ms": 55.2, "cpu_ms": 28.8, "owner": "none", "frames": work},
+                  {"sequence": 771, "ms": 1500.0, "cpu_ms": 900.0, "owner": "none", "frames": work},   # long and working: the app's
+                  {"sequence": 772, "ms": 1200.0, "owner": "none", "frames": work},                    # no CPU figure: never the tool's
+                  {"sequence": 773, "ms": 999.0, "cpu_ms": 1.0, "owner": "none", "frames": work}]      # a wait under a second: the app's
+        self.assertEqual(lane.sampler_stops(stalls), [{"sequence": 765, "ms": 2306.7, "cpu_ms": 16.1, "journal_owner": "debug.scale_fixture"}])
+        self.assertEqual(lane.sampler_stops(None), [])
+        row = {"sampled_slice": 4, "stall_stacks": [dict(stall) for stall in stalls], "main_thread_sample": {"ms_per_sample": 1.933, "samples": 6733},
+               "slices": [{"slice": 1, "worst_ms": 59.0}, {"slice": 2, "worst_ms": 58.5}, {"slice": 3, "worst_ms": 70.7}, {"slice": 4, "worst_ms": 2309.7}]}
+        lane.mark_sampled(row)
+        self.assertEqual([stop["sequence"] for stop in row["sampler_stops"]], [765])
+        self.assertEqual([stall["sequence"] for stall in row["stall_stacks"] if stall.get("sampler_stop")], [765])
+        self.assertEqual(row["without_sampler_stops"], {"stalls": 5, "stall_ms": 3819.3, "stall_max_ms": 1500.0})
+        self.assertEqual(row["unsampled_worst_ms"], 70.7)  # the still's own worst: the slices the tool was not in
+        # The owners' table names the app's stalls only: the fixture's turn does not own 2.3 s it never ran.
+        class Arm:
+            out = "/nonexistent"
+        result = {"scenarios": {"stress_still_late": row}}
+        lane.own_stalls(Arm(), result)
+        owners = {owner["owner"]: owner["ms"] for owner in row["stall_owners"]}
+        self.assertNotIn("AgentLaneStore.syncCells", owners)
+        self.assertEqual(round(sum(owners.values()), 1), 3819.3)
+        # A window that was not sampled has no tool to blame: the same stall stays the app's.
+        plain = {"stall_stacks": [dict(stalls[0])], "slices": []}
+        lane.mark_sampled(plain)
+        self.assertEqual((plain["sampler_stops"], "without_sampler_stops" in plain, "unsampled_worst_ms" in plain), ([], False, False))
+        # The tool's stop is not always in the journal: a sampled still with a 2.3 s frame and no such stall still says
+        # what its unsampled slices' worst frame was.
+        unseen = {"sampled_slice": 4, "stall_stacks": [dict(stalls[1])], "main_thread_sample": {"ms_per_sample": 2.018, "samples": 6471},
+                  "slices": [{"slice": 1, "worst_ms": 123.1}, {"slice": 2, "worst_ms": 79.1}, {"slice": 3, "worst_ms": 83.3}, {"slice": 4, "worst_ms": 2348.1}]}
+        lane.mark_sampled(unseen)
+        self.assertEqual((unseen["sampler_stops"], unseen["unsampled_worst_ms"]), ([], 123.1))
+
     def test_the_sampler_s_window_is_timed_from_its_own_lines(self):
         lane = self.lane
         said = [(10.0, "Sampling process 1 for 13 seconds with 1 millisecond of run time between samples"), (23.05, "Sampling completed, processing symbols..."),
