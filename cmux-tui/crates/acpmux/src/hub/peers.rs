@@ -1169,8 +1169,14 @@ impl Hub {
                     // watchers that asked for batches (`announce_remote_rows`).
                     let changed =
                         changed.into_iter().map(|(_, row)| (row.summary.clone(), "status"));
+                    let ended = !gone.is_empty();
                     let gone = gone.into_iter().map(|row| (row.summary.clone(), "purged"));
                     self.announce_remote_rows(&peer, changed.chain(gone));
+                    // A session that left the list ended there: messages it took and never
+                    // showed run bounce now, not at the next link's resend (`hub/open_ended.rs`).
+                    if ended {
+                        self.bounce_open_to_ended(&peer);
+                    }
                     // Its live asks that came before this list.
                     self.release_held_peer_asks(&peer, generation);
                 }
@@ -1207,6 +1213,8 @@ impl Hub {
                             removed
                         };
                         self.save_peer_cache(&peer, generation, false);
+                        // Purged: messages it took bounce now (`hub/open_ended.rs`).
+                        self.bounce_open_to_ended(&peer);
                         let _ = self.events.send_remote(HubEvent {
                             session_id: mux_id.clone(),
                             record: Arc::new(EventRecord {

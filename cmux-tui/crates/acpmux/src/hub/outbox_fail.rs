@@ -30,4 +30,35 @@ impl Outbox {
         }
         ids
     }
+
+    /// Fails every delivery open on peer `peer` whose pinned session `ended` says ended there,
+    /// with `error` of its pin, and answers their ids (`hub/open_ended.rs`). Each one goes into
+    /// failed once and bounces once (`hub/dead_letters.rs`); one closed meanwhile is left alone.
+    /// Only ids are collected under the book's lock: no open delivery's proof is cloned.
+    pub fn fail_open_to(
+        &self,
+        peer: &str,
+        ended: impl Fn(&Pin) -> bool,
+        error: impl Fn(&Pin) -> String,
+    ) -> Vec<String> {
+        let ids: Vec<String> = self
+            .book()
+            .deliveries
+            .values()
+            .filter(|d| {
+                d.open_on_peer && d.pin.as_ref().is_some_and(|p| p.peer == peer && ended(p))
+            })
+            .map(|d| d.id.clone())
+            .collect();
+        for id in &ids {
+            self.update(id, |d| {
+                let Some(pin) = d.pin.clone().filter(|p| d.open_on_peer && p.peer == peer) else {
+                    return;
+                };
+                d.fail_open(error(&pin));
+                crate::attach::strip(&mut d.request);
+            });
+        }
+        ids
+    }
 }
