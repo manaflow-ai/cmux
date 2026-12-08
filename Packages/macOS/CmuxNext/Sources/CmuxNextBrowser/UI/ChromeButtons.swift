@@ -61,8 +61,9 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
         ])
         density.update { [weak self] in
             guard let self else { return }
-            // Toolbar buttons match OmnibarStyle (concentric with the Shell card); overlay buttons keep the proportional corner.
-            layer?.cornerRadius = toolbar ? OmnibarStyle.buttonCornerRadius : Metrics.buttonCornerRadius(proportionalTo: side(toolbar: false))
+            // Toolbar buttons match OmnibarStyle at their pixel-snapped side; overlay buttons keep the proportional corner.
+            let buttonSide = side(toolbar: toolbar)
+            layer?.cornerRadius = toolbar ? OmnibarStyle.buttonCornerRadius(side: buttonSide) : Metrics.buttonCornerRadius(proportionalTo: buttonSide)
             applyIcon()
             onDensityChange?(); updateFill()
         }

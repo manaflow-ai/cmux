@@ -107,9 +107,12 @@ extension WindowController {
             } else if let stage {
                 frames.append((stage, placement.stage))
             }
+            let scale = max(self?.window?.backingScaleFactor ?? 2, 1)
             for (id, frame) in frames {
-                // The host is not flipped: the frame's y runs down.
-                views[id]?.frame = CGRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height).integral
+                // The host is not flipped: the frame's y runs down; snap to display pixels so half-point Shell moats hold.
+                let minX = (frame.minX * scale).rounded() / scale, maxX = (frame.maxX * scale).rounded() / scale
+                let minY = ((bounds.height - frame.maxY) * scale).rounded() / scale, maxY = ((bounds.height - frame.minY) * scale).rounded() / scale
+                views[id]?.frame = CGRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
             }
         }
         setOnScreen(Set(views.keys))

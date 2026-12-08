@@ -72,13 +72,14 @@ enum OmnibarStyle {
     /// The trailing buttons' gap to the pane's edge: More's center sits on the pane's trailing control
     /// column, under the tab bar's ⋮ (`Metrics.paneTrailingControlCenter`, Lawrence msg 19627).
     static var toolbarTrailingInset: CGFloat { max(0, Metrics.paneTrailingControlCenter - buttonSize / 2) }
-    /// Toolbar buttons highlight in a rounded square on hover and press. In Shell / Connected Tab Sheet,
-    /// they sit inside the rounded card at `toolbarTopPadding`, so their corner stays concentric (`cardRadius - inset`).
-    static var buttonCornerRadius: CGFloat {
-        if CornerFlush.isShellActive, !Metrics.cornerRadiusIsSet {
-            return min(TabLayoutStyle.current.innerCornerRadius(inset: toolbarTopPadding(scale: 2)), buttonSize / 2)
+    /// Toolbar buttons highlight in a rounded square on hover and press. In Shell / Connected Tab Sheet's
+    /// separate toolbar row, they sit inside the rounded card at `toolbarTopPadding`, so their corner stays concentric.
+    static var buttonCornerRadius: CGFloat { buttonCornerRadius(side: buttonSize) }
+    static func buttonCornerRadius(side: CGFloat) -> CGFloat {
+        if CornerFlush.isShellActive, OmnibarPlacement.current == .separate, !Metrics.cornerRadiusIsSet {
+            return min(TabLayoutStyle.current.innerCornerRadius(inset: toolbarTopPadding(scale: 2)), side / 2)
         }
-        return Metrics.buttonCornerRadius(proportionalTo: buttonSize)
+        return Metrics.buttonCornerRadius(proportionalTo: side)
     }
     /// Toolbar button icons: `kToolbarButtonIconSize` (20 at Standard), inside Helium's 4 pt
     /// `TOOLBAR_BUTTON` insets.
@@ -180,11 +181,12 @@ enum OmnibarStyle {
         let icon = min(Metrics.tabIconSize, side)
         return icon + (side - icon).rounded(.down)
     }
-    static var chipButtonCornerRadius: CGFloat {
+    static var chipButtonCornerRadius: CGFloat { chipButtonCornerRadius(side: chipSize) }
+    static func chipButtonCornerRadius(side: CGFloat) -> CGFloat {
         if CornerFlush.isShellActive, !Metrics.cornerRadiusIsSet {
-            return min(Metrics.corners.nested(in: barCornerRadius, inset: max(0, (barHeight - chipSize) / 2)), chipSize / 2)
+            return min(Metrics.corners.nested(in: barCornerRadius, inset: max(0, (barHeight - side) / 2)), side / 2)
         }
-        return Metrics.buttonCornerRadius(proportionalTo: chipSize)
+        return Metrics.buttonCornerRadius(proportionalTo: side)
     }
     /// The page-info chip's x: a density's `omnibarIconLeading` (`kLocationBarLeadingDecorationEdgePadding`: Helium 2 at
     /// Default, Chrome 5 at Comfortable), else Helium's share of the bar (``BrowserChromeTuning/chipLeading(bar:chromeColumn:)``,

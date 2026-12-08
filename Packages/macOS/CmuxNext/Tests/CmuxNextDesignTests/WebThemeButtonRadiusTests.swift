@@ -8,9 +8,11 @@ import Testing
 @MainActor @Suite(.serialized) struct WebThemeButtonRadiusTests {
     @Test(arguments: Density.allCases)
     func pagesReadTheTabCorner(density: Density) {
-        let saved = DesignSettings.shared.density
-        defer { DesignSettings.shared.density = saved }
-        DesignSettings.shared.density = density
+        let design = DesignSettings.shared
+        let saved = (design.density, design.chromeStyle)
+        defer { (design.density, design.chromeStyle) = saved }
+        design.density = density
+        design.chromeStyle = .flat
         let input = ThemeInput(background: ThemeRGB(hex: 0x101018), foreground: ThemeRGB(hex: 0xE8E8F0))
         let css = WebTheme(ThemeTokens.derive(from: input)).variables["--cmux-button-radius"]
         let expected = SidebarCardMetrics.px(Metrics.tabCornerRadius / max(DesignSettings.shared.uiScale, 0.01))
@@ -29,6 +31,9 @@ import Testing
         #expect(layout.bezelInset == tabGap)
         let cardR = layout.cardCornerRadius(windowCornerRadius: Metrics.standardWindowCornerRadius)
         #expect(cardR == max(Metrics.scale(6), Metrics.standardWindowCornerRadius - (tabGap + PaneTabRowRim.height)))
+        if density == .default || density == .comfortable || density == .spacious {
+            #expect(CornerFlush.isShellActive)
+        }
         if CornerFlush.isShellActive {
             let side = Metrics.scale(24)
             #expect(Metrics.buttonCornerRadius(proportionalTo: side) == min(layout.innerCornerRadius(inset: max(0, (Metrics.tabHeight - side) / 2)), side / 2))

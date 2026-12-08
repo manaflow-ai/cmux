@@ -15,7 +15,7 @@ extension PaneHostView {
     /// square. Where two clips meet one corner the larger radius wins: the ring must clear both.
     func clipCorners(of rect: CGRect) -> PaneOverlayView.ClipCorners {
         if CornerFlush.isShellActive && DesignSettings.shared.tabBarPosition != .bottom {
-            let radius = TabLayoutStyle.current.cardCornerRadius(windowCornerRadius: window?.frameCornerRadius ?? 0)
+            let radius = Metrics.mainPaneCornerRadius(windowCornerRadius: window?.frameCornerRadius ?? 0)
             return PaneOverlayView.ClipCorners(radius: radius, corners: [.layerMinXMinYCorner, .layerMaxXMinYCorner,
                                                                          .layerMinXMaxYCorner, .layerMaxXMaxYCorner])
         }

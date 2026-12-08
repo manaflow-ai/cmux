@@ -93,6 +93,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         setAccessibilityEnabled(indicator.isTriggerable)
         hover?.refresh()
         if !indicator.isTriggerable { isPressed = false }
+        _ = OmnibarStyle.chipButtonCornerRadius
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
@@ -105,8 +106,8 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
 
     override func layout() {
         super.layout()
-        // The bar's height can change live (density, `browser.omnibar.height`): the corner follows it.
-        layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
+        // The bar's height and Shell concentricity can change live: the corner follows both.
+        layer?.cornerRadius = OmnibarStyle.chipButtonCornerRadius(side: min(bounds.width, bounds.height))
         let side = bounds.height
         let iconSize = icon.intrinsicContentSize
         icon.frame = NSRect(x: (side - iconSize.width) / 2, y: (side - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)

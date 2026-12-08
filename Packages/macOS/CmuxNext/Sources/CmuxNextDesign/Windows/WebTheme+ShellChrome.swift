@@ -11,8 +11,12 @@ extension WebTheme {
             let pillPad = Metrics.scale(2)
             let buttonSide = Metrics.scale(24)
             let buttonInset = bezel + pillPad
-            let inCardButton = max(Metrics.scale(4), layout.innerCornerRadius(inset: bezel))
-            let headerButton = min(max(Metrics.scale(4), layout.innerCornerRadius(inset: buttonInset)), buttonSide / 2)
+            let inCardButton = Metrics.cornerRadiusIsSet
+                ? Metrics.buttonCornerRadius
+                : max(Metrics.scale(4), layout.innerCornerRadius(inset: bezel))
+            let headerButton = Metrics.lookOverride(.toolbarButtonCornerRadius).map { min($0, buttonSide / 2) }
+                ?? (Metrics.cornerRadiusIsSet ? min(Metrics.buttonCornerRadius, buttonSide / 2)
+                    : min(max(Metrics.scale(4), layout.innerCornerRadius(inset: buttonInset)), buttonSide / 2))
             return [
                 // Concentric with the Shell card across its bezel inset (`cardRadius - bezel`).
                 "--cmux-button-radius": SidebarCardMetrics.px(inCardButton / zoom),
