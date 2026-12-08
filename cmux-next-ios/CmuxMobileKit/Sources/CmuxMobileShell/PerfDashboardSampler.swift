@@ -18,9 +18,12 @@
 // A tailnet address (100.64.0.0/10) is none of those: App Transport Security refuses URLSession's
 // plain http to it (NSURLErrorDomain -1022, both of Aziz's iPhones, 2026-12-06), so the post to one
 // goes over a plain TCP connection (`PerfDashboardPlainPost`), which that policy does not cover.
+// Both go through the egress gate (docs/privacy.md, "Egress gate"): the collector's host is one the person
+// named (`CmuxEgress.allowNamed`), so the gate lets it through and no other host.
 // The collector is `scripts/perf-dashboard.py`. Only numbers, the names above and the build's label
 // leave the phone.
 #if os(iOS) && DEBUG
+import CmuxEgress
 import CmuxMobileDesign
 import CmuxMobileModel
 import Darwin
@@ -221,6 +224,9 @@ struct PerfDashboardPostError: Error, CustomStringConvertible {
 /// One `POST` over a plain TCP connection, for a collector at a tailnet address: URLSession's plain
 /// http to 100.64.0.0/10 is refused by App Transport Security, which Network.framework is not under.
 enum PerfDashboardPlainPost {
+    /// The egress gate's name for this client.
+    static let site = "CmuxMobileShell.PerfDashboardPlainPost"
+
     /// An IPv4 literal in 100.64.0.0/10 (Tailscale's range).
     static func isTailnetAddress(_ host: String) -> Bool {
         let fields = host.split(separator: ".", omittingEmptySubsequences: false)
@@ -235,7 +241,7 @@ enum PerfDashboardPlainPost {
             queue.async { done(nil, nil) }
             return
         }
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        let connection = CmuxEgress.connection(host: NWEndpoint.Host(host), port: port, using: .tcp, site: site)
         let called = OSAllocatedUnfairLock(initialState: false)
         let finish: @Sendable (Int?, (any Error)?) -> Void = { status, error in
             let first = called.withLock { was -> Bool in
@@ -323,6 +329,8 @@ final class PerfDashboardCore: Sendable {
     static let maxPending = 300
     static let maxBatch = 60
 
+    /// The egress gate's name for this client.
+    static let site = "CmuxMobileShell.PerfDashboardCore"
     let queue = DispatchQueue(label: "dev.cmux.mobile.perf-dashboard", qos: .utility)
     private let log = Logger(subsystem: "dev.cmux.mobile", category: "perf-dashboard")
     private let endpoint: URL
@@ -335,6 +343,8 @@ final class PerfDashboardCore: Sendable {
 
     init(endpoint: URL, mainThread: thread_act_t, device: [String: String], plainSocket: Bool? = nil) {
         self.endpoint = endpoint
+        // The person named the collector (a switch or the launch environment), so the gate lets it through.
+        CmuxEgress.allowNamed(endpoint)
         self.plainSocket = plainSocket ?? PerfDashboardPlainPost.isTailnetAddress(endpoint.host ?? "")
         self.mainThread = mainThread
         deviceJSON = (try? JSONSerialization.data(withJSONObject: device)) ?? Data("{}".utf8)
@@ -345,7 +355,7 @@ final class PerfDashboardCore: Sendable {
         configuration.httpMaximumConnectionsPerHost = 1
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
-        session = URLSession(configuration: configuration)
+        session = CmuxEgress.session(site: Self.site, configuration: configuration)
     }
 
     /// Ends the session on the queue, behind any sample that is running, so no post starts on an
