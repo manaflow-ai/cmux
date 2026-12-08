@@ -113,9 +113,10 @@ pub(crate) struct WorkspaceDeltaRing {
     groups_seq: u64,
     /// The last seq the delta's file allows (`RESERVE_SEQS`).
     reserved: u64,
-    /// Seqs given out by a run that stopped before writing the state they name (`lo` exclusive,
-    /// `hi` inclusive): a cursor among them gets none.
-    hole: Option<(u64, u64)>,
+    /// Seqs given out by runs that stopped before writing the state they name (`lo` exclusive,
+    /// `hi` inclusive): a cursor among them gets none. Kept in the file, so a second restart still
+    /// knows the first one's.
+    holes: Vec<(u64, u64)>,
 }
 
 /// The ring as its file keeps it ([`WorkspaceDelta::open`]).
@@ -133,6 +134,8 @@ struct PersistedRing {
     groups: u64,
     order_seq: u64,
     groups_seq: u64,
+    #[serde(default)]
+    holes: Vec<(u64, u64)>,
 }
 
 const PERSISTED_VERSION: u32 = 1;
@@ -152,6 +155,7 @@ impl WorkspaceDeltaRing {
             groups: self.groups,
             order_seq: self.order_seq,
             groups_seq: self.groups_seq,
+            holes: self.holes.clone(),
         }
     }
 
@@ -195,7 +199,15 @@ impl WorkspaceDeltaRing {
             order_seq: persisted.order_seq,
             groups_seq: persisted.groups_seq,
             reserved: persisted.reserved,
-            hole: (persisted.seq < seq - 1).then_some((persisted.seq, seq - 1)),
+            holes: {
+                let floor = persisted.floor;
+                let mut holes = persisted.holes;
+                holes.retain(|(_, hi)| *hi >= floor);
+                if persisted.seq < seq - 1 {
+                    holes.push((persisted.seq, seq - 1));
+                }
+                holes
+            },
         }
     }
 
@@ -214,7 +226,7 @@ impl WorkspaceDeltaRing {
             order_seq: 0,
             groups_seq: 0,
             reserved: 0,
-            hole: None,
+            holes: Vec::new(),
         }
     }
 
@@ -289,7 +301,7 @@ impl WorkspaceDeltaRing {
             || cursor.epoch != self.epoch
             || cursor.seq < self.floor
             || cursor.seq > self.seq
-            || self.hole.is_some_and(|(lo, hi)| cursor.seq > lo && cursor.seq <= hi)
+            || self.holes.iter().any(|(lo, hi)| cursor.seq > *lo && cursor.seq <= *hi)
         {
             return None;
         }
@@ -330,7 +342,13 @@ impl DeltaStore {
     fn write(&mut self, ring: &WorkspaceDeltaRing) -> std::io::Result<()> {
         let bytes = serde_json::to_vec(&ring.persisted(&self.registry_id))?;
         let temporary = self.path.with_extension("json.tmp");
-        std::fs::write(&temporary, bytes)?;
+        {
+            use std::io::Write as _;
+            let mut file = std::fs::File::create(&temporary)?;
+            file.write_all(&bytes)?;
+            // On disk before it replaces the last file: a crash between leaves one or the other.
+            file.sync_all()?;
+        }
         std::fs::rename(&temporary, &self.path)?;
         self.written_at = Some(std::time::Instant::now());
         self.written_seq = ring.seq;
@@ -572,8 +590,13 @@ fn rows_within<'a>(rows: impl Iterator<Item = (u64, &'a Value)>) -> (Vec<Value>,
     let mut rest = Vec::new();
     let mut bytes = 0usize;
     for (id, row) in rows {
-        let size = row.to_string().len() + 1;
-        if !rest.is_empty() || (!taken.is_empty() && bytes + size > SYNC_ROWS_BYTES) {
+        // Past the bound, the rest are only named: none of them is serialised.
+        if !rest.is_empty() {
+            rest.push(id);
+            continue;
+        }
+        let size = serde_json::to_vec(row).map_or(0, |line| line.len()) + 1;
+        if !taken.is_empty() && bytes + size > SYNC_ROWS_BYTES {
             rest.push(id);
             continue;
         }

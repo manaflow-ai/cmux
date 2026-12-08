@@ -74,6 +74,10 @@ extension LiveCoordinator {
         }
         session.workspaces.onErrorChanged = { [weak self, weak session] in
             guard let self, let session else { return }
+            // A list read that failed says so; no loading line spins beside it.
+            if session.workspaces.lastError != nil, self.store.listsLoadingMore.contains(session.macID) {
+                self.store.listsLoadingMore.remove(session.macID)
+            }
             self.updateDiagnostics(session)
         }
         // The list's channel lost under a link that stays up (`workspacesChannelLost`).

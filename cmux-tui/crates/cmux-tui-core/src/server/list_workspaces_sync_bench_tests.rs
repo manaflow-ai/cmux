@@ -541,3 +541,45 @@ fn list_sync_bench() {
     drop(mux);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The bench's correctness, at a size `cargo test` runs every time: a cold read and a warm read
+/// after 5 s away, on the relay profile, while the Mac changes 8 times a second, each end with the
+/// Mac's workspaces (`sync` asserts it) and no restart; and the warm read costs a fraction of the
+/// cold one.
+#[test]
+fn a_sync_read_converges_while_the_mac_changes_on_a_slow_link() {
+    let root = std::env::temp_dir().join(format!(
+        "cmux-list-sync-small-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let mux = open(&root);
+    for index in 0..200 {
+        mux.new_workspace(
+            Some(format!("Workspace {index}: a task an agent works on")),
+            Some((80, 24)),
+        )
+        .unwrap();
+    }
+    let profile = PROFILES[2];
+    let mut churn = Churn::new(0x5eed, 8.0, 0.0);
+    let mut link = Link::new(&mux, profile, 0.0);
+    let (cold, held) = sync(&mut link, &mut churn, 0.0, Load::default());
+    // 5 s away: about 40 changes among 200 workspaces.
+    let mut clock = cold.whole + 5.0;
+    churn.until(&mux, clock);
+    let mut link = Link::new(&mux, profile, clock);
+    let (warm, _) = sync(&mut link, &mut churn, clock, held);
+    clock += warm.whole;
+    assert!(churn.count > 40, "{} changes landed", churn.count);
+    assert!(
+        warm.bytes_down * 3 < cold.bytes_down,
+        "warm {} bytes vs cold {}",
+        warm.bytes_down,
+        cold.bytes_down
+    );
+    assert!(clock > 0.0);
+    mux.shutdown();
+    drop(mux);
+    let _ = std::fs::remove_dir_all(&root);
+}

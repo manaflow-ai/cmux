@@ -36,12 +36,32 @@ pub(super) fn list_workspaces_reply_sync(
     hidden: Option<&super::incognito_remote::Hidden>,
 ) -> anyhow::Result<Value> {
     mux.revalidate_git_heads();
-    mux.workspace_delta.sync_reply(
+    let mut reply = mux.workspace_delta.sync_reply(
         || mux.tree_revision(),
         || super::list_workspaces_reply(mux),
         || super::list_workspaces_page::sidebar_order_ids(mux, hidden),
         since,
-    )
+    )?;
+    if let Some(hidden) = hidden {
+        // The rows go in the caller's prune; the ids that only name a hidden workspace go here, so
+        // the device never learns one exists.
+        let hides = mux.with_state(|state| {
+            state
+                .workspaces
+                .iter()
+                .filter(|ws| hidden.hides_workspace(ws.public_id.as_str()))
+                .map(|ws| ws.id)
+                .collect::<std::collections::HashSet<u64>>()
+        });
+        if !hides.is_empty() {
+            for key in ["stale", "rest", "removed", "closed"] {
+                if let Some(Value::Array(ids)) = reply.get_mut(key) {
+                    ids.retain(|id| id.as_u64().is_none_or(|id| !hides.contains(&id)));
+                }
+            }
+        }
+    }
+    Ok(reply)
 }
 
 #[cfg(test)]
