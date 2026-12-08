@@ -27,11 +27,21 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import allowlist_json  # noqa: E402
 from test_classic_cloud_routes import clean, in_scope  # noqa: E402
 from test_outbound_hosts import SCAN  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_allowlist(path: Path):
+    """tests/allowlist_json.py's load (it refuses a key given twice). Imported here, not when this module loads:
+    other tooling imports this module for its constants, through sparse checkouts and trigger lists that do not
+    name allowlist_json.py."""
+    import allowlist_json
+
+    return allowlist_json.load(path)
+
+
 SEEDED = ROOT / "tests" / "egress_seeded.json"
 GATE = "cmux-tui/crates/cmux-egress/"
 # cmux-mobile-link's `egress::http_client_builder(site)` wraps the gate's builder with the system proxy.
@@ -93,7 +103,7 @@ def scan(root: Path = ROOT) -> dict[str, list[str]]:
 
 def load(path: Path = SEEDED) -> dict:
     """The file, refusing a key given twice in any object (tests/allowlist_json.py)."""
-    return allowlist_json.load(path)
+    return load_allowlist(path)
 
 
 def test_exists(ref: str, root: Path = ROOT) -> str | None:

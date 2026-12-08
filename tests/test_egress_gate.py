@@ -41,7 +41,6 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import allowlist_json  # noqa: E402  (tests/allowlist_json.py: refuses a key given twice)
 import guard_delta  # noqa: E402
 from test_classic_cloud_routes import clean, in_scope  # noqa: E402
 from test_outbound_hosts import DOC, SCAN  # noqa: E402
@@ -166,7 +165,7 @@ def check(root: Path = ROOT, listed: dict[str, dict[str, int]] | None = None) ->
 
 
 def load(path: Path = UNGATED) -> dict[str, dict[str, int]]:
-    data = allowlist_json.load(path)
+    data = json.loads(path.read_text())
     return data["files"]
 
 
@@ -280,7 +279,7 @@ class EgressGate(unittest.TestCase):
         self.assertEqual(connects_outside_table(doc), [])
 
     def test_the_counts_are_the_sum(self):
-        data = allowlist_json.load(UNGATED)
+        data = json.loads(UNGATED.read_text())
         self.assertEqual({k: data.get(k) for k in ("ungated", "file_count", "by_language")}, summary(data["files"]),
                          "tests/egress_ungated.json's totals are stale: run --write")
 

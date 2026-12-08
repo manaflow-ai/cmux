@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Every JSON allowlist in tests/ has each key once in each object (tests/allowlist_json.py says why).
 
-The loop covers every tests/*.json, those whose guard is a cmux-infra copy (test_ci_label_has_provider.py,
-validate_test_execution_registry.py, check_short_timeouts.py, test_ci_upload_artifact_retention.py) and any added later.
+The loop covers every tests/*.json: those whose reader stays on plain json (tests/allowlist_json.py names the six
+and says why) and any added later.
 """
 
 from __future__ import annotations
@@ -34,7 +34,9 @@ class AllowlistJson(unittest.TestCase):
     def test_every_allowlist_is_named_here(self) -> None:
         on_disk = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tests").glob("*.json"))
         self.assertEqual(on_disk, sorted(ALLOWLISTS),
-                         "add a new tests/*.json to ALLOWLISTS (or drop a removed one), so this test runs when it changes")
+                         "every top-level tests/*.json is checked as an allowlist (each key once per object): name a new "
+                         "one in ALLOWLISTS (or drop a removed one) so this test runs when it changes; put a test fixture "
+                         "in a folder under tests/ instead")
 
     def test_every_allowlist_lists_each_key_once(self) -> None:
         for rel in ALLOWLISTS:

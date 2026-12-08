@@ -690,8 +690,6 @@ jobs:
             /tests/test_classic_cloud_routes.py
             /tests/test_cmux_next_static_capability_runtime_only.py
             /tests/guard_delta.py
-            # test_egress_gate.py and test_classic_cloud_routes.py read their allowlists through this loader.
-            /tests/allowlist_json.py
             # The static capabilities gate runs this test (#70786); without it the gate failed on every merge, the base's
             # too (fast-gates run 46603838286, tests/test_fast_gates_sparse_covers_check_inputs.py).
             /tests/test_cmux_next_static_capability_runtime_only.py

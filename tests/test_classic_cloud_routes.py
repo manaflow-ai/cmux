@@ -44,9 +44,6 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import allowlist_json  # noqa: E402  (tests/allowlist_json.py: refuses a key given twice)
-
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = Path(__file__).resolve().parent / "classic-cloud-route-allowlist.json"
 SOURCE_SUFFIXES = (".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".swift")
@@ -286,7 +283,7 @@ def base_allowlist(root: Path = ROOT, base: str | None = None) -> dict | None:
 
 class ClassicCloudRoutes(unittest.TestCase):
     def test_next_adds_no_classic_cloud_calls(self):
-        allow = allowlist_json.load(ALLOWLIST)
+        allow = json.loads(ALLOWLIST.read_text())
         bad = problems(scan(ROOT, config(allow)), allow)
         commit = base_commit()
         base = base_allowlist(base=commit) if commit else None
@@ -295,7 +292,7 @@ class ClassicCloudRoutes(unittest.TestCase):
         self.assertEqual(bad, [], f"classic Cloud route guard ({HOW}):\n  " + "\n  ".join(bad))
 
     def test_paths_are_declared(self):
-        paths = config(allowlist_json.load(ALLOWLIST))
+        paths = config(json.loads(ALLOWLIST.read_text()))
         self.assertTrue(paths.get("include"))
         for prefix in paths["include"]:
             with self.subTest(prefix=prefix):
@@ -414,7 +411,7 @@ class Matcher(unittest.TestCase):
 
 
 def print_matches() -> None:
-    allow = allowlist_json.load(ALLOWLIST)
+    allow = json.loads(ALLOWLIST.read_text())
     for (rel, name), lines in sorted(scan(ROOT, config(allow)).items()):
         print(f"{rel}\t{name}\t{len(lines)}\t{','.join(map(str, lines))}")
 
