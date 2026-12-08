@@ -23,7 +23,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 CRATE = ROOT / "cmux-tui/crates/acpmux"
 SRC = CRATE / "src"
 ORDER = ["base", "hub", "cli", "top"]
@@ -213,7 +213,7 @@ def main() -> int:
     if count > allowed:
         print(f"acpmux layers: {count} references point up, more than the {allowed} layers.toml allows.", file=sys.stderr)
         print("A module uses its own layer and the layers below it (RFD 0280). The new ones:", file=sys.stderr)
-        print("  python3 scripts/ci/acpmux_layers.py list", file=sys.stderr)
+        print("  python3 cmux-tui/crates/acpmux/scripts/acpmux_layers.py list", file=sys.stderr)
         print("Move the item down to the module's layer (keep a `pub use` at the old path), or move the", file=sys.stderr)
         print("module up in cmux-tui/crates/acpmux/layers.toml if nothing below uses it.", file=sys.stderr)
         return 1

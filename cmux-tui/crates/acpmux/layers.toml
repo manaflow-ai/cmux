@@ -3,7 +3,7 @@
 # Layers, bottom to top: base (acpmux-base), hub (acpmux-hub), cli (acpmux-cli), top (the acpmux
 # facade: the bin, its re-exports, the integration tests). A module may use its own layer and the
 # layers below it. A module this file does not list is base.
-# `python3 scripts/ci/acpmux_layers.py list` prints every reference that points up;
+# `python3 cmux-tui/crates/acpmux/scripts/acpmux_layers.py list` prints every reference that points up;
 # `check` fails when there are more than [ratchet].upward_refs of them.
 
 top = []

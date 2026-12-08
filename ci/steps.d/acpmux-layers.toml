@@ -5,12 +5,12 @@
 job = "linux"
 timeout = 120
 title = "acpmux references point up no more than layers.toml allows"
-about = "scripts/ci/acpmux_layers.py check: references from an acpmux module to a module in a higher layer (base < hub < cli < top) stay at or under [ratchet].upward_refs"
+about = "cmux-tui/crates/acpmux/scripts/acpmux_layers.py check: references from an acpmux module to a module in a higher layer (base < hub < cli < top) stay at or under [ratchet].upward_refs"
 inputs = [
   "cmux-tui/crates/acpmux/src/**",
   "cmux-tui/crates/acpmux/layers.toml",
-  "scripts/ci/acpmux_layers.py",
+  "cmux-tui/crates/acpmux/scripts/acpmux_layers.py",
 ]
 run = '''
-python3 -I scripts/ci/acpmux_layers.py check
+python3 -I cmux-tui/crates/acpmux/scripts/acpmux_layers.py check
 '''
