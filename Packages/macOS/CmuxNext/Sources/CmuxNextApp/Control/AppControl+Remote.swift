@@ -25,7 +25,7 @@ extension AppControl {
                 if let refusal = ControlError.policyRefusal("remote.connect", disabled: services.registry.disabledFeatures) { throw refusal }
                 let req = try RemoteSSHParams.parse(call.params)
                 let session: SSHMachineSession
-                do { session = try services.ssh.connect(destination: req.destination, session: req.session, binary: req.binary, stateDir: req.stateDir, offerInstall: req.focus, byPerson: true) } catch let f as ActionFailure { throw ControlError.unavailable(f.message) }
+                do { session = try services.ssh.connect(destination: req.destination, session: req.session, binary: req.binary, stateDir: req.stateDir, offerInstall: req.focus, byPerson: true) } catch let f as ActionFailure { throw ControlError(code: "unavailable", message: f.message) }
                 if let name = req.name, session.host.label != name { session.host = session.host.named(name); services.ssh.rememberHost(session) }
                 RemoteHandlers.showWhenConnected(session, AppActionContext(services: services), createNewWorkspace: req.newWorkspace, focus: req.focus)
                 return .value(RemoteSSHParams.reply(machineID: session.machineID, name: session.host.label, destination: session.host.destination.description, status: "\(SidebarBridge.sshStatus(session, compatibility: services.machines.compatibility(of: session.daemon)))"))
