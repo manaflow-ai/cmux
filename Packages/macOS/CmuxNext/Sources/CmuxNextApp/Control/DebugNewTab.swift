@@ -79,7 +79,7 @@ enum DebugNewTab {
         // Ready: the page asked for its handshake, so it is loaded and rendered.
         let parked = pool.spares.map { (["window": $0.window.map { .number(Double($0.windowNumber)) } ?? .null, "ready": .bool($0.model.hasHandshake), "facts": .object($0.spareFacts.mapValues { .number($0) })] as [String: JSONValue], $0.webKitViewIfLoaded.flatMap(WebContentProcess.identifier(of:))) }
         var report: [String: JSONValue] = [
-            "openings": .array(pool.openings.map(opening)),
+            "openings": .array(pool.openings.map(opening)), "pictures": .object(AgentPaneNewTabFrame.shared.report.mapValues { .number($0) }),
             "capacity": .number(Double(pool.capacity)), "events": .array(pool.slot.journal.lines.map(JSONValue.string)), // what the queue did, in order
             "target_window": pool.target.map { .number(Double($0.windowNumber)) } ?? .null,
             "last_retarget_ms": pool.lastRetargetMilliseconds.map { .number($0) } ?? .null, "parked": .object(pool.spareFrames.parkedReport(pool.parking, refills: pool.refills.counts, target: pool.targetPaneSize).mapValues { .number($0) }), // parked pages' layouts and flips

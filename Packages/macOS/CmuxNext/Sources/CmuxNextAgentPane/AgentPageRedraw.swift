@@ -191,16 +191,25 @@ public final class AgentPageRedraw {
     /// The remembered picture, once, when it was drawn in a pane of `size` at `appearance` and its chats and model
     /// are still today's (`AgentPaneNewTabFrame`): the page's own picture, with where the page lay in that pane.
     public func takeRememberedPicture(size: CGSize, appearance: NSAppearance.Name?) -> AgentPagePicture? {
-        defer { remembered = nil }
-        guard let remembered, AgentPagePicture.sameSize(remembered.picture.pane, size), remembered.appearance == appearance,
-              remembered.generation == AgentPaneNewTabFrame.shared.generation else { return nil }
-        return remembered.picture
+        let picture = takeRemembered(size: size, appearance: appearance)
+        if picture != nil { AgentPaneNewTabFrame.shared.ownPictureTaken() }
+        return picture
     }
 
     /// ``takeRememberedPicture(size:appearance:)`` for a caller that draws at its pane's top-left corner: only a
     /// picture that fills its pane, so one taken under a row is never drawn a row too high.
     public func takeRememberedFrame(size: CGSize, appearance: NSAppearance.Name?) -> NSImage? {
-        takeRememberedPicture(size: size, appearance: appearance).flatMap { $0.fillsItsPane ? $0.image : nil }
+        let image = takeRemembered(size: size, appearance: appearance).flatMap { $0.fillsItsPane ? $0.image : nil }
+        if image != nil { AgentPaneNewTabFrame.shared.ownPictureTaken() }
+        return image
+    }
+
+    /// The remembered picture, dropped here. One of the right size that shows an older list is counted as stale.
+    private func takeRemembered(size: CGSize, appearance: NSAppearance.Name?) -> AgentPagePicture? {
+        defer { remembered = nil }
+        guard let remembered, AgentPagePicture.sameSize(remembered.picture.pane, size), remembered.appearance == appearance else { return nil }
+        guard remembered.generation == AgentPaneNewTabFrame.shared.generation else { AgentPaneNewTabFrame.shared.ownPictureWasStale(); return nil }
+        return remembered.picture
     }
 
     private func afterPresentationUpdate(_ body: @escaping () -> Void) {

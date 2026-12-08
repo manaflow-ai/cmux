@@ -28,6 +28,30 @@ public final class AgentPaneNewTabFrame {
     /// Frames kept: the sizes of a split workspace's panes and of the whole area.
     static let sizes = 4
 
+    /// What the kept pictures did, by count (`debug.new_tab state`, "pictures"): how many a change of content
+    /// dropped, and what a page that had not drawn in its pane found when it asked for one. A bench reads them
+    /// before and after a Cmd-T, and over a minute of streaming chats.
+    public struct Counts: Equatable, Sendable {
+        /// Pictures stored, changes of content that dropped at least one, and the pictures those dropped.
+        public var stores = 0, drops = 0, dropped = 0
+        /// Changes of content by what changed: the chat list, the picked model.
+        public var chatChanges = 0, modelChanges = 0
+        /// Covers: a parked page's own remembered picture, taken for its move into a pane; and what a page that had
+        /// not painted found when it asked for the kept one at its pane's size (one, none).
+        public var coverOwn = 0, coverKept = 0, coverNone = 0
+        /// A page's own remembered picture at the right size, refused for showing older content.
+        public var ownStale = 0
+    }
+    public private(set) var counts = Counts()
+
+    /// The counts by name, with the pictures kept now and the content's generation.
+    public var report: [String: Double] {
+        ["kept": Double(frames.count), "generation": Double(generation), "stores": Double(counts.stores),
+         "drops": Double(counts.drops), "dropped": Double(counts.dropped), "chat_changes": Double(counts.chatChanges),
+         "model_changes": Double(counts.modelChanges), "cover_own": Double(counts.coverOwn),
+         "cover_kept": Double(counts.coverKept), "cover_none": Double(counts.coverNone), "own_stale": Double(counts.ownStale)]
+    }
+
     public init() {}
 
     /// The frame drawn at `size` and `appearance`, with today's content. None for a pane not laid out yet (a zero
@@ -51,6 +75,21 @@ public final class AgentPaneNewTabFrame {
         picture(size: size, appearance: appearance).flatMap { $0.fillsItsPane ? $0.image : nil }
     }
 
+    /// The picture a page that has not painted covers its pane with until it does: the kept one at `size` and
+    /// `appearance`, with where it lies in the pane (``picture(size:appearance:)``). Counted by whether there was
+    /// one, so a bench reads how many opens found none.
+    public func cover(size: CGSize, appearance: NSAppearance.Name?) -> AgentPagePicture? {
+        let kept = picture(size: size, appearance: appearance)
+        if kept != nil { counts.coverKept += 1 } else { counts.coverNone += 1 }
+        return kept
+    }
+
+    /// A page's own remembered picture was taken to cover its move into a pane.
+    func ownPictureTaken() { counts.coverOwn += 1 }
+
+    /// A page's own remembered picture at the right size was refused: the content changed after it was taken.
+    func ownPictureWasStale() { counts.ownStale += 1 }
+
     /// Keeps `image`, a picture that fills a pane of `size`, as the newest one at `size` and `appearance`.
     func store(_ image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64) {
         store(AgentPagePicture(image: image, page: CGRect(origin: .zero, size: size), pane: size), appearance: appearance, generation: generation)
@@ -58,6 +97,7 @@ public final class AgentPaneNewTabFrame {
 
     /// Keeps `picture` as the newest one for its pane's size and `appearance`.
     func store(_ picture: AgentPagePicture, appearance: NSAppearance.Name?, generation: UInt64) {
+        counts.stores += 1
         frames.removeAll { AgentPagePicture.sameSize($0.picture.pane, picture.pane) && $0.appearance == appearance }
         frames.append((picture, appearance, generation))
         if frames.count > Self.sizes { frames.removeFirst(frames.count - Self.sizes) }
@@ -146,6 +186,8 @@ public final class AgentPaneNewTabFrame {
         guard content[keyPath: field] != value else { return }
         content[keyPath: field] = value
         generation &+= 1
+        if (field as AnyKeyPath) == (\Content.chats as AnyKeyPath) { counts.chatChanges += 1 } else { counts.modelChanges += 1 }
+        if !frames.isEmpty { counts.drops += 1; counts.dropped += frames.count }
         frames = []
     }
 }
