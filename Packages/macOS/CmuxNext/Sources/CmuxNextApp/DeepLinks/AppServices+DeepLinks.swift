@@ -38,8 +38,8 @@ extension AppServices {
     /// Copy Tab Link's text on an agent tab: its chat's
     /// `cmux://session/<id>` link.
     /// - Throws: `ActionFailure` while the tab is a new chat with no session.
-    func link(agentTab key: String) throws -> String {
-        guard let session = agentTabs.session(of: key) else { throw ActionFailure(message: RefusalStrings.agentTabHasNoSession) }
+    func link(agentTab id: String, machineID: String?) throws -> String {
+        guard let session = agentTabs.session(of: id, machine: machineID) else { throw ActionFailure(message: RefusalStrings.agentTabHasNoSession) }
         return try link(DeepLink(.session(session, turn: nil)))
     }
 

@@ -63,28 +63,33 @@ enum LinkHandlers {
         })
         registry.bind("palette.copySurfaceLink", run: { invocation in
             // An agent tab's link is its chat's: `cmux://session/<id>`.
-            if let key = agentTab(invocation, services: services) {
-                context.copy(try services.link(agentTab: key))
+            if let tab = agentTab(invocation, context: context) {
+                context.copy(try services.link(agentTab: tab.id, machineID: tab.machineID))
                 return
             }
             guard let (tab, _) = context.daemonTab(invocation) else { return }
             context.copy(try services.link(tab: tab))
         })
         // A new chat has no link until its first message: its row says so instead of an enabled row that refuses.
-        context.setTargetReason("palette.copySurfaceLink") { agentTab($0, services: services).flatMap { services.agentTabs.session(of: $0) == nil ? RefusalStrings.agentTabHasNoSession : nil } }
+        context.setTargetReason("palette.copySurfaceLink") { invocation in
+            guard let tab = agentTab(invocation, context: context),
+                  services.agentTabs.session(of: tab.id, machine: tab.machineID) == nil else { return nil }
+            return RefusalStrings.agentTabHasNoSession
+        }
     }
 
-    /// The agent tab an invocation names: an explicit agent chat tab
-    /// target, else the focused pane's selected tab when it is one. Nil
-    /// for anything else, which the daemon tab path resolves or refuses.
-    static func agentTab(_ invocation: ActionInvocation, services: AppServices) -> String? {
-        let explicit = [invocation.target, invocation["tab"]?.targetValue, invocation["pane"]?.targetValue]
-            .compactMap { $0 }.first { $0.kind == .tab || $0.kind == .pane }
-        if let explicit {
-            return explicit.kind == .tab && services.agentTabs.isAgentTab(explicit.id) ? explicit.id : nil
+    /// The targeted chat tab, or the selected chat in the targeted or focused pane.
+    /// Keep its machine with the tab ID because forks retain tab IDs.
+    static func agentTab(_ invocation: ActionInvocation, context: AppActionContext) -> (id: String, machineID: String?)? {
+        let target: (id: String, machineID: String?)
+        if let tab = context.explicitTarget(invocation, kinds: [.tab]) {
+            target = (tab.id, invocation.targetMachineID)
+        } else {
+            let pane = context.registry.withoutRefusals { context.paneController(invocation) }
+            guard let pane, let selected = pane.stripModel.selectedID else { return nil }
+            target = (selected.rawValue, pane.daemon.machineID)
         }
-        guard let selected = services.windows.active?.focusedPane?.stripModel.selectedID?.rawValue,
-              services.agentTabs.isAgentTab(selected) else { return nil }
-        return selected
+        guard context.services.agentTabs.isAgentTab(target.id, machine: target.machineID) else { return nil }
+        return target
     }
 }

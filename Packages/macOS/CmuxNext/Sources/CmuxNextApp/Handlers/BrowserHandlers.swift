@@ -43,13 +43,18 @@ enum BrowserHandlers {
             // address bar or find bar, focus mode would wait for a click otherwise.
             if let tab = tab ?? window.focus.state.resolved.tab, window.focus.state.browserFocusMode.contains(tab) { window.focus.send(.focusTarget(.content, source: .intent)) }
         })
-        // Any focused web view (WebInspectorTarget): disabled with the reason while none is.
-        registry.bind("toggleBrowserDeveloperTools", unavailable: { DevToolsHandlers.noTargetReason(context) }, run: { invocation in
+        // The menu names its browser tab. Untargeted runs use the focused web view.
+        let toggleDevTools: ActionID = "toggleBrowserDeveloperTools"
+        registry.bind(toggleDevTools, run: { invocation in
             let target = try DevToolsHandlers.target(invocation, context)
             target.toggle()
             // WebKit's inspector visibility is not observable; Chromium's is.
             if case .browser = target { (try? context.page(invocation))?.chrome?.toolbarButtons.refresh() }
         })
+        ActionTargetReasons.set(toggleDevTools, in: registry, checksFocusedTargetForShortcut: true) { invocation in
+            DevToolsHandlers.noTargetReason(context, invocation: invocation)
+        }
+        ActionTargetTitles.setPaletteReason(toggleDevTools, in: registry) { DevToolsHandlers.noTargetReason(context) }
         registry.bind("showBrowserJavaScriptConsole", unavailable: { DevToolsHandlers.noTargetReason(context) }, run: {
             try DevToolsHandlers.target($0, context).showConsole()
         })

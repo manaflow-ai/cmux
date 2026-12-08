@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextBridge
+import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextPalette
 @testable import CmuxNextTabs
@@ -28,12 +29,16 @@ struct TabSelectionActionsTests {
     private static func select(_ range: ClosedRange<Int>, in pane: PaneController) async throws -> [StripTabID] {
         let ids = pane.stripModel.orderedTabs.map(\.id)
         for (id, click) in [(ids[range.lowerBound], TabMultiSelection.Click.plain), (ids[range.upperBound], .range)] {
-            if let next = pane.stripModel.click(id, click) { pane.select(next) }
-            try await PinnedPageTests.until({ pane.stripModel.selectedID == id })
+            try await select(id, with: click, in: pane)
         }
         let selected = Array(ids[range])
         try await PinnedPageTests.until({ pane.stripModel.selectedTabIDs == selected }, report: { "selected \(pane.stripModel.selectedTabIDs)" })
         return selected
+    }
+
+    private static func select(_ id: StripTabID, with click: TabMultiSelection.Click, in pane: PaneController) async throws {
+        if let next = pane.stripModel.click(id, click) { pane.select(next) }
+        try await PinnedPageTests.until({ pane.stripModel.selectedID == id })
     }
 
     private static func rows(_ menu: NSMenu) -> [NSMenuItem] {
@@ -55,17 +60,88 @@ struct TabSelectionActionsTests {
         return groups.count == 1 && !groups.contains(nil)
     }
 
-    @Test func theTabMenuGroupsEverySelectedTab() async throws {
+    @Test(arguments: [false, true]) func theTabMenuGroupsEverySelectedTab(fromSubmenu: Bool) async throws {
         try await PinnedPageTests.withApp { services, connection in
             let pane = try await Self.pane(with: 4, services, connection)
             let ids = try await Self.select(1...3, in: pane)
             let menu = try #require(pane.contextMenu(for: .tab(ids[0], selection: pane.stripModel.contextSelection(for: ids[0]))))
-            let row = try #require(Self.rows(menu).first { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.create" }, "no New Tab Group row")
+            let items = fromSubmenu ? menu.items.compactMap(\.submenu).flatMap(Self.rows) : menu.items
+            let row = try #require(items.first { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.create" }, "no New Tab Group row")
             #expect(row.title == NSMenu.tabSelectionTitle("tabGroup.create", pins: true), "the row does not say it groups the selected tabs")
             let refusal = Self.click(row, services)
             #expect(refusal == nil, "the tab menu's New Tab Group refused: \(refusal ?? "")")
             try await PinnedPageTests.until({ Self.grouped(ids, in: pane) }, report: { "groups \(ids.map { pane.tab($0)?.tabGroup?.rawValue })" })
             #expect(pane.tab(pane.stripModel.orderedTabs[0].id)?.tabGroup == nil, "an unselected tab joined the group")
+        }
+    }
+
+    @Test func aMixedSelectionOffersRemoveFromGroupOnAnUngroupedTab() async throws {
+        try await PinnedPageTests.withApp { services, connection in
+            let pane = try await Self.pane(with: 4, services, connection)
+            let ids = pane.stripModel.orderedTabs.map(\.id)
+            let ungrouped = ids[1], grouped = ids[2], otherGrouped = ids[3]
+            let invocation = ActionInvocation(arguments: ["tabs": .string([grouped.rawValue, otherGrouped.rawValue].joined(separator: ","))])
+            _ = services.registry.perform("tabGroup.create", invocation: invocation)
+            try await PinnedPageTests.until({ Self.grouped([grouped, otherGrouped], in: pane) })
+
+            try await Self.select(ungrouped, with: .plain, in: pane)
+            let single = try #require(pane.contextMenu(for: .tab(ungrouped, selection: pane.stripModel.contextSelection(for: ungrouped))))
+            #expect(!Self.rows(single).contains { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.removeTab" })
+
+            try await Self.select(grouped, with: .toggle, in: pane)
+            let selection = pane.stripModel.contextSelection(for: ungrouped)
+            #expect(Set(selection) == Set([ungrouped, grouped]))
+            let mixed = try #require(pane.contextMenu(for: .tab(ungrouped, selection: selection)))
+            let row = try #require(Self.rows(mixed).first { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.removeTab" })
+            #expect(row.title == NSMenu.tabSelectionTitle("tabGroup.removeTab", pins: true))
+            #expect(Self.click(row, services) == nil)
+            try await PinnedPageTests.until({ pane.tab(grouped)?.tabGroup == nil })
+            #expect(pane.tab(otherGrouped)?.tabGroup != nil, "an unselected tab left the group")
+        }
+    }
+
+    @Test func theMuteRowFollowsTheSelectedPagesInBothDirections() async throws {
+        try await PinnedPageTests.withApp { services, connection in
+            let pane = try await Self.pane(with: 2, services, connection)
+            let terminal = try #require(pane.stripModel.orderedTabs.first { pane.tab($0.id)?.kind == .pty }?.id)
+            let first = try await MoveToNewWindowTests.browserTab(in: pane.pane, services, connection)
+            let second = try await MoveToNewWindowTests.browserTab(in: pane.pane, services, connection)
+            let other = try await MoveToNewWindowTests.browserTab(in: pane.pane, services, connection)
+            let firstPage = try #require(BrowserTabAudio.page(first.id, in: services.cache))
+            let secondPage = try #require(BrowserTabAudio.page(second.id, in: services.cache))
+            let otherPage = try #require(BrowserTabAudio.page(other.id, in: services.cache))
+            firstPage.setAudioMuted(true)
+            secondPage.setAudioMuted(false)
+            otherPage.setAudioMuted(false)
+            try await PinnedPageTests.until({ [first.id, second.id, other.id].allSatisfy { pane.orderedIDs.contains(StripTabID($0)) } })
+
+            try await Self.select(terminal, with: .plain, in: pane)
+            try await Self.select(StripTabID(first.id), with: .toggle, in: pane)
+            try await Self.select(StripTabID(second.id), with: .toggle, in: pane)
+            func muteRow(on id: StripTabID) throws -> NSMenuItem {
+                let selection = pane.stripModel.contextSelection(for: id)
+                #expect(Set(selection) == Set([terminal, StripTabID(first.id), StripTabID(second.id)]))
+                let menu = try #require(pane.contextMenu(for: .tab(id, selection: selection)))
+                return try #require(Self.rows(menu).first { ActionRegistry.menuRun(of: $0)?.id == BrowserTabAudio.toggleActionID })
+            }
+
+            // The row on the already muted tab says what clicking it does to both pages.
+            let mute = try muteRow(on: StripTabID(first.id))
+            #expect(mute.title == "Mute Tabs")
+            #expect(Self.click(mute, services) == nil)
+            #expect(firstPage.state.isAudioMuted && secondPage.state.isAudioMuted)
+            #expect(!otherPage.state.isAudioMuted, "an unselected browser tab was muted")
+
+            // A right-click on the selection's terminal offers the same action.
+            let unmute = try muteRow(on: terminal)
+            #expect(unmute.title == "Unmute Tabs")
+            #expect(Self.click(unmute, services) == nil)
+            #expect(!firstPage.state.isAudioMuted && !secondPage.state.isAudioMuted)
+            #expect(!otherPage.state.isAudioMuted)
+
+            // The tab strip's speaker still toggles only the tab that owns it.
+            _ = services.registry.perform(BrowserTabAudio.toggleActionID, invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: first.id)))
+            #expect(firstPage.state.isAudioMuted && !secondPage.state.isAudioMuted)
         }
     }
 

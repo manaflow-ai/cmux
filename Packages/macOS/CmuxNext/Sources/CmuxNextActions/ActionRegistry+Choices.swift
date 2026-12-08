@@ -13,7 +13,7 @@ extension ActionRegistry {
         guard let title = title(for: descriptor.id), let action = action(for: descriptor.id),
               Self.isAvailable(descriptor, in: context, debugActionsOffered: debugActions.offeredToPerson), action.isEnabled()
         else { return nil }
-        let trailer = choiceTrailer(for: descriptor.id, target: target, in: context)
+        let trailer = choiceTrailer(for: descriptor.id, target: target, in: context, arguments: arguments)
         // A row with a trailer shows with no values listed too (Add Tab to Group > Add Tab to New Group), so its
         // first listable target argument stands in when nothing lists it here.
         guard let (argument, cases, current) = ActionTargetChoices.resolve(descriptor, target: target, in: self)
@@ -68,14 +68,15 @@ extension ActionRegistry {
 
     /// The row a choices submenu always ends with, under its own title (Move Workspace to Group >
     /// Move Workspace to New Group, never confused with a group named "New Group"), run on the same
-    /// target; nil when the choices have none or it is not bound and enabled here.
-    private func choiceTrailer(for id: ActionID, target: ActionTargetRef?, in context: ActionContext) -> NSMenuItem? {
+    /// target and menu arguments; nil when the choices have none or it is not bound and enabled here.
+    private func choiceTrailer(for id: ActionID, target: ActionTargetRef?, in context: ActionContext,
+                               arguments: [String: ActionValue]) -> NSMenuItem? {
         guard let trailerID = ContextMenuEssentials.choiceTrailers[id], let descriptor = descriptor(for: trailerID),
               Self.isAvailable(descriptor, in: context, debugActionsOffered: debugActions.offeredToPerson), action(for: trailerID)?.isEnabled() == true,
               let item = makeMenuItem(for: trailerID) else { return nil }
         item.keyEquivalent = ""
         item.keyEquivalentModifierMask = []
-        item.representedObject = ActionMenuPayload(id: descriptor.id, target: target, arguments: [:])
+        item.representedObject = ActionMenuPayload(id: descriptor.id, target: target, arguments: arguments)
         return item
     }
 }

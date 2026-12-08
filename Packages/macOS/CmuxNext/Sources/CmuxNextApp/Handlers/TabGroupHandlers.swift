@@ -18,7 +18,12 @@ enum TabGroupHandlers {
         let gate = ctx.needs(DaemonCapability.tabGroups.rawValue)
         func bind(_ id: ActionID, _ invoke: @escaping @MainActor (ActionInvocation) -> Void) { registry.bind(id, unavailable: gate, invoke: invoke) }
         bindMembership(bind, ctx)
-        ActionTargetVisibility.hide("tabGroup.removeTab", in: registry) { run in run.target.flatMap { $0.kind == .tab ? ctx.targetTab($0.id, run) : nil }.map { $0.0.tabGroup == nil } ?? false }
+        ActionTargetVisibility.hide("tabGroup.removeTab", in: registry) { [weak registry] run in
+            guard run.target?.kind == .tab, let registry else { return false }
+            return registry.withoutRefusals {
+                ctx.actionTabs(run)?.tabs.allSatisfy { $0.tabGroup == nil } ?? false
+            }
+        }
         // A pinned tab never joins a group, and Add Tab to Group… asks for another group: with neither the row says why, never refuses a click.
         ctx.setTargetReason("tabGroup.create") { run in ctx.actionTabs(run).flatMap { TabGroupWrites.pinnedRefusal(for: $0.tabs) } }
         ctx.setTargetReason("tabGroup.addTab") { run in ctx.actionTabs(run).flatMap { TabGroupWrites.pinnedRefusal(for: $0.tabs) } ?? (run["group"] != nil ? nil : ctx.daemonTab(run).flatMap { TabGroupWrites.joinRefusal(for: $0.tab, in: ctx.services.daemon(for: $0.pane).store) }) }

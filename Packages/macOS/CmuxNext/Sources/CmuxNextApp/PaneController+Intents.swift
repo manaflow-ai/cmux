@@ -437,7 +437,8 @@ extension PaneController {
         guard let tab, tab.kind == .browser else {
             // Hibernation discards a page; a terminal has none (Restart only once its shell ended).
             // Reload, Mute and Picture in Picture are a page's rows (Chrome's Reload, Mute Site).
-            let pageRows: Set<ActionID> = ["hibernateTab", "wakeTab", "neverHibernateSite", "toggleTabAudioMute", "reloadTab", PictureInPictureHandlers.actionID]
+            var pageRows: Set<ActionID> = ["hibernateTab", "wakeTab", "neverHibernateSite", "reloadTab", PictureInPictureHandlers.actionID]
+            if !ActionInvocation(arguments: arguments).actsOnTabSelection { pageRows.insert(BrowserTabAudio.toggleActionID) }
             let entries = registry.contextMenuEntries(for: .tab, removing: kept.union(pageRows).union(TabRestart.hiddenMenuItems(tab)).union(CloudMove.hiddenMenuItems(tab)))
             return registry.makeContextMenu(for: .tab, target: target, entries: entries, arguments: arguments, customize: true, machineID: machineID)
         }
