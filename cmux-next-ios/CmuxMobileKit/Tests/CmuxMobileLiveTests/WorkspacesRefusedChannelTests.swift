@@ -78,6 +78,7 @@ import Testing
     /// The words show only while the link is up and the list is not live.
     @Test func aRefusalIsNotSaidOverALiveList() {
         let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+        store.tracksMacData = true
         store.macConnection["m1"] = .connected
         store.setWorkspacesRefusal(.needsPairing, macID: "m1")
         store.handleMacData(.received(count: 3), macID: "m1")

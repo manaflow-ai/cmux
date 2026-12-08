@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
@@ -98,3 +99,4 @@ extension LiveCoordinator {
         }
     }
 }
+#endif
