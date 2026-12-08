@@ -158,6 +158,27 @@ pub(crate) fn end_for_test() {
     state.quiet.send_replace(false);
 }
 
+/// Serializes unit tests that mutate the process-global [`state`] and resets quiet before and after.
+#[cfg(all(test, acpmux_tests_rest))]
+pub(crate) struct TestGuard {
+    _lock: tokio::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+impl Drop for TestGuard {
+    fn drop(&mut self) {
+        end_for_test();
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+pub(crate) async fn lock_for_test() -> TestGuard {
+    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    let lock = LOCK.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
+    end_for_test();
+    TestGuard { _lock: lock }
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
@@ -187,6 +208,7 @@ mod tests {
 
     #[tokio::test]
     async fn enter_closes_every_pool_and_wakes_every_waiter() {
+        let _guard = lock_for_test().await;
         let pool = std::sync::Arc::new(Pool(Default::default()));
         register(std::sync::Arc::downgrade(&pool) as Weak<dyn Quiets>);
         let waiter = tokio::spawn(entered());

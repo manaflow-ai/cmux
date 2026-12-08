@@ -786,13 +786,7 @@ async fn pause_quiet_cancels_memory_watch_and_closes_socket() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    struct ResetQuiet;
-    impl Drop for ResetQuiet {
-        fn drop(&mut self) {
-            crate::pause_quiet::end_for_test();
-        }
-    }
-    let _reset = ResetQuiet;
+    let _guard = crate::pause_quiet::lock_for_test().await;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
