@@ -213,7 +213,9 @@ export function parseBackends(answer: unknown): HomeChiefBackend[] {
       const enrichModel = (m: HomeChiefBackend["models"][number]): HomeChiefBackend["models"][number] => {
         const ref = catalogById.get(m.id) ?? catalogById.get(m.id.split("/").pop() ?? "");
         const efforts = sortEfforts(m.efforts.length > 0 ? m.efforts : (ref?.efforts ?? []));
-        const defaultEffort = m.defaultEffort ?? ref?.defaultEffort;
+        const defaultEffort =
+          m.defaultEffort ??
+          (ref?.defaultEffort && efforts.includes(ref.defaultEffort) ? ref.defaultEffort : undefined);
         const label =
           ref?.shortName ||
           (m.name && m.name !== m.id

@@ -94,7 +94,7 @@ for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
 }
 
 const CHIEF_SUMMARIES: Readonly<Record<string, string>> = {
-  "home.chiefBubbleStyle": "Choose iMessage bubbles or flat rows in Chief chat.",
+  "home.chiefBubbleStyle": "Choose iMessage or theme colors for Chief chat bubbles.",
   "home.feedInChief": "Include workspace activity updates inside Chief chat.",
   "home.bubbleColors.sent": "Background color for messages you send to the Chief.",
   "home.bubbleColors.sentText": "Text color for messages you send to the Chief.",

@@ -72,13 +72,13 @@ function defaultBubbleHex(key: string, bubbleStyle: unknown): string | null {
   if (bubbleStyle !== "theme") {
     switch (key) {
       case "home.bubbleColors.sent":
-        return "#0284FE";
+        return "#0284FE"; // colour-allow: iMessage sent bubble default hex
       case "home.bubbleColors.sentText":
-        return "#FFFFFF";
+        return "#FFFFFF"; // colour-allow: iMessage sent bubble text default hex
       case "home.bubbleColors.received":
-        return dark ? "#3B3B3D" : "#E9E9EB";
+        return dark ? "#3B3B3D" : "#E9E9EB"; // colour-allow: iMessage received bubble default hex
       case "home.bubbleColors.receivedText":
-        return dark ? "#E1E1E1" : "#242424";
+        return dark ? "#E1E1E1" : "#242424"; // colour-allow: iMessage received bubble text default hex
       default:
         return null;
     }

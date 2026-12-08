@@ -316,21 +316,6 @@ final class NotificationCenterService {
         type(text, into: located)
     }
 
-    /// Pastes `text` into `located`'s terminal, then Return as its own key, on the tab's own machine (a
-    /// Cloud terminal's input goes over its link): a reply answered the tab, so it is read. False for a non-terminal.
-    @discardableResult
-    func type(_ text: String, into located: LocatedTab) -> Bool {
-        guard let services, !text.isEmpty, located.tab.kind == .pty else { return false }
-        let target = located.tab.surface
-        services.daemon(for: located.pane).send("notification-reply") { connection in
-            try await connection.send(target, text: text, paste: true)
-            try await connection.send(target, text: "\r")
-        }
-        note("reply \(located.tab.id)")
-        acknowledge(located.tab)
-        return true
-    }
-
     /// A banner's Mark as Read: reads the tab of `surface` in place (no window, no focus change),
     /// as a dismiss verb does.
     func markRead(banner: String, surface: SurfaceID?, in store: DaemonStore) {

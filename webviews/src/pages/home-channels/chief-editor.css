@@ -85,7 +85,7 @@
   flex-direction: column;
   min-width: 0;
   border: 1px solid var(--ce-line);
-  border-radius: var(--ds-radius-xl);
+  border-radius: var(--ds-radius-xl); /* concentric-allow: matches Settings .group card radius */
   background: var(--ce-card-bg);
   overflow: clip;
 }
@@ -330,7 +330,7 @@ fieldset.ce-grant > legend.ce-label {
 .ce-select-button {
   min-width: 0;
   border: 1px solid var(--ce-line);
-  border-radius: var(--ds-radius-md);
+  border-radius: var(--ds-radius-control);
   background: var(--ce-fill);
 }
 .ce-select-button:hover:not(:disabled) {
@@ -414,7 +414,6 @@ fieldset.ce-grant > legend.ce-label {
   color: #ffffff; /* colour-allow: MonogramAvatar white initials */
   overflow: hidden;
   cursor: default;
-  transition: transform var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out);
 }
 .ce-picture-overlay {
   position: absolute;
@@ -446,9 +445,8 @@ fieldset.ce-grant > legend.ce-label {
   opacity: 1;
   visibility: visible;
 }
-.ce-picture:active:not(:disabled) {
-  /* pressed-state: tactile avatar click feedback */
-  transform: scale(0.96);
+.ce-picture:active:not(:disabled) .ce-picture-overlay {
+  background: rgb(13 13 13 / 0.68); /* colour-allow: pressed dark camera scrim */
 }
 .ce-picture[data-dragging] {
   outline: 1.5px dashed var(--ce-text);
@@ -534,8 +532,7 @@ fieldset.ce-grant > legend.ce-label {
     background-color var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out),
     border-color var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out),
     color var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out),
-    box-shadow var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out),
-    transform var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out);
+    box-shadow var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out);
 }
 .ce-chip-input {
   position: absolute;
@@ -563,8 +560,6 @@ fieldset.ce-grant > legend.ce-label {
   }
 }
 .ce-chip:active {
-  /* pressed-state: tactile chip press feedback matching Settings segmented control & subtle buttons */
-  transform: scale(0.965);
   background: color-mix(in srgb, var(--ce-text) 6%, var(--look-control-fill-hover, var(--ds-color-pressed, var(--ce-hover))));
   box-shadow: none;
 }
@@ -584,8 +579,7 @@ fieldset.ce-grant > legend.ce-label {
   color: var(--ce-on-text);
   transition:
     background-color var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out),
-    border-color var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out),
-    transform var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out);
+    border-color var(--cmux-motion-micro, 100ms) var(--cmux-ease-out, ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .ce-chip:not([data-checked]):hover .ce-chip-mark {
@@ -597,9 +591,6 @@ fieldset.ce-grant > legend.ce-label {
   background: var(--ce-good);
   color: var(--ce-on-text);
 }
-.ce-chip:active .ce-chip-mark {
-  transform: scale(0.92);
-}
 .ce-chip-label {
   white-space: nowrap;
 }
@@ -608,16 +599,9 @@ fieldset.ce-grant > legend.ce-label {
   pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ce-picture,
-  .ce-picture-overlay,
   .ce-chip,
   .ce-chip-mark {
     transition: none;
-  }
-  .ce-picture:active,
-  .ce-chip:active,
-  .ce-chip:active .ce-chip-mark {
-    transform: none;
   }
 }
 /* Bring your own kind picker: segmented track matching Settings' segmented control. */

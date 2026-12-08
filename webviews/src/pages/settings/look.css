@@ -3911,7 +3911,7 @@
 /* Chief editor inside Settings > Chief: inherits the refined card surface and tactile controls. */
 :root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-card {
   border: 1px solid var(--look-card-border);
-  border-radius: var(--look-card-radius);
+  border-radius: var(--look-card-radius); /* concentric-allow: matches Settings .group card radius */
   background: var(--look-card-fill);
   box-shadow: var(--look-card-shadow);
 }

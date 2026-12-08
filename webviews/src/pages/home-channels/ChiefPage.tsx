@@ -142,11 +142,15 @@ export function ChiefPage({
     !harnessWaits &&
     (!embedded || profileDirty);
   const lastRev = useRef(chief?.rev);
+  const toolsSeq = useRef(0);
+  const engineSeq = useRef(0);
+  const pendingTools = useRef(0);
+  const pendingEngine = useRef(0);
   useEffect(() => {
     if (!embedded || !chief || chief.rev === lastRev.current) return;
     lastRev.current = chief.rev;
-    setGrant(grantOf(chief));
-    setEngine(engineOf(chief));
+    if (pendingTools.current === 0) setGrant(grantOf(chief));
+    if (pendingEngine.current === 0) setEngine(engineOf(chief));
     if (!profileDirty) setProfile(profileOf(chief));
   }, [embedded, chief, profileDirty]);
   const field = (key: keyof HomeChiefProfile) => (value: string) => setProfile((p) => ({ ...p, [key]: value }));
@@ -156,11 +160,16 @@ export function ChiefPage({
     const nextGrant = { ...before, [key]: nextList };
     setGrant(nextGrant);
     if (embedded && chief && grants && key === "tools") {
+      const seq = ++toolsSeq.current;
+      pendingTools.current += 1;
       setError(undefined);
       void service
         .update(chief, { profile: profileOf(chief), grant: { tools: nextList }, picture: undefined })
         .then((ok) => {
-          if (!ok) setGrant(before);
+          if (!ok && seq === toolsSeq.current) setGrant(before);
+        })
+        .finally(() => {
+          pendingTools.current -= 1;
         });
     }
   };
@@ -227,10 +236,17 @@ export function ChiefPage({
       if (!commit) return;
       const patch = engineChange(chief, next);
       if (Object.keys(patch).length === 0) return;
+      const seq = ++engineSeq.current;
+      pendingEngine.current += 1;
       setError(undefined);
-      void service.update(chief, { profile: profileOf(chief), engine: patch, picture: undefined }).then((ok) => {
-        if (!ok) setEngine(before);
-      });
+      void service
+        .update(chief, { profile: profileOf(chief), engine: patch, picture: undefined })
+        .then((ok) => {
+          if (!ok && seq === engineSeq.current) setEngine(before);
+        })
+        .finally(() => {
+          pendingEngine.current -= 1;
+        });
       return;
     }
     if (next.harness !== before.harness) runCheck(next.harness);
@@ -273,6 +289,7 @@ export function ChiefPage({
     void done
       .then((ok) => {
         if (ok && embedded) {
+          setProfile((p) => ({ ...p, name: p.name.trim(), role: p.role.trim() }));
           setImage(undefined);
           setPlacing(undefined);
         }

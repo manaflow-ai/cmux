@@ -56,29 +56,16 @@ function computeSetupHarnesses(models: ModelsState | null, harnesses: HarnessesS
   return ready;
 }
 
-const MEMORY = "chiefs";
-type Seen = {
-  chiefs: HomeChief[];
-  canCreate: boolean;
-  pictures: ReadonlyMap<string, string>;
-  unavailable: boolean;
-};
-
 export function ChiefsCard(_props: { focus?: string | null }) {
   const store = useStore();
   const router = useSettingsRouter();
   const { models, harnesses } = useSettingsState();
   const host = useMemo(() => new ChiefHost(store.chiefCalls), [store]);
   const strings = useMemo(settingsStrings, []);
-  const [account] = useState(() => store.cardAccount());
-  const [seen] = useState(() => store.recallCard<Seen>(MEMORY));
-  const [chiefs, setChiefs] = useState<HomeChief[] | undefined>(seen?.chiefs);
-  const [canCreate, setCanCreate] = useState(seen?.canCreate ?? false);
-  const [pictures, setPictures] = useState<ReadonlyMap<string, string>>(() => seen?.pictures ?? new Map());
-  const [unavailable, setUnavailable] = useState(seen?.unavailable ?? false);
-  useEffect(() => {
-    if (chiefs) store.rememberCard(MEMORY, account, { chiefs, canCreate, pictures, unavailable } satisfies Seen);
-  }, [store, account, chiefs, canCreate, pictures, unavailable]);
+  const [chiefs, setChiefs] = useState<HomeChief[] | undefined>();
+  const [canCreate, setCanCreate] = useState(false);
+  const [pictures, setPictures] = useState<ReadonlyMap<string, string>>(new Map());
+  const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const load = useCallback(async () => {
     try {

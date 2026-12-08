@@ -260,9 +260,6 @@ export function ChiefBackendPicker({
               onChange={(event) =>
                 onChange({ ...engine, harness: effectiveHarness, model: event.target.value.trim() }, false)
               }
-              onBlur={(event) =>
-                onChange({ ...engine, harness: effectiveHarness, model: event.target.value.trim() }, true)
-              }
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
