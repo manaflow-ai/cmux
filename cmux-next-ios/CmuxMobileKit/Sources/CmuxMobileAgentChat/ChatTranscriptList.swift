@@ -1004,7 +1004,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// the chat's top (`ChatKeyboardDock.topIntent`): the page before it is asked for, unless one
     /// is being read or is waiting to go in.
     func readOlderForTop() -> Bool {
-        guard source.pagesHistory, loaded, store.hasEarlierHistory else { return false }
+        guard source.pagesHistory, loaded else { return false }
+        // The chat's first page has no page before it, and its turns still wait for their layouts
+        // before they go in: the jump is over only when they are in.
+        guard store.hasEarlierHistory else { return steadyWaitingTurns > 0 }
         if steadyWaitingTurns == 0 { store.loadEarlier() }
         return true
     }
