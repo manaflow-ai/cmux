@@ -80,7 +80,6 @@ pub(crate) mod computer_use_relay;
 pub mod conn_auth;
 pub(crate) mod conn_capture;
 pub(crate) mod conn_handover;
-mod prompt_carry;
 mod connection_loop;
 #[cfg(test)]
 #[path = "connection_token_tests.rs"]
@@ -99,6 +98,7 @@ mod fanout_encode_tests;
 #[cfg(test)]
 #[path = "fanout_row_tests.rs"]
 mod fanout_row_tests;
+mod prompt_carry;
 mod read_grant;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
@@ -483,6 +483,13 @@ enum Transport {
         provisioner: bool,
         /// What a take-over needs to capture this connection (`conn_capture.rs`).
         movable: Option<Arc<conn_handover::Movable>>,
+    },
+    /// A paired phone's daemon lane on the unix socket (`phone_lane.rs`): served by the phone's
+    /// own pairing record as `served` read it, and only while the store still says so
+    /// (`pairing::gate`).
+    PhoneLane {
+        name: String,
+        served: crate::pairing::PhoneLane,
     },
 }
 

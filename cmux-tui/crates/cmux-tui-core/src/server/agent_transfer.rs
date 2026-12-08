@@ -1137,7 +1137,10 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
     // `agent-session-start` does: a Cloud machine that has run no chat yet has none up, and the
     // move would stop there. Every other verb belongs to a move already under way.
     let opened = if matches!(prepared, Prepared::Receive { .. } | Prepared::Preflight { .. }) {
-        agent_session_start::connect(mux, socket).map_err(drop)
+        let own = super::agent_session_attach::agent_session_link::AcpmuxSocket::local(
+            socket.to_path_buf(),
+        );
+        agent_session_start::connect(mux, &own).map_err(drop)
     } else {
         AcpmuxLink::connect(socket, |_| {}).map_err(drop)
     };

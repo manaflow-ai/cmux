@@ -714,12 +714,36 @@ const REMOTE_MARK_WAIT: Duration = Duration::from_secs(10);
 /// (rewritten the same way by the lane's policy) can come too late, or never. The answer is
 /// hostd's, never the phone's. A refused or missing answer refuses the channel: without the mark
 /// the phone would see what the Mac keeps off remote devices.
-async fn mark_remote<R, W>(reader: &mut R, write: &mut W, device: &str, label: &str) -> Result<(), Refusal>
+///
+/// A phone's lane (`lane: Lane::Phone`) also declares [`PHONE_LANE_CAPABILITY`]: the daemon then
+/// names this phone on each link it opens to acpmux for the lane's agent verbs, and acpmux serves
+/// those by the phone's own Full access on this Mac (T45; cmux-tui `agent_session_link.rs`). A
+/// machine peer's lane does not: it is not a phone, and acpmux has no phone record for it.
+async fn mark_remote<R, W>(
+    reader: &mut R,
+    write: &mut W,
+    device: &str,
+    lane: Lane,
+    label: &str,
+) -> Result<(), Refusal>
 where
     R: tokio::io::AsyncBufRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
-    mark_remote_within(reader, write, device, label, REMOTE_MARK_WAIT).await
+    mark_remote_within(reader, write, device, lane, label, REMOTE_MARK_WAIT).await
+}
+
+/// The capability hostd's mark declares on a paired phone's daemon lane (cmux-tui
+/// `agent_session_link::PHONE_LANE_CAPABILITY`).
+pub const PHONE_LANE_CAPABILITY: &str = "phone-lane-v1";
+
+/// Whose daemon lane hostd marks ([`mark_remote`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lane {
+    /// A paired phone's.
+    Phone,
+    /// A paired machine peer's.
+    Machine,
 }
 
 /// [`mark_remote`], waiting at most `wait` for the daemon's answer (tests shorten it).
@@ -727,6 +751,7 @@ async fn mark_remote_within<R, W>(
     reader: &mut R,
     write: &mut W,
     device: &str,
+    lane: Lane,
     label: &str,
     wait: Duration,
 ) -> Result<(), Refusal>
@@ -740,8 +765,11 @@ where
         "id": REMOTE_MARK_ID,
         "remote": true,
         "device_id": device,
-    })
-    .to_string();
+    });
+    if lane == Lane::Phone {
+        request["capabilities"] = serde_json::json!([PHONE_LANE_CAPABILITY]);
+    }
+    let mut request = request.to_string();
     request.push('\n');
     write.write_all(request.as_bytes()).await.map_err(|e| unavailable(&e.to_string()))?;
     timeout(wait, async {
@@ -784,8 +812,8 @@ async fn splice(
     // A machine peer's group, pin and place requests are checked against the Mac's own state.
     let machine = matches!(policy, LinePolicy::Machine(_));
     let reply_phone = match &policy {
-        LinePolicy::Daemon(daemon) => Some(daemon.device_id().to_owned()),
-        LinePolicy::Machine(machine) => Some(machine.device_id().to_owned()),
+        LinePolicy::Daemon(daemon) => Some((daemon.device_id().to_owned(), Lane::Phone)),
+        LinePolicy::Machine(machine) => Some((machine.device_id().to_owned(), Lane::Machine)),
         LinePolicy::Chief(_) => None,
     };
     let socket = UnixStream::connect(path)
@@ -797,8 +825,8 @@ async fn splice(
     // The Chief lane is unmarked: it reaches the Chief's conversation owner (`cmux-chief-*`,
     // chief_policy.rs), a session of conversations the person opens as on the Mac, never the
     // Mac's workspaces where an incognito one lives.
-    if let Some(device) = &reply_phone {
-        mark_remote(&mut daemon_reader, &mut daemon_write, device, label).await?;
+    if let Some((device, lane)) = &reply_phone {
+        mark_remote(&mut daemon_reader, &mut daemon_write, device, *lane, label).await?;
     }
     let (lines_tx, mut lines_rx) = mpsc::channel::<Vec<u8>>(256);
     // The daemon lane: the phone's terminal size claims, released when it
@@ -984,7 +1012,7 @@ async fn splice(
                 // A reply to a terminal notification is answered locally. Keep it
                 // in the input task so it cannot be confused with an ordinary rewrite.
                 if matches!(verdict, Verdict::Forward)
-                    && let (Some(path), Some(phone)) = (&terminal_folders, &reply_phone)
+                    && let (Some(path), Some((phone, _))) = (&terminal_folders, &reply_phone)
                     && is_notification_reply(&line)
                 {
                     let mut answer = crate::mailbox_apply::answer_notification_reply(
@@ -2475,9 +2503,11 @@ mod tests {
         assert_eq!(lines[1]["cmd"], "list-workspaces");
     }
 
-    /// T45: the mark is one `set-client-info` with `remote: true` and the link's device id, and it
-    /// is done only when the daemon answers it; a refusal, or a daemon that closes first, refuses
-    /// the channel, so no phone line reaches a connection the daemon treats as the Mac's own.
+    /// T45: the mark is one `set-client-info` with `remote: true`, the link's device id and, on a
+    /// phone's lane, the phone lane capability (the daemon then names the phone to acpmux, which
+    /// applies its Full access); it is done only when the daemon answers it; a refusal, or a daemon
+    /// that closes first, refuses the channel, so no phone line reaches a connection the daemon
+    /// treats as the Mac's own.
     #[tokio::test]
     async fn the_remote_mark_waits_for_its_answer_and_a_refusal_refuses_the_channel() {
         let mark = |reply: &str| {
@@ -2485,7 +2515,7 @@ mod tests {
             async move {
                 let mut read = std::io::Cursor::new(reply.into_bytes());
                 let mut write = Vec::new();
-                let result = mark_remote(&mut read, &mut write, "phone-7", "main").await;
+                let result = mark_remote(&mut read, &mut write, "phone-7", Lane::Phone, "main").await;
                 let sent: Vec<Value> = String::from_utf8(write)
                     .unwrap()
                     .lines()
@@ -2504,7 +2534,8 @@ mod tests {
         assert_eq!(
             sent,
             [
-                serde_json::json!({"cmd":"set-client-info","id":REMOTE_MARK_ID,"remote":true,"device_id":"phone-7"})
+                serde_json::json!({"cmd":"set-client-info","id":REMOTE_MARK_ID,"remote":true,"device_id":"phone-7",
+                    "capabilities":["phone-lane-v1"]})
             ]
         );
         let refused = format!("{}\n", serde_json::json!({"id":REMOTE_MARK_ID,"ok":false,"error":"no"}));
@@ -2517,10 +2548,32 @@ mod tests {
         let (daemon, hostd) = tokio::io::duplex(1024);
         let (read, mut write) = tokio::io::split(hostd);
         let mut read = BufReader::new(read);
-        let waited =
-            mark_remote_within(&mut read, &mut write, "phone-7", "main", Duration::from_millis(50)).await;
+        let waited = mark_remote_within(
+            &mut read,
+            &mut write,
+            "phone-7",
+            Lane::Phone,
+            "main",
+            Duration::from_millis(50),
+        )
+        .await;
         assert_eq!(waited.unwrap_err().code, "unavailable");
         drop(daemon);
+    }
+
+    /// T45: a machine peer's lane is marked remote with its device id, never as a phone's lane:
+    /// acpmux has no phone record for it, and the daemon names no phone on its links.
+    #[tokio::test]
+    async fn a_machine_lanes_mark_declares_no_phone_lane() {
+        let answered = format!("{}\n", serde_json::json!({"id":REMOTE_MARK_ID,"ok":true,"data":{}}));
+        let mut read = std::io::Cursor::new(answered.into_bytes());
+        let mut write = Vec::new();
+        mark_remote(&mut read, &mut write, "machine-3", Lane::Machine, "main").await.unwrap();
+        let sent: Value = serde_json::from_str(String::from_utf8(write).unwrap().trim()).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({"cmd":"set-client-info","id":REMOTE_MARK_ID,"remote":true,"device_id":"machine-3"})
+        );
     }
 
     #[tokio::test]

@@ -1,0 +1,334 @@
+//! The daemon lane of a paired phone (T45): cmux-tui runs a phone's agent verbs
+//! (`agent-session-*`, `mobile-chat-send`) on links of its own to this daemon's unix socket, and
+//! names the phone first (`_acpmux/phone_lane {device}`, the phone's link id, which the Mac's
+//! mobile host stamped on the daemon connection). Such a link is served by the phone's own pairing
+//! record (`phone-<device>`, the name the Mac app issues it under), as the phone's own credential
+//! is served on the WebSocket listener (`pairing.rs` `origin_of`):
+//!
+//! - Full access on: the unix socket's rights, the Mac app's own, as before;
+//! - Full access off: the Web's rules under the phone's id (asking modes, no folder trust, D13 as
+//!   the owner's phone);
+//! - removed: refused; no record yet: the shared dashboard token's rules, as the mobile host
+//!   serves a phone whose credential has not come.
+//!
+//! A change of the setting, a removal or a new record ends the link (the daemon connects again).
+#![cfg(unix)]
+
+#[path = "support/daemon_env.rs"]
+mod daemon_env;
+// This process runs stand-in agents (the fake agents under tests/).
+const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+
+use acpmux::config::{Config, StoreMode};
+use acpmux::hub::Hub;
+use acpmux::server::{Origin, serve_connection_with};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::sync::mpsc;
+
+const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+const FAKE_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
+/// The phone's link id, as the Mac's mobile host knows it.
+const PHONE: &str = "4F1C2B7A-90D3-4E65-8C21-A1B2C3D4E5F6";
+/// The pairing name the Mac app issues that phone's credential under
+/// (`MobileHostPairedDevices.acpmuxRecordName`).
+const RECORD: &str = "phone-4f1c2b7a-90d3-4e65-8c21-a1b2c3d4e5f6";
+const WAIT: Duration = Duration::from_secs(30);
+
+fn dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("apl-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("work")).unwrap();
+    std::fs::canonicalize(&d).unwrap()
+}
+
+fn hub(d: &Path) -> Arc<Hub> {
+    let mut cfg: Config = serde_json::from_value(json!({
+        "harnesses": {
+            "fakeclaude": {"argv": ["python3", FAKE_CLAUDE], "kind": "claude-stdio"},
+            "ftarget": {"argv": ["python3", FAKE], "family": "target"},
+        },
+        "defaultHarness": "fakeclaude",
+        "permissionPolicy": "ask",
+        "webRoots": [d.join("work")],
+        "webAskingModes": {"target": ["strict"]},
+    }))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = acpmux::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    Hub::new(cfg, store)
+}
+
+/// The daemon's unix socket, served in this process.
+fn socket(hub: &Arc<Hub>, d: &Path) -> PathBuf {
+    let path = d.join("a.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    tokio::spawn(acpmux::server::serve_unix(hub.clone(), listener));
+    path
+}
+
+/// One connection to the unix socket, as cmux-tui's `AcpmuxLink` opens it.
+struct Link {
+    read: BufReader<tokio::net::unix::OwnedReadHalf>,
+    write: tokio::net::unix::OwnedWriteHalf,
+    next: i64,
+}
+
+impl Link {
+    async fn open(path: &Path) -> Self {
+        let (read, write) = UnixStream::connect(path).await.unwrap().into_split();
+        Link { read: BufReader::new(read), write, next: 0 }
+    }
+
+    /// A link that names `device` first, as cmux-tui does for a phone's daemon lane; the answer.
+    async fn phone(path: &Path, device: &str) -> (Self, Value) {
+        let mut link = Self::open(path).await;
+        let answer = link.call("_acpmux/phone_lane", json!({"device": device})).await;
+        (link, answer)
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let id = self.next;
+        let line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        self.write.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+        loop {
+            let mut text = String::new();
+            let read = tokio::time::timeout(WAIT, self.read.read_line(&mut text)).await.unwrap();
+            assert!(read.unwrap() > 0, "{method}: the link ended before its answer");
+            let v: Value = serde_json::from_str(&text).unwrap();
+            if v.get("id").and_then(Value::as_i64) == Some(id) && v.get("method").is_none() {
+                return v;
+            }
+        }
+    }
+
+    /// Whether the daemon ends this link within `within` (its read half reads the end).
+    async fn ends_within(&mut self, within: Duration) -> bool {
+        tokio::time::timeout(within, async {
+            loop {
+                let mut text = String::new();
+                match self.read.read_line(&mut text).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => {}
+                }
+            }
+        })
+        .await
+        .is_ok()
+    }
+
+    async fn prompt(&mut self, s: &str, text: &str) -> Value {
+        let p = json!({"sessionId": s, "prompt": [{"type": "text", "text": text}]});
+        self.call("session/prompt", p).await
+    }
+}
+
+/// An in-process unix socket client (the Mac's own: Origin::Local).
+struct Local(mpsc::Sender<String>, mpsc::Receiver<String>, i64);
+
+impl Local {
+    fn new(hub: &Arc<Hub>) -> Self {
+        let (in_tx, in_rx) = mpsc::channel(64);
+        let (out_tx, out_rx) = mpsc::channel(4096);
+        tokio::spawn(serve_connection_with(hub.clone(), in_rx, out_tx, Origin::Local));
+        Local(in_tx, out_rx, 0)
+    }
+
+    async fn call(&mut self, m: &str, params: Value) -> Value {
+        self.2 += 1;
+        let id = self.2;
+        let line = json!({"jsonrpc": "2.0", "id": id, "method": m, "params": params});
+        self.0.send(line.to_string()).await.unwrap();
+        loop {
+            let line = tokio::time::timeout(WAIT, self.1.recv()).await.unwrap().unwrap();
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v.get("id").and_then(Value::as_i64) == Some(id) && v.get("method").is_none() {
+                return v;
+            }
+        }
+    }
+
+    /// A Claude chat the Mac started: the stand-in runs `bypassPermissions`, a mode that does not
+    /// ask, after its first turn.
+    async fn mac_chat(&mut self, d: &Path) -> String {
+        let p = json!({"cwd": d.join("work"), "mcpServers": [], "_meta": {"acpmux": {"harness": "fakeclaude"}}});
+        let r = self.call("session/new", p).await;
+        let s = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
+        let p = json!({"sessionId": s, "prompt": [{"type": "text", "text": "hello"}]});
+        assert!(self.call("session/prompt", p).await.get("error").is_none());
+        s
+    }
+}
+
+fn reason(v: &Value) -> &str {
+    v["error"]["data"]["reason"].as_str().unwrap_or_default()
+}
+
+/// The workspace the app tab opens in.
+const WORKSPACE: &str = "8d0f4c2e-6b1a-4f3e-9c7d-2a5b8e1f0c34";
+
+/// The app tab start's own `session/new` (cmux-tui `agent_session_start_app_tab.rs`): no policy,
+/// so the start level decides for the Mac.
+fn app_tab_new(d: &Path, harness: &str) -> Value {
+    json!({"cwd": d.join("work"), "mcpServers": [],
+        "_meta": {"acpmux": {"harness": harness, "workspaceId": WORKSPACE}}})
+}
+
+/// The phone's own record, issued as the Mac app issues it, with its Full-access setting.
+fn paired(hub: &Hub, full_access: bool) -> String {
+    let (device, _) = hub.pairing.issue_phone(RECORD).unwrap();
+    if !full_access {
+        hub.pairing.set_full_access(&device.id, false).unwrap();
+    }
+    device.id
+}
+
+/// Full access off: the phone's daemon lane is held to the Web's rules, as its own credential is.
+/// A prompt into a chat the Mac runs in a mode that does not ask, a mode switch out of the asking
+/// modes, a folder trust answer: refused, as on the phone's own lane. A chat it starts (the app
+/// tab start, which names no policy) is started, under the asking policy.
+#[tokio::test]
+async fn full_access_off_holds_the_phones_daemon_lane_to_the_web_rules() {
+    let d = dir("off");
+    let hub = hub(&d);
+    let path = socket(&hub, &d);
+    let mut mac = Local::new(&hub);
+    let s = mac.mac_chat(&d).await;
+    paired(&hub, false);
+    let (mut lane, answer) = Link::phone(&path, PHONE).await;
+    assert_eq!(answer["result"]["origin"], "web", "{answer}");
+    assert_eq!(answer["result"]["fullAccess"], false, "{answer}");
+    let r = lane.prompt(&s, "from the phone").await;
+    assert_eq!(reason(&r), "remote.mode_not_asking", "{r}");
+    let r =
+        lane.call("session/set_mode", json!({"sessionId": s, "modeId": "bypassPermissions"})).await;
+    assert!(r.get("error").is_some(), "a mode that does not ask: {r}");
+    let r = lane.call("acp.trust.set", json!({"cwd": d.join("work"), "level": "trusted"})).await;
+    assert_eq!(reason(&r), "trust.remote", "{r}");
+    // Reading the folder's trust stays.
+    let r = lane.call("acp.trust.get", json!({"cwd": d.join("work")})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    // The app tab start goes on, under the asking policy (not refused).
+    let r = lane.call("session/new", app_tab_new(&d, "ftarget")).await;
+    let started = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
+    let info = mac.call("_acpmux/info", json!({"sessionId": started})).await;
+    assert_eq!(info["result"]["policy"], "ask", "{info}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The Cloud mobile marker (`via: cloud-mobile`), which the unix socket may stamp on a prompt,
+/// gives an off phone's lane nothing: its prompt is held to the same rule as without it.
+#[tokio::test]
+async fn the_cloud_mobile_marker_gives_an_off_phones_lane_nothing() {
+    let d = dir("marker");
+    let hub = hub(&d);
+    let path = socket(&hub, &d);
+    let mut mac = Local::new(&hub);
+    let s = mac.mac_chat(&d).await;
+    paired(&hub, false);
+    let (mut lane, _) = Link::phone(&path, PHONE).await;
+    let p = json!({"sessionId": s, "prompt": [{"type": "text", "text": "marked"}],
+        "_meta": {"acpmux": {"promptId": "phone-1", "via": "cloud-mobile",
+            "ownerPhone": {"device": PHONE, "fullAccess": true}}}});
+    let r = lane.call("session/prompt", p).await;
+    assert!(r.get("error").is_some(), "the marker ran a prompt in bypassPermissions: {r}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Full access on (the default for a phone): the lane is the unix socket's, the Mac app's own
+/// rights, nothing refused that the Mac app does: the prompt runs, the mode switches, the folder
+/// trust answer is recorded, and the app tab start names no policy.
+#[tokio::test]
+async fn full_access_on_serves_the_phones_daemon_lane_as_the_mac_app() {
+    let d = dir("on");
+    let hub = hub(&d);
+    let path = socket(&hub, &d);
+    let mut mac = Local::new(&hub);
+    let s = mac.mac_chat(&d).await;
+    paired(&hub, true);
+    let (mut lane, answer) = Link::phone(&path, PHONE).await;
+    assert_eq!(answer["result"]["origin"], "local", "{answer}");
+    assert_eq!(answer["result"]["fullAccess"], true, "{answer}");
+    let r = lane.prompt(&s, "from the phone").await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
+    let r = lane.call("session/set_mode", json!({"sessionId": s, "modeId": "plan"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = lane.call("acp.trust.set", json!({"cwd": d.join("work"), "level": "trusted"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = lane.call("session/new", app_tab_new(&d, "ftarget")).await;
+    let started = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
+    let info = mac.call("_acpmux/info", json!({"sessionId": started})).await;
+    assert_eq!(info["result"]["policy"], Value::Null, "the Mac's own start names none: {info}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A removed phone (its record revoked in Settings) is refused at the lane's first line, and a
+/// lane it held open ends with the removal.
+#[tokio::test]
+async fn a_removed_phones_daemon_lane_is_refused_and_ended() {
+    let d = dir("removed");
+    let hub = hub(&d);
+    let path = socket(&hub, &d);
+    let id = paired(&hub, true);
+    let (mut open, answer) = Link::phone(&path, PHONE).await;
+    assert!(answer.get("error").is_none(), "{answer}");
+    hub.pairing.revoke(&id).unwrap();
+    assert!(open.ends_within(Duration::from_secs(5)).await, "the open lane outlived the removal");
+    let (_, answer) = Link::phone(&path, PHONE).await;
+    assert_eq!(reason(&answer), "device.revoked", "{answer}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The person's switch ends an open lane, which was served by the setting it had; the daemon's
+/// next lane is served by the new one.
+#[tokio::test]
+async fn turning_full_access_off_ends_an_open_phone_lane() {
+    let d = dir("toggle");
+    let hub = hub(&d);
+    let path = socket(&hub, &d);
+    let id = paired(&hub, true);
+    let (mut open, _) = Link::phone(&path, PHONE).await;
+    hub.pairing.set_full_access(&id, false).unwrap();
+    assert!(open.ends_within(Duration::from_secs(5)).await, "the lane outlived the switch");
+    let (_, answer) = Link::phone(&path, PHONE).await;
+    assert_eq!(answer["result"]["origin"], "web", "{answer}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A phone whose record the Mac app has not issued yet gets the shared dashboard token's rules,
+/// as the mobile host serves its acpmux channel then; the record's issue ends that lane.
+#[tokio::test]
+async fn a_phone_with_no_record_yet_gets_the_dashboard_rules_until_it_has_one() {
+    let d = dir("unpaired");
+    let hub = hub(&d);
+    let path = socket(&hub, &d);
+    let mut mac = Local::new(&hub);
+    let s = mac.mac_chat(&d).await;
+    let (mut lane, answer) = Link::phone(&path, PHONE).await;
+    assert_eq!(answer["result"]["origin"], "web", "{answer}");
+    let r = lane.prompt(&s, "no record").await;
+    assert_eq!(reason(&r), "remote.local_claude_session", "{r}");
+    paired(&hub, true);
+    assert!(lane.ends_within(Duration::from_secs(5)).await, "the lane outlived the new record");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A link that names no phone is the unix socket's, unchanged (the Mac app's own, an agent's).
+#[tokio::test]
+async fn a_link_that_names_no_phone_is_unchanged() {
+    let d = dir("plain");
+    let hub = hub(&d);
+    let path = socket(&hub, &d);
+    let mut mac = Local::new(&hub);
+    let s = mac.mac_chat(&d).await;
+    paired(&hub, false);
+    let mut link = Link::open(&path).await;
+    let r = link.prompt(&s, "the Mac").await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
+    let _ = std::fs::remove_dir_all(&d);
+}

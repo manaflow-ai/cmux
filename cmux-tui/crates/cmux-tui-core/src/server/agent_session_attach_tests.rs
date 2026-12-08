@@ -265,6 +265,9 @@ pub(super) struct Fixture {
     /// The rows and bytes of every session list the fake answered (`_acpmux/watch` and
     /// `_acpmux/sessions`): what a client read.
     pub(super) list_reads: Arc<Mutex<ListReads>>,
+    /// acpmux refuses a phone's lane (`_acpmux/phone_lane`) with this reason: the phone was
+    /// removed (`device.revoked`). Otherwise it serves the lane (agent_session_phone_lane_tests.rs).
+    pub(super) phone_lane_refusal: Option<&'static str>,
 }
 
 /// What a client read from the fake's session lists.
@@ -325,12 +328,34 @@ fn serve(
     let mut writer = stream.try_clone().unwrap();
     // acpmux takes 2 `_acpmux/typing` a second per connection: the fake refuses the third.
     let mut typing_calls = 0;
+    // The phone this connection's first line named (`_acpmux/phone_lane`): every frame read after
+    // it carries it as `_lane`, so a test sees which connection a request came on.
+    let mut lane: Option<Value> = None;
     for line in BufReader::new(stream).lines() {
         let Ok(line) = line else { return };
         let frame: Value = serde_json::from_str(&line).unwrap();
-        let _ = frames.send(frame.clone());
+        let mut seen = frame.clone();
+        if let Some(phone) = &lane {
+            seen["_lane"] = phone.clone();
+        }
+        let _ = frames.send(seen);
         let id = frame["id"].clone();
         let params = &frame["params"];
+        if frame["method"] == "_acpmux/phone_lane" && lane.is_none() {
+            let reply = match fixture.phone_lane_refusal {
+                Some(reason) => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32003,
+                    "message":"refused","data":{"reason":reason}}}),
+                None => json!({"jsonrpc":"2.0","id":id,
+                    "result":{"origin":"local","fullAccess":true}}),
+            };
+            writeln!(writer, "{reply}").unwrap();
+            if fixture.phone_lane_refusal.is_some() {
+                let _ = writer.shutdown(Shutdown::Both);
+                return;
+            }
+            lane = Some(params["device"].clone());
+            continue;
+        }
         if !fixture.scoped_claude_login
             && matches!(
                 frame["method"].as_str(),

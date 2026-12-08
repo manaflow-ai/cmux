@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use super::agent_session_attach::agent_session_link::{AcpmuxLink, Inbound, LinkError};
+use super::agent_session_attach::agent_session_link::{
+    AcpmuxLink, AcpmuxSocket, Inbound, LinkError,
+};
 use super::*;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 
@@ -59,6 +61,8 @@ pub(super) fn try_handle(
     let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return Some(refuse(writer, id, "unavailable", "acpmux is unavailable"));
     };
+    // A paired phone's daemon lane reaches acpmux as the phone, by its own Full-access setting.
+    let socket = AcpmuxSocket::for_client(mux, client, socket);
     let params = Value::Object(object);
     let local_machine_id = serde_json::to_value(&mux.machine_public_id)
         .ok()
@@ -78,7 +82,7 @@ pub(super) fn try_handle(
     std::thread::spawn(move || {
         let hides = |id: &str| hides_workspace(&workspaces, id);
         let prompt_id = expected_prompt_id;
-        let result = match AcpmuxLink::connect(&socket, move |inbound| {
+        let result = match AcpmuxLink::open(&socket, move |inbound| {
             if let Inbound::Notification(method, notification) = inbound
                 && method == "_acpmux/prompt_accepted"
                 && prompt_id.as_deref() == notification.get("promptId").and_then(Value::as_str)

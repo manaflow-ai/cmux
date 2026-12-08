@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -43,6 +43,51 @@ mod list_source_tests;
 #[cfg(test)]
 #[path = "agent_session_link_tests.rs"]
 mod tests;
+
+/// Declared by the Mac's mobile host on a paired phone's daemon lane, with the phone's link id
+/// (`set-client-info {remote, device_id, capabilities}`, before any line of the phone's): links
+/// this daemon opens to acpmux for that connection's agent verbs name the phone
+/// ([`AcpmuxSocket::for_client`]). Sticky, as every capability is.
+pub const PHONE_LANE_CAPABILITY: &str = "phone-lane-v1";
+
+/// acpmux's first line naming the phone a link serves (acpmux `server/phone_lane.rs`).
+const PHONE_LANE_METHOD: &str = "_acpmux/phone_lane";
+
+/// This machine's acpmux socket, and the paired phone a link to it serves, if any (T45: an
+/// approved phone has the Mac app's rights, and its Full-access switch on the Mac decides how its
+/// agent chats run). A link for a phone's daemon lane names the phone on its first line, so acpmux
+/// serves it by that phone's own pairing record: Full access on as its unix socket (the Mac app's
+/// rights), off under the Web's rules, removed refused. Every other link is the daemon's own.
+/// Not a path: a link for a client's request is opened from one made for that client
+/// ([`AcpmuxSocket::for_client`]), so no such request reaches acpmux as the daemon's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AcpmuxSocket {
+    path: PathBuf,
+    /// The phone's link id, from the mobile host's stamp on the connection (never a request).
+    phone: Option<String>,
+}
+
+impl AcpmuxSocket {
+    /// The daemon's own link (no client's request), or a trusted local client's.
+    pub(crate) fn local(path: PathBuf) -> Self {
+        Self { path, phone: None }
+    }
+
+    /// The link for `client`'s requests: a paired phone's daemon lane
+    /// ([`PHONE_LANE_CAPABILITY`]) names its phone, any other client none.
+    pub(crate) fn for_client(mux: &crate::mux::Mux, client: u64, path: PathBuf) -> Self {
+        Self { path, phone: mux.control_clients().phone_lane_device(client) }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The phone a link to this socket serves, if any.
+    pub(crate) fn phone(&self) -> Option<&str> {
+        self.phone.as_deref()
+    }
+}
 
 /// Largest acpmux line the daemon reads: an attach or events page of
 /// records with big tool outputs stays under it (the daemon then trims the
@@ -111,6 +156,41 @@ fn sort_newest_first(rows: &mut [Value]) {
 /// JSON-RPC's method-not-found code (acpmux `RpcError::method_not_found`).
 const METHOD_NOT_FOUND: i64 = -32601;
 
+/// The phone lane's first line on `stream` and acpmux's answer, read before the link's reader
+/// starts (one short line, read byte by byte so nothing after it is taken).
+fn name_phone(stream: &mut UnixStream, phone: &str) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind, Read as _};
+    let frame = json!({"jsonrpc": "2.0", "id": 0, "method": PHONE_LANE_METHOD,
+        "params": {"device": phone}});
+    stream.write_all(format!("{frame}\n").as_bytes())?;
+    stream.set_read_timeout(Some(CONNECT_TIMEOUT))?;
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    while line.len() < 4096 {
+        match stream.read(&mut byte)? {
+            0 => break,
+            _ if byte[0] == b'\n' => break,
+            _ => line.push(byte[0]),
+        }
+    }
+    stream.set_read_timeout(None)?;
+    let answer: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
+    if answer.get("result").is_some_and(Value::is_object) {
+        return Ok(());
+    }
+    let error = &answer["error"];
+    if error["data"]["reason"] == "device.revoked" {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "this phone was removed from this Mac",
+        ));
+    }
+    if error["code"] == METHOD_NOT_FOUND {
+        return Err(Error::new(ErrorKind::Unsupported, "acpmux serves no phone lane"));
+    }
+    Err(Error::new(ErrorKind::PermissionDenied, "acpmux refused this phone's lane"))
+}
+
 /// What the reader thread hands the link's owner.
 pub(crate) enum Inbound {
     /// A JSON-RPC notification: method and params.
@@ -142,6 +222,28 @@ impl AcpmuxLink {
     ) -> std::io::Result<Arc<Self>> {
         let stream = UnixStream::connect(socket)?;
         stream.set_write_timeout(Some(CONNECT_TIMEOUT))?;
+        Self::serve(stream, on_inbound)
+    }
+
+    /// [`AcpmuxLink::connect`] for whom `socket` says: a phone's lane names the phone first and
+    /// is the phone's from then on. A removed phone's lane is refused
+    /// ([`std::io::ErrorKind::PermissionDenied`]), as is one acpmux cannot serve so (an acpmux
+    /// from before the lane: [`std::io::ErrorKind::Unsupported`]): never the daemon's own instead.
+    pub(crate) fn open(
+        socket: &AcpmuxSocket,
+        on_inbound: impl FnMut(Inbound) + Send + 'static,
+    ) -> std::io::Result<Arc<Self>> {
+        let Some(phone) = socket.phone() else { return Self::connect(&socket.path, on_inbound) };
+        let mut stream = UnixStream::connect(&socket.path)?;
+        stream.set_write_timeout(Some(CONNECT_TIMEOUT))?;
+        name_phone(&mut stream, phone)?;
+        Self::serve(stream, on_inbound)
+    }
+
+    fn serve(
+        stream: UnixStream,
+        on_inbound: impl FnMut(Inbound) + Send + 'static,
+    ) -> std::io::Result<Arc<Self>> {
         let reader = stream.try_clone()?;
         let link = Arc::new(Self {
             stream: Mutex::new(stream),

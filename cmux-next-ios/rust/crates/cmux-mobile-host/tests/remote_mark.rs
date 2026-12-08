@@ -203,8 +203,9 @@ async fn the_mark_reaches_the_daemon_and_is_answered_before_the_phones_first_lin
     };
     assert_eq!(
         lines[0].0,
-        json!({"cmd": "set-client-info", "id": REMOTE_MARK_ID, "remote": true, "device_id": "t45-phone"}),
-        "the connection's first line is hostd's remote mark"
+        json!({"cmd": "set-client-info", "id": REMOTE_MARK_ID, "remote": true, "device_id": "t45-phone",
+            "capabilities": ["phone-lane-v1"]}),
+        "the connection's first line is hostd's remote mark, a phone's lane"
     );
     let (_, phone_arrived) = lines.iter().find(|(line, _)| line["id"] == "p1").unwrap();
     let answered = answered.expect("the mark was answered");

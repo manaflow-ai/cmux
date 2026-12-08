@@ -150,14 +150,25 @@ pub(super) async fn serve_device_as(
 /// machine's (`server/mod.rs`, `Pairing::ended`), so it connects again served as the Web. A
 /// read-only machine reads, nothing else.
 pub(super) fn gate(hub: &Hub, conn: &Conn, m: &str, params: Value) -> Result<Value, RpcError> {
+    // A phone's daemon lane (`phone_lane.rs`) runs only while its record still says what it was
+    // served as; the change also ends the connection, and cmux-tui connects again.
+    if let super::Transport::PhoneLane { name, served } = &conn.transport {
+        let now = hub.pairing.phone_lane(name);
+        if now == crate::pairing::PhoneLane::Removed {
+            return Err(removed_phone());
+        }
+        if &now != served {
+            return Err(RpcError::new(
+                -32003,
+                "this phone's access on this Mac changed: connect again",
+            )
+            .with_data(json!({"reason": "device.full_access_changed"})));
+        }
+    }
     if conn.origin == Origin::LocalApp && conn.auth == ConnAuth::Device {
         let phone = conn.device.as_deref().unwrap_or_default();
         if !hub.pairing.paired_phone(phone) {
-            return Err(RpcError::new(
-                -32003,
-                "this phone was removed from this Mac: pair it again",
-            )
-            .with_data(json!({"reason": "device.revoked"})));
+            return Err(removed_phone());
         }
         if !hub.pairing.full_access(phone) {
             return Err(RpcError::new(
@@ -178,6 +189,12 @@ pub(super) fn gate(hub: &Hub, conn: &Conn, m: &str, params: Value) -> Result<Val
         .with_data(json!({"reason": "read_only"})));
     }
     Ok(crate::pairing::read_only_scrub(m, params))
+}
+
+/// The refusal of a request from a phone the person removed from this Mac.
+pub(super) fn removed_phone() -> RpcError {
+    RpcError::new(-32003, "this phone was removed from this Mac: pair it again")
+        .with_data(json!({"reason": "device.revoked"}))
 }
 
 /// How long a redeeming connection may take to send its one request.

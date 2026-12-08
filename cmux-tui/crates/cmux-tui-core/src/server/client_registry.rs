@@ -475,6 +475,7 @@ impl ClientRegistry {
                 kind: None,
                 identity: ClientIdentityWire::default(),
                 remote_device: false,
+                phone_lane: None,
                 capabilities: HashSet::new(),
                 browser_pointer_owner: None,
                 attached: BTreeMap::new(),
@@ -773,6 +774,10 @@ impl ClientRegistry {
                     // `restart` on the daemon-shutdown notice (disconnect.rs).
                     || capability == super::DAEMON_SHUTDOWN_RESTART_CAPABILITY
                     || capability == "cloud-mobile-chat-v1"
+                    // A paired phone's daemon lane, as the Mac's mobile host marks it
+                    // (`AcpmuxSocket::for_client`): its agent verbs reach acpmux as the phone.
+                    || capability
+                        == agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY
                     // A phone opens a link a program asks for (server/phone_link.rs).
                     || capability == super::phone_link::CAPABILITY
             }));
@@ -808,6 +813,35 @@ impl ClientRegistry {
         }
         if identity.device_id.is_some() {
             current.device_id = identity.device_id;
+        }
+    }
+
+    /// The paired phone whose daemon lane `client` is: the device id the Mac's mobile host stamped
+    /// on it with [`PHONE_LANE_CAPABILITY`] (a remote device's lane). None for any other client.
+    /// A lane marked so with no device id names an empty one, which acpmux refuses: never the
+    /// daemon's own link instead.
+    ///
+    /// [`PHONE_LANE_CAPABILITY`]: agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY
+    pub(crate) fn phone_lane_device(&self, client: u64) -> Option<String> {
+        let state = self.state.lock().recover_poison();
+        let record = state.clients.get(&client)?;
+        let lane = agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY;
+        if !record.capabilities.contains(lane) {
+            return None;
+        }
+        Some(record.phone_lane.clone().unwrap_or_default())
+    }
+
+    /// Records, once, the phone a daemon lane serves: the device id the connection had when it
+    /// first declared [`PHONE_LANE_CAPABILITY`]. A later `set-client-info` names no other phone.
+    ///
+    /// [`PHONE_LANE_CAPABILITY`]: agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY
+    pub(super) fn note_phone_lane(&self, client: u64) {
+        let mut state = self.state.lock().recover_poison();
+        let Some(record) = state.clients.get_mut(&client) else { return };
+        let lane = agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY;
+        if record.phone_lane.is_none() && record.capabilities.contains(lane) {
+            record.phone_lane = Some(record.identity.device_id.clone().unwrap_or_default());
         }
     }
 

@@ -35,13 +35,13 @@
 //! `agent_session.home_unconfirmed` otherwise), so one click never trusts a
 //! whole home folder.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::agent_session_link::AcpmuxSocket;
 use super::agent_session_start::app_tab::{app_host_valid, app_tab_startable};
 use super::agent_session_start::{connect, store_host, vm_word};
 use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
@@ -121,7 +121,7 @@ pub(super) fn trust(
     mux: &Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     params: TrustParams,
     writer: &MessageWriter,
 ) -> bool {
@@ -336,11 +336,13 @@ pub(super) fn routed(
         return Err(fail(Refusal::UnknownTab));
     }
     let socket = mux.control_clients().agent_sessions.socket().ok_or(fail(Refusal::Unavailable))?;
+    // A phone's daemon lane sends this as a page request too: its link names the phone.
+    let socket = AcpmuxSocket::for_client(mux, client, socket);
     let Some(_slot) = CallSlot::take() else { return Err(fail(Refusal::Limit)) };
     run(mux, &socket, &params).map_err(fail)
 }
 
-fn run(mux: &Mux, socket: &std::path::Path, params: &TrustParams) -> Result<Value, Refusal> {
+fn run(mux: &Mux, socket: &AcpmuxSocket, params: &TrustParams) -> Result<Value, Refusal> {
     if params.level.as_deref() == Some("trusted") {
         home_rule(&params.cwd, params.home_confirmed)?;
     }

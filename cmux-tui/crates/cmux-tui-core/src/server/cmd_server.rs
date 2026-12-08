@@ -266,6 +266,8 @@ pub(super) fn set_client_info(
     if identity_changed {
         mux.control_clients().set_sizing_identity(client, identity);
     }
+    // A paired phone's daemon lane (the mobile host's mark): the phone it serves, kept from now.
+    mux.control_clients().note_phone_lane(client);
     // A phone's carrier channel (`cloud-mobile-chat-v1` on a unix connection, phone_carrier.rs)
     // is a remote device whether or not it says `remote`: incognito workspaces stay off it
     // (incognito_remote.rs). Both marks are sticky, and this one is made before the

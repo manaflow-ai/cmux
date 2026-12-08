@@ -62,7 +62,7 @@ use super::{MessageWriter, OutboundStream, Response, SurfaceId, send_response};
 use crate::mux::Mux;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 pub use agent_session_folders::AGENT_SESSION_FOLDERS_CAPABILITY;
-use agent_session_link::{AcpmuxLink, Inbound, LinkError};
+use agent_session_link::{AcpmuxLink, AcpmuxSocket, Inbound, LinkError};
 pub(crate) use agent_session_start::chat_folder_prewarm_on;
 pub use agent_session_start::{
     AGENT_SESSION_PREWARM_CAPABILITY, AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY,
@@ -1037,6 +1037,7 @@ pub(super) fn try_handle(
         let Some(socket) = mux.control_clients().agent_sessions.socket() else {
             return Some(refuse(writer, id, Refusal::Unavailable));
         };
+        let socket = AcpmuxSocket::for_client(mux, client, socket);
         return Some(run_machine_login(mux, id, socket, params, true, writer));
     }
     let Some(command) = AgentSessionCommand::parse(&cmd, Value::Object(object)) else {
@@ -1064,6 +1065,8 @@ pub(super) fn try_handle(
     let Some(socket) = sessions.socket() else {
         return Some(refuse(writer, id, Refusal::Unavailable));
     };
+    // A paired phone's daemon lane reaches acpmux as the phone, by its own Full-access setting.
+    let socket = AcpmuxSocket::for_client(mux, client, socket);
     Some(match command {
         AgentSessionCommand::Attach(params) => {
             attach(mux, client, id, socket, params, false, author, pinned, writer)
@@ -1108,7 +1111,7 @@ fn machine_login(
     mux: &Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     teammate: bool,
     params: LoginParams,
     writer: &MessageWriter,
@@ -1155,7 +1158,7 @@ fn settings_login_step(params: &LoginParams) -> bool {
 fn run_machine_login(
     mux: &Arc<Mux>,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     params: LoginParams,
     from_settings: bool,
     writer: &MessageWriter,
@@ -1231,6 +1234,7 @@ fn start(
     let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return refuse(writer, id, Refusal::Unavailable);
     };
+    let socket = AcpmuxSocket::for_client(mux, client, socket);
     agent_session_start::start(mux, client, id, socket, params, writer)
 }
 
@@ -1348,6 +1352,8 @@ fn forward_credential_update(
     let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return refuse(writer, id, Refusal::Unavailable);
     };
+    // Only the owner's own app on the owner's own Cloud VM gets here (`credentials_admitted`).
+    let socket = AcpmuxSocket::local(socket);
     let (worker_mux, worker_writer, worker_id) = (mux.clone(), writer.clone(), id.clone());
     let spawned =
         std::thread::Builder::new().name("mux-agent-credentials".into()).spawn(move || {
@@ -1406,6 +1412,7 @@ fn trust(
     let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return refuse(writer, id, Refusal::Unavailable);
     };
+    let socket = AcpmuxSocket::for_client(mux, client, socket);
     agent_session_trust::trust(mux, client, id, socket, params, writer)
 }
 
@@ -1550,7 +1557,7 @@ fn attach(
     mux: &Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     params: PageParams,
     read_only: bool,
     author: Option<Value>,

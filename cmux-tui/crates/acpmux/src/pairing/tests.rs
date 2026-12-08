@@ -407,6 +407,47 @@ fn a_new_phone_credential_ends_the_old_one_and_keeps_its_setting() {
     assert_eq!(s, before);
 }
 
+/// The phone's pairing name is the Mac app's (`MobileHostPairedDevices.acpmuxRecordName`, whose
+/// test holds the same two cases), so a daemon lane finds the record the app issued.
+#[test]
+fn a_phones_record_name_is_the_one_the_mac_app_issues_it_under() {
+    assert_eq!(phone_record_name("AB/C d-1"), "phone-abcd-1");
+    assert_eq!(phone_record_name(&"a".repeat(200)).len(), 80);
+    assert_eq!(phone_record_name("\u{e9}X-\u{2028}1"), "phone-x-1");
+}
+
+/// What a phone's daemon lane is served by: its live record and setting, a removal, or no record.
+#[tokio::test]
+async fn a_phones_lane_reads_its_record_and_ends_on_each_change() {
+    let pairing = Arc::new(Pairing::default());
+    let name = phone_record_name("P-1");
+    assert_eq!(pairing.phone_lane(&name), PhoneLane::Unpaired);
+    let ended = |served: PhoneLane| {
+        tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            pairing.lane_ended(&name, served),
+        )
+    };
+    assert!(ended(PhoneLane::Unpaired).await.is_err());
+    let (device, _) = pairing.issue_phone(&name).unwrap();
+    let on = PhoneLane::Phone { id: device.id.clone(), full_access: true };
+    assert_eq!(pairing.phone_lane(&name), on);
+    assert!(ended(PhoneLane::Unpaired).await.is_ok(), "a lane served before the record ends");
+    assert!(ended(on.clone()).await.is_err());
+    pairing.set_full_access(&device.id, false).unwrap();
+    let off = PhoneLane::Phone { id: device.id.clone(), full_access: false };
+    assert_eq!(pairing.phone_lane(&name), off);
+    assert!(ended(on).await.is_ok());
+    // A new credential (the app's next launch) is a new record: its lane is served again.
+    let (again, _) = pairing.issue_phone(&name).unwrap();
+    assert!(ended(off).await.is_ok());
+    pairing.revoke(&again.id).unwrap();
+    assert_eq!(pairing.phone_lane(&name), PhoneLane::Removed);
+    // Another role's record is not a phone's.
+    pairing.issue(&phone_record_name("laptop"), Role::Client).unwrap();
+    assert_eq!(pairing.phone_lane(&phone_record_name("laptop")), PhoneLane::Unpaired);
+}
+
 #[test]
 fn tailnet_admission_requires_bound_tickets_even_for_migrated_stores() {
     let pairing = Pairing::default();

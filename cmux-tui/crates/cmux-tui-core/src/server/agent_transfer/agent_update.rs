@@ -495,8 +495,11 @@ fn is_chief(summary: &Value) -> bool {
 // MARK: Apply
 
 fn apply(mux: &Arc<Mux>, socket: &Path, params: ApplyParams) -> Result<Value, Failure> {
+    let own = crate::server::agent_session_attach::agent_session_link::AcpmuxSocket::local(
+        socket.to_path_buf(),
+    );
     let mut link =
-        agent_session_start::connect(mux, socket).map_err(|_| Failure::AcpmuxUnavailable)?;
+        agent_session_start::connect(mux, &own).map_err(|_| Failure::AcpmuxUnavailable)?;
     let timeout = update_timeout(params.ids.len());
     let ids = json!({"ids": params.ids});
     let mut answer = link.call("_acpmux/harness/update", ids.clone(), timeout);

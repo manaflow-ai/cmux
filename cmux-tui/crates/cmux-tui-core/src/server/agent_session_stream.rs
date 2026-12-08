@@ -11,7 +11,7 @@ pub(super) fn connect_and_attach(
     mux: Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: agent_session_link::AcpmuxSocket,
     surface: SurfaceId,
     record_session: String,
     params: Value,
@@ -27,7 +27,9 @@ pub(super) fn connect_and_attach(
     let slot: Arc<Mutex<ReaderSlot>> = Arc::default();
     let reader_slot = slot.clone();
     let reader_mux = Arc::downgrade(&mux);
-    let link = AcpmuxLink::connect(&socket, move |inbound| {
+    // A phone's daemon lane attaches as the phone (`AcpmuxSocket::for_client`): every verb of the
+    // attachment runs on this link.
+    let link = AcpmuxLink::open(&socket, move |inbound| {
         let inbound = match reader_slot.lock().unwrap_or_else(|e| e.into_inner()).hold(inbound) {
             Ok(()) => return,
             Err(inbound) => inbound,
@@ -113,7 +115,7 @@ pub(super) fn connect_and_attach(
     // without it gets v1's requests and no more; the watch goes on before the kin are read, so
     // a child started meanwhile is followed.
     let source = if capabilities.iter().any(|c| c == list_source::INFO_ROWS) {
-        agent_session_children::kin_source(&socket, &link)
+        agent_session_children::kin_source(socket.path(), &link)
     } else {
         Ok(None)
     };
