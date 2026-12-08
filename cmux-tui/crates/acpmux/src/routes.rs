@@ -689,9 +689,15 @@ fn file_from_toml(text: &str) -> Result<RouteFile, RouteError> {
     if matches!(file.kind, RouteKind::ClaudeToken | RouteKind::ChatgptPlan)
         && let Some(notes) = &file.notes
         && let Some(instance) = crate::agent_credentials::stored_instance(notes)
-        && let Some((_, notes)) = notes.split_once('\n')
+        && let Some((_, mut notes)) = notes.split_once('\n')
     {
         file.credential_instance = Some(instance);
+        if let Some(rest) =
+            notes.strip_prefix(CLOUD_POLICY_PREFIX).and_then(|s| s.strip_prefix("false\n"))
+        {
+            file.cloud_enabled = Some(false);
+            notes = rest;
+        }
         file.notes = (!notes.is_empty()).then(|| notes.to_owned());
     }
     if opted_out {
@@ -834,7 +840,10 @@ fn write_file(path: &Path, file: &RouteFile) -> Result<(), RouteError> {
         let text = toml::to_string_pretty(&disk).map_err(|e| RouteError::Failed(e.to_string()))?;
         return write_route_text(path, &text);
     }
-    let text = toml::to_string_pretty(file).map_err(|e| RouteError::Failed(e.to_string()))?;
+    let mut text = toml::to_string_pretty(file).map_err(|e| RouteError::Failed(e.to_string()))?;
+    if file.cloud_enabled == Some(false) {
+        text = format!("{CLOUD_POLICY_PREFIX}false\n{text}");
+    }
     let text = match &file.credential_instance {
         Some(instance) => crate::agent_credentials::with_stored_instance(&text, instance),
         None => text,
@@ -860,6 +869,10 @@ fn local_key_reference(file: &RouteFile) -> Option<&str> {
 fn credential_notes(file: &RouteFile, instance: &str) -> Result<String, RouteError> {
     let notes = file.notes.as_deref().unwrap_or("");
     if file.kind != RouteKind::DirectApiKey {
+        if file.cloud_enabled == Some(false) {
+            let body = format!("{CLOUD_POLICY_PREFIX}false\n{notes}");
+            return Ok(crate::agent_credentials::with_stored_instance(&body, instance));
+        }
         return Ok(crate::agent_credentials::with_stored_instance(notes, instance));
     }
     let enabled = match file.cloud_enabled {

@@ -27,6 +27,7 @@ function loginMessage(error: string) {
 export function GoogleLoginForm({
   agent,
   models,
+  replace,
   busy,
   run,
   onClose,
@@ -36,6 +37,7 @@ export function GoogleLoginForm({
 }: {
   agent: "antigravity" | "gemini";
   models: ModelsState;
+  replace?: string;
   busy: boolean;
   run: Run;
   onClose(): void;
@@ -64,7 +66,7 @@ export function GoogleLoginForm({
   }, [active, completion, phase]);
 
   const fallback = phase === "code";
-  const disabled = phase === "disabled" || phase === "connected";
+  const disabled = phase === "disabled" || (phase === "connected" && !replace);
   const preparing = phase === "preparing";
   const waiting = preparing || phase === "approving" || phase === "cancelling";
   const valid = /^[!-~]{1,4096}$/.test(code.trim());

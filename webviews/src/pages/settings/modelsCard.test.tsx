@@ -140,7 +140,7 @@ test.each(["openrouter-key", "chatgpt", "claude-token"])(
   },
 );
 
-test("subscription rows keep their type and account details without Cloud controls", async () => {
+test("subscription rows keep their type and account details, and mark Cloud-ready connections", async () => {
   const rendered = await render(mockModels.macLogins);
   for (const connection of card(rendered).querySelectorAll("[data-connection]")) {
     expect(connection.querySelectorAll("button")).toHaveLength(2);
@@ -159,11 +159,15 @@ test("subscription rows keep their type and account details without Cloud contro
   expect(detail(rendered, "claude-login")?.textContent).toBe("Subscription");
   expect(detail(rendered, "openrouter-key")?.textContent).toBe("API key");
   expect(status(rendered, "openrouter-key")?.textContent).toBe("Turned off");
+  // Local CLI logins stay local-only; portable subscriptions show Connected for Cloud.
+  expect(row(rendered, "codex-login").querySelector("[data-cloud-ready]")).toBeNull();
+  expect(row(rendered, "claude-login").querySelector("[data-cloud-ready]")).toBeNull();
+  expect(row(rendered, "chatgpt").querySelector("[data-cloud-ready]")?.textContent).toBe("Connected for Cloud");
+  expect(row(rendered, "claude-token").querySelector("[data-cloud-ready]")?.textContent).toBe("Connected for Cloud");
   await click(menuButton(rendered, "codex-login"));
   expect(document.querySelector(".models-menu-details")?.textContent).toContain("alex@example.com");
   const items = [...document.querySelectorAll('[role="menuitem"]')];
   expect(items.map((item) => item.textContent)).toEqual(["Reauthenticate", "Rename", "Move up", "Move down"]);
-  expect(card(rendered).textContent).not.toMatch(/Cloud|This Mac/i);
   expect(items.every((item) => item.querySelector("svg"))).toBe(true);
 });
 
@@ -2034,4 +2038,82 @@ test("Antigravity with no agy on this Mac offers Install and Connect, which inst
   await click(connect);
   await settle();
   expect(rendered.provider.harnessRuns).toEqual([{ action: "signIn", id: "antigravity" }]);
+});
+
+test("Claude setup-token onboarding guides step-by-step, copies claude setup-token, and auto-opens when CLI is missing", async () => {
+  const rendered = await render({ ...mockModels.empty, claudeCodeAvailable: false });
+  await pick("claude");
+  const form = panel()!.querySelector<HTMLElement>("[data-models-claude-token]")!;
+  const paste = form.querySelector<HTMLDetailsElement>("[data-models-claude-paste]")!;
+  expect(paste.open).toBe(true);
+  expect(form.querySelector('[data-models-claude-step="1"]')?.textContent).toContain("Step 1: Create a token");
+  expect(form.querySelector(".models-claude-command")?.textContent).toBe("claude setup-token");
+  expect(form.querySelector('[data-models-claude-step="2"]')?.textContent).toContain(
+    "Step 2: Paste the token it prints",
+  );
+  await click(action(form, "copyClaudeCommand")!);
+  expect(rendered.provider.clipboard).toBe("claude setup-token");
+  const field = form.querySelector<HTMLInputElement>('input[type="password"]')!;
+  expect(field.placeholder).toBe("sk-ant-oat01-…");
+  await changeValue(field, "sk-ant-oat01-guided-token-123456");
+  await click(action(form, "addClaudeToken")!);
+  expect(rendered.provider.modelRuns).toEqual([
+    { action: "addClaudeToken", token: "sk-ant-oat01-guided-token-123456" },
+  ]);
+  expect(panel()).toBeNull();
+});
+
+test("Claude setup-token signing_in exposes a Browser code fallback and maps raw daemon error codes", async () => {
+  const rendered = await render(mockModels.claudeSigningIn);
+  const form = () => panel()!.querySelector<HTMLElement>("[data-models-claude-token]")!;
+  const codeSection = form().querySelector<HTMLDetailsElement>("[data-models-claude-code]")!;
+  expect(codeSection).not.toBeNull();
+  const codeInput = codeSection.querySelector<HTMLInputElement>('input[type="password"]')!;
+  await changeValue(codeInput, "oauth-code-xyz");
+  await click(action(codeSection, "claudeTokenCode")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "claudeTokenCode", code: "oauth-code-xyz" }]);
+  expect(codeInput.value).toBe("");
+
+  await act(async () =>
+    rendered.provider.setModels({
+      ...mockModels.macOnly,
+      claudeToken: { attempt: null, phase: null, error: "claude_token.no_claude" },
+    }),
+  );
+  expect(form().querySelector('[data-claude-token="error"] [role="alert"]')?.textContent).toBe(
+    "Needs Claude Code on this Mac",
+  );
+  expect(form().querySelector<HTMLDetailsElement>("[data-models-claude-paste]")!.open).toBe(true);
+});
+
+test("Models toggles Cloud use on subscriptions (ChatGPT, Claude token) and updates the Cloud indicator", async () => {
+  const rendered = await render(mockModels.macLogins);
+  expect(row(rendered, "claude-token").querySelector("[data-cloud-ready]")?.textContent).toBe("Connected for Cloud");
+  await click(menuButton(rendered, "claude-token"));
+  const toggle = menuItem("setCloud");
+  expect(toggle.textContent).toBe("Stop using on Cloud");
+  await click(toggle);
+  expect(rendered.provider.modelRuns).toEqual([
+    {
+      action: "setCloud",
+      id: "claude-token",
+      instance: "fixture-claude-token",
+      keyRevision: "fixture-claude-token-rev",
+      on: false,
+    },
+  ]);
+  expect(row(rendered, "claude-token").querySelector("[data-cloud-ready]")).toBeNull();
+  await click(menuButton(rendered, "claude-token"));
+  expect(menuItem("setCloud").textContent).toBe("Use on Cloud");
+});
+
+test("SuperGrok dialog offers switching to an xAI API key", async () => {
+  await render(mockModels.empty);
+  await pick("grok");
+  expect(panel()?.dataset.modelsDialog).toBe("grok");
+  const apiKeyButton = [...panel()!.querySelectorAll("button")].find(
+    (button) => button.textContent === "Use an API key instead",
+  )!;
+  await click(apiKeyButton);
+  expect(panel()?.dataset.modelsDialog).toBe("xai");
 });

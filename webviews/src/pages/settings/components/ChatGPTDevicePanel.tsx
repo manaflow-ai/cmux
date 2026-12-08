@@ -88,6 +88,7 @@ export function ChatGPTDeviceForm({
   run,
   onClose,
   onCancel,
+  onUseApiKey,
   target,
   error,
 }: {
@@ -100,6 +101,7 @@ export function ChatGPTDeviceForm({
   run: Run;
   onClose(): void;
   onCancel(): void;
+  onUseApiKey?: () => void;
   target?: string;
   error: string | null;
 }) {
@@ -192,6 +194,13 @@ export function ChatGPTDeviceForm({
                 ? deviceFailure(signIn, state)
                 : null)}
         </ConnectionError>
+      )}
+      {onUseApiKey && !pending && !connected && (
+        <div className="models-alternative">
+          <Button variant="ghost" size="sm" type="button" onClick={onUseApiKey}>
+            {t("connect.apiKey")}
+          </Button>
+        </div>
       )}
       <ConnectionFooter
         onClose={onCancel}

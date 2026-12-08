@@ -5904,12 +5904,38 @@ button.menu-disclosure {
   stroke-linecap: round;
 }
 
-/* Add a Connection > Claude Code's Paste a token instead: a collapsed disclosure in the help line's
-   type under Connect Claude, the paste form inside it once opened. */
-.models-claude-paste > summary {
+/* Add a Connection > Claude Code's setup-token section and Paste a token instead onboarding. */
+.models-claude-token-section {
+  border-block-start: var(--cmux-hairline) solid var(--ds-border-subtle);
+  padding-block-start: var(--ds-space-3);
+}
+.models-claude-token-heading {
+  font-weight: var(--weight-emphasis);
+}
+.models-claude-status {
+  display: grid;
+  gap: var(--ds-space-2);
+}
+.models-claude-step {
+  display: grid;
+  gap: var(--ds-space-1);
+}
+.models-claude-command-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+}
+.models-claude-command {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  direction: ltr;
+}
+.models-claude-paste > summary,
+.models-claude-code > summary {
   width: fit-content;
 }
-.models-claude-paste[open] > summary {
+.models-claude-paste[open] > summary,
+.models-claude-code[open] > summary {
   margin-bottom: var(--ds-space-fixed-2);
 }
 

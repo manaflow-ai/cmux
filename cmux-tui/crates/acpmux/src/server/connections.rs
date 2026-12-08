@@ -236,14 +236,31 @@ pub(crate) fn standard_key_endpoint(
     model_endpoint(provider)
 }
 
-/// The revision of the saved reference used by the Cloud consent action.
+/// The revision of the saved credential used by the Cloud consent action.
 pub(super) fn key_revision(file: &RouteFile) -> Option<String> {
     let provider = file.provider();
-    if !serves_cloud("api-key", provider) || standard_key_endpoint(file).is_none() {
-        return None;
+    match file.kind {
+        RouteKind::DirectApiKey => {
+            if !serves_cloud("api-key", provider) || standard_key_endpoint(file).is_none() {
+                return None;
+            }
+            let reference = file.secret.as_deref()?;
+            Some(config::profiles::content_revision(&format!("{provider}:{reference}")))
+        }
+        RouteKind::ChatgptPlan
+        | RouteKind::ClaudeToken
+        | RouteKind::GrokPlan
+        | RouteKind::CopilotPlan
+        | RouteKind::KimiPlan => {
+            let instance = file.credential_instance.as_deref()?;
+            let basis = match file.secret.as_deref() {
+                Some(secret) => format!("{}:{provider}:{instance}:{secret}", file.kind.as_str()),
+                None => format!("{}:{provider}:{instance}", file.kind.as_str()),
+            };
+            Some(config::profiles::content_revision(&basis))
+        }
+        _ => None,
     }
-    let reference = file.secret.as_deref()?;
-    Some(config::profiles::content_revision(&format!("{provider}:{reference}")))
 }
 
 /// List models for a draft or a saved API-key route. A saved credential uses only its

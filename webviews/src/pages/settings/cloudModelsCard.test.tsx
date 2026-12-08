@@ -706,7 +706,8 @@ test.each(["openai", "google", "vertex-express", "xai"])(
     const local = rendered.container.querySelector(`[data-card="models"] [data-connection="${id}"]`)!;
     await click(local.querySelector("[data-menu]")!);
     expect(local.textContent).toContain("API key");
-    expect(document.querySelector('[data-value="setCloud"]')).toBeNull();
+    const localToggle = document.querySelector('[data-value="setCloud"]')!;
+    expect(localToggle.textContent).toBe("Use on Cloud");
   },
 );
 
@@ -1158,4 +1159,96 @@ test("an unavailable Models push after a read re-reads quietly instead of showin
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 10)));
   }
   expect(ids(rendered)).toEqual(["claude-token"]);
+});
+
+test("Cloud Connect Claude disables one-click setup-token and opens guided paste when Claude CLI is absent on Mac", async () => {
+  const rendered = await render({ ...mockModels.empty, claudeCodeAvailable: false });
+  await pick(rendered, "claude");
+  const dialog = panel()!;
+  expect(dialog.querySelector<HTMLButtonElement>('[data-models-action="connectClaude"]')?.disabled).toBe(false);
+  expect(dialog.querySelector<HTMLButtonElement>('[data-models-action="connectClaudeToken"]')?.disabled).toBe(true);
+  expect(dialog.querySelector("[data-claude-token-unavailable]")?.textContent).toBe("Needs Claude Code on this Mac");
+  expect(dialog.querySelector<HTMLDetailsElement>("[data-models-claude-paste]")!.open).toBe(true);
+  expect(dialog.querySelector(".models-claude-command")?.textContent).toBe("claude setup-token");
+});
+
+test("Cloud Models supports Reauthenticate, Turn On, Use on Cloud, and Disconnect for Kimi, SuperGrok, and Copilot plans", async () => {
+  const models = structuredClone(mockModels.empty);
+  models.personal.connections.push(
+    {
+      id: "kimi-plan",
+      credentialInstance: "inst-kimi",
+      keyRevision: "rev-kimi",
+      kind: "kimi-plan",
+      provider: "kimi-code",
+      label: "Kimi Code",
+      families: ["opencode"],
+      enabled: false,
+      signedIn: true,
+      servesCloud: true,
+      canServeCloud: true,
+      defaultFor: [],
+      email: null,
+      plan: null,
+    },
+    {
+      id: "grok-plan",
+      credentialInstance: "inst-grok",
+      keyRevision: "rev-grok",
+      kind: "grok-plan",
+      provider: "grok",
+      label: "SuperGrok",
+      families: ["grok"],
+      enabled: true,
+      signedIn: true,
+      servesCloud: true,
+      canServeCloud: true,
+      defaultFor: [],
+      email: null,
+      plan: null,
+    },
+  );
+  const rendered = await render(models);
+  await click(card(rendered).querySelector('[data-menu="connection-kimi-plan"]')!);
+  expect(document.querySelector('[data-value="setCloud"]')?.textContent).toBe("Stop using on Cloud");
+  expect(document.querySelector('[data-value="enable"]')?.textContent).toBe("Turn On");
+  expect(document.querySelector('[data-value="remove"]')?.textContent).toBe("Disconnect");
+  await click(document.querySelector('[data-value="enable"]')!);
+  expect(rendered.provider.modelRuns.at(-1)).toEqual({ action: "enable", id: "kimi-plan", on: true });
+
+  await click(card(rendered).querySelector('[data-menu="connection-grok-plan"]')!);
+  expect(document.querySelector('[data-value="signInAgain"]')?.textContent).toBe("Reauthenticate");
+  expect(document.querySelector('[data-value="remove"]')?.textContent).toBe("Disconnect");
+  await click(document.querySelector('[data-value="signInAgain"]')!);
+  expect(panel()?.dataset.modelsDialog).toBe("grok");
+});
+
+test("Cloud Antigravity and Gemini rows reauthenticate through GoogleLoginForm, not ChatGPT", async () => {
+  const rendered = await render({
+    ...mockModels.empty,
+    cloudAntigravityLogin: { phase: "connected", signedIn: true, error: null, machine: "vm_a" },
+    cloudGeminiLogin: { phase: "connected", signedIn: true, error: null, machine: "vm_a" },
+  });
+  await click(card(rendered).querySelector('[data-menu="connection-antigravity-cloud-login"]')!);
+  await click(document.querySelector('[data-value="signInAgain"]')!);
+  expect(panel()?.dataset.modelsDialog).toBe("antigravity");
+  const connect = panel()!.querySelector<HTMLButtonElement>('[data-models-action="connectGoogleLogin"]')!;
+  expect(connect.disabled).toBe(false);
+  await click(connect);
+  expect(rendered.provider.modelRuns).toContainEqual({ action: "connectGoogleLogin", agent: "antigravity" });
+});
+
+test("Cloud Models resumes an in-flight Kimi Code device sign-in", async () => {
+  await render({
+    ...mockModels.empty,
+    deviceProvider: "kimi",
+    chatgptDevice: {
+      phase: "waiting",
+      userCode: "KIMI-9999",
+      verificationURL: "https://www.kimi.ai/code/authorize_device",
+      expiresAt: Math.floor(Date.now() / 1000) + 600,
+    },
+  });
+  expect(panel()?.dataset.modelsDialog).toBe("kimi-code");
+  expect(panel()?.querySelector("code")?.textContent).toBe("KIMI-9999");
 });
