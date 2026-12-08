@@ -45,6 +45,11 @@ public final class LayoutPassGuard {
 
     public static let shared = LayoutPassGuard()
 
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// The windows' display passes, counted beside the layout passes in DEV and bench builds (`debug.frames`).
+    public let displayPasses = WindowDisplayPasses()
+    #endif
+
     /// Layout calls of one view in one window layout above which the window
     /// loops. Well below AppKit's own limit in a window of many views, well
     /// above a normal window layout (one or two calls).
@@ -152,6 +157,9 @@ public final class LayoutPassGuard {
         isInstalled = true
         Self.swizzleLayout()
         Self.swizzleWindowLayout()
+        #if DEBUG || CMUX_BENCH_HOOKS
+        displayPasses.install()
+        #endif
         // No window layout runs while the main run loop waits: an entry left
         // then leaked (AppKit's layout exception skipped its end) and goes.
         let observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
@@ -204,6 +212,7 @@ public final class LayoutPassGuard {
             windowLayoutPasses &+= 1
             #if DEBUG || CMUX_BENCH_HOOKS
             if countsPassesByWindow { countPass(of: window) }
+            displayPasses.laidOut(window)
             #endif
         }
         windowLayouts[id] = layout.depth > 0 ? layout : nil
