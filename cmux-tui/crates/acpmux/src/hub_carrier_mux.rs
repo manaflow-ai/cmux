@@ -64,8 +64,12 @@ const HEADER: usize = 5;
 mod quiet;
 #[cfg(test)]
 pub(crate) use quiet::IDLE_KEEPALIVE;
-use quiet::serving;
-pub(crate) use quiet::{KeepaliveTick, PAUSING_NOTE, announce_pausing, keepalive_tick};
+#[cfg(all(test, acpmux_tests_rest))]
+use quiet::close_idle_dialers;
+use quiet::{dialing, serving};
+pub(crate) use quiet::{
+    KeepaliveTick, PAUSING_NOTE, announce_pausing, close_idle_dialer_circuits, keepalive_tick,
+};
 
 /// The refusal of an acpmux stream by a daemon that handed its listeners to the one replacing it
 /// (RFD 0082 path 5). Its kept circuit closes once that daemon registered the slot.
@@ -243,6 +247,11 @@ impl Mux {
     /// Whether the far machine said it is pausing and nothing came from it since.
     pub(crate) fn far_pausing(&self) -> bool {
         self.far_pausing.load(Ordering::SeqCst)
+    }
+
+    /// Stop the reopen loop from automatically reopening this circuit after it closes.
+    pub(super) fn suppress_reopen(&self) {
+        self.reopen.store(false, Ordering::SeqCst);
     }
 
     /// Hold the circuit: no idle close and no idle give-up on reopen (`hub_carrier_hold.rs`).
@@ -796,8 +805,9 @@ impl Mux {
                 return;
             }
             let quiet = self.quiet_for() >= idle;
-            // A paused far machine hears nothing from here: no ping, and its silence is no death.
-            let tick = if self.far_pausing() {
+            // A paused far machine hears nothing from here, and while this machine is pausing
+            // (`pause_quiet.rs`) no outbound keepalive leaves either.
+            let tick = if self.far_pausing() || crate::pause_quiet::quiet() {
                 KeepaliveTick::Wait
             } else {
                 // A held circuit is pinged like a busy one: it exists so the next dial finds it
@@ -864,6 +874,7 @@ pub(crate) fn start_dialer(
     idle: Duration,
 ) -> (Arc<Mux>, HelloAnswer) {
     let mux = Mux::new(link, Role::Dialer, stats);
+    dialing(&mux);
     let (said, answer) = oneshot::channel();
     *mux.hello.lock().unwrap_or_else(|e| e.into_inner()) = Some(said);
     scope().spawn_named("hub carrier kept circuit reader", mux.clone().read(None));

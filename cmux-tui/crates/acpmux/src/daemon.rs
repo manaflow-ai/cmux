@@ -541,6 +541,10 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // Under systemd's watchdog: pings only while this socket answers hello (`daemon/watchdog.rs`).
     #[cfg(target_os = "linux")]
     watchdog::start(socket_path());
+    // Watch `/run/cmux-pausing` directly so pause quiescing still runs even if `_acpmux/watchdog_hold`
+    // was skipped or timed out (`daemon_pause.rs`).
+    #[cfg(target_os = "linux")]
+    crate::daemon_pause::watch_pausing_mark_once();
     // The dashboard and WebSocket always run. First run picks a loopback port
     // and a random token and saves both, so the URL is stable afterwards.
     // The token is mandatory (plans/cmux-next/identity.md section 4): a saved
