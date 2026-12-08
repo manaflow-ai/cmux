@@ -4,6 +4,7 @@ import Foundation
 /// cleaner in the menu than its action's palette title. Titles live in Localizable.xcstrings and
 /// ProfileActions.xcstrings.
 public nonisolated struct BrowserMoreMenuStrings {
+    public nonisolated init() {}
     static var history: String { ProfileMenuSpec.text("menu.profile.history", "History") }
     static var openHistoryPage: String {
         String(localized: "menu.browserMore.openHistoryPage", defaultValue: "Open History Page", bundle: .localizedModule)
