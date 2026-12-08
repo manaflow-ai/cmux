@@ -41,6 +41,7 @@ pub(super) fn list_workspaces_reply_sync(
         || super::list_workspaces_reply(mux),
         || super::list_workspaces_page::sidebar_order_ids(mux, hidden),
         since,
+        hidden.is_none(),
     )?;
     if let Some(hidden) = hidden {
         // The rows go in the caller's prune; the ids that only name a hidden workspace go here, so

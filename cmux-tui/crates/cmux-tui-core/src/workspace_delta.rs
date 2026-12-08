@@ -323,11 +323,26 @@ pub(crate) struct WorkspaceDelta {
 
 struct WorkspaceDeltaState {
     ring: WorkspaceDeltaRing,
-    /// The tree revision read before the last tree, and that tree.
-    read: Option<(String, Arc<Value>)>,
+    /// The last tree read, with the revision read before it.
+    read: Option<TreeRead>,
     /// Where the ring is kept across daemon runs, when it is.
     store: Option<DeltaStore>,
 }
+
+/// A tree the delta read, and the sidebar order that goes with it once a sync reply read one.
+struct TreeRead {
+    revision: String,
+    tree: Arc<Value>,
+    at: std::time::Instant,
+    order: Option<Arc<Vec<u64>>>,
+}
+
+/// How long a sync `ids` reply answers from the last tree read instead of reading the tree again
+/// (2026-12-08 bench: with the Mac changing 20 times a second, every reply of a 1,500-workspace
+/// read rendered and digested the whole tree, 5 s of a direct link's read that pages did in
+/// 0.7 s). Its rows carry that read's `seq`, so a phone holds them as of then, and its next
+/// `since`, which always reads the tree, names what changed past it.
+pub(crate) const IDS_READ_REUSE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The ring's file: a Mac app restart or an update keeps every phone's cursor (Aziz, 2026-12-07:
 /// `too_old` only on a phone's first connect, a wiped cache, or offline past the ring).
@@ -466,7 +481,7 @@ impl WorkspaceDelta {
         read_tree: impl FnOnce() -> anyhow::Result<Value>,
         since: &DeltaCursor,
     ) -> anyhow::Result<Value> {
-        let (tree, epoch, seq, delta, _) = self.read(revision, read_tree, since)?;
+        let (tree, epoch, seq, delta, _, _) = self.read(revision, read_tree, since, false)?;
         let Some(delta) = delta else {
             let mut whole = Value::clone(&tree);
             whole.set("epoch", json!(epoch));
@@ -478,19 +493,33 @@ impl WorkspaceDelta {
 
     /// The tree at `revision()` (read through `read_tree` only when the revision moved since the
     /// last read, and recorded in the ring then), the cursor it is at, and what changed past
-    /// `since`, under this delta's lock.
+    /// `since`, under this delta's lock. With `reuse`, a read younger than [`IDS_READ_REUSE`] is
+    /// answered from even when the tree moved since. The revision returned is the one read before
+    /// the tree, with the sidebar order kept with it, when a sync reply kept one.
     #[allow(clippy::type_complexity)]
     fn read(
         &self,
         revision: impl FnOnce() -> String,
         read_tree: impl FnOnce() -> anyhow::Result<Value>,
         since: &DeltaCursor,
-    ) -> anyhow::Result<(Arc<Value>, String, u64, Option<Delta>, String)> {
+        reuse: bool,
+    ) -> anyhow::Result<(Arc<Value>, String, u64, Option<Delta>, String, Option<Arc<Vec<u64>>>)>
+    {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if reuse
+            && let Some(read) = &state.read
+            && read.at.elapsed() < IDS_READ_REUSE
+        {
+            let (tree, revision, order) =
+                (read.tree.clone(), read.revision.clone(), read.order.clone());
+            let (epoch, seq) = (state.ring.epoch().to_string(), state.ring.seq());
+            let delta = state.ring.since(since);
+            return Ok((tree, epoch, seq, delta, revision, order));
+        }
         let revision = revision();
-        let tree = match &state.read {
+        let (tree, order) = match &state.read {
             // Nothing the tree shows changed since the last read: answer from it, with no read.
-            Some((read_at, tree)) if *read_at == revision => tree.clone(),
+            Some(read) if read.revision == revision => (read.tree.clone(), read.order.clone()),
             _ => {
                 let tree = Arc::new(read_tree()?);
                 let (entries, groups) = digests_of(&tree);
@@ -501,13 +530,29 @@ impl WorkspaceDelta {
                 {
                     *store = None;
                 }
-                state.read = Some((revision.clone(), tree.clone()));
-                tree
+                state.read = Some(TreeRead {
+                    revision: revision.clone(),
+                    tree: tree.clone(),
+                    at: std::time::Instant::now(),
+                    order: None,
+                });
+                (tree, None)
             }
         };
         let (epoch, seq) = (state.ring.epoch().to_string(), state.ring.seq());
         let delta = state.ring.since(since);
-        Ok((tree, epoch, seq, delta, revision))
+        Ok((tree, epoch, seq, delta, revision, order))
+    }
+
+    /// Keeps `order` with the read of `revision`, while that is still the last read.
+    fn keep_order(&self, revision: &str, order: &Arc<Vec<u64>>) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(read) = state.read.as_mut()
+            && read.revision == revision
+            && read.order.is_none()
+        {
+            read.order = Some(order.clone());
+        }
     }
 
     /// The `workspace-list-sync-v1` reply (`since {.., whole: false}`), never the whole tree:
@@ -524,15 +569,31 @@ impl WorkspaceDelta {
     /// its cursor (`epoch`, `seq`) and `sidebar_order`, the ids of every workspace in the order the sidebar
     /// shows them (`read_order`), so the client places each row it holds and knows the rows it
     /// lacks.
+    ///
+    /// With `shared` (`read_order` reads every workspace: not a remote view's own order), an `ids`
+    /// reply answers from the last read while it is younger than [`IDS_READ_REUSE`], with the
+    /// order kept with it: a read of many rows renders the tree about once a second, not once a
+    /// reply. A `since` reads the tree whenever it moved.
     pub(crate) fn sync_reply(
         &self,
         revision: impl FnOnce() -> String,
         read_tree: impl FnOnce() -> anyhow::Result<Value>,
         read_order: impl FnOnce() -> anyhow::Result<Vec<u64>>,
         since: &DeltaCursor,
+        shared: bool,
     ) -> anyhow::Result<Value> {
-        let (tree, epoch, seq, delta, revision) = self.read(revision, read_tree, since)?;
-        let order = read_order()?;
+        let (tree, epoch, seq, delta, revision, kept) =
+            self.read(revision, read_tree, since, shared && since.ids.is_some())?;
+        let order = match kept.filter(|_| shared) {
+            Some(order) => order,
+            None => {
+                let order = Arc::new(read_order()?);
+                if shared {
+                    self.keep_order(&revision, &order);
+                }
+                order
+            }
+        };
         let mut reply = Map::new();
         if let Some(fields) = tree.as_object() {
             for (key, value) in fields {
@@ -582,7 +643,7 @@ impl WorkspaceDelta {
         // of this reply holds the tree at it, and sends it back as `known` (a tree read after a
         // later change only makes that `known` miss once).
         reply.insert("tree_revision".into(), json!(revision));
-        reply.insert("sidebar_order".into(), json!(order));
+        reply.insert("sidebar_order".into(), json!(*order));
         // Empty, so a typed SDK still decodes the reply as the `Tree` it declares.
         reply.insert("workspaces".into(), json!([]));
         Ok(Value::Object(reply))
@@ -623,7 +684,8 @@ fn delta_reply(tree: &Value, delta: &Delta, epoch: String, seq: u64) -> Value {
             }
         }
     }
-    let entries = tree.get("workspaces").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let entries =
+        tree.get("workspaces").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let changed = entries
         .iter()
         .filter(|entry| entry_id(entry).is_some_and(|id| delta.ids.contains(&id)))

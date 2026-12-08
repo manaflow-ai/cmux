@@ -14,7 +14,14 @@ import Foundation
 /// data"): ``prefixSnapshot()`` is the Mac's rows from the top of its order up to the first one
 /// not held, each row whole, in the Mac's newest order. Nothing past that row, so no gap; no
 /// row stands for one not read. ``snapshot()`` is the whole list, only once every row of the
-/// newest order is held and a `since` after the last row read found nothing left to read.
+/// newest order is held as the Mac has it now and a `since` after the last row read found nothing
+/// left to read.
+///
+/// A row the Mac changed past what a `since` reply could carry (`stale`) stays held, as the Mac
+/// showed it at its `seq`, until it is read again, after every row not held at all (2026-12-08
+/// bench at 20 changes a second: dropping it emptied a warm list's top for 20 s on a relay, and a
+/// row renamed three times during a cold read was read three times; held, it is read once, at the
+/// end). The top shown is never shorter for it, and the whole list waits for it.
 ///
 /// The newest word wins: each row keeps the `seq` it was read at, and a reply read before it (a
 /// reply of a request sent earlier, with two or three out at once) does not replace it; the order
@@ -57,6 +64,9 @@ public struct WorkspaceListLoad: @unchecked Sendable {
     private var epoch: String?
     /// Ids a request is out for.
     private(set) var asked: Set<Int> = []
+    /// Held rows the Mac changed past their `seq`, at the `seq` a `since` said so: read again before
+    /// the list is whole, after the rows not held at all.
+    private var stale: [Int: Int] = [:]
     /// Ids the Mac said it no longer has, at the `seq` it said so: an order read before that does
     /// not bring them back.
     private var closed: [Int: Int] = [:]
@@ -113,8 +123,12 @@ public struct WorkspaceListLoad: @unchecked Sendable {
         return count
     }
 
-    /// Every row of the order is held, and a `since` after the last row read found nothing more.
-    var isComplete: Bool { settled && cursor != nil && prefixCount == order.count }
+    /// Every row of the order is held as the Mac has it, and a `since` after the last row read found
+    /// nothing more.
+    var isComplete: Bool { settled && cursor != nil && stale.isEmpty && prefixCount == order.count }
+
+    /// Held rows still to be read again (tests).
+    var staleIDs: Set<Int> { Set(stale.keys) }
 
     // MARK: Requests
 
@@ -130,14 +144,20 @@ public struct WorkspaceListLoad: @unchecked Sendable {
     }
 
     /// The next ids to read: the first rows of the order not held and not asked for, in the
-    /// order's order, so the rows nearest the top (the ones the person sees next) come first.
-    /// Marks them asked.
+    /// order's order, so the rows nearest the top (the ones the person sees next) come first; once
+    /// every row is held or asked, the stale ones, in the same order. Marks them asked.
     mutating func nextBatch(limit: Int? = nil) -> [Int] {
         let limit = limit ?? batchLimit
         var batch: [Int] = []
         for id in order where rows[id] == nil && !asked.contains(id) {
             batch.append(id)
             if batch.count == limit { break }
+        }
+        if batch.isEmpty, !stale.isEmpty {
+            for id in order where stale[id] != nil && !asked.contains(id) {
+                batch.append(id)
+                if batch.count == limit { break }
+            }
         }
         asked.formUnion(batch)
         return batch
@@ -150,7 +170,7 @@ public struct WorkspaceListLoad: @unchecked Sendable {
 
     /// Rows are still to be read (not held and not asked for).
     var hasUnasked: Bool {
-        order.contains { rows[$0] == nil && !asked.contains($0) }
+        order.contains { (rows[$0] == nil || stale[$0] != nil) && !asked.contains($0) }
     }
 
     // MARK: Replies
@@ -193,6 +213,7 @@ public struct WorkspaceListLoad: @unchecked Sendable {
         if data["too_old"] as? Bool == true {
             // Nothing held can be trusted from here: every row is read again past this cursor.
             rows = [:]
+            stale = [:]
             dirty = true
             cursor = Cursor(epoch: epoch, seq: seq)
             settled = false
@@ -217,13 +238,13 @@ public struct WorkspaceListLoad: @unchecked Sendable {
         }
         for case let row as [String: Any] in data["changed"] as? [Any] ?? [] { hold(row, at: seq) }
         for id in Self.ints(data["removed"]) ?? [] { close(id, at: seq) }
-        // Changed past what the reply could carry: read again by id, unless read since.
+        // Changed past what the reply could carry: read again by id, unless read since. The row
+        // held stays drawn until then.
         for id in Self.ints(data["stale"]) ?? [] where (rows[id]?.seq ?? Int.max) < seq {
-            rows[id] = nil
-            dirty = true
+            stale[id] = max(stale[id] ?? seq, seq)
         }
         if cursor.map({ seq >= $0.seq }) ?? true { cursor = Cursor(epoch: epoch, seq: seq) }
-        settled = asked.isEmpty && prefixCount == self.order.count
+        settled = asked.isEmpty && stale.isEmpty && prefixCount == self.order.count
         return .applied
     }
 
@@ -232,6 +253,7 @@ public struct WorkspaceListLoad: @unchecked Sendable {
         if let held = rows[id], held.seq > seq { return }
         if let gone = closed[id], gone >= seq { return }
         rows[id] = (seq, row)
+        if let mark = stale[id], mark <= seq { stale[id] = nil }
         dirty = true
     }
 
@@ -240,6 +262,7 @@ public struct WorkspaceListLoad: @unchecked Sendable {
         // The order stays the Mac's: the reply that says so carries an order without it, and a
         // later one never brings it back.
         if rows.removeValue(forKey: id) != nil { dirty = true }
+        stale[id] = nil
         closed[id] = max(closed[id] ?? seq, seq)
     }
 
@@ -248,13 +271,16 @@ public struct WorkspaceListLoad: @unchecked Sendable {
     /// The load as a JSON object to keep on disk (``HeldLists``) for `macID`: what a relaunch needs
     /// to ask the Mac only for what changed past the cursor. Only the rows of the Mac's order (a
     /// workspace that left it, closed or turned incognito, is not written), and no close marks (they
-    /// matter only against replies of this run). Nil before a cursor.
+    /// matter only against replies of this run), and no stale row (it is read again). Nil before a
+    /// cursor.
     func encoded(macID: String) -> Data? {
         guard let cursor, let epoch else { return nil }
         let object: [String: Any] = [
             "version": 2, "mac_id": macID, "epoch": epoch, "cursor_epoch": cursor.epoch, "cursor_seq": cursor.seq,
             "order": order, "order_seq": orderSeq, "header": header, "settled": settled,
-            "rows": order.compactMap { id in rows[id].map { ["seq": $0.seq, "row": $0.row] as [String: Any] } },
+            "rows": order.compactMap { id in
+                stale[id] == nil ? rows[id].map { ["seq": $0.seq, "row": $0.row] as [String: Any] } : nil
+            },
         ]
         return try? JSONSerialization.data(withJSONObject: object)
     }

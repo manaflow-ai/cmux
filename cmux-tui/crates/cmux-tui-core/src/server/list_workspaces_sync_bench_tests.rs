@@ -104,6 +104,8 @@ struct Link {
     bytes_down: usize,
     bytes_up: usize,
     replies: usize,
+    /// The daemon's own time on this link's requests.
+    server: f64,
 }
 
 impl Link {
@@ -118,6 +120,7 @@ impl Link {
             bytes_down: 0,
             bytes_up: 0,
             replies: 0,
+            server: 0.0,
         }
     }
 
@@ -140,6 +143,7 @@ impl Link {
         let began = Instant::now();
         let reply = handle_command(&self.mux, self.client, command, &writer).unwrap();
         let text = reply.to_string();
+        self.server += began.elapsed().as_secs_f64();
         self.server_free = start + began.elapsed().as_secs_f64();
         let down_start = self.server_free.max(self.down_free);
         self.down_free = down_start + self.transmit(text.len() + 1);
@@ -155,6 +159,7 @@ struct Run {
     bytes_down: usize,
     bytes_up: usize,
     replies: usize,
+    server: f64,
 }
 
 /// Before: `known` with a limit, then each page from its `next`, one at a time.
@@ -184,6 +189,7 @@ fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         bytes_down: link.bytes_down,
         bytes_up: link.bytes_up,
         replies: link.replies,
+        server: link.server,
     }
 }
 
@@ -195,6 +201,8 @@ struct Load {
     order: Vec<u64>,
     order_seq: Option<u64>,
     rows: HashMap<u64, (u64, Value)>,
+    /// Held rows changed past their seq (`stale`), read again after the rows not held.
+    stale: HashMap<u64, u64>,
     closed: HashMap<u64, u64>,
     asked: HashSet<u64>,
     settled: bool,
@@ -206,7 +214,10 @@ impl Load {
     }
 
     fn complete(&self) -> bool {
-        self.settled && self.cursor.is_some() && self.prefix() == self.order.len()
+        self.settled
+            && self.cursor.is_some()
+            && self.stale.is_empty()
+            && self.prefix() == self.order.len()
     }
 
     fn since(&self) -> Value {
@@ -220,13 +231,22 @@ impl Load {
     }
 
     fn batch(&mut self) -> Vec<u64> {
-        let batch = self
+        let mut batch = self
             .order
             .iter()
             .filter(|id| !self.rows.contains_key(id) && !self.asked.contains(id))
             .take(256)
             .copied()
             .collect::<Vec<_>>();
+        if batch.is_empty() {
+            batch = self
+                .order
+                .iter()
+                .filter(|id| self.stale.contains_key(id) && !self.asked.contains(id))
+                .take(256)
+                .copied()
+                .collect();
+        }
         self.asked.extend(&batch);
         batch
     }
@@ -240,6 +260,9 @@ impl Load {
             return;
         }
         self.rows.insert(id, (seq, row.clone()));
+        if self.stale.get(&id).is_some_and(|mark| *mark <= seq) {
+            self.stale.remove(&id);
+        }
     }
 
     fn close(&mut self, id: u64, seq: u64) {
@@ -247,6 +270,7 @@ impl Load {
             return;
         }
         self.rows.remove(&id);
+        self.stale.remove(&id);
         let gone = self.closed.entry(id).or_insert(seq);
         *gone = (*gone).max(seq);
     }
@@ -275,6 +299,7 @@ impl Load {
         }
         if reply["too_old"] == json!(true) {
             self.rows.clear();
+            self.stale.clear();
             self.cursor = Some((epoch, seq));
             self.settled = false;
             for row in reply["rows"].as_array().into_iter().flatten() {
@@ -300,13 +325,15 @@ impl Load {
         }
         for id in Self::ints(&reply["stale"]) {
             if self.rows.get(&id).is_some_and(|(held, _)| *held < seq) {
-                self.rows.remove(&id);
+                let mark = self.stale.entry(id).or_insert(seq);
+                *mark = (*mark).max(seq);
             }
         }
         if self.cursor.as_ref().is_none_or(|(_, at)| seq >= *at) {
             self.cursor = Some((epoch, seq));
         }
-        self.settled = self.asked.is_empty() && self.prefix() == self.order.len();
+        self.settled =
+            self.asked.is_empty() && self.stale.is_empty() && self.prefix() == self.order.len();
     }
 }
 
@@ -367,11 +394,13 @@ enum Asked {
 /// After: `syncList` from `seed`.
 fn sync(link: &mut Link, churn: &mut Churn, start: f64, seed: Load) -> (Run, Load) {
     let mut load = seed;
-    let held = load.prefix();
     let (at, reply) = link.send(churn, start, load.since());
     let mut now = at;
     load.apply(&reply, None);
-    let mut first_rows = (load.prefix() > 0 && held == 0).then_some(now);
+    // The first rows the phone can draw as of this read: a held list's own top once its first
+    // `since` is applied (it stays drawn; rows changed past the reply's bound stay held), a cold
+    // read's inline rows.
+    let mut first_rows = (load.prefix() > 0).then_some(now);
     let mut window = Window::new(start);
     window.reply(now, start, reply.to_string().len());
     // Out: (arrives, sent, what, reply), in the order sent (and so arriving).
@@ -436,6 +465,7 @@ fn sync(link: &mut Link, churn: &mut Churn, start: f64, seed: Load) -> (Run, Loa
             bytes_down: link.bytes_down,
             bytes_up: link.bytes_up,
             replies: link.replies,
+            server: link.server,
         },
         load,
     )
@@ -456,8 +486,8 @@ fn open(root: &Path) -> Arc<Mux> {
 
 fn line(profile: &str, case: &str, arm: &str, run: &Run) -> String {
     format!(
-        "LIST-SYNC-BENCH {profile} {case} {arm}: first rows {:.2} s, whole list {:.2} s, {} bytes down, {} bytes up, {} replies",
-        run.first_rows, run.whole, run.bytes_down, run.bytes_up, run.replies
+        "LIST-SYNC-BENCH {profile} {case} {arm}: first rows {:.2} s, whole list {:.2} s, {} bytes down, {} bytes up, {} replies, daemon {:.2} s",
+        run.first_rows, run.whole, run.bytes_down, run.bytes_up, run.replies, run.server
     )
 }
 

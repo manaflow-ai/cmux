@@ -227,6 +227,43 @@ import Testing
         #expect(!again.dirty, "nothing changed past the cursor")
     }
 
+    /// A held list whose Mac changed more rows than a `since` reply carries (2026-12-08 bench: a
+    /// warm relay read under 20 changes a second showed nothing for 20 s): the rows past the
+    /// reply's bound stay held, so the top is never shorter; they are read again, each once, and
+    /// the list is whole only then, as the Mac has it.
+    @Test func rowsChangedPastTheBoundStayHeldUntilReadAgain() async throws {
+        let daemon = SyncDaemon(count: 100, perReply: 10)
+        let (_, held) = try await Self.read(daemon)
+        for id in 1...60 { daemon.rename(id, "renamed \(id)") }
+        var load = held
+        try load.apply(daemon.answer(Self.body(load.sinceParams)))
+        #expect(load.prefixCount == 100, "the top stays whole: \(load.prefixCount)")
+        #expect(load.staleIDs.count == 50 && !load.isComplete)
+        let requestsBefore = daemon.requests.count
+        let (list, after) = try await Self.read(daemon, from: held)
+        let asked = daemon.requests.dropFirst(requestsBefore).flatMap { ($0["since"] as? [String: Any])?["ids"] as? [Int] ?? [] }
+        #expect(Set(asked) == Set(11...60), "only the stale rows read again: \(Set(asked).count)")
+        #expect(Self.rows(list).map(\.name) == daemon.current.map(\.name))
+        #expect(after.isComplete && after.staleIDs.isEmpty)
+    }
+
+    /// While rows not held at all are still to read, a stale row waits: it may change again, and
+    /// the rows the person has never seen come first.
+    @Test func rowsNeverHeldAreReadBeforeStaleOnes() throws {
+        let daemon = SyncDaemon(count: 40, perReply: 5)
+        var load = WorkspaceListLoad()
+        try load.apply(daemon.answer(Self.body(load.sinceParams)))
+        #expect(load.prefixCount == 5)
+        try load.apply(daemon.answer(Self.body(load.rowsParams(Array(30...34)))), asked: Array(30...34))
+        for id in Array(1...5) + Array(30...34) { daemon.rename(id, "renamed \(id)") }
+        try load.apply(daemon.answer(Self.body(load.sinceParams)))
+        // 1 through 5 came inline (the reply's five); 30 through 34 are stale, still held.
+        #expect(load.staleIDs == Set(30...34))
+        #expect(load.prefixCount == 5)
+        let batch = load.nextBatch(limit: 8)
+        #expect(batch == Array(6...13), "rows never held first: \(batch)")
+    }
+
     /// `too_old` (the ring let the cursor go, or another daemon run): every held row is read again,
     /// and the list read is the Mac's.
     @Test func aCursorTooOldReadsTheListAgain() async throws {

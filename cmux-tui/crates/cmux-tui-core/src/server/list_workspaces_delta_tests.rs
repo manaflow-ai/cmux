@@ -321,7 +321,7 @@ fn a_ring_written_and_opened_again_keeps_cursors_from_before_its_last_write() {
                  tree: Value,
                  cursor: DeltaCursor| {
         delta
-            .sync_reply(|| revision.to_string(), || Ok(tree), || Ok(vec![1, 2, 3]), &cursor)
+            .sync_reply(|| revision.to_string(), || Ok(tree), || Ok(vec![1, 2, 3]), &cursor, false)
             .unwrap()
     };
     let at = |epoch: &Value, seq: &Value| DeltaCursor {
@@ -374,4 +374,45 @@ fn a_seq_given_out_after_the_last_write_is_never_given_out_again_for_another_sta
     assert!(restored.seq() > written + 10);
     assert_eq!(restored.since(&cursor(&restored, lost)), None, "a cursor the file never saw");
     assert_eq!(restored.since(&cursor(&restored, written)), Some(Delta::default()));
+}
+
+/// Rows by id answer from the last tree read (the bench at 20 changes a second: a read of 1,500
+/// rows rendered the whole tree once a reply): a rename that lands between two `ids` replies is
+/// not in the second, whose `seq` is still the read's, and the `since` after names it, read from
+/// the tree as it is now. Order and rows of one reply are of the same read.
+#[test]
+fn rows_by_id_answer_from_the_last_read_and_the_since_after_names_what_moved() {
+    let mux = Mux::new_for_test("workspace-sync-reuse", SurfaceOptions::default());
+    let mut workspaces = Vec::new();
+    for index in 0..10 {
+        let created =
+            mux.create_empty_workspace(Some(format!("workspace {index}")), None, None).unwrap();
+        workspaces.push(created.workspace);
+    }
+    let first = sync(&mux, json!({"epoch": "", "seq": 0, "whole": false}));
+    let (epoch, seq) = (first["epoch"].clone(), first["seq"].clone());
+    let ask = json!([workspaces[3]]);
+    let before = sync(&mux, json!({"epoch": epoch, "seq": seq, "whole": false, "ids": ask}));
+    assert!(mux.rename_workspace(workspaces[3], "renamed".into()));
+    let created = mux.create_empty_workspace(Some("new".into()), None, None).unwrap().workspace;
+    let reused = sync(&mux, json!({"epoch": epoch, "seq": seq, "whole": false, "ids": ask}));
+    assert_eq!(reused["seq"], before["seq"], "{reused}");
+    assert_eq!(reused["rows"], before["rows"]);
+    assert_eq!(reused["sidebar_order"], first["sidebar_order"], "the order of the same read");
+    let delta = sync(&mux, json!({"epoch": epoch, "seq": seq, "whole": false}));
+    assert!(delta["seq"].as_u64() > seq.as_u64(), "{delta}");
+    let changed = delta["changed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert!(changed.contains(&workspaces[3]) && changed.contains(&created), "{changed:?}");
+    assert!(delta["sidebar_order"].as_array().unwrap().contains(&json!(created)));
+    // Rows by id after it come from that read: the rename is in them.
+    let after =
+        sync(&mux, json!({"epoch": epoch, "seq": delta["seq"], "whole": false, "ids": ask}));
+    assert_eq!(after["seq"], delta["seq"]);
+    assert_eq!(after["rows"][0]["name"], json!("renamed"));
+    mux.shutdown();
 }
