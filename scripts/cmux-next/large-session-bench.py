@@ -18,7 +18,9 @@ and a share of them get a tab or pane of another kind (large_session_kinds.py's 
 Per arm, in order:
   launch   a fresh tagged bench app (bench_launch.py); a 400 ms `debug.stall` proves the watchdog sees a block
   seed     the mock chats (`cmux dev stress-mock seed`) and the lane chats (`agent.openSessionWorkspace`), timed; the
-           size is what the app's own topology lists afterwards
+           size is what the app's own topology lists afterwards. `seed.work`: the sidebar's list reloads (by caller,
+           and by reason when the app counts that), layout rows and rows sent to the layout, in all and per workspace
+           the seed made, and what the launch had counted before it; reported, no bound
   idle     --idle-seconds with no input: the app's and the daemon's CPU, bytes written, stalls (`cmux app perf doctor`)
   actions  each scripted action --rounds times, alone: new workspace, close workspace, new tab, close tab, a new agent
            chat tab in a workspace that is not on screen, split, close pane, switch workspace, rename, one agent event.
@@ -46,7 +48,16 @@ difference of two readings, and a journal that could not be read gives "not meas
 
 The verdict compares the arms. Counts do not depend on the Mac, so they decide it: an action's count in the large arm
 may be at most COUNT_FACTOR x the small arm's + COUNT_SLACK (an action must cost what it changes, not what the session
-holds); `count_rows` carries every compared count whatever the verdict. Timed rows are reported as large / small and
+holds); `count_rows` carries every compared count whatever the verdict. One row of it is not like for like and has
+its own rule: `switch` alternates the far workspace and the bench one, which in the small arm are in view together and
+in the large arm are many viewports apart, so the large arm's switch must set up the rows at its destination whatever
+the app does. For `switch`'s `row_configures` the allowance adds one window of rows W, measured in the large arm from
+the app's own `debug.sidebar_rows` (the rows the window's sidebar holds views for at one place: those in view and its
+overscan): COUNT_FACTOR x small + COUNT_SLACK + W, with `window_rows` and `window_rows_source` in the row; when W can
+not be read the row keeps the plain bound and says why. Large against huge compares two far switches and keeps the
+plain bound. A row's `counts` also carries counters no bound judges (`bound.reported` in the report: `layout_seeds`,
+`layout_rows_sent`, and every key that starts with `list_reloads@` or `reload_full@`, kept under the app's own name);
+the judged names are `bound.judged`. Timed rows are reported as large / small and
 never decide the verdict. `blind`: the watchdog missed the probe, the large arm did not reach half its workspaces, no
 mock chat finished a turn, or the run did not do what its rows say (`harness_failures`: a refused or effectless action,
 a lost target, a refused burst step). `skipped` (fail open): no GUI session, or the app did not come up for a reason of
@@ -70,9 +81,17 @@ sys.path.insert(0, HERE)
 PROBE_MS = 400
 # An action's count in the large arm may be this many times the small arm's, plus this many: the proposed bound.
 COUNT_FACTOR, COUNT_SLACK = 2.0, 16.0
-# The sidebar counters that count rows or passes (never time): what "work per action" is read from.
+# The sidebar counters that count rows or passes (never time): what "work per action" is read from, and with
+# `main_task_runs` the names the bound judges (count_rows).
 COUNTERS = ("rebuilds", "section_sets", "list_reloads", "row_patches", "row_configures", "row_maps", "rows_made",
             "rows_walked", "layout_rows", "row_cache_rows", "row_frames", "row_invalidations", "ffi_calls", "row_batch_runs")
+# Counters a row carries beside those, which no bound judges: reported, so a run says what a list reload cost and why.
+# A key that starts with one of REPORTED_PREFIXES is kept under its own name (the app counts those by caller or by
+# reason: `list_reloads@<file>:<line>`, `reload_full@<reason>`), so the app's next such key needs no change here.
+REPORTED_COUNTERS = ("layout_seeds", "layout_rows_sent")
+REPORTED_PREFIXES = ("list_reloads@", "reload_full@")
+# What the seed reports of the sidebar's work per workspace it made (seed_work), with every REPORTED_PREFIXES key.
+SEED_COUNTERS = ("list_reloads", "layout_rows", "layout_rows_sent", "layout_seeds")
 ACTIONS = ("new_workspace", "close_workspace", "new_tab", "close_tab", "new_page_tab", "close_page_tab", "new_chat_tab",
            "close_chat_tab", "split",
            "close_pane", "switch", "rename", "agent_event", "sidebar_scroll")
@@ -103,10 +122,36 @@ def number(value):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def prefixed(counters) -> list:
+    """The keys of `counters` that start with one of REPORTED_PREFIXES, sorted (pure)."""
+    return sorted(key for key in (counters if isinstance(counters, dict) else {}) if isinstance(key, str) and key.startswith(REPORTED_PREFIXES))
+
+
 def per_action(counters: dict, rounds: int) -> dict:
-    """The counted work of one action: each counter over the rounds it ran (pure)."""
+    """The counted work of one action: each kept counter over the rounds it ran (pure). Kept: COUNTERS (the judged
+    names), REPORTED_COUNTERS and every key with a REPORTED_PREFIXES prefix (both reported only)."""
     rounds = max(1, rounds)
-    return {key: round(number(counters.get(key)) / rounds, 2) for key in COUNTERS if number(counters.get(key)) is not None}
+    keys = COUNTERS + REPORTED_COUNTERS + tuple(prefixed(counters))
+    return {key: round(number(counters.get(key)) / rounds, 2) for key in keys if number(counters.get(key)) is not None}
+
+
+def seed_work(counters, made, launch=None) -> dict:
+    """The sidebar's counted work while the session was seeded, as totals and per workspace the seed made (pure):
+    SEED_COUNTERS and every REPORTED_PREFIXES key of `counters` (`debug.sidebar_perf`, cleared before the seed and read
+    after it and its settle). `launch` is what the counters held when they were cleared: the app's work from its start
+    to the seed, as totals. A reply that is a refusal gives `error` and no number. Reported, never judged."""
+    if refusal(counters):
+        return {"error": f"debug.sidebar_perf: {refusal(counters)}"[:300]}
+    made = max(1, int(number(made) or 0))
+
+    def totals(reply) -> dict:
+        return {key: number(reply.get(key)) for key in SEED_COUNTERS + tuple(prefixed(reply)) if number(reply.get(key)) is not None}
+
+    work = {"workspaces": made, "totals": totals(counters)}
+    work["per_workspace"] = {key: round(value / made, 4) for key, value in work["totals"].items()}
+    if isinstance(launch, dict) and not refusal(launch):
+        work["launch_totals"] = totals(launch)
+    return work
 
 
 def main_task_runs(record: dict) -> dict:
@@ -131,8 +176,30 @@ def ratio(large, small):
     return round(large / small, 2) if large is not None and small else None
 
 
-def count_rows(small: dict, large: dict) -> list:
-    """One row per (action, counter) both arms measured: small, large, the allowed bound, and whether it holds (pure)."""
+# The counters of `switch` that follow the rows it configures, and how many each adds per configured row: the large
+# arm's allowance for them adds that many windows of rows (count_rows). Only what the lane's note names as fixed.
+WINDOW_ROW_COUNTERS = {"row_configures": 1}
+
+
+def window_rows(report) -> dict:
+    """W, the rows the first window's sidebar holds views for at one place (those in view and its overscan), from the
+    app's `debug.sidebar_rows`: {"window_rows", "window_rows_source"}; `window_rows` is None, with the reason as the
+    source, when the reply lists no row or no row with a view (pure)."""
+    windows = [w for w in (report.get("windows") or []) if isinstance(w, dict)] if isinstance(report, dict) else []
+    rows = [r for r in (windows[0].get("rows") or []) if isinstance(r, dict)] if windows else []
+    if not rows:
+        return {"window_rows": None, "window_rows_source": f"debug.sidebar_rows listed no rows: {refusal(report) or 'no window with rows'}"[:200]}
+    held = sum(1 for r in rows if r.get("view_frame") and r.get("in_list") is not False)
+    if not held:
+        return {"window_rows": None, "window_rows_source": f"debug.sidebar_rows: none of the window's {len(rows)} rows has a view"}
+    return {"window_rows": held, "window_rows_source": f"debug.sidebar_rows after the switch row: {held} of the window's {len(rows)} rows have a view"}
+
+
+def count_rows(small: dict, large: dict, far_switch: bool = False) -> list:
+    """One row per (action, counter) both arms measured: small, large, the allowed bound, and whether it holds (pure).
+    `far_switch` (small against large, where only the large arm's switch leaves the view): the allowance of `switch`'s
+    WINDOW_ROW_COUNTERS adds the large arm's measured window of rows; without a measured one the plain bound stays and
+    the row says why."""
     rows = []
     for action in ACTIONS:
         a, b = (small.get(action) or {}), (large.get(action) or {})
@@ -144,9 +211,14 @@ def count_rows(small: dict, large: dict) -> list:
             low, high = number(low), number(high)
             if low is None or high is None:
                 continue
-            allowed = round(low * COUNT_FACTOR + COUNT_SLACK, 2)
+            allowed, window = round(low * COUNT_FACTOR + COUNT_SLACK, 2), None
+            if far_switch and action == "switch" and key in WINDOW_ROW_COUNTERS:
+                held = number(b.get("window_rows"))
+                window = {"window_rows": held, "window_rows_source": b.get("window_rows_source") or "the large arm did not measure it"}
+                if held is not None:
+                    allowed = round(allowed + held * WINDOW_ROW_COUNTERS[key], 2)
             rows.append({"action": action, "counter": key, "small": low, "large": high, "allowed": allowed,
-                         "ok": high <= allowed})
+                         "ok": high <= allowed, **(window or {})})
     return rows
 
 
@@ -225,12 +297,88 @@ def refusal(reply) -> str:
     return ""
 
 
+STAGE_PHASES = ("quiet", "streaming", "after_relaunch")
+# The tab content lane's rows that are measured on the relaunched session; every other row is of its first run.
+RESTORE_ROWS = ("browser_restore_after_launch", "browser_restored_tab_first_show")
+
+
+def stage_row_failure(row: dict) -> str:
+    """Why a stage row is not the measurement its name says, "" when it is (pure): it did not run (`error`), its
+    setup failed (`setup_error`), rounds were refused, or rounds timed out before a stage was reached."""
+    why = []
+    if row.get("error"):
+        why.append(f"{'did not run' if not row.get('ran') else 'error'}: {str(row['error'])[:200]}")
+    if row.get("setup_error"):
+        why.append(f"setup failed: {str(row['setup_error'])[:200]}")
+    if row.get("refused") and row.get("ran"):
+        why.append(f"{row['refused']} of {row.get('rounds')} rounds did not run, first: {str(row.get('first_failure'))[:160]}")
+    if row.get("timed_out"):
+        why.append(f"{row['timed_out']} of {row.get('ran')} rounds timed out (never reached: {', '.join(row.get('missed') or []) or '?'})")
+    return "; ".join(why)
+
+
+def content_row_failure(row: dict, rounds: list) -> str:
+    """Why a tab content row is not the measurement its name says, "" when it is (pure). `row` is the lane's summary
+    of it and `rounds` its rounds (`pairs`): an `error`, calls that timed out (`timed_out`), sides whose page never
+    sent the row's mark within the wait (`missed`), a page that did not paint in every round, a round with an error."""
+    why = []
+    if row.get("error"):
+        why.append(str(row["error"])[:200])
+    if row.get("timed_out"):
+        why.append(f"{row['timed_out']} of {row.get('rounds')} rounds timed out")
+    for side, missed in sorted((row.get("missed") or {}).items()):
+        why.append(f"{side} had no {row.get('mark') or 'mark'} in {missed} of {row.get('rounds')} rounds")
+    painted = (row.get("cmux") or {}).get("painted") if isinstance(row.get("cmux"), dict) else None
+    if "prepainted" in row and (painted or {}).get("n", 0) < (row.get("rounds") or 0):
+        why.append(f"the page painted in {(painted or {}).get('n', 0)} of {row.get('rounds')} rounds")
+    errors = [str(side["error"])[:160] for entry in rounds or [] if isinstance(entry, dict)
+              for side in entry.values() if isinstance(side, dict) and side.get("error")]
+    if errors and not row.get("error"):
+        why.append(f"{len(errors)} rounds carried an error, first: {errors[0]}")
+    return "; ".join(why)
+
+
+def lane_failures(arm: str, lanes: dict) -> list:
+    """One line per row of the stage lane and of the tab content lane that did not measure what it names (pure): the
+    arm, the lane, the phase and the row, then why. A phase or lane that ended early (an `error` beside rows it did
+    measure) is a line too. What a lane could not attempt (`not_measured`: an app that is not installed, a build
+    without the verb) is no line: nothing claims to have measured it."""
+    out = []
+    stages = lanes.get("stages") if isinstance(lanes.get("stages"), dict) else {}
+    for phase in STAGE_PHASES:
+        rows = stages.get(phase)
+        if not isinstance(rows, dict):
+            continue
+        measured = {name: row for name, row in rows.items() if isinstance(row, dict) and "rounds" in row}
+        if rows.get("error") and measured:
+            out.append(f"{arm}: stages {phase}: ended early: {str(rows['error'])[:200]}")
+        for name, row in measured.items():
+            why = stage_row_failure(row)
+            if why:
+                out.append(f"{arm}: stages {phase} {name}: {why}")
+    content = lanes.get("tab_content") if isinstance(lanes.get("tab_content"), dict) else {}
+    rows = content.get("rows") if isinstance(content.get("rows"), dict) else {}
+    pairs = content.get("pairs") if isinstance(content.get("pairs"), dict) else {}
+    if content.get("error") and rows:
+        out.append(f"{arm}: tab_content run: ended early: {str(content['error'])[:200]}")
+    restore = content.get("restore_error") or ((content.get("after_relaunch") or {}).get("error") if isinstance(content.get("after_relaunch"), dict) else None)
+    if restore:
+        out.append(f"{arm}: tab_content after_relaunch: {str(restore)[:200]}")
+    for name, row in rows.items():
+        why = content_row_failure(row, pairs.get(name)) if isinstance(row, dict) else ""
+        if why:
+            out.append(f"{arm}: tab_content {'after_relaunch' if name.split(':')[0] in RESTORE_ROWS else 'run'} {name}: {why}")
+    return out
+
+
 def harness_failures(report: dict) -> list:
     """Every place the run did not do what its rows say (pure): an action that was refused or left no effect, a target
-    workspace that was gone, a burst step that was refused. Any of these makes the run `blind`: a row that measured a
+    workspace that was gone, a burst step that was refused, a stage or tab content row that did not run, whose setup
+    failed or whose rounds timed out (`lane_failures`). Any of these makes the run `blind`: a row that measured a
     refusal is not a measurement."""
     out = []
     for name, arm in (report.get("arms") or {}).items():
+        out += lane_failures(name, arm.get("competitors") if isinstance(arm.get("competitors"), dict) else {})
         for lost in arm.get("targets_lost") or []:
             out.append(f"{name}: {lost}")
         for action, row in (arm.get("actions") or {}).items():
@@ -275,7 +423,7 @@ def verdict(report: dict) -> tuple[str, int, list[str]]:
         if (agents.get("chats") or 0) > 0 and "turns" in turns and not (turns.get("turns") or 0):
             blind.append(f"{name}: no mock chat finished a turn during the churn ({turns})")
     # The counted rows are the report's whatever the verdict: a blind run still says what it counted.
-    rows = count_rows(small.get("actions") or {}, large.get("actions") or {})
+    rows = count_rows(small.get("actions") or {}, large.get("actions") or {}, far_switch=True)
     report["count_rows"] = rows
     report["harness_failures"] = harness_failures(report)
     blind += report["harness_failures"]
@@ -980,6 +1128,8 @@ class Arm:
         rows["split"] = self.one_action("split", lambda _: self.act("splitRight"), rounds, bench_panes, +1)
         rows["close_pane"] = self.one_action("close_pane", lambda _: self.act("closePane"), rounds, bench_panes, -1)
         rows["switch"] = self.one_action("switch", switch, rounds * 2)
+        # One window of rows, for the bound of a switch that leaves the view (count_rows): read once, outside the measured window.
+        rows["switch"].update(window_rows(self.call("debug.sidebar_rows", timeout=120)))
         shown = self.focused().get("workspace")
         if shown != self.bench_ws and not rows["switch"].get("error"):
             rows["switch"]["error"] = f"after the last switch the window shows {shown}, not the bench workspace {self.bench_ws}"
@@ -1576,7 +1726,11 @@ class Arm:
             time.sleep(0.5)
             seen = self.fixture.hangs(self.app)
             self.report["probe"] = {"stall_ms": PROBE_MS, "seen_ms": max(seen.get("max_gap_ms") or 0, seen.get("max_ms") or 0)}
+            launched = self.call("debug.sidebar_perf", {"reset": True})  # the launch's counts, and the seed's start from zero
             self.seed()
+            seeded = self.report["seed"]
+            seeded["work"] = seed_work(self.call("debug.sidebar_perf", {"reset": False}), (seeded.get("workspaces_made") or 1) - 1, launched)
+            self.say(f"seed work: {json.dumps(seeded['work'])[:600]}")
             import large_session_kinds
             if self.opts.mix_browser_share is not None:  # browser tabs per seeded workspace, as the person's session had
                 large_session_kinds.MIX_BROWSER_SHARE = self.opts.mix_browser_share
@@ -1666,7 +1820,8 @@ def run(opts) -> dict:
     from bench_launch import gui_session
 
     fixture = load("scale-fixture-bench")
-    report: dict = {"host": os.uname().nodename, "arms": {}, "bound": {"factor": COUNT_FACTOR, "slack": COUNT_SLACK},
+    report: dict = {"host": os.uname().nodename, "arms": {}, "bound": {"factor": COUNT_FACTOR, "slack": COUNT_SLACK, "judged": list(COUNTERS) + ["main_task_runs"],
+                              "reported": list(REPORTED_COUNTERS), "reported_prefixes": list(REPORTED_PREFIXES)},
                     "contention": fixture.contention_factor([fixture.spin_ratio() for _ in range(9)])}
     session = gui_session()
     if not session.get("ok"):
@@ -1711,6 +1866,9 @@ def main(argv=None) -> int:
     ap.add_argument("--idle-seconds", type=int, default=30)
     ap.add_argument("--churn-seconds", type=int, default=60)
     ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("--stage-rows", choices=("core", "default", "all"), default="default",
+                    help="the stages lane's rows: core (the rows it had before 2026-12-07), default (plus the sidebar, pane focus, tab "
+                    "strip, workspace row, group fold and palette rows), all (plus the slow ones: full screen, new window)")
     ap.add_argument("--burst-seconds", type=float, default=60, help="seconds per burst pattern (keys, resize, sidebar, mixed); 0: none")
     ap.add_argument("--seed", type=int, default=1, help="the mixed burst's fixed seed")
     ap.add_argument("--only-lanes", default="", help="run only these lanes (comma list); empty: every lane --lanes allows")
