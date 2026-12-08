@@ -293,6 +293,14 @@ public final class WorkspaceSync {
     /// on from there (`WholeListResume`). Kept across lines (a rebind, a new link); a read of another
     /// Mac does not use it.
     @ObservationIgnored var listResume: WholeListResume?
+    /// How long a stopped read is gone on from: past it the Mac's list has likely moved on, and the
+    /// read starts over (a read that finishes, or a reply that is not paged, clears it at once).
+    nonisolated static let listResumeAge: TimeInterval = 10 * 60
+    /// `listResume`, unless it is too old to go on from.
+    private var freshResume: WholeListResume? {
+        guard let listResume, Date().timeIntervalSince(listResume.savedAt) < Self.listResumeAge else { return nil }
+        return listResume
+    }
     @ObservationIgnored private var agents = AgentStates()
     /// When each surface's agent last started a turn the person prompted (Jump to Last
     /// Prompt), kept across reconnects as the Mac's `AgentRoster.lastPromptBySurface` is.
@@ -1161,7 +1169,7 @@ public final class WorkspaceSync {
             return try await client.requestReceiving("list-workspaces").data
         }
         let params = try JSONSerialization.data(withJSONObject: ["known": [String: Any]()])
-        return try await Self.wholeList(params: params, pages: true, first: first, resume: listResume, macID: macID,
+        return try await Self.wholeList(params: params, pages: true, first: first, resume: freshResume, macID: macID,
                                         saved: resumeSaver(for: client), firstRows: firstRowsHandler(for: client)) { json in
             let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
             return try await client.requestReceiving("list-workspaces", params: fields).data
@@ -1304,7 +1312,7 @@ public final class WorkspaceSync {
                     let params = try JSONSerialization.data(withJSONObject: Self.listParams(known: held, sendsKnown: sendsKnown))
                     // A line with no tree yet (its setup's list failed) shows the pages as they come.
                     let firstRows = firstRowsHandler(for: client)
-                    let reply = try await Self.wholeList(params: params, pages: listsPages, resume: listResume, macID: macID,
+                    let reply = try await Self.wholeList(params: params, pages: listsPages, resume: freshResume, macID: macID,
                                                          saved: resumeSaver(for: client), firstRows: firstRows) { json in
                         let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
                         return try await client.requestReceiving("list-workspaces", params: fields).data

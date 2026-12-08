@@ -30,6 +30,8 @@ extension WorkspaceSync {
         var last: Data
         var count: Int
         var revision: String?
+        /// When it was kept: one older than ``WorkspaceSync/listResumeAge`` is not gone on from.
+        var savedAt = Date()
 
         var registryID: String? { Page(start)?.registryID }
         var generation: String? { Page(start)?.generation }
