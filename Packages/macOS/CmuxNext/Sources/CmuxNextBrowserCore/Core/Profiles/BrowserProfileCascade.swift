@@ -6,10 +6,11 @@ package import Foundation
 /// never changes cookie jar.
 public nonisolated enum BrowserProfileCascade {
     /// The first known id of: an explicit choice, the workspace's browser
-    /// profile, its room's; else `default`. There is no window level: a
-    /// window's browser profile is its room's.
-    public static func resolve(explicit: String?, workspace: String?, room: String?, known: (String) -> Bool) -> String {
-        for candidate in [explicit, workspace, room] {
+    /// profile, its room's, the app default; else `default`. There is no window
+    /// level: a window's browser profile is its room's.
+    public static func resolve(explicit: String?, workspace: String?, room: String?,
+                               appDefault: String? = nil, known: (String) -> Bool) -> String {
+        for candidate in [explicit, workspace, room, appDefault] {
             if let candidate, !candidate.isEmpty, known(candidate) { return candidate }
         }
         return BrowserProfileRecord.defaultID

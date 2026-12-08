@@ -8,10 +8,10 @@ export default settingsPageEntry({
   title: "Settings name initials",
   area: "Settings",
   height: 800,
-  covers: ["pages/settings/components/HostSections.tsx"],
+  covers: ["pages/settings/components/BrowserProfilesPage.tsx", "pages/settings/components/HostSections.tsx"],
   variants: {
     profiles: {
-      section: "browser",
+      section: "browserProfiles",
       note: "Profiles without icons: a Latin control, emoji, a joined emoji, supplementary CJK and a decomposed accent.",
       host: {
         browser_profiles: names.map((name, index) => ({

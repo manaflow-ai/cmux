@@ -20,6 +20,9 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
     /// True once this file's records were copied into the home daemon
     /// (`browser-profiles-v1`); the daemon's records are used from then on.
     public var recordsMigrated: Bool
+    /// The user-chosen default profile id for new tabs/workspaces when no workspace or space
+    /// override applies; nil means the built-in `default` profile.
+    public private(set) var defaultProfileID: String?
 
     public init(defaultName: String = BrowserProfileStrings.defaultName) {
         profiles = [BrowserProfileRecord(id: BrowserProfileRecord.defaultID, name: defaultName, position: 0)]
@@ -27,11 +30,12 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
         pendingCleanup = []
         importsMigrated = false
         recordsMigrated = false
+        defaultProfileID = nil
     }
 
     enum CodingKeys: String, CodingKey {
         case profiles, workspaceDefaults = "workspace_defaults", pendingCleanup = "pending_cleanup", importsMigrated = "imports_migrated",
-             recordsMigrated = "records_migrated"
+             recordsMigrated = "records_migrated", defaultProfileID = "default_profile_id"
     }
 
     /// Tolerates missing keys (an older file) and restores the default
@@ -47,6 +51,14 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
         pendingCleanup = try c.decodeIfPresent([String].self, forKey: .pendingCleanup) ?? []
         importsMigrated = try c.decodeIfPresent(Bool.self, forKey: .importsMigrated) ?? false
         recordsMigrated = try c.decodeIfPresent(Bool.self, forKey: .recordsMigrated) ?? false
+        let decodedDefault = try c.decodeIfPresent(String.self, forKey: .defaultProfileID)
+        defaultProfileID = decodedDefault.flatMap { BrowserProfileRecord.isValidID($0) && $0 != BrowserProfileRecord.defaultID ? $0 : nil }
+    }
+
+    /// The active default profile id for new tabs: the user's pick when known, else `default`.
+    public var effectiveDefaultProfileID: String {
+        guard let defaultProfileID, contains(defaultProfileID) else { return BrowserProfileRecord.defaultID }
+        return defaultProfileID
     }
 
     /// Profiles in display order, the default one first unless moved.
@@ -136,10 +148,25 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
         }
     }
 
+    /// Sets the app-wide default browser profile to `id`.
+    public mutating func setDefault(_ id: String) throws {
+        guard contains(id) else { throw BrowserProfileBookError.unknownProfile }
+        setDefaultProfileID(id)
+    }
+
+    /// Stores the app-wide default profile id after the caller verified `id` exists (for daemon-owned records).
+    public mutating func setDefaultProfileID(_ id: String?) {
+        guard let id, BrowserProfileRecord.isValidID(id), id != BrowserProfileRecord.defaultID else {
+            defaultProfileID = nil
+            return
+        }
+        defaultProfileID = id
+    }
+
     /// Removes a profile and every workspace default naming it, and queues
     /// its engine data for removal. The caller moves its tabs first.
     public mutating func delete(_ id: String) throws {
-        guard id != BrowserProfileRecord.defaultID else { throw BrowserProfileBookError.defaultProfile }
+        guard id != BrowserProfileRecord.defaultID && id != effectiveDefaultProfileID else { throw BrowserProfileBookError.defaultProfile }
         guard contains(id) else { throw BrowserProfileBookError.unknownProfile }
         markDeleted(id)
     }
@@ -148,6 +175,7 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
     /// any local copy and defaults, and queues its engine data (this Mac's).
     public mutating func markDeleted(_ id: String) {
         guard id != BrowserProfileRecord.defaultID else { return }
+        if defaultProfileID == id { defaultProfileID = nil }
         profiles.removeAll { $0.id == id }
         workspaceDefaults = workspaceDefaults.filter { $0.value != id }
         if !pendingCleanup.contains(id) { pendingCleanup.append(id) }

@@ -35,7 +35,11 @@ const CONNECTION_ALIASES: Readonly<Record<string, string>> = { "api-key": "apiKe
 
 /** Section names that are neither a category nor a schema alias: `connections` is the Integrations
  * hub (every hosted connection); `integrations` stays its own category id. */
-const SECTION_ALIASES: Readonly<Record<string, string>> = { connections: "integrations" };
+const SECTION_ALIASES: Readonly<Record<string, string>> = {
+  connections: "integrations",
+  "browser-profiles": "browserProfiles",
+  profiles: "browserProfiles",
+};
 
 /** Where a link lands. `target` is a CSS selector for the element to scroll to and highlight;
  * `missing` names the part of the link nothing matched (the page shows it instead of guessing);

@@ -198,9 +198,7 @@ final class SettingsWindowService: InternalPageProvider {
     }
 
     var browserProfiles: [SettingsBrowserProfileRow] {
-        services.browserProfiles.ordered.map { record in
-            SettingsBrowserProfileRow(id: record.id, name: record.name, color: record.color, icon: record.icon,
-                                      isDefault: record.isDefault, source: record.source?["display_name"])
-        }
+        let defaultID = services.browserProfiles.defaultProfileID
+        return services.browserProfiles.ordered.map { SettingsBrowserProfileRow(id: $0.id, name: $0.name, color: $0.color, icon: $0.icon, isDefault: $0.id == defaultID, isBuiltIn: $0.isDefault, isInternal: ActionRegistry.isInternalBrowserProfile(id: $0.id, name: $0.name), source: $0.source?["display_name"]) }
     }
 }

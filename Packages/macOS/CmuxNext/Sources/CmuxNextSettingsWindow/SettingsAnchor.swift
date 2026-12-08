@@ -79,7 +79,8 @@ public enum SettingsCardID: String, CaseIterable, Sendable {
         case .theme: .appearance
         case .terminal: .terminal
         case .accounts: .accounts
-        case .rooms, .browserProfiles: .rooms
+        case .rooms: .rooms
+        case .browserProfiles: .browser
         case .machines: .machines
         case .advanced: .advanced
         }

@@ -55,6 +55,9 @@ public struct SettingsDeepLink: Equatable, Sendable {
     /// The Development section (and its keys) exists only in DEV and NIGHTLY builds: elsewhere a request for
     /// it opens Settings on the default page (the page hides the category the same way).
     public static func route(section: SettingsSection?, setting: String?, devBuild: Bool = DevTools.isEnabled) -> String? {
+        if let setting, let cardRoute = SettingsPageLayout.cardRoute(setting) {
+            return cardRoute
+        }
         if let setting, let descriptor = SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: setting)) {
             guard descriptor.section != .development || devBuild else { return nil }
             return "#/settings/\(descriptor.section.rawValue)?focus=\(descriptor.id)"
@@ -74,6 +77,11 @@ public struct SettingsDeepLink: Equatable, Sendable {
     /// The localized Cloud model destination shared with the web Settings page.
     public static var cloudModelsTitle: String {
         String(localized: "settingsWindow.cloud.models.title", defaultValue: "Cloud models", bundle: .localizedModule)
+    }
+
+    /// The localized Manage Browser Profiles destination in Cmd+Shift+P.
+    public static var manageBrowserProfilesTitle: String {
+        String(localized: "settingsWindow.browserProfiles.manage", defaultValue: "Manage Browser Profiles…", bundle: .localizedModule)
     }
 
     private static func text(_ value: ActionValue?) -> String? {

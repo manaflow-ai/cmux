@@ -83,16 +83,28 @@ package final class SettingsPaletteSource: PaletteSettingsSource {
     }
 
     package var navigationItems: [PaletteItem] {
-        let key = "card.cloudModels"
-        let title = SettingsDeepLink.cloudModelsTitle
-        var item = PaletteItem(
-            id: key, title: title, symbol: "cloud", section: SettingsPaletteProvider.section,
+        let cloudKey = "card.cloudModels"
+        let cloudTitle = SettingsDeepLink.cloudModelsTitle
+        var cloudItem = PaletteItem(
+            id: cloudKey, title: cloudTitle, symbol: "cloud", section: SettingsPaletteProvider.section,
             keywords: ["settings", "cloud models", "Claude", "ChatGPT", "API key", "endpoint"],
-            primary: PaletteCommand(id: "open", title: title, symbol: "return",
-                                    effect: .perform { [openSetting] in openSetting?(key) })
+            primary: PaletteCommand(id: "open", title: cloudTitle, symbol: "return",
+                                    effect: .perform { [openSetting] in openSetting?(cloudKey) })
         )
-        item.hidesWhenQueryEmpty = true
-        return [item]
+        cloudItem.hidesWhenQueryEmpty = true
+
+        let profilesKey = "card.browserProfiles"
+        let profilesTitle = SettingsDeepLink.manageBrowserProfilesTitle
+        var profilesItem = PaletteItem(
+            id: profilesKey, title: profilesTitle, symbol: "person.crop.circle", section: SettingsPaletteProvider.section,
+            keywords: ["settings", "manage profiles", "browser profiles", "profiles", "cookies", "default profile", "rename profile", "delete profile", "avatar"],
+            primary: PaletteCommand(id: "open", title: profilesTitle, symbol: "return",
+                                    effect: .perform { [openSetting] in openSetting?(profilesKey) })
+        )
+        profilesItem.hidesWhenQueryEmpty = true
+        profilesItem.actionRefs = [PaletteActionRef("openSettings", arguments: ["setting": .string(profilesKey)], title: profilesTitle)]
+
+        return [cloudItem, profilesItem]
     }
 
     package func observeChanges(_ onChange: @escaping @MainActor () -> Void) {

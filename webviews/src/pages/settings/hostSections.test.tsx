@@ -28,7 +28,7 @@ test("SpacesSection lists the spaces and Browser the browser profiles, with no o
   expect(page.container.textContent).toContain("Work");
   expect(page.container.querySelectorAll('[data-card="rooms"] [data-host-row]').length).toBe(2);
   page.unmount();
-  const browser = await renderPage({ path: "/settings/browser" });
+  const browser = await renderPage({ path: "/settings/browserProfiles" });
   const text = browser.container.textContent ?? "";
   expect(text).toContain("Browser Profiles");
   expect(text).toContain("Google Chrome · Work");
@@ -131,7 +131,7 @@ test("a machine row draws its icon in the row's mark: an emoji, a stored image, 
 });
 
 test("browser profile edits run the profile's actions with its target", async () => {
-  const page = await renderPage({ path: "/settings/browser" });
+  const page = await renderPage({ path: "/settings/browserProfiles" });
   const row = page.container.querySelector<HTMLElement>('[data-profile="p-work"]')!;
   await act(async () => row.querySelector<HTMLButtonElement>(".host-toggle")!.click());
   await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="grey"]')!.click());
@@ -192,7 +192,7 @@ test("name-derived Settings marks keep their first grapheme and existing whitesp
         ? await renderCard(<SpacesSection />, { setup })
         : surface === "machines"
           ? await renderCard(<MachinesSection title="Machines" />, { setup })
-          : await renderPage({ path: "/settings/browser", setup });
+          : await renderPage({ path: "/settings/browserProfiles", setup });
     const card = surface === "browser" ? "browserProfiles" : surface;
     expect(
       Array.from(page.container.querySelectorAll(`[data-card="${card}"] .host-avatar`), (mark) => mark.textContent),
@@ -217,7 +217,7 @@ test("a space and a browser profile with a stored image or SVG icon draw it from
   expect(room.textContent).not.toContain("svg:");
   general.unmount();
 
-  const browser = await renderPage({ path: "/settings/browser" });
+  const browser = await renderPage({ path: "/settings/browserProfiles" });
   await act(async () => {
     const profiles = browser.provider.host.browser_profiles.map((profile) =>
       profile.id === "p-work" ? { ...profile, icon: asset } : profile,

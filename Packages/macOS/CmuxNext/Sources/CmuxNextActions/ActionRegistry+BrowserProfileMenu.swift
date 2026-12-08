@@ -157,7 +157,7 @@ extension ActionRegistry {
         if let manage = makeContextMenuItem(
             for: "openSettings",
             in: .browserPage,
-            arguments: ["section": .string("rooms"), "setting": .string("card.browserProfiles")],
+            arguments: ["setting": .string("card.browserProfiles")],
             title: Self.browserProfileManage
         ) {
             manage.image = rowIcon("gearshape")

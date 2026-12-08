@@ -1,7 +1,6 @@
 // The parts of Spaces & Profiles and Machines that are not schema rows (R82 commit 2): the app's
 // live lists (`cmux.settings.host.lists`, updated by `cmux.settings.host.changed`) and the browser
 // profile editor, whose every edit runs a `browserProfile.*` catalog action (the palette's path).
-import { Input } from "../../../ui/Input";
 import { Button } from "../../../ui/Button";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
@@ -9,19 +8,13 @@ import { useKeptItems } from "../keptItems";
 import { useRowState, useSettingsState, useStore } from "../context";
 import { LABS_AUTO_CLOUD } from "../labsGates";
 import { Switch } from "../editors/ToggleEditor";
-import type {
-  BrowserProfile,
-  DeviceRow as DeviceHostRow,
-  DevicesHostState,
-  HostListRow,
-  HostLists,
-  WireError,
-} from "../ops";
+import type { DeviceRow as DeviceHostRow, DevicesHostState, HostListRow } from "../ops";
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { graphemePrefix } from "../../../ui/initials";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { MACHINE_COLORS_KEY, SPACE_ROWS, useSeveralSpaces } from "../cardRows";
+export { BrowserProfilesPage as BrowserProfiles } from "./BrowserProfilesPage";
 
 const ASSET_ICON = /^(image|svg):sha256-[0-9a-f]{64}$/;
 
@@ -148,12 +141,6 @@ export function SpacesSection() {
       </div>
     </section>
   );
-}
-
-/** Browser profiles (Browser). */
-export function BrowserProfiles() {
-  const { host } = useSettingsState();
-  return host ? <BrowserProfilesSection host={host} /> : null;
 }
 
 /** `reveal`: the route opens Settings at Machines (`#/settings/machines`). The card moves to the top
@@ -577,244 +564,5 @@ function MachineColor({
         </Button>
       )}
     </span>
-  );
-}
-
-function BrowserProfilesSection({ host }: { host: HostLists }) {
-  const store = useStore();
-  const [expanded, setExpanded] = useState<string | null>(null);
-  return (
-    <section className="group" data-card="browserProfiles">
-      <h3 className="group-title">{t("settingsWindow.browserProfiles")}</h3>
-      <div className="rows">
-        {host.browser_profiles.map((profile) => (
-          <ProfileRow
-            key={profile.id}
-            profile={profile}
-            colors={host.profile_colors}
-            expanded={expanded === profile.id}
-            onToggle={() => setExpanded(expanded === profile.id ? null : profile.id)}
-          />
-        ))}
-      </div>
-      <div className="host-footer">
-        <Button
-          type="button"
-          className="button"
-          data-new-profile=""
-          onClick={() => void store.runAction("browserProfile.new")}
-        >
-          {t("settingsWindow.newBrowserProfile")}
-        </Button>
-      </div>
-    </section>
-  );
-}
-
-function ProfileRow({
-  profile,
-  colors,
-  expanded,
-  onToggle,
-}: {
-  profile: BrowserProfile;
-  colors: HostLists["profile_colors"];
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  const store = useStore();
-  const target = `browser-profile:${profile.id}`;
-  // The color fills the mark's disc; a stored image draws with none.
-  const asset = profile.icon != null && ASSET_ICON.test(profile.icon);
-  const fill = asset ? undefined : colors.find((color) => color.name === profile.color)?.fill;
-  // Drafts reset to the profile's values whenever it changes (keyed by the profile's state).
-  const [draft, setDraft] = useState({
-    for: `${profile.name}\u0000${profile.icon ?? ""}`,
-    name: profile.name,
-    icon: profile.icon ?? "",
-  });
-  const current = `${profile.name}\u0000${profile.icon ?? ""}`;
-  const name = draft.for === current ? draft.name : profile.name;
-  const icon = draft.for === current ? draft.icon : (profile.icon ?? "");
-  const run = (action: Parameters<typeof store.runAction>[0], args: Record<string, unknown> = {}) =>
-    void store.runAction(action, args, target);
-  return (
-    <div className="row" data-profile={profile.id}>
-      <button type="button" className="row-main host-toggle" aria-expanded={expanded} onClick={onToggle}>
-        <span className="host-avatar" style={fill ? { background: fill } : undefined}>
-          <IconMark icon={profile.icon} name={profile.name} />
-        </span>
-        <span className="row-label">
-          <span className="row-title">{profile.name}</span>
-          {profile.source && <span className="row-help"> {profile.source}</span>}
-        </span>
-      </button>
-      {expanded && (
-        <div className="host-form">
-          <label className="host-field">
-            <span className="row-help">{t("settingsWindow.profileName")}</span>
-            <Input
-              className="field"
-              aria-label={t("settingsWindow.profileName")}
-              value={name}
-              onChange={(event) => setDraft({ for: current, name: event.target.value, icon })}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && name.trim()) run("browserProfile.rename", { name: name.trim() });
-              }}
-            />
-          </label>
-          <div className="host-field">
-            <span className="row-help">{t("settingsWindow.profileColor")}</span>
-            <span className="host-swatches">
-              {colors.map((color) => (
-                <button
-                  type="button"
-                  key={color.name}
-                  className="host-swatch"
-                  aria-label={color.name}
-                  aria-pressed={profile.color === color.name}
-                  style={{ background: color.swatch }}
-                  onClick={() => run("browserProfile.setColor", { color: color.name })}
-                />
-              ))}
-              <button
-                type="button"
-                className="host-swatch host-swatch-clear"
-                aria-label={t("settingsWindow.reset")}
-                onClick={() => run("browserProfile.clearColor")}
-              />
-            </span>
-          </div>
-          <label className="host-field">
-            <span className="row-help">{t("settingsWindow.profileIcon")}</span>
-            <Input
-              className="field"
-              aria-label={t("settingsWindow.profileIcon")}
-              value={icon}
-              onChange={(event) => setDraft({ for: current, name, icon: event.target.value })}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter") return;
-                if (icon.trim()) run("browserProfile.setIcon", { icon: icon.trim() });
-                else run("browserProfile.clearIcon");
-              }}
-            />
-          </label>
-          <ClearBrowsingData target={target} />
-          <div className="host-actions">
-            <Button type="button" className="button" onClick={() => run("browserProfile.manageExtensions")}>
-              {t("action.browserProfile.manageExtensions").replace(/…$/, "")}
-            </Button>
-            {!profile.is_default && (
-              <Button
-                danger
-                type="button"
-                className="button danger"
-                data-delete-profile=""
-                onClick={() => run("browserProfile.delete")}
-              >
-                {t("settingsWindow.deleteProfile")}
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-const CLEAR_RANGES = ["hour", "today", "week", "month", "all"] as const;
-const CLEAR_KINDS = ["history", "cookies", "cache"] as const;
-
-/**
- * A profile's Clear Browsing Data (cx-d0d.23, Chrome's): a time range (the last hour first) and
- * the kinds to clear, inline in the profile's row, never a sheet. Runs the profile's
- * `browserProfile.clearBrowsingData`, the action the palette, the CLI and MCP run.
- */
-function ClearBrowsingData({ target }: { target: string }) {
-  const store = useStore();
-  const [range, setRange] = useState<(typeof CLEAR_RANGES)[number]>("hour");
-  const [kinds, setKinds] = useState<Record<(typeof CLEAR_KINDS)[number], boolean>>({
-    history: true,
-    cookies: true,
-    cache: true,
-  });
-  const [cleared, setCleared] = useState(false);
-  const [error, setError] = useState<WireError | null>(null);
-  const title = t("action.browserProfile.clearBrowsingData").replace(/…$/, "");
-  // "Cleared" once the app took the run; a refused run shows the owner's error.
-  const clear = async () => {
-    setCleared(false);
-    setError(null);
-    const reply = await store.runAction("browserProfile.clearBrowsingData", { range, ...kinds }, target);
-    if (!reply.ok) {
-      setError(reply.error);
-      return;
-    }
-    if (typeof reply.value === "object" && reply.value !== null && "ran" in reply.value && reply.value.ran === false) {
-      setError({ code: "cmux.app.action_refused", message: "action refused" });
-      return;
-    }
-    setCleared(true);
-  };
-  return (
-    <div className="host-field" data-clear-browsing-data="">
-      <span className="row-help">{title}</span>
-      <select
-        className="field"
-        aria-label={title}
-        value={range}
-        onChange={(event) => {
-          setCleared(false);
-          setRange(event.target.value as (typeof CLEAR_RANGES)[number]);
-        }}
-      >
-        {CLEAR_RANGES.map((value) => (
-          <option key={value} value={value}>
-            {t(`argument.history.range.${value}`)}
-          </option>
-        ))}
-      </select>
-      {CLEAR_KINDS.map((kind) => (
-        <label key={kind} className="row-help">
-          <input
-            type="checkbox"
-            name={kind}
-            aria-label={t(`argument.browsingData.${kind}`)}
-            checked={kinds[kind]}
-            onChange={(event) => {
-              setCleared(false);
-              setKinds({ ...kinds, [kind]: event.currentTarget.checked });
-            }}
-          />{" "}
-          {t(`argument.browsingData.${kind}`)}
-        </label>
-      ))}
-      <span className="host-actions">
-        <Button
-          danger
-          type="button"
-          className="button danger"
-          data-clear=""
-          disabled={!CLEAR_KINDS.some((kind) => kinds[kind])}
-          onClick={() => void clear()}
-        >
-          {title}
-        </Button>
-        {cleared && (
-          <output className="row-help" data-cleared="">
-            {t("settingsWindow.browsingDataCleared")}
-          </output>
-        )}
-      </span>
-      {error && (
-        <output className="row-error clear-browsing-data-error" data-clear-error="" role="alert">
-          {t(
-            error.code === "cmux.browser.clear_refused"
-              ? "settingsWindow.browsingDataClearRefused"
-              : "settingsWindow.browsingDataClearFailed",
-          )}
-        </output>
-      )}
-    </div>
   );
 }

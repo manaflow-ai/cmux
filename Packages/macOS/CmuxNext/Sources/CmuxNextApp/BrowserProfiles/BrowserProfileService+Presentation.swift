@@ -16,7 +16,7 @@ extension BrowserProfileService {
     /// `tabBadge` with the room's browser profile already resolved (`WindowState.roomBrowserProfileID`).
     func tabBadge(for tab: TabModel, workspaceID: String?, roomBrowserProfile: String?) -> TabProfileBadge? {
         let workspaceEffective = BrowserProfileCascade.resolve(explicit: nil, workspace: workspaceDefault(workspaceID), room: roomBrowserProfile,
-                                                               known: isKnown)
+                                                               appDefault: defaultProfileID, known: isKnown)
         return tabBadge(for: tab, workspaceEffective: workspaceEffective)
     }
 
