@@ -110,7 +110,7 @@ def run_guard(script, tag_object, live_build=None, extra_env=None):
                              f'<item><sparkle:version>{live_build}</sparkle:version></item></channel></rss>')
             env["CHANNEL_FEED_BASE"] = f"file://{feed}"
         env.update(extra_env or {})
-        result = subprocess.run(["bash", "-e", "-c", script], cwd=tmp, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-e", "-c", script], cwd=tmp, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         with open(output, encoding="utf-8") as handle:
             return result, handle.read()
 
