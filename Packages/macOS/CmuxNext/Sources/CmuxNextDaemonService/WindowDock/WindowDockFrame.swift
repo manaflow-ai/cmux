@@ -18,6 +18,8 @@ public protocol WindowDockFrame: AnyObject {
     var frameShownWorkspaceID: String? { get }
     /// The workspaces this window lists.
     var frameMembers: [String] { get }
+    /// Recent workspace ids in this window, newest first (`WindowState.workspaceRecency`).
+    var frameRecency: [String] { get }
     /// `WorkspaceModel.id` of the window's Home, when it has one (classic Home has none).
     var frameHome: String? { get }
     /// The window's Chief panel (`WindowState.chiefPanel`), persisted in the window record.
@@ -38,14 +40,38 @@ public protocol WindowDockFrame: AnyObject {
     func frameChiefPanelDidChange()
     /// Shows workspace `id` in this window; `thisWindow` keeps it here even when another window lists it.
     func frameShow(_ id: String, thisWindow: Bool)
+    /// Switches this window's shown workspace to `stageID` when hiding the currently focused dock, even when invoked
+    /// from CLI/MCP without stealing app or window focus.
+    func frameLeaveHiddenDock(to stageID: String)
     /// Opens a new workspace in this window (in `cwd`, or the focused workspace's directory); its id, nil on failure.
     func frameCreateWorkspace(cwd: String?) async -> String?
+    /// Opens the workspace a dock made for the empty `edge` holds; its id, nil on failure. Default: a plain
+    /// workspace (``frameCreateWorkspace(cwd:)``); the App seeds the right edge's from `dock.json` or classic's Dock.
+    func frameCreateDockWorkspace(at edge: DockEdge, cwd: String?) async -> String?
+    /// Begins empty-edge creation at `edge`; returns false when a create or pending dock is already in flight
+    /// for `edge` (toggling its desired hidden state instead of spawning a duplicate workspace).
+    func frameBeginDockCreation(at edge: DockEdge) -> Bool
+    /// Completes empty-edge creation at `edge` with the created workspace `id` (nil on failure).
+    func frameFinishDockCreation(at edge: DockEdge, workspace id: String?)
     /// Docks workspace `id` at `edge` once the daemon reports it (a workspace made for an empty edge).
     func frameDockWhenReported(_ id: String, at edge: DockEdge)
+    /// Docks workspace `id` at `edge` once the daemon reports it, optionally starting hidden (classic dock import).
+    func frameDockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool)
     /// Lists workspace `id` in this window without selecting it.
     func frameClaim(_ id: String)
     /// Places the changed frame now and saves the window record on settle.
     func frameDidChange()
     /// Saves the window record on settle, with no new placement (a change only the panes read).
     func frameSaveRecord()
+}
+
+public extension WindowDockFrame {
+    var frameRecency: [String] { [] }
+    func frameLeaveHiddenDock(to stageID: String) { frameShow(stageID, thisWindow: true) }
+    func frameCreateDockWorkspace(at edge: DockEdge, cwd: String?) async -> String? { await frameCreateWorkspace(cwd: cwd) }
+    func frameBeginDockCreation(at edge: DockEdge) -> Bool { true }
+    func frameFinishDockCreation(at edge: DockEdge, workspace id: String?) {
+        if let id { frameDockWhenReported(id, at: edge, hidden: false) }
+    }
+    func frameDockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool) { frameDockWhenReported(id, at: edge) }
 }

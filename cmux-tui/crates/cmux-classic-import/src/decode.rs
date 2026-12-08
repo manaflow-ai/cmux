@@ -152,22 +152,32 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
     if all.len() > limits::MAX_WORKSPACES {
         return Err(Error::TooComplex);
     }
+    let docks: Vec<Option<&Map<String, Value>>> =
+        windows.iter().map(|window| window.get("dock").and_then(Value::as_object)).collect();
     let mut budget = Budget::default();
     limits::validate_json(&root, &mut budget)?;
     for workspace in &all {
         limits::validate_workspace(workspace, &mut budget)?;
     }
+    for dock in docks.iter().flatten() {
+        limits::validate_workspace(dock, &mut budget)?;
+    }
     // Classic merges checkpoints only after an unclean exit, whose last save
     // is an autosave: one without any scrollback.
+    let mut all_containers = all.clone();
+    all_containers.extend(docks.iter().flatten().copied());
     let mut scrollback = Checkpoints {
-        folder: checkpoints.filter(|_| !carries_scrollback(&all)).map(Path::to_path_buf),
+        folder: checkpoints.filter(|_| !carries_scrollback(&all_containers)).map(Path::to_path_buf),
         spent: 0,
     };
     let clues: Vec<names::Clues> =
         all.iter().map(|workspace| names::clues(workspace, home)).collect();
     let mut names = names::names(&clues).into_iter();
     let mut decoded = Vec::with_capacity(windows.len());
-    for ((window, manager), workspaces) in windows.iter().zip(&managers).zip(&per_window) {
+    for (window_index, (((window, manager), workspaces), dock_value)) in
+        windows.iter().zip(&managers).zip(&per_window).zip(&docks).enumerate()
+    {
+        let window_id = text(window, &["windowId", "window_id"]).map(str::to_string);
         let workspaces = workspaces
             .iter()
             .map(|value| {
@@ -175,17 +185,21 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
                 workspace(value, name, home, &mut scrollback)
             })
             .collect();
+        let dock = dock_value.and_then(|value| {
+            decode_dock(value, window_id.as_deref(), window_index, home, &mut scrollback)
+        });
         let groups = ["workspaceGroups", "workspace_groups"]
             .iter()
             .find_map(|name| objects(manager.get(*name)))
             .unwrap_or_default();
         decoded.push(Window {
-            id: text(window, &["windowId", "window_id"]).map(str::to_string),
+            id: window_id,
             frame: rect(window.get("frame")),
             selected_workspace: ["selectedWorkspaceIndex", "selected_workspace_index"]
                 .iter()
                 .find_map(|name| integer(manager.get(*name))),
             workspaces,
+            dock,
             groups: groups.into_iter().filter_map(group).collect(),
         });
     }
@@ -288,6 +302,71 @@ fn is_uuid(text: &str) -> bool {
         && groups.iter().zip([8, 4, 4, 4, 12]).all(|(group, length)| {
             group.len() == length && group.bytes().all(|byte| byte.is_ascii_hexdigit())
         })
+}
+
+fn decode_dock(
+    value: &Map<String, Value>,
+    window_id: Option<&str>,
+    window_index: usize,
+    home: &str,
+    checkpoints: &mut Checkpoints,
+) -> Option<Workspace> {
+    let panels = objects(value.get("panels")).unwrap_or_default();
+    let entries: Vec<(&str, Tab)> = panels
+        .iter()
+        .filter_map(|panel| {
+            let id = panel.get("id")?.as_str()?;
+            tab(panel, || checkpoints.take(id)).map(|tab| (id, tab))
+        })
+        .collect();
+    let left_out_panels = panels.iter().any(|panel| {
+        !matches!(
+            panel.get("type").and_then(Value::as_str).unwrap_or("terminal"),
+            "terminal" | "browser"
+        )
+    });
+    let mut by_id: HashMap<&str, &Tab> = HashMap::new();
+    for (id, tab) in &entries {
+        by_id.entry(id).or_insert(tab);
+    }
+    let decoded_layout = match value.get("layout").and_then(Value::as_object) {
+        Some(layout_value) => layout(layout_value, &by_id, &mut HashSet::new()),
+        None => {
+            let mut seen = HashSet::new();
+            let tabs = entries
+                .iter()
+                .filter(|(id, _)| seen.insert(*id))
+                .map(|(_, tab)| tab.clone())
+                .collect();
+            Layout::Pane(Pane { tabs, selected_tab: 0 })
+        }
+    };
+    if decoded_layout.tabs().is_empty() {
+        return None;
+    }
+    let working_directory = decoded_layout
+        .tabs()
+        .into_iter()
+        .find_map(|tab| {
+            tab.agent
+                .as_ref()
+                .and_then(|agent| agent.working_directory.as_deref())
+                .or(tab.working_directory.as_deref())
+        })
+        .unwrap_or(home)
+        .to_string();
+    Some(Workspace {
+        key: names::dock_key(window_id, window_index, value),
+        name: "Dock".to_string(),
+        working_directory,
+        layout: decoded_layout,
+        remote: None,
+        cloud_vm: None,
+        left_out_panels,
+        color: None,
+        pinned: false,
+        group_id: None,
+    })
 }
 
 fn workspace(

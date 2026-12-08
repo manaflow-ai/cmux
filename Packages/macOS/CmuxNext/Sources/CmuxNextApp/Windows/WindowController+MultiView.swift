@@ -1,7 +1,10 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextAppCore
 import CmuxNextBridge
+import CmuxNextCompat
+import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextHomeEngine
@@ -27,29 +30,27 @@ extension WindowController {
     /// the turn that shows a workspace or a page, so no frame shows the old arrangement.
     func arrangeOnScreen() {
         let multi = SidebarTunables.multiViewOn, docking = LayoutTunables.dockedWorkspaces.value
-        // The Chief panel (`WindowController+ChiefPanel`): floating over the stage or docked beside it, never over Home.
         let panel = syncChiefPanel()
-        guard multi || docking || panel != nil else { return leaveMultiView() }
-        guard let content else {
-            // A top page or the connecting view fills the content area: no workspace is on screen.
-            clearArrangement()
-            return setOnScreen([])
-        }
-        let shown = content.workspace.id
+        guard multi || docking || panel != nil else { dockState.lastArrangedShownID = nil; return leaveMultiView() }
+        let shown = content?.workspace.id
         let members = services.windows.registry.members(of: state.id)
         let listed = Set(members)
         let alive = { (id: String) in id == shown || (listed.contains(id) && self.services.machines.workspace(id: id) != nil) }
-        // The frame (docked-workspace-DESIGN.md W3 to W5): docks of workspaces that left go, selecting a hidden
-        // docked workspace shows its dock, and the stage keeps its workspace while a dock has the focus.
         var docks = docking ? state.docks : WindowDocks()
-        // A workspace Toggle opened for an empty edge docks once the daemon reports it.
-        for (id, edge) in pendingDocks where alive(id) {
-            pendingDocks[id] = nil
-            if docking { docks.dock(id, at: edge) }
-        }
+        dockState.drain(into: &docks, docking: docking, alive: alive)
         let home = frameHome
         docks.prune { alive($0) && $0 != home } // Home never docks as a workspace (an older build's record may hold it)
-        _ = docks.reveal(shown)
+        guard let content, let shown else {
+            if docking, state.docks != docks {
+                state.docks = docks
+                if docks.isEmpty { state.stageWorkspaceID = nil }
+                services.windows.recordSaver.stateDidChange(state)
+            }
+            dockState.lastArrangedShownID = nil
+            clearArrangement()
+            return setOnScreen([])
+        }
+        dockState.revealIfSelectionChanged(shown, in: &docks)
         let stage = docks.isEmpty ? shown : docks.stage(focused: shown, previous: state.stageWorkspaceID,
                                                          recency: state.workspaceRecency, listed: members)
         if docking, state.docks != docks || state.stageWorkspaceID != (docks.isEmpty ? nil : stage) {
@@ -232,6 +233,16 @@ extension WindowController {
         return controller
     }
 
+    func keepsWorkspaceViewVisible(_ view: NSView) -> Bool {
+        guard content != nil else { return false }
+        let visibleDocks = LayoutTunables.dockedWorkspaces.value ? state.docks.visible : []
+        let multiIDs = SidebarTunables.multiViewOn ? (state.viewSet?.ids ?? []) : []
+        guard !visibleDocks.isEmpty || !multiIDs.isEmpty else { return false }
+        var kept = Set(visibleDocks.map(\.workspace) + multiIDs)
+        if !visibleDocks.isEmpty, let stage = state.stageWorkspaceID { kept.insert(stage) }
+        return kept.contains { id in parked[id]?.contentView === view || (content?.workspace.id == id && content?.contentView === view) }
+    }
+
     /// One workspace fills the content area again: the others leave the screen (the one a page covers stays for the
     /// root's own swap).
     private func clearArrangement() {
@@ -239,6 +250,7 @@ extension WindowController {
         guard host.arrangeContent != nil else { return }
         host.arrangeContent = nil
         for (id, controller) in parked where controller.contentView.superview === host && id != state.workspaceID {
+            controller.contentView.applyDockedWorkspaceChrome(floating: false)
             controller.contentView.isHidden = true
             controller.park(serial: controller.parkedSerial)
         }
@@ -275,12 +287,34 @@ extension WindowController: WindowDockFrame {
     var frameStageWorkspaceID: String? { get { state.stageWorkspaceID } set { state.stageWorkspaceID = newValue } }
     var frameShownWorkspaceID: String? { content?.workspace.id }
     var frameMembers: [String] { services.windows.registry.members(of: state.id) }
+    var frameRecency: [String] { state.workspaceRecency }
     func frameShow(_ id: String, thisWindow: Bool) { services.windows.show(workspaceID: id, in: state, from: thisWindow ? .thisWindow : .anywhere) }
-    func frameCreateWorkspace(cwd: String?) async -> String? { await services.windows.createWorkspace(cwd: cwd, into: state.id) }
-    func frameDockWhenReported(_ id: String, at edge: DockEdge) {
-        pendingDocks[id] = edge
-        frameDidChange()
+    func frameLeaveHiddenDock(to stageID: String) {
+        ActionRunScope.$current.withValueInTask(ActionRunScope(origin: ActionRunScope.current?.origin ?? .user, allowsViewChange: true)) {
+            services.windows.show(workspaceID: stageID, in: state, from: .thisWindow)
+        }
     }
+    func frameCreateWorkspace(cwd: String?) async -> String? { await services.windows.createWorkspace(cwd: cwd, into: state.id) }
+    func frameBeginDockCreation(at edge: DockEdge) -> Bool { dockState.beginCreation(at: edge) }
+    func frameFinishDockCreation(at edge: DockEdge, workspace id: String?) { dockState.finishCreation(at: edge, workspace: id); if id != nil { frameDidChange() } }
+    func frameCreateDockWorkspace(at edge: DockEdge, cwd: String?) async -> String? {
+        let key = WorkspaceKey.generate(), daemon = services.daemon, registry = services.registry
+        dockState.reserve(key.rawValue, at: edge)
+        let quiet = ActionRunScope(origin: ActionRunScope.current?.origin ?? .user, allowsViewChange: false)
+        var spawn = WorkspaceSpawn(cwd: cwd, name: edge == .right ? RefusalStrings.dockWorkspaceName : nil, key: key)
+        let browsers = daemon.supports(DaemonCapability.frontendBrowserTabs.rawValue)
+        let plan = edge == .right ? await DockSidebarSeed.plan(browsers: browsers, work: services.work, log: { daemon.logger.error("dock.json: \($0, privacy: .public)") }) : DockSidebarSeed.Plan()
+        if plan.broken { registry.refuse(RefusalStrings.dockConfigBroken) }
+        if let first = DockSidebarSeed.firstTerminal(plan) { (spawn.cwd, spawn.command, spawn.env) = (first.directory, first.command, first.env) }
+        let id: String
+        do { id = try await ActionRunScope.$current.withValue(quiet) { try await services.windows.createWorkspace(spawn, on: daemon, into: state.id) } } // concurrency-allow: binds quiet claim inside this create
+        catch { dockState.cancelReservation(key.rawValue); daemon.logger.error("create dock workspace failed: \(String(describing: error), privacy: .public)"); return nil }
+        let engine: BrowserEngine = if case .open(let choice) = services.cache.browserTabs.resolve(requested: nil) { choice.engine } else { .webkit }
+        if plan.needsFill { registry.track(DockSidebarSeed.fill(plan, workspace: id, daemon: daemon, engine: engine, browsers: browsers)) }
+        return id
+    }
+    func frameDockWhenReported(_ id: String, at edge: DockEdge) { frameDockWhenReported(id, at: edge, hidden: false) }
+    func frameDockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool) { dockState.dockWhenReported(id, at: edge, hidden: hidden); frameDidChange() }
     func frameClaim(_ id: String) { services.windows.claim(workspaceID: id, in: state, select: false) }
     func frameSaveRecord() { services.windows.recordSaver.stateDidChange(state) }
     var frameHome: String? { services.home.dock.isClassic ? nil : services.windowHomes.home(in: state.id)?.id }

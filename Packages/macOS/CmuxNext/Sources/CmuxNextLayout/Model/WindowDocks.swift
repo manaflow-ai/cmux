@@ -76,14 +76,14 @@ public nonisolated struct WindowDocks: Hashable, Sendable {
     /// sidebar. Returns that displaced workspace.
     @discardableResult
     public mutating func dock(_ workspace: String, at edge: DockEdge, mode: DockMode = .docked,
-                       extentPermille: Int = WindowDocks.defaultExtentPermille) -> String? {
+                       extentPermille: Int = WindowDocks.defaultExtentPermille, hidden: Bool = false) -> String? {
         let displaced = dock(at: edge).flatMap { $0.workspace == workspace ? nil : $0.workspace }
         // The workspace keeps its own tab-bar mode when it moves to another edge.
         let hidesTabBar = all.first { $0.workspace == workspace }?.hidesTabBar ?? false
         all.removeAll { $0.edge == edge || $0.workspace == workspace }
         all.append(Dock(edge: edge, workspace: workspace, mode: mode,
                         extentPermille: min(max(extentPermille, Self.extentRange.lowerBound), Self.extentRange.upperBound),
-                        hidden: false, hidesTabBar: hidesTabBar))
+                        hidden: hidden, hidesTabBar: hidesTabBar))
         all.sort { Self.order($0.edge) < Self.order($1.edge) }
         return displaced
     }

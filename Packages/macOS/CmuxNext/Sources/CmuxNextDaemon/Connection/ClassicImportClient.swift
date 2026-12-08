@@ -236,21 +236,20 @@ public struct ClassicMigrationPlan: Decodable, Sendable, Equatable {
     /// Why each classic workspace left out stays: `already_migrated`, `duplicate` or `cloud_vm`.
     public var skipped: [String: String]
 
-    /// One classic window's workspaces that come over, in sidebar order.
+    /// One classic window's workspaces that come over, plus its per-window Dock (cmux#74660).
     public struct Window: Decodable, Sendable, Equatable {
         public var frame: CGRect?
         public var selectedKey: String?
         public var workspaces: [ClassicSessionWorkspace]
-
-        enum CodingKeys: String, CodingKey { case frame, selectedKey = "selected_key", workspaces }
-
+        public var dock: ClassicSessionWorkspace?
+        enum CodingKeys: String, CodingKey { case frame, selectedKey = "selected_key", workspaces, dock }
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             frame = try container.decodeIfPresent(Rect.self, forKey: .frame).map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
             selectedKey = try container.decodeIfPresent(String.self, forKey: .selectedKey)
             workspaces = try container.decode([ClassicSessionWorkspace].self, forKey: .workspaces)
+            dock = try container.decodeIfPresent(ClassicSessionWorkspace.self, forKey: .dock)
         }
-
         private struct Rect: Decodable { var x, y, width, height: Double }
     }
 

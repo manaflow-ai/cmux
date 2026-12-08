@@ -354,3 +354,71 @@ fn a_read_saves_scrollback_is_its_replay_text() {
     );
     assert_eq!(tabs[1].scrollback, None);
 }
+
+/// Classic's per-window Dock (`window.dock`, a `SessionSplitContainerSnapshot`) decodes with its
+/// splits, terminal directories, scrollback and browser tabs; an empty dock is skipped (cmux#74660).
+#[test]
+fn classic_window_dock_decodes_splits_tabs_and_skips_empty_docks() {
+    let bytes = serde_json::to_vec(&json!({
+        "version": 1,
+        "windows": [
+            {
+                "windowId": "win-1",
+                "tabManager": {
+                    "selectedWorkspaceIndex": 0,
+                    "workspaces": [{"stableId": "ws-1", "currentDirectory": "/tmp", "panels": [terminal(PANEL_A, json!({}))]}]
+                },
+                "dock": {
+                    "focusedPanelId": PANEL_A,
+                    "layout": {
+                        "type": "split",
+                        "split": {
+                            "orientation": "vertical",
+                            "dividerPosition": 0.4,
+                            "first": {"type": "pane", "pane": {"panelIds": [PANEL_A]}},
+                            "second": {"type": "pane", "pane": {"panelIds": [PANEL_B]}}
+                        }
+                    },
+                    "panels": [
+                        terminal(PANEL_A, json!({"workingDirectory": "/work/app", "scrollback": "$ lazygit\r\n"})),
+                        {
+                            "id": PANEL_B,
+                            "type": "browser",
+                            "customTitle": "Docs",
+                            "browser": {"urlString": "https://cmux.com/docs"}
+                        }
+                    ]
+                }
+            },
+            {
+                "windowId": "win-empty-dock",
+                "tabManager": {"workspaces": []},
+                "dock": {"layout": {"type": "pane", "pane": {"panelIds": []}}, "panels": []}
+            }
+        ]
+    }))
+    .unwrap();
+    let snapshot = decode::decode(&bytes, None, "/home/me").unwrap();
+    let dock = snapshot.windows[0].dock.as_ref().expect("window 0 dock decoded");
+    assert_eq!(dock.key, "dock:win-1");
+    assert_eq!(dock.name, "Dock");
+    assert_eq!(dock.working_directory, "/work/app");
+    let Layout::Split { orientation, ratio, .. } = &dock.layout else {
+        panic!("expected vertical split in dock, got {:?}", dock.layout);
+    };
+    assert_eq!(*orientation, Orientation::Vertical);
+    assert!((*ratio - 0.4).abs() < 1e-6);
+    let tabs = dock.layout.tabs();
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs[0].working_directory.as_deref(), Some("/work/app"));
+    assert_eq!(tabs[0].scrollback.as_deref(), Some("$ lazygit\r\n"));
+    assert_eq!(tabs[1].url.as_deref(), Some("https://cmux.com/docs"));
+    assert_eq!(tabs[1].title.as_deref(), Some("Docs"));
+    assert_eq!(snapshot.windows[1].dock, None);
+
+    // Missing local folders in the dock fall back to home, and scrollback replays cleanly.
+    let repaired = snapshot.opening_missing_folders("/home/me", &|_| false).replaying_scrollback();
+    let repaired_dock = repaired.windows[0].dock.as_ref().unwrap();
+    assert_eq!(repaired_dock.working_directory, "/home/me");
+    assert_eq!(repaired_dock.layout.tabs()[0].working_directory.as_deref(), Some("/home/me"));
+}

@@ -185,6 +185,31 @@ public nonisolated struct BuildStatePaths: Sendable, Equatable {
     /// classic session there to exercise the import. Nil for every other build (the person's classic data).
     public var classicImportDirectory: URL? { ownRoot?.appendingPathComponent("classic-import", isDirectory: true) }
 
+    /// Classic cmux's global `dock.json` (`~/.config/cmux/dock.json`), or under `classicImportDirectory` /
+    /// `CMUX_NEXT_CLASSIC_IMPORT_DIR` when isolated so DEV builds never read production classic config (cmux#74660).
+    public func classicDockConfigFile(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        guard let root = classicImportRoot(environment: environment) else {
+            return classicConfigDirectory.appendingPathComponent("dock.json", isDirectory: false)
+        }
+        return root.appendingPathComponent(".config", isDirectory: true)
+            .appendingPathComponent(classicConfigDirectory.lastPathComponent, isDirectory: true)
+            .appendingPathComponent("dock.json", isDirectory: false)
+    }
+
+    /// Classic cmux's sessions folder (`Application Support/cmux`), or under `classicImportDirectory` /
+    /// `CMUX_NEXT_CLASSIC_IMPORT_DIR` when isolated (cmux#74660).
+    public func classicSessionsDirectory(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        let root = classicImportRoot(environment: environment) ?? applicationSupport
+        return root.appendingPathComponent(classicConfigDirectory.lastPathComponent, isDirectory: true)
+    }
+
+    private func classicImportRoot(environment: [String: String]) -> URL? {
+        if let raw = environment[Self.classicImportDirectoryKey], !raw.isEmpty {
+            return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return classicImportDirectory
+    }
+
     /// Whether this build imports classic cmux's preferences from the other channels' defaults
     /// (`ClassicPreferenceImport`): a DEV build never derives its settings from another build's.
     public var importsOtherBuildsPreferences: Bool { !ownsState }

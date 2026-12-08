@@ -44,7 +44,17 @@ enum MainMenu {
             alternate(item(Strings.menuPasteAndMatchStyle, #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .shift, .option])),
             item(Strings.menuSelectAll, #selector(NSText.selectAll(_:)), "a", [.command]),
         ]))
-        mainMenu.addItem(submenu(Strings.menuView, items: compactMainMenuItems(for: .view, registry: registry)))
+        var viewItems = compactMainMenuItems(for: .view, registry: registry)
+        if !viewItems.contains(where: { ($0.representedObject as? String) == "window.toggleDockRight" }),
+           let toggleRightDock = registry.makeMenuItem(for: "window.toggleDockRight") {
+            // cmux#74660: place Toggle Right Dock (⌥⌘B) directly beneath Toggle Left Sidebar (⌘B).
+            if let sidebarIndex = viewItems.firstIndex(where: { ($0.representedObject as? String) == "toggleSidebar" }) {
+                viewItems.insert(toggleRightDock, at: sidebarIndex + 1)
+            } else {
+                viewItems.append(toggleRightDock)
+            }
+        }
+        mainMenu.addItem(submenu(Strings.menuView, items: viewItems))
         let server = compactMainMenuItems(for: .server, registry: registry)
         if !server.isEmpty { mainMenu.addItem(submenu(Strings.menuServer, items: server)) }
         // Zoom (`zoomWindow`) sits under Minimize, as in every Mac app.
