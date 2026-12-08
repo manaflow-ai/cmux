@@ -213,7 +213,8 @@ def main():
                                                                     capture_output=True, text=True).stdout.strip()}
     try:
         arm_after(args.out, args.rounds, result)
-        arm_before(args.out, args.before_rounds, result)
+        if args.before_rounds:  # 0: the live arm alone (scripts/cmux-next/tests/live-code-dev.test.sh)
+            arm_before(args.out, args.before_rounds, result)
     finally:
         summarize(result)
         with open(os.path.join(args.out, "result.json"), "w") as f:
