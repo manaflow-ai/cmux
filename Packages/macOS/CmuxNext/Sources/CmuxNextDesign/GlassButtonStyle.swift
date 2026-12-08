@@ -56,7 +56,6 @@ public struct CmuxPressFillButtonStyle: ButtonStyle {
 
 /// ``CmuxPressFillButtonStyle``'s button: the label on its fill, in the menu glass ink while it sits on a menu panel.
 private struct PressFillBody: View {
-    let liveCode = LiveCodeObserved()
     let configuration: ButtonStyleConfiguration
     let style: CmuxPressFillButtonStyle
     /// The theme of the menu panel's glass the button sits on, read from the view tree; nil off menu glass.
@@ -65,6 +64,7 @@ private struct PressFillBody: View {
     @Environment(\.cmuxMenuGlass) private var hostedMenuGlass
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         shaped.background(MenuGlassProbe(menuGlass: $menuGlass))
     }
 
@@ -216,13 +216,13 @@ public nonisolated struct ThemedInks: Equatable, Sendable {
 /// A ``ThemedHostingView``'s root: its content in the host's primary ink as the foreground, and the inks and the menu
 /// glass it sits on in the environment (``ThemedInkStyle``).
 public struct ThemedInkRoot<Content: View>: View {
-    let liveCode = LiveCodeObserved()
     /// The hosted view.
     public let content: Content
     /// The inks for the ground the host sits on; nil keeps SwiftUI's own.
     public let inks: ThemedInks?
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         // One shape whether or not the inks are known, so the content keeps its identity and state when they arrive.
         content
             .foregroundStyle(style(inks?.primary, .primary), style(inks?.secondary, .secondary), style(inks?.tertiary, .tertiary))

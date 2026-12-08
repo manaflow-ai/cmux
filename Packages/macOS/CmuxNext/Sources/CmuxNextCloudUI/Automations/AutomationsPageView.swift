@@ -8,7 +8,6 @@ import CmuxNextCompat
 /// opens as its chat (a prompt run) or its log (a command run). A stopped runner says so at the
 /// top. Rows get value snapshots and closures only (the list snapshot rule).
 public struct AutomationsPageView: View {
-    let liveCode = LiveCodeObserved()
     /// What the page's buttons do. Left out, a button runs the page's own command through its
     /// ``AutomationsPage/cli``; with neither, the button is not shown.
     public struct Actions: Sendable {
@@ -65,6 +64,7 @@ public struct AutomationsPageView: View {
     private var canAct: Bool { page.cli != nil }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(spacing: 0) {
             header
             Divider().overlay(palette.separator)

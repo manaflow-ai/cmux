@@ -4,12 +4,12 @@ import CmuxNextCompat
 /// Style 5: the card reads as the agent's message: its sentence first, then the facts small, then
 /// the buttons inside the bubble.
 struct McpConnectBubble: View {
-    let liveCode = LiveCodeObserved()
     let flow: McpConnectCardFlow
     let colors: McpConnectCardColors
     let actions: McpConnectCardActions
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let card = flow.card
         VStack(alignment: .leading, spacing: 8) {
             Text(McpConnectStrings.connectTitle(card.title)).font(colors.emphasized).foregroundStyle(colors.text)

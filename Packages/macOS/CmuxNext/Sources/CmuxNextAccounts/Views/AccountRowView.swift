@@ -9,7 +9,6 @@ import CmuxNextCompat
 /// buttons its state allows, and the inline paste field when it is the
 /// paste target.
 struct AccountRowView: View {
-    let liveCode = LiveCodeObserved()
     let model: AccountsModel
     let row: AccountRowState
     let palette: AccountsPalette
@@ -25,6 +24,7 @@ struct AccountRowView: View {
     }
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space2) {
             HStack(alignment: .firstTextBaseline, spacing: Metrics.space4) {
                 providerIcon

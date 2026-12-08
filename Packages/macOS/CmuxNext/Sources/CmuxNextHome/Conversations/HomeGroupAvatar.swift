@@ -4,12 +4,12 @@ import CmuxNextCompat
 
 /// A member's monogram disc in the group info sheet (an agent shows a sparkle instead of letters).
 struct HomeGroupAvatar: View {
-    let liveCode = LiveCodeObserved()
     let initials: String
     let isAgent: Bool
     let colors: HomeGroupInfoColors
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         ZStack {
             Circle().fill(colors.hover)
             if isAgent {

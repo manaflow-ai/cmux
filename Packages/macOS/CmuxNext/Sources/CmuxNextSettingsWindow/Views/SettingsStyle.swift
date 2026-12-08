@@ -37,11 +37,11 @@ enum SettingsStyle {
 
 /// A rounded group of rows under a small heading.
 struct SettingsCard<Content: View>: View {
-    let liveCode = LiveCodeObserved()
     let title: String?
     @ViewBuilder let content: Content
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space2) {
             if let title {
                 Text(title).font(SettingsStyle.header).foregroundStyle(SettingsStyle.secondary)

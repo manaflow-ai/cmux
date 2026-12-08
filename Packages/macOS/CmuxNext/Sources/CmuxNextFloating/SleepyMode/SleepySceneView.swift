@@ -9,12 +9,12 @@ import CmuxNextCompat
 /// (``NightSkyView``), so a scene left up for hours costs the main thread only
 /// the clock's update once a minute and changes to the agent count.
 public struct SleepySceneView: View {
-    let liveCode = LiveCodeObserved()
     let workingAgents: @MainActor () -> Int
     let wake: @MainActor () -> Void
     let lockMac: @MainActor () -> Void
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         ZStack {
             // The sky's loops run in the render server (NightSkyView): no frame runs app code.
             NightSky(loops: Motion.panes.animatesLoops)

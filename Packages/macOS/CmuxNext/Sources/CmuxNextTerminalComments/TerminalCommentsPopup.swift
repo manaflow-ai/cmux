@@ -107,10 +107,10 @@ final class TerminalCommentsPopupState {
 }
 
 struct TerminalCommentsPopupView: View {
-    let liveCode = LiveCodeObserved()
     let state: TerminalCommentsPopupState
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let colors = state.colors
         VStack(alignment: .leading, spacing: 10) {
             Text(TerminalCommentStrings.header)
@@ -131,13 +131,13 @@ struct TerminalCommentsPopupView: View {
 
 /// One thread: the quote, the comment, "Sent", then the reply (or that it is awaited or failed).
 private struct TerminalCommentThreadRow: View {
-    let liveCode = LiveCodeObserved()
     let thread: CommentThread
     let colors: PopupCardColors
     let reveal: () -> Void
     let resolve: () -> Void
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: 6) {
             Text(thread.quote)
                 .font(Font(Typography.system(.monospaced, size: Typography.caption.pointSize)))

@@ -14,7 +14,6 @@ import CmuxNextCompat
 /// }
 /// ```
 public struct CmuxDialogActionButton: View {
-    let liveCode = LiveCodeObserved()
     let title: String
     let hint: CmuxDialogKeyHint?
     let role: ButtonRole?
@@ -34,6 +33,7 @@ public struct CmuxDialogActionButton: View {
     }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         Button(role: role, action: action) { Text(title) }
             .buttonStyle(CmuxDialogButtonStyle(CmuxDialogButton(id: title, title: title, role: dialogRole), hint: hint))
             // The look draws its own ring in the theme (3:1 on the card), never the system accent's.

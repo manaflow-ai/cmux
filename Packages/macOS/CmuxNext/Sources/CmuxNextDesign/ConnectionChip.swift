@@ -12,7 +12,6 @@ import CmuxNextCompat
 /// ``NoticeTiming/connectionQuiet`` (a blip says nothing). Its words are one or two (`word`); the long form stays
 /// its accessibility label and help.
 public struct ConnectionChip: View {
-    let liveCode = LiveCodeObserved()
     public let word: String
     public let symbol: String
     public let detail: String?
@@ -24,6 +23,7 @@ public struct ConnectionChip: View {
     }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         Label(word, systemImage: symbol)
             .labelStyle(.titleAndIcon)
             .font(Font(Typography.system(size: TypeScale.caption, weight: TypeScale.emphasis)))

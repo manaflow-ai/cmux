@@ -207,13 +207,13 @@ final class BrowserDownloadsPopupModel {
 }
 
 struct BrowserDownloadsPopupView: View {
-    let liveCode = LiveCodeObserved()
     let model: BrowserDownloadsPopupModel
 
     private static let rowHeight: CGFloat = 44
     private static let visibleRows = 6
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let rows = model.rows
         VStack(alignment: .leading, spacing: 0) {
             if rows.isEmpty {
@@ -259,7 +259,6 @@ struct BrowserDownloadsPopupView: View {
 /// (`BrowserDownloadRowEvents`): a SwiftUI drag source in a nonactivating
 /// panel needed a first click to make the panel key.
 private struct BrowserDownloadPopupRow: View {
-    let liveCode = LiveCodeObserved()
     let download: BrowserDownload
     let model: BrowserDownloadsPopupModel
     /// The pointer is over the row's text (the AppKit overlay) or anywhere on the row.
@@ -274,6 +273,7 @@ private struct BrowserDownloadPopupRow: View {
     }
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         HStack(spacing: 6) {
             HStack(spacing: 10) {
                 Image(nsImage: BrowserDownloadsMenu.icon(for: download, size: 24))
@@ -337,7 +337,6 @@ private struct BrowserDownloadPopupRow: View {
 /// A footer command: an icon and a one-line title across the popup, with
 /// the hover fill of the rows above.
 private struct BrowserDownloadsFooterRow: View {
-    let liveCode = LiveCodeObserved()
     let symbol: String
     let title: String
     let colors: PopupCardColors
@@ -345,6 +344,7 @@ private struct BrowserDownloadsFooterRow: View {
     @State private var hovered = false
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: symbol)

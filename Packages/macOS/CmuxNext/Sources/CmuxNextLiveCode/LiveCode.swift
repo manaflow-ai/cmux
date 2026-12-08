@@ -96,7 +96,7 @@ public final class LiveCode {
     /// code too, not only `updateLayer`, `draw` and `layout`. AppServices sets it.
     public var afterRedraw: (@MainActor () -> Void)?
 
-    /// The new code shows in every window: SwiftUI views that hold a `LiveCodeObserved` run their
+    /// The new code shows in every window: SwiftUI views that read `LiveCodeTick` run their
     /// body again with their state kept (``LiveCodeTick``), every theme hook runs (``afterRedraw``),
     /// and every view draws and lays out again: its next `updateLayer`, `draw` and `layout` run the
     /// new code. Logs when, so a harness can time a change to the redraw.

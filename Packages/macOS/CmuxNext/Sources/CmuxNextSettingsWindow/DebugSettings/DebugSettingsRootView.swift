@@ -5,10 +5,10 @@ import CmuxNextCompat
 /// Sidebar (search, All, Changed, sections with counts) and the list of
 /// tunables under a toolbar with the exports and resets.
 struct DebugSettingsRootView: View {
-    let liveCode = LiveCodeObserved()
     @Bindable var model: DebugSettingsModel
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let _ = SettingsTheme.shared.tokens
         HStack(spacing: 0) {
             DebugSettingsSidebar(model: model)
@@ -58,10 +58,10 @@ struct DebugSettingsRootView: View {
 
 /// Title of the current list, the exports and the resets.
 private struct DebugSettingsToolbar: View {
-    let liveCode = LiveCodeObserved()
     @Bindable var model: DebugSettingsModel
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space2) {
             HStack(alignment: .firstTextBaseline, spacing: Metrics.space4) {
                 Text(title).font(SettingsStyle.title).lineLimit(1)

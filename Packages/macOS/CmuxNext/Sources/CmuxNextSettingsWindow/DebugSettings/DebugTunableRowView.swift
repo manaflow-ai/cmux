@@ -6,11 +6,11 @@ import CmuxNextCompat
 /// One tunable: label (with a dot when changed), key, help, its control,
 /// the default, "Needs a relaunch" when the app reads it only at launch, and Reset.
 struct DebugTunableRowView: View {
-    let liveCode = LiveCodeObserved()
     let model: DebugSettingsModel
     let descriptor: TunableDescriptor
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let changed = model.isChanged(descriptor)
         HStack(alignment: .top, spacing: Metrics.space5) {
             VStack(alignment: .leading, spacing: Metrics.space1) {
@@ -59,11 +59,11 @@ struct DebugTunableRowView: View {
 
 /// The control for a tunable's kind.
 struct DebugTunableControl: View {
-    let liveCode = LiveCodeObserved()
     let model: DebugSettingsModel
     let descriptor: TunableDescriptor
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let value = model.value(descriptor)
         switch descriptor.kind {
         case let .number(range, step, unit):

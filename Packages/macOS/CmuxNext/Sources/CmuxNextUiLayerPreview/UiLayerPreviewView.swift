@@ -37,7 +37,6 @@ public struct UiLayerPreviewData: Equatable, Sendable {
 /// and CmuxNextIcons. It has no action sink, daemon connection, or app state;
 /// the button is present for layout only and its action is a no-op.
 public struct UiLayerPreviewView: View {
-    let liveCode = LiveCodeObserved()
     private let data: UiLayerPreviewData
 
     public init(data: UiLayerPreviewData) {
@@ -45,6 +44,7 @@ public struct UiLayerPreviewView: View {
     }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         HStack(spacing: 0) {
             sidebar
             HairlineDivider(.vertical, color: .secondary.opacity(0.2))

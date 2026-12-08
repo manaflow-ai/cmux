@@ -5,7 +5,6 @@ import CmuxNextCompat
 /// Symbol fallback. Style and accent come from the environment
 /// (`.iconStyle(_:)`, `.iconAccent(_:)`).
 public struct Icon: View {
-    let liveCode = LiveCodeObserved()
     private let name: IconName
     private let size: CGFloat
     /// The SF Symbol drawn when the pack has no icon for it (`init(symbol:size:)`).
@@ -31,6 +30,7 @@ public struct Icon: View {
     }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         let drawn = IconCatalog.bundled.style(style, for: name, size: size)
         Group {
             switch symbol.map(IconResolution.system) ?? IconPack.bundled.resolve(name, style: drawn, accent: accent) {

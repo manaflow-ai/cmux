@@ -7,13 +7,13 @@ import CmuxNextCompat
 /// with Reset (one value or all) and Copy Values (every value as Swift constants). Edits go to the shared tunable
 /// store, so the surface redraws as a slider moves, and persist for this build.
 struct TuningPanelView: View {
-    let liveCode = LiveCodeObserved()
     let model: DebugSettingsModel
     let title: String
     let export: TuningPanelExport
     @State private var notice: String?
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         content(theme: SettingsTheme.shared.tokens)
     }
 
@@ -70,11 +70,11 @@ struct TuningPanelView: View {
 
 /// One tunable: its label (with a dot when tuned), the control and a Reset that shows only when tuned.
 private struct TuningPanelRow: View {
-    let liveCode = LiveCodeObserved()
     let model: DebugSettingsModel
     let descriptor: TunableDescriptor
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let changed = model.isChanged(descriptor)
         HStack(spacing: Metrics.space3) {
             Circle().fill(SettingsStyle.text).frame(width: Metrics.space2, height: Metrics.space2).opacity(changed ? 1 : 0)

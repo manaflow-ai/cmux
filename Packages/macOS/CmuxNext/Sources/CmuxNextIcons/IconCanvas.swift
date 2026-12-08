@@ -5,12 +5,12 @@ import CmuxNextCompat
 /// out of earlier layers inside one canvas layer. Strokes land on whole
 /// pixels of the display (`IconPixelGrid`); SwiftUI places views on whole points.
 struct IconCanvas: View {
-    let liveCode = LiveCodeObserved()
     let layers: [IconLayer]
     let grid: CGFloat
     let accentColor: Color
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         Canvas { context, size in
             guard grid > 0 else { return }
             context.scaleBy(x: size.width / grid, y: size.height / grid)

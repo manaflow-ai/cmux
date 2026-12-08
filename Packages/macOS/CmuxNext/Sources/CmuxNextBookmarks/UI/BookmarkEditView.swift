@@ -25,10 +25,10 @@ final class BookmarkEditModel {
 /// (``ThemedHostingView``: the foreground and `.cmuxSecondary` are the theme's text fit to the menu glass); the theme's own
 /// text read 4.16:1 on Hot Dog Stand's glass over a black page.
 struct BookmarkEditView: View {
-    let liveCode = LiveCodeObserved()
     @Bindable var model: BookmarkEditModel
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space4) {
             Text(model.isNew ? BookmarkStrings.added : BookmarkStrings.editTitle)
                 .font(Font(Typography.bodyEmphasized))

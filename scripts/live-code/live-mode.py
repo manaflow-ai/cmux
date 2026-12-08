@@ -843,7 +843,7 @@ class Phases:
 
 
 # NOW's speed chain reads one line per Swift UI save that reached the running app
-# (speed_chain.ui_edit_to_see_p95_s, goal ui-edit-to-dev-10s; cmux-infra#2095 reads it).
+# (the ui-edit-to-see p95 the dev loop is held to).
 EDIT_TO_SEE = Path(os.environ.get("CMUX_SPEED_CHAIN_DIR") or Path.home() / ".local/state/speed-chain") / "ui-edit-to-see.jsonl"
 
 

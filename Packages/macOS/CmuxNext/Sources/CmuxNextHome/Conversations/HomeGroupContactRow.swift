@@ -7,13 +7,13 @@ import CmuxNextCompat
 /// One person Add People offers: a check, the name and where they come from (team or contact).
 /// A value snapshot plus a closure (no model below the list).
 struct HomeGroupContactRow: View {
-    let liveCode = LiveCodeObserved()
     let contact: HomeContact
     let isChosen: Bool
     let colors: HomeGroupInfoColors
     let onToggle: @MainActor () -> Void
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         Button(action: onToggle) {
             HStack(spacing: Metrics.space3) {
                 Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")

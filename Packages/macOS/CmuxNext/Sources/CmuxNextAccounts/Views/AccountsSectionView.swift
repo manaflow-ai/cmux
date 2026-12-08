@@ -6,7 +6,6 @@ import CmuxNextCompat
 /// Settings > Accounts: the intro, the cmux sign-in banner, then one card
 /// per provider group. Refreshes when it appears.
 public struct AccountsSectionView: View {
-    let liveCode = LiveCodeObserved()
     let model: AccountsModel
     let palette: AccountsPalette
 
@@ -16,6 +15,7 @@ public struct AccountsSectionView: View {
     }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space6) {
             AccountsHeader(model: model, palette: palette)
             ForEach(AIProvider.Group.allCases, id: \.self) { group in
@@ -41,11 +41,11 @@ public struct AccountsSectionView: View {
 
 /// Sign In to cmux when signed out, and Refresh.
 private struct AccountsHeader: View {
-    let liveCode = LiveCodeObserved()
     let model: AccountsModel
     let palette: AccountsPalette
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space3) {
             HStack(alignment: .firstTextBaseline) {
                 if !model.isSignedInToCmux {

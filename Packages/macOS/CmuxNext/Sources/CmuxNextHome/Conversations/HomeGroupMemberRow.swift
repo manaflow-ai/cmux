@@ -7,13 +7,13 @@ import CmuxNextCompat
 /// One member row of the group info sheet: a monogram avatar, the name with its tags, and Remove.
 /// A value snapshot plus a closure (no model below the list).
 struct HomeGroupMemberRow: View {
-    let liveCode = LiveCodeObserved()
     let member: HomeGroupMember
     let colors: HomeGroupInfoColors
     /// Remove; nil hides the button (me, a DM, or while an action runs).
     let onRemove: (@MainActor () -> Void)?
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         HStack(spacing: Metrics.space3) {
             HomeGroupAvatar(initials: member.initials, isAgent: member.isAgent, colors: colors)
             Text(member.name.isEmpty ? HomeConversationStrings.untitled : member.name)

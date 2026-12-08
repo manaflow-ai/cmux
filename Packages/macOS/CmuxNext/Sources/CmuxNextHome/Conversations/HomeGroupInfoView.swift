@@ -9,13 +9,13 @@ import CmuxNextCompat
 /// its members with Remove, Add People…, Hide Alerts and Leave Group…; a DM shows the person and
 /// Hide Alerts.
 struct HomeGroupInfoView: View {
-    let liveCode = LiveCodeObserved()
     @Bindable var model: HomeGroupInfoModel
     let colors: HomeGroupInfoColors
 
     private static let width: CGFloat = 420
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space3) {
             Text(model.info.isGroup ? HomeConversationStrings.infoGroupTitle : HomeConversationStrings.infoDirectTitle)
                 .font(Font(Typography.title))

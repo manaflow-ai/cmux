@@ -3,12 +3,12 @@ import CmuxNextCompat
 
 /// Style 3: a big mark over "Connect X?", the access as bullets, then the server and the controls.
 struct McpConnectPermissionSheet: View {
-    let liveCode = LiveCodeObserved()
     let flow: McpConnectCardFlow
     let colors: McpConnectCardColors
     let actions: McpConnectCardActions
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let card = flow.card
         VStack(alignment: .center, spacing: 10) {
             McpConnectMark(title: card.title, size: 44, colors: colors)

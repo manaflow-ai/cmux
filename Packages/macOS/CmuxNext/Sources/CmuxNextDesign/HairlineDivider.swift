@@ -6,7 +6,6 @@ import CmuxNextCompat
 /// draws nothing under `appearance.borders` none (`Borders`) but keeps its
 /// pixel, so layout does not move.
 public struct HairlineDivider: View {
-    let liveCode = LiveCodeObserved()
     public enum Axis: Sendable { case horizontal, vertical }
 
     private let color: Color
@@ -18,6 +17,7 @@ public struct HairlineDivider: View {
     }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         // One point, as `Divider()`, so replacing it moves nothing.
         let pixel: CGFloat = 1
         Rectangle()

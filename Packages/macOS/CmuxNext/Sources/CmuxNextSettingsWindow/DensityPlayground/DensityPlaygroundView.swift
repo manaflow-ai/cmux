@@ -9,7 +9,6 @@ import CmuxNextCompat
 ///
 /// It draws at fixed sizes, not the density's: the window must stay still while the sizes it tunes change under it.
 struct DensityPlaygroundView: View {
-    let liveCode = LiveCodeObserved()
     @Bindable var model: DensityPlaygroundModel
     @State private var group: DensityTokenCatalog.Group = .verticalTabs
     @State private var changedOnly = false
@@ -40,6 +39,7 @@ struct DensityPlaygroundView: View {
     }
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         content(theme: SettingsTheme.shared.tokens)
     }
 
@@ -220,7 +220,6 @@ struct DensityPlaygroundView: View {
 
 /// One value: a dot when it differs from the base, its label (help on hover), a slider, the exact number and a reset.
 private struct DensityPlaygroundRow: View {
-    let liveCode = LiveCodeObserved()
     let model: DensityPlaygroundModel
     let entry: DensityTokenCatalog.Entry
     /// The window's value focus: this row edits while it holds `entry.key`.
@@ -230,6 +229,7 @@ private struct DensityPlaygroundRow: View {
     private var editing: Bool { focus.wrappedValue == entry.key }
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let changed = model.isChanged(entry)
         let value = model.value(entry) ?? entry.range.lowerBound
         HStack(spacing: Size.gap) {

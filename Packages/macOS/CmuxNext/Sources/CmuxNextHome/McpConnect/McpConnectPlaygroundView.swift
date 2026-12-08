@@ -7,10 +7,10 @@ import CmuxNextCompat
 /// light and a dark theme side by side. The cards are live: Connect, Cancel, the scope menu and the
 /// key field step the real ``McpConnectCardFlow``; "Finish sign-in" plays the daemon's part.
 struct McpConnectPlaygroundView: View {
-    let liveCode = LiveCodeObserved()
     @Bindable var model: McpConnectPlaygroundModel
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Picker("Style", selection: $model.style) {

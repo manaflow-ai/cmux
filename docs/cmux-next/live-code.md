@@ -64,18 +64,18 @@ build, no relaunch, and every window, route and view state where it was.
 - `--no-live-code` (or `CMUX_LIVE_CODE_BUILD=0`) builds the plain Debug build. Release, bench and
   NIGHTLY builds are never live code builds by default.
 - Each save that reaches the app appends `{"at", "seconds"}` (save to applied) to
-  `~/.local/state/speed-chain/ui-edit-to-see.jsonl`, NOW's `speed_chain.ui_edit_to_see_p95_s`.
+  `ui-edit-to-see.jsonl` under `$CMUX_SPEED_CHAIN_DIR`.
 
 ## SwiftUI views
 
 SwiftUI calls a view's `body` again only when something the view depends on changed, so a patched body
-would wait for the next unrelated change. Every SwiftUI view in CmuxNext holds
-`let liveCode = LiveCodeObserved()` (CmuxNextCompat): it depends on `LiveCodeTick`, which moves once per
-patch applied or undone, so the body runs again with the new code and its `@State`, focus and scroll
-position stay. A new view needs the same line. `scripts/measure/live-code-swiftui-probe.sh` shows why this
+would wait for the next unrelated change. Every SwiftUI view in CmuxNext starts its body with
+`let _ = LiveCodeTick.observe()` (CmuxNextCompat): the body depends on `LiveCodeTick` (Observation, so no
+new SwiftUI import), which moves once per patch applied or undone, so the body runs again with the new
+code and its `@State`, focus and scroll position stay. A new view needs the same line. `scripts/measure/live-code-swiftui-probe.sh` shows why this
 and not the alternatives: invalidating the hosting view runs no body, an environment value at the root
 reaches only views that read it, and a new identity at the root (the iPhone app's redraw) runs every body
-but loses every `@State`. In a build that does not watch, the property holds nothing.
+but loses every `@State`. In a build that does not watch, `observe()` reads nothing.
 
 AppKit views draw, lay out and update their layers again after every patch, and every theme hook runs
 too (`ThemeStore.repaintAll`): colors, fonts and metrics set in `viewDidChangeEffectiveAppearance` or

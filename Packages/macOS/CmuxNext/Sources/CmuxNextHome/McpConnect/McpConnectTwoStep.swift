@@ -4,13 +4,13 @@ import CmuxNextCompat
 
 /// Style 4: first "X wants to connect" with Review; Review shows the facts and Connect.
 struct McpConnectTwoStep: View {
-    let liveCode = LiveCodeObserved()
     let flow: McpConnectCardFlow
     let colors: McpConnectCardColors
     let actions: McpConnectCardActions
     @State private var reviewing = false
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         if reviewing || flow.phase != .ask {
             McpConnectFactsTableCard(flow: flow, colors: colors, actions: actions, riskFirst: flow.card.risky)
         } else {

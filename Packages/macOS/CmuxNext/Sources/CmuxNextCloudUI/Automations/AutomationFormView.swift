@@ -7,7 +7,6 @@ import CmuxNextCompat
 /// save; the CLI's refusal shows above the buttons. Return in a one-line field saves, Cmd+Return
 /// saves from the task text, Escape cancels, and Save says when it runs so it never fires twice.
 struct AutomationFormView: View {
-    let liveCode = LiveCodeObserved()
     @Bindable var page: AutomationsPage
     let palette: AutomationsPalette
     let strings: AutomationStrings
@@ -15,6 +14,7 @@ struct AutomationFormView: View {
     @FocusState private var nameFocused: Bool
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         if let draft = page.draft {
             let binding = Binding<AutomationDraft>(get: { page.draft ?? draft }, set: { page.draft = $0 })
             let problems = tried ? Set(draft.problems) : []
@@ -111,12 +111,12 @@ struct AutomationFormView: View {
 
 /// The When field: a preset picker, then the one or two controls that preset needs.
 private struct ScheduleEditor: View {
-    let liveCode = LiveCodeObserved()
     @Binding var schedule: AutomationDraft.Schedule
     let strings: AutomationStrings
     let palette: AutomationsPalette
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: 6) {
             Picker(strings.formWhen, selection: kind) {
                 if schedule == .unchanged { Text(strings.scheduleUnchanged).tag(AutomationDraft.Schedule.Kind?.none) }

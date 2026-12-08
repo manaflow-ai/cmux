@@ -10,7 +10,6 @@ import CmuxNextCompat
 /// ChiefMemoryInspectorView(model: ChiefMemoryInspectorModel(source: source, confirmDelete: confirm))
 /// ```
 public struct ChiefMemoryInspectorView: View {
-    let liveCode = LiveCodeObserved()
     @Bindable var model: ChiefMemoryInspectorModel
 
     /// The view of `model`; it reads the memory when it appears.
@@ -19,6 +18,7 @@ public struct ChiefMemoryInspectorView: View {
     }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(spacing: 0) {
             header
             Divider()
