@@ -82,6 +82,27 @@ fn exact_prompt_stop_reports_failed_persistence_and_retries_before_acknowledging
     }
 }
 
+/// A chat's stop set is read from its journal with the retry mark free: every row of the chat
+/// takes the mark (`retry_row`), so a scan under it, waiting on a busy store, once held 43
+/// runtime workers until the daemon exited for a fresh start (2026-12-08).
+#[test]
+fn stop_set_loads_before_the_retry_mark_is_taken() {
+    let (hub, session) = retry_chat();
+    hub.clear_prompt_stop_cache_for_test(&session);
+    let (saw, seen) = std::sync::mpsc::channel();
+    hub.on_stop_scan_for_test(&session, saw);
+    let turn = TurnInfo::prompted("person", "hi", "first-turn", "first-prompt", Control::Local);
+    let _ = hub.start_turn(&session, None, None, false, false, turn);
+    assert_eq!(seen.try_recv(), Ok(true), "start_turn scanned the stop set under the retry mark");
+
+    let (hub, session) = retry_chat();
+    hub.clear_prompt_stop_cache_for_test(&session);
+    let (saw, seen) = std::sync::mpsc::channel();
+    hub.on_stop_scan_for_test(&session, saw);
+    let _ = hub.stop_prompt_retry(&session, "some-prompt");
+    assert_eq!(seen.try_recv(), Ok(true), "a Stop scanned the stop set under the retry mark");
+}
+
 fn retry_chat() -> (Arc<Hub>, Arc<Session>) {
     let mut config = crate::config::Config::default();
     config.store.mode = crate::config::StoreMode::Memory;
