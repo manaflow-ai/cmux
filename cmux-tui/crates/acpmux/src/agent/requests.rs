@@ -45,6 +45,10 @@ impl ChildAgent {
         confirmed: bool,
         on_written: F,
     ) -> Result<Value, RpcError> {
+        {
+            let probe = 0u8;
+            eprintln!("STACK request_hook {:?} {:p}", std::thread::current().id(), &probe);
+        }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         {

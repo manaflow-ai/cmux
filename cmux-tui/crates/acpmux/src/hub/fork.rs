@@ -327,6 +327,10 @@ impl Hub {
         retarget: Option<Retarget>,
         start: super::fork_subagent::ForkStart,
     ) -> Result<Arc<Session>, RpcError> {
+        {
+            let probe = 0u8;
+            eprintln!("STACK fork_with_boundary {:?} {:p}", std::thread::current().id(), &probe);
+        }
         let empty = before.as_ref().is_some_and(|(_, b)| b.through_seq.is_none());
         // A subagent, a model or a mode: the chat as it is now, as the person's own new chat.
         if !start.is_plain() && (before.is_some() || through.is_some() || sub.is_some()) {

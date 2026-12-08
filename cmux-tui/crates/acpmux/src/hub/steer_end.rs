@@ -81,6 +81,10 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     held: Option<&(dyn Fn() -> bool + Send + Sync)>,
     on_sent: F,
 ) -> Result<Value, RpcError> {
+    {
+        let probe = 0u8;
+        eprintln!("STACK agent_prompt_hook {:?} {:p}", std::thread::current().id(), &probe);
+    }
     let mut ended = session.steer_end.subscribe();
     // Before transport handoff, an ordinary completion belongs only to prompts the old
     // turn actually received. An unsent steer must take the existing no-turn fallback.

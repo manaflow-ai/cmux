@@ -3247,6 +3247,10 @@ impl Hub {
         kept: log_deferral::Kept,
         notify: bool,
     ) -> (EventRecord, bool) {
+        {
+            let probe = 0u8;
+            eprintln!("STACK append_record_locked {:?} {:p}", std::thread::current().id(), &probe);
+        }
         let msg = restore_writer::marked(msg);
         let (msg, kept) = match self.hold_restore_write(
             session,

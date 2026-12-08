@@ -58,6 +58,10 @@ impl Hub {
         joined: &super::digest::DigestTurn,
         admission: &super::prompt_admission::Admission,
     ) -> Result<Value, RpcError> {
+        {
+            let probe = 0u8;
+            eprintln!("STACK run_prompt_admitted {:?} {:p}", std::thread::current().id(), &probe);
+        }
         // Admission (`prompt_admission.rs`) orders each prompt's setup: resolving an upload can
         // block in a worker, and a later prompt must not claim the chat before the earlier one
         // queues. It is let go on accept (a queued one inside `queue_slot`, where it waits out

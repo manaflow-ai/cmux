@@ -1431,6 +1431,14 @@ async fn dispatch_request_with_identity(
     fixed_id: Option<String>,
     received: tokio::time::Instant,
 ) -> Result<Value, RpcError> {
+    {
+        let probe = 0u8;
+        eprintln!(
+            "STACK dispatch_request_with_identity {:?} {:p}",
+            std::thread::current().id(),
+            &probe
+        );
+    }
     // The Chief reads a paired machine's harnesses before placing a task there.
     // Only this machine's own clients may select a peer; send no caller params
     // onward, so neither another hop nor a health refresh/update can be requested.
@@ -1561,6 +1569,10 @@ async fn fork_session(
     params: Value,
     resolved: Option<Arc<crate::hub::Session>>,
 ) -> Result<Value, RpcError> {
+    {
+        let probe = 0u8;
+        eprintln!("STACK fork_session {:?} {:p}", std::thread::current().id(), &probe);
+    }
     let s = resolved_session(hub, resolved.as_ref(), &params)?;
     let cwd = str_param(&params, "cwd").map(PathBuf::from);
     let name = mux_meta(&params)

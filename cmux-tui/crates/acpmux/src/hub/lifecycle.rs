@@ -1373,6 +1373,10 @@ impl Hub {
         session: &Arc<Session>,
         stops: u64,
     ) -> Result<Arc<ChildAgent>, RpcError> {
+        {
+            let probe = 0u8;
+            eprintln!("STACK child_for_since {:?} {:p}", std::thread::current().id(), &probe);
+        }
         // A live full-access harness may execute tools without permission RPCs.
         // Wait before handing it a new prompt, including the already-live path; one that gates
         // every tool on the sync itself gets its prompt at the repository's head (repo_sync.rs).
