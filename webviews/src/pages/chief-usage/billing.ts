@@ -1,0 +1,115 @@
+// Usage & Billing's plan and Cloud half: the account's plan, this period's meters and the included
+// models' use, read through `cmux.settings.billing.summary` (the bundled `cmux --json billing usage`,
+// cmux-tui cli/billing_usage.rs, which works out every meter; the app's SettingsBillingUsage relays it,
+// as it does for Settings > Accounts > Billing). The page draws the numbers; it computes none.
+// It reads on start, on Refresh and when the page is shown again after checkout or the billing
+// portal in the browser. A failed read (not a signed-out one) reads again by itself with jittered
+// backoff while the page is shown; the page says so only once the failure lasts (useLasting).
+import { isPageError, type PageClient } from "../shared/pageClient";
+import type { AccountUsage, BillingMeter, BillingSummary } from "../settings/ops";
+
+export type { AccountUsage, BillingMeter, BillingSummary };
+
+export const UsageBillingOps = {
+  /** `{}` → `BillingSummary`. */
+  summary: "cmux.settings.billing.summary",
+  /** `{action, args}`: a registry action the page may run (PageDescriptor.chiefUsage's `actions`). */
+  actionRun: "cmux.app.action.run",
+} as const;
+
+/** The catalog actions the page's buttons run. */
+export type UsageBillingAction =
+  | "palette.pro.upgrade"
+  | "billing.openPortal"
+  | "palette.openCloudPane"
+  | "accounts.show";
+
+/** The meters about the AI models a plan includes; the rest are Cloud machines. */
+export const MODEL_METERS: ReadonlySet<BillingMeter["id"]> = new Set(["ai_models"]);
+
+export interface BillingSnapshot {
+  summary?: BillingSummary;
+  loading: boolean;
+  /** The read failed; `signedOut` when no one is signed in to cmux. */
+  failed?: { signedOut: boolean };
+  /** A button's action did not run. */
+  actionFailed?: boolean;
+  /** A button's action is on its way. */
+  busy?: boolean;
+  /** The page has no host to ask. */
+  unavailable?: boolean;
+}
+
+/** The read's refusal codes that mean no one is signed in to cmux (the app's Cloud ops and the cmux API). */
+const SIGNED_OUT = /signed_out|not_signed_in|unauthenticated/;
+
+export class BillingStore {
+  private snapshot: BillingSnapshot = { loading: true };
+  private listeners = new Set<() => void>();
+  private request = 0;
+  private attempt = 0;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly client: PageClient | null) {}
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+
+  getSnapshot = () => this.snapshot;
+
+  /** Reads the plan and meters; the last answer stays on screen while the next loads. */
+  async load(): Promise<void> {
+    if (!this.client) return this.set({ loading: false, unavailable: true });
+    const id = ++this.request;
+    clearTimeout(this.retry);
+    this.set({ ...this.snapshot, loading: true });
+    try {
+      const summary = await this.client.call<BillingSummary>(UsageBillingOps.summary, {});
+      if (id !== this.request) return;
+      this.attempt = 0;
+      this.set({ summary, loading: false });
+    } catch (error) {
+      if (id !== this.request) return;
+      const code = isPageError(error) ? `${error.code} ${error.message}` : "";
+      const signedOut = SIGNED_OUT.test(code);
+      this.set({ ...this.snapshot, loading: false, failed: { signedOut } });
+      // Signing in is the person's to do; anything else reads again on its own while the page is shown.
+      if (!signedOut) this.retryLater();
+    }
+  }
+
+  /** The next read after a failure: 1 s, 2 s, 4 s … up to a minute, each jittered by half. */
+  private retryLater() {
+    const delay = Math.min(60_000, 1_000 * 2 ** this.attempt++) * (0.5 + Math.random() * 0.5);
+    this.retry = setTimeout(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") void this.load();
+    }, delay);
+  }
+
+  /** Runs one of the page's actions (upgrade, the billing portal, Cloud, Accounts). */
+  async run(action: UsageBillingAction, args: Record<string, unknown> = {}): Promise<void> {
+    if (!this.client) return;
+    this.set({ ...this.snapshot, busy: true, actionFailed: false });
+    try {
+      await this.client.call(UsageBillingOps.actionRun, { action, args });
+      this.set({ ...this.snapshot, busy: false });
+    } catch {
+      this.set({ ...this.snapshot, busy: false, actionFailed: true });
+    }
+  }
+
+  private set(snapshot: BillingSnapshot) {
+    this.snapshot = snapshot;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+/** The account's top-up credits: one balance, or the sum of an older backend's wallets; null without any. */
+export function creditBalance(usage: AccountUsage | null | undefined): number | null {
+  if (!usage) return null;
+  const credits = usage.credits;
+  const balance = Array.isArray(credits) ? credits.reduce((sum, wallet) => sum + wallet.balance, 0) : credits.balance;
+  return balance > 0 ? balance : null;
+}

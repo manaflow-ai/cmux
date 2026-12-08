@@ -4,7 +4,9 @@
 // `optchat-chief usage --json` folds it. Chief turns cost about $0.07 to $0.30, compactor nodes run
 // on the cheap claude-haiku-5-5, three subagents (a102, a132, a241) cost $3 to $80 in all, and the
 // cache hit rate jumps from about 40 % to about 98 % on Oct 19 (a226's X-Subrouter-Session fix).
+import { mockBilling, type MockBillingState } from "../settings/mockBilling";
 import { pageError, type PageClient, type PageHandler } from "../shared/pageClient";
+import { UsageBillingOps } from "./billing";
 import {
   ChiefUsageOps,
   type UsageBucket,
@@ -42,6 +44,43 @@ export class MockChiefUsageProvider implements PageClient {
     if (op !== ChiefUsageOps.summary) throw pageError("cmux.op.unknown", op);
     const { since = "7d", by = "chief", top = 10 } = (params ?? {}) as Partial<UsageQuery>;
     return mockUsageSummary(this.kind, { since, by, top }, this.now) as R;
+  }
+
+  async subscribe(): Promise<() => void> {
+    return () => {};
+  }
+
+  handle(_op: string, _handler: PageHandler): () => void {
+    return () => {};
+  }
+}
+
+/**
+ * Usage & Billing's two reads over fixtures: the Chief ledger above and Settings > Accounts > Billing's
+ * `cmux billing usage` states (settings/mockBilling.ts). `billing: "signedOut"` refuses as the app does
+ * with no one signed in; `chief: "none"` answers as a build with no local Chief (Release) does.
+ */
+export class MockUsageBillingProvider implements PageClient {
+  private readonly chief: MockChiefUsageProvider | null;
+
+  constructor(
+    private readonly billing: MockBillingState | "signedOut" = "midUsage",
+    chief: MockUsageKind | "none" = "busy",
+  ) {
+    this.chief = chief === "none" ? null : new MockChiefUsageProvider(chief);
+  }
+
+  async call<R>(op: string, params: unknown): Promise<R> {
+    if (op === UsageBillingOps.summary) {
+      if (this.billing === "signedOut") throw pageError("not_signed_in", "Sign in to cmux first.");
+      return mockBilling[this.billing] as R;
+    }
+    if (op === UsageBillingOps.actionRun) return {} as R;
+    if (op === ChiefUsageOps.summary && !this.chief) {
+      throw pageError("cmux.chief_usage.unavailable", "This build does not include the Chief's usage tool.");
+    }
+    if (!this.chief) throw pageError("cmux.op.unknown", op);
+    return this.chief.call<R>(op, params);
   }
 
   async subscribe(): Promise<() => void> {
