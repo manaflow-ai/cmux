@@ -112,7 +112,7 @@ import { useSameValue } from "./session-info/sameValue";
 /// How a new chat's strip asks where it runs (gallery seam; `where-machine` ships). Leo, 2026-11-03,
 /// on Codex desktop's strip: "chatgpt codex has nicer ways to deal with stuff".
 /// - `where-machine`: Project | Where (This Mac, Cloud, Other devices). Other devices lists the person's
-///   machines (Cloud ones too) in the Where menu, whose face names the pick: no machine chip. Cloud's
+///   own non-Cloud devices in the Where menu, whose face names the pick: no machine chip. Cloud's
 ///   image is Settings > Cloud's Default image (the user, 2026-11-24); it reuses the person's machine or
 ///   makes one (design/composer.md rule 18).
 /// - `where-machine-always`: kept for saved settings; same as `where-machine`.
@@ -1127,10 +1127,10 @@ export function ComposerContext({
   // Cloud is one pick; Send reuses the person's machine or makes one (cmux-tui cloud.startChat), progress in the chat (CloudStartView).
   // Leo, 2026-11-04: "after you pick Cloud, like,
   // you shouldn't be seeing the new machine situation. Like, we can just get rid of that".
-  // A Cloud machine picked by name (Other devices, Machines…) is named on Where's face.
+  // A Cloud machine picked by name (Machines…) is named on Where's face.
   const cloudMachinePicked = cloudSide && !cloudPicked && !sandboxPicked;
   // The user, 2026-11-24: the strip is three pickers, "folder, (local, cloud or autocloud or machine),
-  // environment". A specific machine is Where's pick (Other devices holds Cloud machines too), named on its face: no third machine chip in `where-machine` layouts.
+  // environment". A specific machine is Where's pick, named on its face: no third machine chip in `where-machine` layouts.
   const machinePicked = offMac || savedPick !== undefined || (cloudMachinePicked && !pageOnCloud);
   const runToggle = environmentsShown && layout === "cloud-toggle";
   // The machine and Cloud chips' face: a server, the machine's name and live dot (Codex desktop's machine chip).
@@ -1381,9 +1381,8 @@ export function ComposerContext({
                     )
                   }
                   rows="where"
-                  // Other devices lists the person's own machines, Cloud included: a pick there is where the chat runs.
+                  // Other devices lists the person's own non-Cloud devices (SSH/Macs); cmux Cloud VMs stay out (#77146).
                   otherDevices
-                  cloudDevices
                 />
               </>
             )

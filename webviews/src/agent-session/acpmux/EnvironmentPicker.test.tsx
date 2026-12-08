@@ -701,55 +701,105 @@ test("Auto keeps its own row and agent machines sit behind Other devices, not in
   ]);
 });
 
-// A new chat's Other devices lists the person's Cloud machines inline (cloudDevices); only agent machines sit behind
-// Agent machines. Probe run 46610764642 (2026-12-01): a kept Cloud machine was only in the side list, so a cold start
-// with the Cloud API down showed it two clicks deep.
-// Cloud chats' machines are not the person's devices (Austin, 2026-12-07: "these are not my other devices these are
-// all the cloud machines ... prioritize the other devices that the user has first ... these are also NOT
-// environments"): own devices lead under Your devices, Cloud machines follow under their own heading with no
-// "Cloud" line on each row, and the search names devices.
-test("Other devices puts the person's devices first and Cloud machines in their own section", async () => {
-  const clouds = [
-    "74413-clippy",
-    "cloud-chats-2",
-    "cloud-chats-5",
-    "cloud-chats-7",
-    "cloud-chats-9",
-    "cloud-chats-11",
-  ].map((name) => ({ id: name, label: name, kind: "cloud" as const, connected: true }));
-  const { container } = await renderDevices([...clouds, ...DEVICES], {
+// cmux Cloud VMs (ephemeral cloud-chat and fleet VMs) are never the person's other devices (#77146):
+// Other devices excludes them completely (no "Cloud machines" section, never counted in the badge)
+// and neither Cloud VMs nor agent/fleet machines ever steal ⌥⌘2–⌥⌘9 shortcuts.
+const EPHEMERAL_CLOUD_VMS = [
+  "74413-clippy",
+  "cloud-chats-2",
+  "cloud-chats-5",
+  "cloud-chats-7",
+  "cloud-chats-9",
+  "cloud-chats-11",
+  "cloud-chats-12",
+  "cloud-chats-13",
+  "cloud-chats-14",
+].map((name) => ({ id: name, label: name, kind: "cloud" as const, connected: true }));
+
+test("Other devices excludes cmux Cloud VMs and keeps ⌥⌘ shortcuts on personal devices only", async () => {
+  const { container } = await renderDevices([...EPHEMERAL_CLOUD_VMS, ...DEVICES], {
     ...autoChat(false, []),
-    cloudDevices: true,
+    rows: "where",
   });
   await open(container);
-  // The row's count is the person's own devices, not every Cloud machine.
+  // The row's count is the person's own devices, never any Cloud VM.
   const devicesRow = document
     .querySelector('.acpmux-env-popover [data-action="otherDevices"]')!
     .closest(".acpmux-menu-item")!;
-  // studio, gpu-box and laptop (still dialing, which draws as ready); never the seven Cloud machines.
+  // studio, gpu-box and laptop (still dialing, which draws as ready); never the ten Cloud VMs.
   expect(devicesRow.querySelector(".acpmux-env-count")?.textContent).toBe("3");
   await choose('[data-action="otherDevices"]');
-  const labels = optionRows().map(rowLabel);
-  const firstCloud = labels.indexOf("74413-clippy");
-  for (const device of ["studio", "laptop", "gpu-box"]) expect(labels.indexOf(device), device).toBeLessThan(firstCloud);
-  expect(labels.indexOf("vm-1")).toBeGreaterThan(firstCloud);
-  const sections = [...document.querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")].map(
-    (row) => [row.querySelector(".acpmux-menu-label")?.textContent, row.getAttribute("data-section")],
-  );
-  expect(sections).toEqual([
-    [labels[0], translate("composer.yourDevices")],
-    ["74413-clippy", translate("composer.cloudMachines")],
-  ]);
-  const cloudRow = optionRows().find((row) => rowLabel(row) === "cloud-chats-2")!;
-  expect(cloudRow.querySelector(".acpmux-menu-description")).toBeNull();
+  expect(optionRows().map(rowLabel)).toEqual(["gpu-box", "studio", "laptop", translate("composer.addMachine")]);
+  expect(document.querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")).toHaveLength(0);
   const deviceRow = optionRows().find((row) => rowLabel(row) === "gpu-box")!;
   expect(deviceRow.querySelector(".acpmux-menu-description")?.textContent).toBe(translate("composer.envSSH"));
+  // Ready personal devices keep ⌥⌘2–⌥⌘3; Cloud VMs never get ⌥⌘ shortcuts.
+  expect(optionRows().map((row) => row.querySelector(".acpmux-env-key")?.textContent)).toEqual([
+    "⌥⌘2",
+    "⌥⌘3",
+    undefined,
+    undefined,
+  ]);
+  // With only 3 personal devices (Cloud VMs excluded), the list stays below ENVIRONMENT_SEARCH_MIN (searchless).
+  expect(
+    document.querySelector(".acpmux-env-popover.acpmux-env-devices input")?.getAttribute("placeholder"),
+  ).toBeNull();
+});
+
+test("Other devices opens a device search field from 8 personal devices while still excluding Cloud VMs", async () => {
+  const manyPersonal = Array.from({ length: 8 }, (_, index) => ({
+    id: `mac-${index + 1}`,
+    label: `mac-${index + 1}`,
+    kind: "ssh" as const,
+    group: "own" as const,
+    connected: true,
+  }));
+  const { container } = await renderDevices([DEVICES[0]!, ...manyPersonal, ...EPHEMERAL_CLOUD_VMS], {
+    ...autoChat(false, []),
+    rows: "where",
+  });
+  await open(container);
+  await choose('[data-action="otherDevices"]');
   expect(document.querySelector(".acpmux-env-popover.acpmux-env-devices input")?.getAttribute("placeholder")).toBe(
     translate("composer.deviceSearch"),
   );
+  const labels = optionRows().map(rowLabel);
+  expect(labels).not.toContain("74413-clippy");
+  expect(labels).not.toContain("cloud-chats-2");
 });
 
-test("Other devices lists Cloud machines inline, agent machines behind their row", async () => {
+test("with only cmux Cloud VMs, Other devices shows Add Machine… and ⌥⌘2–⌥⌘9 pick nothing", async () => {
+  const { container, picks } = await renderDevices([DEVICES[0]!, ...EPHEMERAL_CLOUD_VMS], {
+    ...autoChat(false, []),
+    rows: "where",
+  });
+  await open(container);
+  const emptyDevicesRow = document
+    .querySelector('.acpmux-env-popover [data-action="otherDevices"]')!
+    .closest(".acpmux-menu-item")!;
+  expect(emptyDevicesRow.querySelector(".acpmux-env-count")).toBeNull();
+  await choose('[data-action="otherDevices"]');
+  expect(optionRows().map(rowLabel)).toEqual([translate("composer.addMachine")]);
+  const prompt = container.querySelector<HTMLTextAreaElement>("textarea")!;
+  prompt.focus();
+  await act(async () => {
+    for (let digit = 2; digit <= 9; digit += 1) {
+      prompt.dispatchEvent(
+        new dom!.window.KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+          metaKey: true,
+          code: `Digit${digit}`,
+          key: String(digit),
+        }),
+      );
+    }
+  });
+  expect(picks).toEqual([]);
+});
+
+test("Other devices excludes kept Cloud machines and keeps SSH agent machines behind their row without ⌥⌘ shortcuts", async () => {
   // A kept (last seen) Cloud machine row, as cloudMachineRows builds it: not connected, carrying its machine.
   const cloud = {
     id: "cloud-machine:m-1",
@@ -760,14 +810,26 @@ test("Other devices lists Cloud machines inline, agent machines behind their row
   } as ComponentProps<typeof EnvironmentPicker>["environments"][number];
   const { container } = await renderDevices([...WITH_AGENTS, cloud], {
     ...autoChat(false, []),
-    cloudDevices: true,
+    rows: "where",
     cloudLastSeenAt: Date.now() - 60_000,
   });
   await open(container);
+  // Count only the person's 3 own devices (gpu-box, studio, laptop), never my-cloud-box or lane-1/lane-2.
+  const devicesRow = document
+    .querySelector('.acpmux-env-popover [data-action="otherDevices"]')!
+    .closest(".acpmux-menu-item")!;
+  expect(devicesRow.querySelector(".acpmux-env-count")?.textContent).toBe("3");
   await choose('[data-action="otherDevices"]');
   const rows = optionRows().map(rowLabel);
-  expect(rows).toContain("my-cloud-box");
-  expect(rows.indexOf("my-cloud-box")).toBeLessThan(rows.indexOf(translate("composer.agentMachines")));
+  expect(rows).not.toContain("my-cloud-box");
+  expect(rows).not.toContain("vm-1");
+  expect(rows).toEqual([
+    "gpu-box",
+    "studio",
+    "laptop",
+    translate("composer.agentMachines"),
+    translate("composer.addMachine"),
+  ]);
   await choose('[data-action="agentMachines"]');
   await settle();
   const side = document.querySelector(".acpmux-env-agents")!;
@@ -775,4 +837,6 @@ test("Other devices lists Cloud machines inline, agent machines behind their row
     "lane-1",
     "lane-2",
   ]);
+  // Agent/fleet machines never take ⌥⌘ shortcuts.
+  expect([...side.querySelectorAll(".acpmux-env-key")]).toHaveLength(0);
 });
