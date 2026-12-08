@@ -75,10 +75,7 @@ export function MachineSizeSection({
               <span className="acpmux-cloud-size-row" data-cloud-size={row.size}>
                 <span className="acpmux-menu-label">{cloudSizeCompact(row.size)}</span>
                 {row.size === defaultSize && (
-                  <span
-                    className="acpmux-cloud-size-default rounded border-[length:var(--cmux-hairline,0.5px)] border-edge px-1 text-caption text-dim"
-                    data-cloud-size-default=""
-                  >
+                  <span className="acpmux-cloud-size-default" data-cloud-size-default="">
                     {t("cloudOptions.sizeDefault")}
                   </span>
                 )}

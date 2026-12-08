@@ -258,9 +258,8 @@ pub(super) enum Wait<'a> {
 /// another daemon (`transfer_out.rs`). One whose move committed keeps its move's mark for good
 /// (`MOVED_AWAY` after a restart), and answers where it went: no move of it is under way.
 pub(super) fn moving_error(session: &Session) -> RpcError {
-    // Auto mode froze it (`auto_hold.rs`): no move is under way.
     if session.moving().as_deref() == Some(super::AUTO_AWAY) {
-        return super::auto_hold::away_error(session);
+        return RpcError::new(-32000, "auto_session: this chat is held on another machine");
     }
     match session.read_meta(|m| m.moved_to.clone()) {
         Some(to) => super::transfer_out::moved_error(&to),
@@ -1864,6 +1863,12 @@ pub(crate) struct QueueCarry {
     pub(crate) held: Vec<String>,
     pub(crate) retrying: Vec<String>,
     pub(crate) order: Value,
+    /// The pair records a load past the point still reads: held messages still owed and each
+    /// peer's last pause or resume (`agent_pairs.rs` `carried_records`). A chat another agent
+    /// paused a pair with holds them for weeks; they are carried, not a reason to read its log
+    /// whole at every start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pairs: Vec<crate::store::EventRecord>,
 }
 
 /// The `queue_removed` record of `removed`, with the fields of `why`.

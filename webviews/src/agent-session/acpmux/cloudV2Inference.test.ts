@@ -577,3 +577,174 @@ test("a started chat's own entry: every included model on an included chat, none
   expect(ids(login)).toEqual([[CLOUD_V2_HARNESS, ["claude/opus"]]]);
   expect(login[0]!.name).toBe("Claude Code");
 });
+
+test("a started chat's included rows take the offer's name and data tier, whatever the thread's list named them", async () => {
+  const { withCloudSwitchEntries } = await import("./cloudV2Inference");
+  const offers = [
+    {
+      id: "included:particle-ai/particle-1",
+      agent: "claude",
+      model: "particle-ai/particle-1",
+      name: "Particle-1 (Lil Cmux)",
+      provider: "Particle",
+      tier: "retained" as const,
+      more: 3,
+      preselect: false,
+    },
+  ];
+  const own = [
+    {
+      id: CLOUD_V2_HARNESS,
+      name: "Claude Code",
+      // The thread's list was read before the person turned shared-data mode on.
+      models: [{ id: "claude/particle-ai/particle-1", name: "Big Cmux", shortName: "Big Cmux" }],
+    },
+  ];
+  const [entry] = withCloudSwitchEntries(own, [], offers, "claude", "particle-ai/particle-1", (tier, more) =>
+    tier === "retained" ? `Included · Non-ZDR (${more}x)` : "Included · ZDR",
+  );
+  expect<unknown>(entry!.models).toEqual([
+    {
+      id: "claude/particle-ai/particle-1",
+      name: "Particle-1 (Lil Cmux)",
+      shortName: "Particle-1 (Lil Cmux)",
+      included: "Included · Non-ZDR (3x)",
+    },
+  ]);
+});
+
+test("a kept answer is a guess until the backend answers; an old answer is asked again on a press", async () => {
+  const kept = new Map<string, string>();
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+    },
+  });
+  try {
+    new CloudInferenceStore().keepAcrossPages().hear(answer(tiers("zdr")));
+    // The next page opens on the kept answer (zero data retention) after the person turned shared-data mode on.
+    const page = new CloudInferenceStore().keepAcrossPages();
+    expect(page.get()?.state).toBe("included");
+    expect(page.known()).toBe(false);
+    let asks = 0;
+    page.connect({
+      ask: async () => {
+        asks += 1;
+        return answer(tiers("retained"));
+      },
+      ticket: async () => undefined,
+    });
+    // A guess is always asked again, however lately it was kept.
+    const fresh = await page.refreshIfOlder(15_000);
+    expect(asks).toBe(1);
+    expect(page.known()).toBe(true);
+    expect(fresh && fresh.state !== "unavailable" ? fresh.tier : undefined).toBe("retained");
+    // A fresh answer is not asked again.
+    await page.refreshIfOlder(15_000);
+    expect(asks).toBe(1);
+    await page.refreshIfOlder(0);
+    expect(asks).toBe(2);
+    // An answer kept too long ago is no guess at all: the next page opens with none and asks.
+    kept.set("cmux.acpmux.cloudIncluded.last.at", String(Date.now() - 31 * 60_000));
+    expect(new CloudInferenceStore().keepAcrossPages().get()).toBeUndefined();
+    page.resetForTests();
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});
+
+test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its id; other endpoints stay as named", async () => {
+  const { withLocalCmuxEntry } = await import("./cloudV2Inference");
+  const entries: { id: string; name: string; endpoint?: true; models?: { id: string; name?: string }[] }[] = [
+    { id: "claude", name: "Claude Code" },
+    { id: "cmux-models", name: "cmux Models", endpoint: true as const },
+    { id: "my-proxy", name: "My Proxy", endpoint: true as const },
+    // Not an endpoint: an agent that happens to be called cmux is not re-named.
+    { id: "cmux", name: "Other" },
+  ];
+  expect<unknown>(withLocalCmuxEntry(entries, "Included with your plan")).toEqual([
+    { id: "claude", name: "Claude Code" },
+    { id: "cmux-models", name: "cmux", endpoint: true, mark: "provider:cmux", accountName: "Included with your plan" },
+    { id: "my-proxy", name: "My Proxy", endpoint: true },
+    { id: "cmux", name: "Other" },
+  ]);
+  const offers = [
+    {
+      id: "included:particle-ai/particle-1",
+      agent: "claude",
+      model: "particle-ai/particle-1",
+      name: "Particle-1 (Lil Cmux)",
+      provider: "Particle",
+      tier: "zdr" as const,
+      preselect: true,
+      efforts: ["none", "low", "medium", "high"],
+      defaultEffort: "medium",
+    },
+  ];
+  // Empty built-in cmux-models with no offers is omitted (inert on deployments without included models).
+  expect(
+    withLocalCmuxEntry([{ id: "cmux-models", name: "cmux Models", endpoint: true, models: [] }], "Included", []),
+  ).toEqual([]);
+  // The built-in one (id `cmux`, acpmux add_cmux_models) declares Particle-1 and shows only while the backend offers
+  // models to this person: signed out or with nothing offered, a pick could only be refused.
+  const builtIn = [{ id: "cmux", name: "cmux", endpoint: true as const, models: [{ id: "particle-ai/particle-1" }] }];
+  expect(withLocalCmuxEntry(builtIn, "Free with your cmux account")).toEqual([]);
+  expect(withLocalCmuxEntry(builtIn, "Free with your cmux account", [])).toEqual([]);
+  expect<unknown>(
+    withLocalCmuxEntry(builtIn, "Free with your cmux account", [{ ...offers[0]!, tier: "retained" as const }], () => ({
+      text: "Free · Non-ZDR",
+      title: "Free while signed in · shared-data mode",
+    })),
+  ).toEqual([
+    {
+      id: "cmux",
+      name: "cmux",
+      endpoint: true,
+      mark: "provider:cmux",
+      accountName: "Free with your cmux account",
+      models: [
+        {
+          id: "particle-ai/particle-1",
+          name: "Particle-1 (Lil Cmux)",
+          shortName: "Particle-1 (Lil Cmux)",
+          included: "Free · Non-ZDR",
+          includedTitle: "Free while signed in · shared-data mode",
+          efforts: ["none", "low", "medium", "high"],
+          defaultEffort: "medium",
+        },
+      ],
+    },
+  ]);
+  // Empty built-in cmux-models with offers is filled with the backend's models, names and efforts.
+  const filled = withLocalCmuxEntry(
+    [{ id: "cmux-models", name: "cmux Models", endpoint: true, models: [] }],
+    "Included",
+    offers,
+    () => ({ text: "Included · ZDR", title: "Included with your plan · zero data retention" }),
+  );
+  expect<unknown>(filled).toEqual([
+    {
+      id: "cmux-models",
+      name: "cmux",
+      endpoint: true,
+      mark: "provider:cmux",
+      accountName: "Included",
+      models: [
+        {
+          id: "particle-ai/particle-1",
+          name: "Particle-1 (Lil Cmux)",
+          shortName: "Particle-1 (Lil Cmux)",
+          included: "Included · ZDR",
+          includedTitle: "Included with your plan · zero data retention",
+          efforts: ["none", "low", "medium", "high"],
+          defaultEffort: "medium",
+        },
+      ],
+    },
+  ]);
+});
