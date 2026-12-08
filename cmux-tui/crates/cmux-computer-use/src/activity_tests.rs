@@ -179,3 +179,27 @@ fn clear_ends_every_tracked_session_including_stopped_ones() {
     rig.reporter.clear();
     assert!(rig.take().is_empty(), "a second clear emits nothing");
 }
+
+#[test]
+fn activity_cursor_forwards_target_window_to_inner_sink() {
+    use crate::cursor::CursorSink;
+
+    #[derive(Default)]
+    struct TargetRecorder(Mutex<Vec<(String, Option<String>)>>);
+    impl CursorSink for TargetRecorder {
+        fn show(&self, _event: CursorEvent) {}
+        fn set_target_window(&self, session: &str, window_id: Option<&str>) {
+            self.0.lock().unwrap().push((session.to_string(), window_id.map(str::to_string)));
+        }
+    }
+
+    let rig = rig();
+    let inner = Arc::new(TargetRecorder::default());
+    let sink = super::ActivityCursor { reporter: Arc::new(rig.reporter), inner: inner.clone() };
+    sink.set_target_window("s1", Some("42"));
+    sink.set_target_window("s1", None);
+    assert_eq!(
+        *inner.0.lock().unwrap(),
+        vec![("s1".to_string(), Some("42".to_string())), ("s1".to_string(), None)]
+    );
+}

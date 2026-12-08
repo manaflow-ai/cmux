@@ -47,7 +47,10 @@ extension AgentPaneView {
         let cover = documentCover
         // A first document has the loading state; a crash notice says what happened; a web update's reload holds
         // its own picture of the chat (``AgentPaneView/reloadUnderCover(_:)``, cmux#50512) until the page drew.
-        guard model.hasPainted, loadingView.superview !== self, crashNotice == nil, reloadCover == nil else { return }
+        // A loading state that fades out after the first paint is already going: its fade removes it with nothing
+        // left over the new document, so that document gets the cover too.
+        let loadingStays = loadingView.superview === self && !loadingView.isLeaving
+        guard model.hasPainted, !loadingStays, crashNotice == nil, reloadCover == nil else { return }
         let place = topBar.pageFrame(in: bounds)
         let picture = cover.picture(size: place.size, appearance: launchImageAppearance)
         if cover.isShown {
@@ -130,8 +133,8 @@ extension AgentPaneView {
         if cover.heldPageAway {
             cover.heldPageAway = false
             if holdsPageAway {
-                holdsPageAway = false
                 pageContent.frame = topBar.pageFrame(in: bounds)
+                holdsPageAway = false
                 applyNativeRects()
                 needsLayout = true
                 page?.chromiumWindowMoved()

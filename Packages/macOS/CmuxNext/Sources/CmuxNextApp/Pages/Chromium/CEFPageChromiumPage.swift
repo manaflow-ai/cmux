@@ -83,6 +83,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     func devTools(_ method: String, params: [String: any Sendable]) async throws -> String { try await tab.devTools(method: method, params: params) }
     func devTools(_ method: String, params: [String: any Sendable], timeout: Duration) async throws -> String { try await tab.devTools(method: method, params: params, timeout: timeout) }
     func startDevTools(_ method: String, params: [String: any Sendable]) -> @MainActor () async throws -> String { tab.startDevTools(method: method, params: params) }
+    func pageCall(_ declaration: String, texts: [String]) async throws -> Bool { try await tab.pageCall(declaration: declaration, texts: texts) }
 
     #if DEBUG || CMUX_BENCH_HOOKS
     func debugPress(at point: NSPoint) -> Bool {
@@ -170,7 +171,7 @@ extension TabContent {
     /// (an agent chat, New Tab, the docked Home's Channels page: ``PageWebView/shown(in:)``).
     var childWindowTab: (any BrowserTab)? {
         switch self {
-        case .browser(let entry): entry.tab.presentation == .childWindow ? entry.tab : nil
+        case .browser(let entry): entry.tab.presentation != .inView ? entry.tab : nil
         case .page(let view): (PageWebView.shown(in: view.content)?.chromiumPage as? CEFPageChromiumPage)?.tab
         case .agent(let view): (view.chromiumPage as? CEFPageChromiumPage)?.tab
         default: nil

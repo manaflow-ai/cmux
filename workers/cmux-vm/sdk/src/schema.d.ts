@@ -61,6 +61,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/vms/{vmId}/idle-timeout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set an existing VM's idle timeout
+         * @description Set an existing VM's idle timeout. Requires the vm:write scope. Sets the provider idle timeout of a VM that already exists, under the same rules as a create's idleTimeoutSeconds (dev/test tenants 1 to 300; -1 is never). Never starts, wakes or pauses the VM: a running VM keeps running until it has had no network traffic for that long. Retrying is safe; 503 can mean the change applied but was not confirmed. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
+         */
+        post: operations["vms.setVmIdleTimeout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/vms/{vmId}/resize": {
         parameters: {
             query?: never;
@@ -1530,11 +1550,20 @@ export interface components {
             creationKey?: components["schemas"]["VmCreationKey"];
             /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
             pendingSnapshotId?: string;
+            /** @description Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried. */
+            retryAfterMs?: components["schemas"]["NonNegativeInt"];
+            /** @description With retryAfterMs: how many creates are ahead of this one in that queue. */
+            queueAhead?: components["schemas"]["NonNegativeInt"];
             /** @enum {string} */
             _tag: "ServiceUnavailable";
         };
         /** @description Server-issued recovery handle; use as Idempotency-Key. Not an authentication credential. */
         VmCreationKey: string;
+        /**
+         * int
+         * @description an integer
+         */
+        NonNegativeInt: number;
         NotFound: {
             message: string;
             creationKey?: components["schemas"]["VmCreationKey"];
@@ -1565,6 +1594,26 @@ export interface components {
             state: "paused" | "stopped";
             /** @enum {boolean} */
             retired: true;
+        };
+        SetIdleTimeoutRequest: {
+            /**
+             * between(-1, 604800)
+             * @description Seconds without network activity before the VM pauses itself (memory kept; start or resume continues it). Only network traffic to or from the VM counts as activity: CPU work and disk I/O alone do not keep it awake. A long job without traffic needs -1 or a larger value. -1 never pauses for idleness. Dev/test tenants: 1 to 300, default 300. Other tenants: default -1 (the cmux app pauses product machines itself).
+             */
+            idleTimeoutSeconds: components["schemas"]["Int"];
+        };
+        VmIdleTimeout: {
+            /** @description a string matching the pattern ^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
+            id: string;
+            idleTimeoutSeconds: components["schemas"]["Int"];
+        };
+        BadRequest: {
+            message: string;
+            creationKey?: components["schemas"]["VmCreationKey"];
+            /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
+            pendingSnapshotId?: string;
+            /** @enum {string} */
+            _tag: "BadRequest";
         };
         /** @description Grow an existing VM to at least the requested resources. Omitted axes stay unchanged; already larger axes are kept. Disk growth requires a running VM. */
         ResizeVmRequest: {
@@ -1606,6 +1655,8 @@ export interface components {
             maxRunSeconds: number | null;
             /** @description Deletes the VM once it has gone this long without running; each start resets the clock. Null: never. */
             autoDeleteSeconds: number | null;
+            /** @description Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never. */
+            ttlSeconds: number | null;
             createdAt: string;
             updatedAt: string;
             /**
@@ -1621,14 +1672,6 @@ export interface components {
             vcpus: number;
             memoryMib: number;
             diskMib: number;
-        };
-        BadRequest: {
-            message: string;
-            creationKey?: components["schemas"]["VmCreationKey"];
-            /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
-            pendingSnapshotId?: string;
-            /** @enum {string} */
-            _tag: "BadRequest";
         };
         Conflict: {
             message: string;
@@ -1699,6 +1742,11 @@ export interface components {
              * @description Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.
              */
             autoDeleteSeconds?: components["schemas"]["Int"];
+            /**
+             * between(-1, 31536000)
+             * @description Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.
+             */
+            ttlSeconds?: components["schemas"]["Int"];
             labels?: components["schemas"]["Labels"];
             /** @description Create the VM on this mesh's private network, so it is on the network from its first boot. Needs the mesh:write scope and a mesh of the caller's team (404 otherwise). The VM is reachable only after PUT /v1/meshes/{meshId}/vms/{vmId}, which applies the mesh's access rules; that call is still required, and is faster for a VM created this way. Omit to create the VM on no network. */
             meshId?: string;
@@ -1794,6 +1842,8 @@ export interface components {
             maxRunSeconds: number | null;
             /** @description Deletes the VM once it has gone this long without running; each start resets the clock. Null: never. */
             autoDeleteSeconds: number | null;
+            /** @description Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never. */
+            ttlSeconds: number | null;
             createdAt: string;
             updatedAt: string;
             /**
@@ -1859,6 +1909,11 @@ export interface components {
              * @description Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.
              */
             autoDeleteSeconds?: components["schemas"]["Int"];
+            /**
+             * between(-1, 31536000)
+             * @description Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.
+             */
+            ttlSeconds?: components["schemas"]["Int"];
             labels?: {
                 [key: string]: string;
             };
@@ -2860,6 +2915,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HttpApiDecodeError"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Forbidden"];
+                };
+            };
+            /** @description NotFound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description QuotaExceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaExceeded"];
+                };
+            };
+            /** @description ServiceUnavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "vms.setVmIdleTimeout": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description a string at most 128 character(s) long */
+                "x-cmux-team-id"?: string;
+            };
+            path: {
+                vmId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetIdleTimeoutRequest"];
+            };
+        };
+        responses: {
+            /** @description VmIdleTimeout */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VmIdleTimeout"];
+                };
+            };
+            /** @description The request did not match the expected schema */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpApiDecodeError"] | components["schemas"]["BadRequest"];
                 };
             };
             /** @description Unauthorized */

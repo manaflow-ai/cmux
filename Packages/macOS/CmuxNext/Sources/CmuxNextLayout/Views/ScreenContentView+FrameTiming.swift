@@ -31,26 +31,39 @@ extension ScreenContentView {
         frameInput.timedPanesBefore = Set(paneFrames.keys)
     }
 
-    /// The pass that shows the timed change begins (``beginShowingChange()``): its commit is the first frame. A right
-    /// split with a picture over it (`pictured`) was marked at the picture (``openSplitFromSnapshot(giver:end:)``).
-    func showTimedChange(pictured: Bool) {
+    /// The pass that shows the timed change begins (``beginShowingChange()``): its commit is the first frame.
+    func showTimedChange() {
         guard let kind = frameInput.timedChange else { return }
         frameInput.timedChange = nil
         let before = frameInput.timedPanesBefore
         frameInput.timedPanesBefore = []
-        guard let timing = context.frameTiming, !(kind == .rightSplitOpen && pictured) else { return }
+        guard let timing = context.frameTiming else { return }
         let look = firstFrameLook(resizedFrom: before)
         timing.changed(in: window, path: kind == .rightSplitOpen ? "live" : nil, surface: look.surface, blank: look.blank,
                        drift: { [weak self] in self?.restDrift() }, for: [kind])
     }
 
-    /// The snapshot right split's first frame is its picture: the giver's content resized, the new pane a flat fill
-    /// (blank by design).
-    func markSnapshotSplit(giver: PaneHostView) {
-        guard let timing = context.frameTiming else { return }
-        timing.changed(in: window, path: "snapshot", endsAtDisplay: true,
-                       surface: context.provider?.transitionSurface(for: giver.pane)?.kind, blank: true,
-                       drift: { [weak self] in self?.restDrift() }, for: [.rightSplitOpen])
+    /// Whether the change to `layout` is a plain right split (timed as `right_split_open`): adds exactly one pane,
+    /// cutting one existing pane side by side with the new one on the right and every other pane untouched.
+    func isRightSplit(to layout: ScreenLayout, zoomed: Bool, canvas: CanvasScreen?) -> Bool {
+        guard window != nil, !isHiddenOrHasHiddenAncestor, bounds.width > 0,
+              canvas == nil, canvasState.canvas == nil, !self.zoomed, !zoomed,
+              floatState.shown.isEmpty, rowDragPreview == nil, layout.panes.count == self.layout.panes.count + 1 else { return false }
+        let old = Set(self.layout.panes), new = Set(layout.panes)
+        guard new.isStrictSuperset(of: old), let added = new.subtracting(old).first else { return false }
+        let next = ScreenGeometry.compute(layout, viewport: bounds.size, style: context.style, scale: scale)
+        guard let end = next.panes[added] else { return false }
+        var giver: PaneID?
+        for (pane, rect) in baseGeometry.panes {
+            guard let now = next.panes[pane] else { return false }
+            if now.equalTo(rect) { continue }
+            guard giver == nil, abs(now.minX - rect.minX) < 0.5, abs(now.minY - rect.minY) < 0.5, abs(now.height - rect.height) < 0.5,
+                  end.minX >= now.maxX - 0.5, end.maxX <= rect.maxX + 0.5, abs(end.minY - rect.minY) < 0.5,
+                  abs(end.height - rect.height) < 0.5 else { return false }
+            giver = pane
+        }
+        guard let giver, let host = context.hosts[giver], host.superview === self, baseGeometry.panes[giver] != nil else { return false }
+        return true
     }
 
     /// The screen resized (``setFrameSize(_:)``): a sidebar toggle's first frame, or a move of a transition settling.
@@ -111,8 +124,8 @@ extension ScreenContentView {
         var drift: CGFloat?
         for (pane, frame) in paneFrames {
             guard let host = context.hosts[pane], host.superview === self, !host.isHidden else { continue }
-            let rest = frame.targetRect.offsetBy(dx: (geometry.scrolls(pane: pane) ? restStrip : 0) - areaOffset(of: pane),
-                                                 dy: -rowOffset(of: pane)).pixelEdges(scale)
+            let rest = frame.targetRect.offsetBy(dx: (geometry.scrolls(pane: pane) ? restStrip : 0) - restAreaOffset(of: pane),
+                                                 dy: -restRowOffset(of: pane)).pixelEdges(scale)
             let shown = host.frame
             let edge = max(abs(shown.minX - rest.minX), abs(shown.minY - rest.minY), abs(shown.maxX - rest.maxX), abs(shown.maxY - rest.maxY))
             drift = max(drift ?? 0, edge * scale)

@@ -142,7 +142,7 @@ struct PageChromiumAttachmentSourceTests {
     /// Chromium's own page window took a Finder drop (CEF reports the drag's entry, never its drop):
     /// once the drag is over natively, the page's drop message reports its files, marked as the
     /// page window's (no event, so no gesture), and the chat links them where they are instead of
-    /// streaming them (Leo, 2026-11-22: "IT IS LITERALLY COMING FROM FUCKING DISK"). While the drag
+    /// streaming them (Leo, 2026-11-22: "It is literally coming from disk"). While the drag
     /// is still under way, or past its window, it reports nothing.
     @Test func aDropThePageWindowTookReportsItsFilesOnceTheDragIsOver() async throws {
         defer { try? FileManager.default.removeItem(at: root) }

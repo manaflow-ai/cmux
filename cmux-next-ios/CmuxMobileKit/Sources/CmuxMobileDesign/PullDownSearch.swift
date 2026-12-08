@@ -10,6 +10,7 @@ public extension View {
     func cmuxMobilePullDownSearch(text: Binding<String>) -> some View {
         searchable(text: text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
             .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
             .background { PullDownSearch() }
     }
 }
@@ -19,6 +20,28 @@ public extension View {
 /// otherwise open at the top on launch; UIKit hides it once the list's
 /// offset passes the field, so the list starts that far down, once.
 struct PullDownSearch: UIViewRepresentable {
+    /// The search field of the navigation item (this controller's or an ancestor's) that carries
+    /// the search controller: `.searchable`'s drawer.
+    static func searchBar(from start: UIViewController) -> UISearchBar? {
+        var controller: UIViewController? = start
+        while let current = controller {
+            if let search = current.navigationItem.searchController { return search.searchBar }
+            controller = current.parent
+        }
+        return nil
+    }
+
+    /// The drawer's search field over a view of the screen (its list): from the first controller up
+    /// the view's responder chain.
+    static func searchBar(over view: UIView) -> UISearchBar? {
+        var responder: UIResponder? = view
+        while let next = responder?.next {
+            if let controller = next as? UIViewController { return searchBar(from: controller) }
+            responder = next
+        }
+        return nil
+    }
+
     func makeUIView(context: Context) -> Probe { Probe() }
     func updateUIView(_ uiView: Probe, context: Context) {}
 
@@ -33,7 +56,7 @@ struct PullDownSearch: UIViewRepresentable {
 
         private func tuck() {
             guard !done, let controller = owningController(),
-                  let search = Self.navigationItemWithSearch(from: controller)?.searchController?.searchBar,
+                  let search = PullDownSearch.searchBar(from: controller),
                   let scroll = Self.firstCollectionView(in: controller.view) else { return }
             done = true
             let height = search.frame.height
@@ -51,16 +74,6 @@ struct PullDownSearch: UIViewRepresentable {
             while let next = responder?.next {
                 if let controller = next as? UIViewController { return controller }
                 responder = next
-            }
-            return nil
-        }
-
-        /// This controller's or an ancestor's navigation item that carries the search controller.
-        private static func navigationItemWithSearch(from start: UIViewController) -> UINavigationItem? {
-            var controller: UIViewController? = start
-            while let current = controller {
-                if current.navigationItem.searchController != nil { return current.navigationItem }
-                controller = current.parent
             }
             return nil
         }

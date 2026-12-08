@@ -668,6 +668,15 @@ class Workflow(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("kind=merge", argv)
 
+    def test_a_look_lost_at_the_queue_bound_gets_no_second_look(self) -> None:
+        # Job 139144453097 (2026-11-25): a look cancelled at the controller's 3 h queue bound, then a second look
+        # queued behind the same backlog; 40 of 64 runs of this job that hour were red.
+        again = "Dispatch one more look"
+        env = {"PR": "7", "HEAD_SHA": HEAD, "LAYERS": "web", "EVENT_AT": ""}
+        done, _, argv = self.run_block("publish", "", {**env, "LOST": "queue"}, again)
+        self.assertEqual((done.returncode, argv), (0, []), done.stderr)
+        self.assertIn("no second look", done.stdout)
+
     def test_a_tar_with_no_receipt_marks_the_publish_job_to_look_again_once(self) -> None:
         # Run 44455465520 (#45972): stage exits 3 for an out.tar with no receipt; the stage step turns that into
         # again=true (the dispatch step above runs on it) on the first look, and fails on the retry (attempt 1).
@@ -809,6 +818,10 @@ class Workflow(unittest.TestCase):
         self.assertIn("after 4620 s in the queue", done["reason"])
         lost = hv.look_result(json.dumps({"pr": 7, "head": HEAD, "state": "cancelled", "error": "no fleet Mac took the look within 3h0m0s"}), 7, HEAD)
         self.assertEqual(lost["url"], "")
+        self.assertEqual(lost["lost"], "queue")
+        self.assertEqual(done["lost"], "")
+        declined = hv.look_result(json.dumps({"pr": 7, "head": HEAD, "state": "failed", "error": "disk declined"}), 7, HEAD)
+        self.assertEqual(declined["lost"], "")
         for bad in ({"pr": 8, "head": HEAD, "state": "done"}, {"pr": 7, "head": OTHER, "state": "done"},
                     {"pr": 7, "head": HEAD, "state": "maybe"}, {"pr": 7, "head": HEAD, "state": "done", "artifact_url": "http://x"}):
             with self.subTest(bad=bad), self.assertRaises(hv.Refused):
@@ -1077,6 +1090,17 @@ class PullRequestRead(unittest.TestCase):
         ask = rust.split("- name: Ask for the head's tree when it is not published", 1)[1]
         self.assertLess(ask.index('if [[ "${LOOK_DISPATCH:-}" != 1 ]]'), ask.index("gh api"))
 
+
+
+class UploadedLogTest(unittest.TestCase):
+    """render links only what pr-media.py reports uploaded: a gif it could not make is no broken image (cmux#72893)."""
+
+    def test_a_gif_pr_media_did_not_upload_is_not_named(self):
+        staged = {"staged": [{"name": "hv-x-after-light.png"}, {"name": "hv-x-video.mp4"}]}
+        said = "plan image  9/hv-x-after-light.png\nuploaded 9/hv-x-after-light.png\nuploaded 9/hv-x-video.mp4\n"
+        self.assertEqual(hv.uploaded_names(staged, said), ["hv-x-after-light.png", "hv-x-video.mp4"])
+        self.assertEqual(hv.uploaded_names(staged),
+                         ["hv-x-after-light.png", "hv-x-video.mp4", "hv-x-video.gif"])
 
 if __name__ == "__main__":
     unittest.main()

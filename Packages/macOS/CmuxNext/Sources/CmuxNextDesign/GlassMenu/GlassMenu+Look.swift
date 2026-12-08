@@ -8,12 +8,17 @@ import CmuxNextDesignTokens
 extension GlassMenu {
     /// Applies `look` to the panel and its rows (the rows read it as they load).
     func applyLook(_ look: MenuLook) {
-        let radius = look.cornerRadius ?? GlassMenuMaterial.cornerRadius
+        let defaultRadius = chromeStyle == .browserMore
+            ? (GlassMenuMaterial.cornerRadius == 0 ? 0 : GlassMenu.browserMoreCornerRadius)
+            : GlassMenuMaterial.menuCornerRadius
+        let radius = look.cornerRadius ?? defaultRadius
         surface.cornerRadius = radius
         if let host = panel.contentView as? PopupHostView {
             host.cornerRadius = radius
             host.elevation = look.shadow.elevation
         }
+        list.chromeStyle = chromeStyle
+        list.isSubmenu = parentMenu != nil
         list.look = look
         guard look.fill != nil || look.borderOpacity != nil else {
             lookView?.removeFromSuperview()
@@ -36,7 +41,7 @@ extension GlassMenu {
         let look = list.look
         guard look.submenu == .flush else { return row }
         let card = panel.convertToScreen(surface.convert(surface.bounds, to: nil))
-        return Self.flushAnchor(row: row, card: card, padding: look.resolvedPadding)
+        return Self.flushAnchor(row: row, card: card, padding: list.verticalPadding)
     }
 
     /// The anchor ``PopupPlacement/sideBySideFrame(anchor:size:screen:gap:margin:)`` places a flush

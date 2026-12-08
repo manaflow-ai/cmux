@@ -1,0 +1,358 @@
+{
+ "schema": "unbounded-calls-ratchet/v1",
+ "total": 165,
+ "by_rule": {
+  "rs-network-no-timeout": 36,
+  "rs-process-no-timeout": 129
+ },
+ "files": {
+  "cmux-tui/crates/acpmux/src/acpmux_mcp_bg.rs": {
+   "rs-process-no-timeout": 5
+  },
+  "cmux-tui/crates/acpmux/src/acpmux_mcp_guest.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/acpmux_mcp_machine_request.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/adopt_live.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/agent_host/link.rs": {
+   "rs-network-no-timeout": 1,
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/agent_host/tree.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/agent_login/cursor_keychain.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/auto_session/export/folder.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/auto_session/laptop/sign_in.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/auto_session/machine/transport.rs": {
+   "rs-network-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/bg_supervisor.rs": {
+   "rs-network-no-timeout": 3,
+   "rs-process-no-timeout": 3
+  },
+  "cmux-tui/crates/acpmux/src/care_machine.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/ci_log_cache.rs": {
+   "rs-process-no-timeout": 3
+  },
+  "cmux-tui/crates/acpmux/src/claude_token/store.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/bounded_child.rs": {
+   "rs-process-no-timeout": 4
+  },
+  "cmux-tui/crates/acpmux/src/cli/bridge.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/cli_agent.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/daemon_service.rs": {
+   "rs-network-no-timeout": 1,
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/gh_merged.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/group.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/harness/claude_turn.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/harness_secret.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/host_agents.rs": {
+   "rs-process-no-timeout": 4
+  },
+  "cmux-tui/crates/acpmux/src/cli/host_broker_forward.rs": {
+   "rs-network-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/cli/host_enroll_install.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/host_join_doctor.rs": {
+   "rs-network-no-timeout": 1,
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/host_peering.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/host_sandbox.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/cli/host_self_update.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/host_self_update_bundle.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/host_self_update_rd.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/host_ssh_key.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/cli/owned_child.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/pr_wait.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/run/extra.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/run/launch.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/run/session_move_folder.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/ssh_join.rs": {
+   "rs-process-no-timeout": 3
+  },
+  "cmux-tui/crates/acpmux/src/cli/uniichat_login.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/cli/worktree_add.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/codex_desktop.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/codex_pool.rs": {
+   "rs-network-no-timeout": 1,
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/collate/shared.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/computer_use/client.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/config/launchers.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/config/profile_env.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/daemon/cloud_activity.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/daemon/connect.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/daemon/exe_swap.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/daemon/listener_handover.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/daemon/listener_keeper.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/daemon/lock.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/daemon/managed_unit.rs": {
+   "rs-process-no-timeout": 3
+  },
+  "cmux-tui/crates/acpmux/src/daemon/restart_backoff.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/daemon/runtime_stall.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/daemon/term_sender.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/daemon_skew.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/deps/archive.rs": {
+   "rs-process-no-timeout": 3
+  },
+  "cmux-tui/crates/acpmux/src/deps/detect.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/deps/warm.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hand/daemon.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/harness_health/probe.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hosted_mcp.rs": {
+   "rs-network-no-timeout": 1,
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub/adoption.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub/bg_tasks.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub/fresh_review.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub/list_tee/gates.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub/pool/reaper.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub/remote_sandbox.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub/secrets.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub/turn_shots.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub/verify.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub/workflow_runs.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub_carrier_broker.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub_carrier_incoming.rs": {
+   "rs-network-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/hub_carrier_pipe_host.rs": {
+   "rs-network-no-timeout": 3
+  },
+  "cmux-tui/crates/acpmux/src/hub_carrier_resume.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hypervisor/libvirt.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/launch_credential.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/keeper.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/local_stream.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/mcp_pool.rs": {
+   "rs-network-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/mesh_http.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/path_canon.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/peer_verbs.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/placement/exec_conformance.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/placement/exec_conformance_tree.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/placement/exec_router.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/placement/fork_merge.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/placement/run_vm.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/placement/run_vm_shell.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/placement/sub_fork_run.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/placement/work_wire.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/sender_harness.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/server/carrier.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/server/fix_from_link.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/server/host_power.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/server/keys_relay.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/server/place_set.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/server/pull_request_actions/gh.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/server/unix_bind.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/share_host/helper.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/share_host/link.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/share_host/mod.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/spec_exec.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/ssh_master_sockets.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/stress/mod.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/subsession_worktree.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/tailnet.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/test_support/list_daemon.rs": {
+   "rs-network-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/tui_entry.rs": {
+   "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/vault/store.rs": {
+   "rs-process-no-timeout": 2
+  },
+  "cmux-tui/crates/acpmux/src/write_journal/diff.rs": {
+   "rs-process-no-timeout": 1
+  }
+ }
+}

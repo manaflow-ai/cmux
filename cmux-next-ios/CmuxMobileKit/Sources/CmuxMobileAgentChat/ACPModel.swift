@@ -69,7 +69,10 @@ public enum ACPContentBlock: Hashable, Sendable, Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         switch try container.decode(String.self, forKey: .type) {
         case "image":
-            self = .image(mimeType: try container.decode(String.self, forKey: .mimeType), data: try container.decode(String.self, forKey: .data))
+            // A block without its bytes (a `uri` only) is no image a client draws: it decodes
+            // empty and is left out, never dropping the update that holds it.
+            self = .image(mimeType: try container.decodeIfPresent(String.self, forKey: .mimeType) ?? "",
+                          data: try container.decodeIfPresent(String.self, forKey: .data) ?? "")
         case "resource_link":
             self = .resourceLink(uri: try container.decode(String.self, forKey: .uri), name: try container.decodeIfPresent(String.self, forKey: .name) ?? "")
         default:
@@ -137,8 +140,12 @@ public struct ACPToolCall: Hashable, Sendable, Codable, Identifiable {
                 )
             case "terminal":
                 self = .terminal(terminalId: try container.decode(String.self, forKey: .terminalId))
-            default:
+            case "content":
                 self = .content(try container.decode(ACPContentBlock.self, forKey: .content))
+            default:
+                // A bare block (`{type: "image", ...}` without its `content` wrapper), as the
+                // Mac reads one too (direct/toolItems.ts `imagesFromContent`).
+                self = .content(try ACPContentBlock(from: decoder))
             }
         }
 
@@ -181,6 +188,10 @@ public struct ACPToolCall: Hashable, Sendable, Codable, Identifiable {
     /// The Mac sent this call's output cut short (a page's oversized tool output); the whole
     /// record loads when the person opens it (``AgentChatStore/loadFullOutput(of:)``). Nil: whole.
     public var outputCut: ACPToolOutputCut?
+    /// What a terminal-drawn shell call printed so far: pi (pi-acp) streams a bash call's output only
+    /// as `_meta.terminal_output.data`, each update the part printed since the last (the Mac's
+    /// direct/toolItems.ts `terminalOutput`). Nil for any other call.
+    public var terminalOutput: String?
     /// Client-side timing (first event, first terminal status).
     public var startedAt: Date?
     public var endedAt: Date?
@@ -188,7 +199,7 @@ public struct ACPToolCall: Hashable, Sendable, Codable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id = "toolCallId", title, kind, status, content, locations, rawInput, rawOutput
         /// Client-side only (never on the wire): kept when a transcript spills to disk (`RowSpill`).
-        case startedAt, endedAt, outputCut
+        case startedAt, endedAt, outputCut, terminalOutput
     }
 
     public init(
@@ -218,6 +229,7 @@ public struct ACPToolCall: Hashable, Sendable, Codable, Identifiable {
         startedAt = try container.decodeIfPresent(Date.self, forKey: .startedAt)
         endedAt = try container.decodeIfPresent(Date.self, forKey: .endedAt)
         outputCut = try container.decodeIfPresent(ACPToolOutputCut.self, forKey: .outputCut) ?? ACPToolOutputCut.marked(in: decoder)
+        terminalOutput = try container.decodeIfPresent(String.self, forKey: .terminalOutput) ?? ACPTerminalOutput.printed(in: decoder)
     }
 
     /// Applies a `tool_call_update`: only present fields change; `content` replaces.
@@ -229,6 +241,8 @@ public struct ACPToolCall: Hashable, Sendable, Codable, Identifiable {
         if let locations = update.locations { self.locations = locations }
         if let rawInput = update.rawInput { self.rawInput = rawInput }
         if let rawOutput = update.rawOutput { self.rawOutput = rawOutput }
+        // A terminal's output comes in parts: each adds to what the call printed so far.
+        if let printed = update.terminalOutput { terminalOutput = (terminalOutput ?? "") + printed }
         // A cut update's marker is the call's; content that replaces the shown output whole
         // ends it. A rawOutput-only update leaves a cut content marked.
         if let cut = update.outputCut {
@@ -263,34 +277,105 @@ public struct ACPToolCall: Hashable, Sendable, Codable, Identifiable {
         }
     }
 
+    /// The call's output as the Mac shows it (direct/toolItems.ts `mergeToolItem`): its content's
+    /// text; else Codex's `rawOutput.formatted_output` (a call that failed before it printed, its
+    /// content empty); else what a terminal-drawn call printed (pi's `_meta.terminal_output`).
     public var outputText: String {
-        content.compactMap {
+        let text = content.compactMap {
             if case .content(let block) = $0 { return block.text }
             return nil
         }.joined(separator: "\n")
+        if !text.isEmpty { return text }
+        if let formatted = rawOutput?["formatted_output"]?.stringValue, !formatted.isEmpty { return formatted }
+        return terminalOutput ?? ""
     }
 
-    /// The images in this call's output (ACP `image` content blocks: a screenshot, a read PNG),
-    /// base64 `data` with its MIME type. `outputText` leaves them out; the row draws them.
-    public var images: [(mimeType: String, data: String)] {
-        content.compactMap {
-            if case .content(.image(let mimeType, let data)) = $0 { return (mimeType: mimeType, data: data) }
-            return nil
+    /// Whether the call returned an image it shows (``images`` is not empty), without collecting them.
+    public var hasImages: Bool {
+        content.contains {
+            if case .content(.image(let mimeType, let data)) = $0 { ACPToolImage.shows(mimeType: mimeType, base64: data) } else { false }
         }
     }
 
-    public var hasImages: Bool {
-        content.contains { if case .content(.image) = $0 { return true }; return false }
+    /// The images the call returned (ACP `image` blocks in its content, bare or wrapped), as the
+    /// Mac keeps them (direct/toolItems.ts `imagesFromContent`, toolImages.ts): a PNG, JPEG, GIF or
+    /// WebP whose base64 is at most 8 MiB, each once, at most four.
+    public var images: [ACPToolImage] {
+        var found: [ACPToolImage] = []
+        for item in content {
+            guard found.count < ACPToolImage.maxPerCall, case .content(.image(let mimeType, let data)) = item,
+                  ACPToolImage.shows(mimeType: mimeType, base64: data),
+                  !found.contains(where: { $0.base64.utf8.count == data.utf8.count && $0.base64 == data }) else { continue }
+            found.append(ACPToolImage(index: found.count, mimeType: mimeType, base64: data))
+        }
+        return found
+    }
+}
+
+/// An image a tool call returned (``ACPToolCall/images``): its type and its base64 bytes, decoded
+/// only off the main thread (`ToolImageStrip`).
+public struct ACPToolImage: Hashable, Sendable, Identifiable {
+    /// The types the Mac draws (direct/toolItems.ts `imagesFromContent`).
+    public static let mimeTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
+    /// The largest image kept, by its base64 text (the Mac's `MAX_TOOL_IMAGE_LENGTH`).
+    public static let maxBase64Length = 8 * 1024 * 1024
+    /// The most images one call shows (the Mac's `MAX_TOOL_IMAGES`).
+    public static let maxPerCall = 4
+
+    /// Whether a block of this type and size is shown.
+    static func shows(mimeType: String, base64: String) -> Bool {
+        mimeTypes.contains(mimeType) && !base64.isEmpty && base64.utf8.count <= maxBase64Length
     }
 
-    /// An image the agent put in its message (`agent_message_chunk` with `image` content), as a
-    /// finished call holding it, so the transcript draws it as a picture under its own row. Its
-    /// id is the same each time the record is read (a replay places it, never a second copy).
-    public static func agentImage(_ block: ACPContentBlock, messageId: String?) -> ACPToolCall {
-        var mark = "0"
-        if case .image(_, let data) = block { mark = "\(data.utf8.count)-\(data.suffix(16))" }
-        return ACPToolCall(id: "image-\(messageId ?? "message")-\(mark)", title: "Image", kind: .other, status: .completed,
-                           content: [.content(block)])
+    /// Its place among the call's images.
+    public var index: Int
+    public var mimeType: String
+    public var base64: String
+
+    /// Its place, size and a sample of its middle: cheap to hash (a base64 PNG's head and tail are
+    /// the same for every image), and new when an update replaces the image.
+    public var id: String {
+        let bytes = base64.utf8
+        let middle = bytes.index(bytes.startIndex, offsetBy: bytes.count / 2)
+        // Base64's `/` and `+` would read as a path in a preview's file reference.
+        let sample = bytes[middle...].prefix(24).map { byte -> Character in
+            switch byte {
+            case UInt8(ascii: "/"): "_"
+            case UInt8(ascii: "+"): "-"
+            default: Character(UnicodeScalar(byte))
+            }
+        }
+        return "\(index)-\(bytes.count)-\(String(sample))"
+    }
+
+    /// The file name a preview shows: `image-1.png`.
+    public var fileName: String {
+        let ext = switch mimeType {
+        case "image/jpeg": "jpg"
+        case "image/gif": "gif"
+        case "image/webp": "webp"
+        default: "png"
+        }
+        return "image-\(index + 1).\(ext)"
+    }
+}
+
+/// pi's terminal output part on a tool call record (`_meta.terminal_output.data`, the
+/// terminal-in-a-tool-call `_meta` extension; cmux-tui acpmux hub/tool_shell.rs).
+enum ACPTerminalOutput {
+    private enum MetaKeys: String, CodingKey { case meta = "_meta" }
+    private struct Meta: Decodable {
+        struct Output: Decodable { var data: String? }
+        var terminalOutput: Output?
+        private enum CodingKeys: String, CodingKey { case terminalOutput = "terminal_output" }
+    }
+
+    /// The part the record printed, if any; a malformed `_meta` reads as none.
+    static func printed(in decoder: any Decoder) -> String? {
+        guard let container = try? decoder.container(keyedBy: MetaKeys.self),
+              let meta = try? container.decodeIfPresent(Meta.self, forKey: .meta),
+              let data = meta.terminalOutput?.data, !data.isEmpty else { return nil }
+        return data
     }
 }
 
@@ -306,11 +391,13 @@ public struct ACPToolCallUpdate: Hashable, Sendable, Codable {
     public var rawOutput: JSONValue?
     /// The Mac cut this update's output (`_meta.acpmux.cut`); nil: it is whole.
     public var outputCut: ACPToolOutputCut?
+    /// What a terminal-drawn call printed since its last update (pi's `_meta.terminal_output.data`).
+    public var terminalOutput: String?
 
     public init(
         toolCallId: String, title: String? = nil, kind: ACPToolCall.Kind? = nil, status: ACPToolCall.Status? = nil,
         content: [ACPToolCall.Content]? = nil, locations: [ACPToolCall.Location]? = nil, rawInput: JSONValue? = nil, rawOutput: JSONValue? = nil,
-        outputCut: ACPToolOutputCut? = nil
+        outputCut: ACPToolOutputCut? = nil, terminalOutput: String? = nil
     ) {
         self.toolCallId = toolCallId
         self.title = title
@@ -321,10 +408,11 @@ public struct ACPToolCallUpdate: Hashable, Sendable, Codable {
         self.rawInput = rawInput
         self.rawOutput = rawOutput
         self.outputCut = outputCut
+        self.terminalOutput = terminalOutput
     }
 
     private enum CodingKeys: String, CodingKey {
-        case toolCallId, title, kind, status, content, locations, rawInput, rawOutput, outputCut
+        case toolCallId, title, kind, status, content, locations, rawInput, rawOutput, outputCut, terminalOutput
     }
 
     public init(from decoder: any Decoder) throws {
@@ -338,6 +426,7 @@ public struct ACPToolCallUpdate: Hashable, Sendable, Codable {
         rawInput = try container.decodeIfPresent(JSONValue.self, forKey: .rawInput)
         rawOutput = try container.decodeIfPresent(JSONValue.self, forKey: .rawOutput)
         outputCut = try container.decodeIfPresent(ACPToolOutputCut.self, forKey: .outputCut) ?? ACPToolOutputCut.marked(in: decoder)
+        terminalOutput = try container.decodeIfPresent(String.self, forKey: .terminalOutput) ?? ACPTerminalOutput.printed(in: decoder)
     }
 }
 
@@ -411,13 +500,19 @@ public struct ACPPermissionRequest: Hashable, Sendable, Codable, Identifiable {
     /// The plan a plan approval asks about, as Markdown (Claude Code's ExitPlanMode, Grok's and
     /// Cursor's plan modes; `plan(toolCall:)`). Nil for any other ask.
     public var plan: String?
+    /// The phone's own question before a chat starts ("Start in your home folder?"): the card's
+    /// headline in place of "<agent> wants to …", with the tool call's title as its plain body.
+    /// Nil for every ask from an agent.
+    public var heading: String?
 
-    public init(id: String, toolCall: ACPToolCall, options: [ACPPermissionOption], cwd: String? = nil, plan: String? = nil) {
+    public init(id: String, toolCall: ACPToolCall, options: [ACPPermissionOption], cwd: String? = nil, plan: String? = nil,
+                heading: String? = nil) {
         self.id = id
         self.toolCall = toolCall
         self.options = options
         self.cwd = cwd
         self.plan = plan
+        self.heading = heading
     }
 
     /// The plan of a `session/request_permission` tool call, as the Mac pane reads it (webviews
@@ -456,17 +551,6 @@ public struct ACPPermissionRequest: Hashable, Sendable, Codable, Identifiable {
         case .rejectOnce: return "Keep planning"
         default: return option.phoneLabel
         }
-    }
-
-    /// What a phone may answer: allow once or deny once. acpmux refuses a lasting grant
-    /// (`allow_always`, `reject_always`) from a paired device (`remote.lasting_grant_refused`),
-    /// so offering one only failed. A request with no single-use option
-    /// keeps its options, so acpmux's refusal says why.
-    public var phoneOptions: [ACPPermissionOption] {
-        // Without a single-use Allow the options stay as the agent sent them (acpmux's
-        // refusal of a lasting grant then says why), rather than a lone Deny.
-        guard options.contains(where: { $0.kind == .allowOnce }) else { return options }
-        return options.filter { $0.kind == .allowOnce || $0.kind == .rejectOnce }
     }
 }
 
@@ -538,20 +622,6 @@ public struct ACPMode: Hashable, Sendable, Codable, Identifiable {
 }
 
 extension ACPMode {
-    /// Modes a phone may switch an agent to: those that ask before each change (Claude Code's
-    /// `default` and `plan`, the Codex bridge's `ask`). The Mac's cmux-mobile-host refuses any other
-    /// (`acpmux_policy.rs` `PHONE_MODES`) unless this phone's Full-access setting covers it.
-    public static let phoneModeIDs: Set<String> = ["default", "plan", "ask"]
-
-    /// `modes` a phone may pick, plus the current one (shown checked, so a chat the Mac moved
-    /// to another mode still says which). `fullAccess`: this phone's Full-access setting on the
-    /// Mac covers it (acpmux `initialize` `_meta.acpmux.fullAccess`), so the harness's Full
-    /// access mode (`bypassPermissions`, `agent-full-access`) is offered too. acpmux still
-    /// decides each switch by that setting; the menu only stops hiding the mode.
-    public static func phoneChoices(_ modes: [ACPMode], current: String?, fullAccess: Bool = false) -> [ACPMode] {
-        modes.filter { phoneModeIDs.contains($0.id) || $0.id == current || (fullAccess && isFullAccess($0.id)) }
-    }
-
     /// The markers of cmux-tui/spec/full-access-modes.json, the rule acpmux (`hub/start_mode.rs`)
     /// and the Mac (`AgentPaneModeConfirmation`) apply.
     static let fullAccessMarkers = ["bypass", "fullaccess", "yolo", "dangerous", "autoapprove", "skippermissions"]
@@ -600,14 +670,7 @@ extension ACPSessionUpdate: Decodable {
         switch kind {
         case "agent_message_chunk":
             let block = try container.decode(ACPContentBlock.self, forKey: .content)
-            let messageId = try container.decodeIfPresent(String.self, forKey: .messageId)
-            // An image the agent sent in its message drew nothing (its text is empty): it is
-            // drawn as the picture it is, in a row of its own (`ACPToolCall.agentImage`).
-            if case .image = block {
-                self = .toolCall(ACPToolCall.agentImage(block, messageId: messageId))
-            } else {
-                self = .agentMessageChunk(text: block.text ?? "", messageId: messageId)
-            }
+            self = .agentMessageChunk(text: block.text ?? "", messageId: try container.decodeIfPresent(String.self, forKey: .messageId))
         case "agent_thought_chunk":
             self = .agentThoughtChunk(text: try container.decode(ACPContentBlock.self, forKey: .content).text ?? "")
         case "tool_call":

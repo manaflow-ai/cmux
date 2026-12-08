@@ -34,7 +34,7 @@ const connected: PeerLink = { machine: MACHINE, link: "connected" };
 const connecting: PeerLink = { machine: MACHINE, link: "connecting" };
 const reconnecting: PeerLink = { machine: MACHINE, link: "connecting", reconnecting: true };
 const offline: PeerLink = { machine: MACHINE, link: "offline" };
-const longName: PeerLink = { machine: "gcp-codex-lane-12-us-central1-a", link: "offline" };
+const longName: PeerLink = { machine: "box-codex-lane-12-us-central1-a", link: "offline" };
 
 function Row({ link, look, before = false, quietMs = 0 }: Props) {
   return (
@@ -82,7 +82,7 @@ variants["named-long-name"] = {
 };
 
 // Automatic connecting/reconnecting stays quiet at any duration. Under LINK_DOWN_SAID_MS (afterDelay.ts) a link acpmux brings back on its own is not said (Leo,
-// 2026-11-14: "i also want all our connectivity stuff to shut the fuck up"): the plain dot, no spinner,
+// 2026-11-14: "i also want all our connectivity stuff to be quiet"): the plain dot, no spinner,
 // no words, in every state that heals by itself.
 for (const [state, link] of Object.entries({ connecting, reconnecting, offline }))
   variants[`quiet-${state}`] = {

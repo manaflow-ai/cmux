@@ -6,6 +6,7 @@ import { DENSITY_ROWS } from "./density";
 import { rowsByKey, type SchemaRow } from "./schema";
 import type { LooksRun } from "./ops";
 import { installDom } from "./testDom";
+import { labsGateOf } from "./labsGates";
 import type { Rendered } from "./testing";
 
 const restore = installDom();
@@ -65,8 +66,6 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
       return has("select") && has("button.icon-button") ? null : "no menu + play button";
     case "url":
     case "text":
-      // Settings > Cloud > Default Image is a menu of Auto and the account's environments.
-      if (row.key === "cloud.defaultImage") return has("select") && has("input.text", 0) ? null : "no image menu";
       if (row.key === "appearance.themeFile") return has("[data-theme-file-open]") ? null : "no theme file button";
       return has("input.text") ? null : "no text field";
     case "host_list":
@@ -143,6 +142,8 @@ describe("editors", () => {
           )
             continue;
           if (cards.includes("computerUse") && COMPUTER_USE_ROWS.has(row.key)) continue;
+          if (cards.includes("cloudCompute") && row.key === "cloud.defaultMachineSize") continue;
+          if (cards.includes("cloudModels") && row.key === "cloud.useMyGitHubLogin") continue;
           if (page.container.querySelector(`[data-row-key="${row.key}"]`))
             failures.push(`${row.key}: cut row drawn on ${category.id}`);
         }
@@ -198,6 +199,12 @@ describe("editors", () => {
         // appearance.favoriteThemes is the pickers' stars, likewise not a row. Rotate Starred Themes
         // shows only once a theme is starred, which this page has none of (themePane.test.tsx draws it).
         if (row.key === "appearance.rotateFavoriteThemes") continue;
+        // A row behind a Labs feature flag (labsGates.ts) is not drawn while its flag is off, as it is on this page.
+        if (labsGateOf(row.key)) {
+          if (page.container.querySelector(`[data-row-key="${row.key}"]`))
+            failures.push(`${row.key}: drawn with its Labs flag off`);
+          continue;
+        }
         if (row.key === "appearance.themeEdits" || row.key === "appearance.favoriteThemes") {
           if (page.container.querySelector(`[data-row-key="${row.key}"]`)) failures.push(`${row.key}: drawn as a row`);
           continue;
@@ -520,7 +527,7 @@ describe("editors", () => {
 
   test("with no published domains, theme and font rows are text fields", async () => {
     page = await renderPage({ path: "/settings/appearance", mock: { domains: null } });
-    const theme = rowElement(page.container, "appearance.appTheme");
+    const theme = rowElement(page.container, "appearance.theme");
     expect(theme.querySelector("button.domain-button")).toBeNull();
     expect(theme.querySelector("input.text")).not.toBeNull();
   });

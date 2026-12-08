@@ -25,9 +25,9 @@ for round in $(seq 1 "$rounds"); do
   for value in "$a" "$b"; do
     echo "=== round $round $var=$value"
     out=$(env "$var=$value" cargo test --release -p cmux-tui --test it -- terminal_throughput_stages:: --ignored --nocapture 2>&1)
-    grep -E '^\| (daemon|pty)' <<<"$out" | cut -c1-220
-    grep -E '^\| (daemon|pty)' <<<"$out" | awk -F'|' -v v="$value" '{gsub(/ /,"",$2); gsub(/ /,"",$3); print v, $2, $3}' >>"$rows"
-    grep -q 'test result: ok' <<<"$out" || { echo "bench failed at $var=$value"; tail -40 <<<"$out"; exit 1; }
+    grep -E '^\| (daemon|pty)' < <(printf '%s\n' "$out") | cut -c1-220
+    grep -E '^\| (daemon|pty)' < <(printf '%s\n' "$out") | awk -F'|' -v v="$value" '{gsub(/ /,"",$2); gsub(/ /,"",$3); print v, $2, $3}' >>"$rows"
+    grep -q 'test result: ok' < <(printf '%s\n' "$out") || { echo "bench failed at $var=$value"; tail -40 < <(printf '%s\n' "$out"); exit 1; }
   done
 done
 echo "=== median MB/s ($var)"

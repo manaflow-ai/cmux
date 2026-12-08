@@ -30,7 +30,11 @@ impl MeshHub for Queued {
         _: &'a Heartbeat,
     ) -> BoxFuture<'a, Result<crate::mesh::HeartbeatReply, HubError>> {
         Box::pin(async {
-            Ok(crate::mesh::HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90 })
+            Ok(crate::mesh::HeartbeatReply {
+                daemon_id: "inst_a".into(),
+                ttl_seconds: 90,
+                ..Default::default()
+            })
         })
     }
     fn send<'a>(

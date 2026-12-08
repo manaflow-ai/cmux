@@ -18,8 +18,7 @@ final class TopBackOneTapUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         app.launch()
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        app.passFirstRunSetup()
         return app
     }
 
@@ -45,7 +44,7 @@ final class TopBackOneTapUITests: XCTestCase {
                 row.tap()
                 let page = app.descendants(matching: .any)["workspace.\(workspace)"]
                 XCTAssertTrue(page.waitForExistence(timeout: 15), "\(step): workspace not shown")
-                let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+                let field = composerField(app)
                 guard field.waitForExistence(timeout: 10), field.isHittable else {
                     print("CMUX_TOP_BACK \(step): SKIPPED (no composer field)")
                     attach(app, "SKIP-\(step)")
@@ -72,6 +71,17 @@ final class TopBackOneTapUITests: XCTestCase {
             }
         }
         print("CMUX_TOP_BACK summary \(taps.sorted { $0.key < $1.key })")
+    }
+
+    /// The page's composer field. An agent chat on this tree shows its composer collapsed
+    /// (`agentChat.composer.collapsed`, labelled "Reply to <chat>"); a tap on it opens the field.
+    @MainActor
+    func composerField(_ app: XCUIApplication) -> XCUIElement {
+        if app.textViews.firstMatch.waitForExistence(timeout: 3) { return app.textViews.firstMatch }
+        if app.textFields.firstMatch.exists { return app.textFields.firstMatch }
+        let capsule = app.descendants(matching: .any)["agentChat.composer.collapsed"]
+        if capsule.waitForExistence(timeout: 5) { capsule.tap() }
+        return app.textViews["chat.composer.field"]
     }
 
     /// Recovery after a failed step, so the next workspace is still tested.

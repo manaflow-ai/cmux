@@ -42,6 +42,9 @@ use std::time::Duration;
 #[path = "mesh_read_parts.rs"]
 pub(crate) mod parts;
 
+#[path = "mesh_read_mirror.rs"]
+pub(crate) mod mirror;
+
 #[path = "mesh_read_wait.rs"]
 pub(crate) mod hub_wait;
 
@@ -76,8 +79,17 @@ const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT];
 /// a session as once when run twice too. 2026-11-26: a fleet pause's wake of a held lane only the
 /// hub reaches from the waking machine answered "the mesh hub does not carry
 /// _acpmux/session_hold" at `acpmux session release`, every pass, while its `send` went through.
-const WRITE_METHODS: &[&str] =
-    &[method::MUX_RENAME, method::MUX_RETRY, method::MUX_SESSION_HOLD, method::MUX_TAG];
+/// A cancel of the running turn (`session/cancel`) too: cancelling twice leaves the session as
+/// once, and a lane hung in a tool call for hours could not be stopped from another host (2026-11-25:
+/// `acpmux cancel gcp-agent-lane-10/NAME` answered "the mesh hub does not carry session/cancel").
+/// The sender needs the same lifecycle trust as a rename or retry.
+const WRITE_METHODS: &[&str] = &[
+    method::MUX_RENAME,
+    method::MUX_RETRY,
+    method::MUX_SESSION_HOLD,
+    method::MUX_TAG,
+    method::SESSION_CANCEL,
+];
 
 /// Whether `m` reads a page of events, so its params cross and its budget halves.
 fn pages(m: &str) -> bool {
@@ -95,6 +107,7 @@ const EVENT_PARAMS: &[&str] = &[
     "recordMaxBytes",
     "match",
     "promptIndex",
+    "includeReplies",
     "subagent",
     "waitLogs",
 ];
@@ -430,7 +443,19 @@ pub(crate) async fn forward(
         return Some(settle(conn, device.as_deref(), reply));
     }
     let reply = if READ_METHODS.contains(&m) {
-        read_shared(hub, mesh, host, rest, m, params).await
+        // An older page read before with this daemon's own identity is answered from its copy
+        // (`mesh_read_mirror.rs`); a device's read always goes to the hub.
+        let kept = device.is_none().then(|| mirror::Key::of(host, rest, m, params)).flatten();
+        match kept.as_ref().and_then(|key| hub.mesh_read_flights.mirror.get(key)) {
+            Some(page) => Ok(page),
+            None => {
+                let reply = read_shared(hub, mesh, host, rest, m, params).await;
+                if let (Some(key), Ok(reply)) = (&kept, &reply) {
+                    hub.mesh_read_flights.mirror.keep(params, key, reply);
+                }
+                reply
+            }
+        }
     } else {
         read(mesh.as_ref(), host, rest, m, params).await
     };
@@ -716,6 +741,14 @@ async fn read_body(
     Ok(reply)
 }
 
+/// The hub's reads of chats only the hub reaches (`Hub::mesh_read_flights`): one network read
+/// shared by callers while it is in flight, and the older pages kept once read (`mirror`).
+#[derive(Default)]
+pub(crate) struct Reads {
+    flights: crate::single_flight::SingleFlight<ReadKey, Result<Value, RpcError>>,
+    pub(crate) mirror: mirror::Mirror,
+}
+
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub(crate) struct ReadKey {
     client: usize,
@@ -742,6 +775,7 @@ async fn read_shared(
         body: body(m, params),
     };
     hub.mesh_read_flights
+        .flights
         .run(request.clone(), || async move {
             read_body(mesh.as_ref(), &request.host, &request.session, request.body).await
         })

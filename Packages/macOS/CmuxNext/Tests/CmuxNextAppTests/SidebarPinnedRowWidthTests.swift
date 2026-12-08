@@ -107,11 +107,10 @@ struct SidebarPinnedRowWidthTests {
         let inset = SidebarDensityTokens.horizontalInset
         let width = h.list.bounds.width
         let (header, headerRadius) = try h.headerPill()
-        // Since #22733 every list row ends `rowTrailingTrim` short of the right inset. Since ab905adeadd03 (Lawrence
-        // 2026-10-23) a group header's bar starts at its members' rail, `groupRailReach` left of the rows, and since
-        // b5400e7e342f4 (Lawrence 2026-10-25) it keeps `groupEdgePadding` from the list's edge; the pinned rows keep
-        // the rows' left edge, the inset.
-        let headerMinX = max(inset - SidebarStyle.groupRailReach, SidebarStyle.groupEdgePadding)
+        // Since #22733 every list row ends `rowTrailingTrim` short of the right inset. A group header's bar starts on
+        // the rows' left edge, the inset, as the pinned rows do (Lawrence 2026-12-06: "76203 is not left aligned with
+        // priority"; ab905adeadd03 had reached it `groupRailReach` left of the rows).
+        let headerMinX = inset
         #expect(abs(header.minX - headerMinX) < 0.5 && abs(header.maxX - (width - inset - SidebarStyle.rowTrailingTrim)) < 0.5,
                 "group header \(header) does not start at its rail \(headerMinX) (and end the trim short of the inset) in \(width)")
         for id in [Self.home, Self.store] {

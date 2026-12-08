@@ -40,8 +40,10 @@ export const CATEGORY_CARDS = [
   "notices",
   "server",
   "cloudCompute",
+  "billing",
   "cloudModels",
   "cloudEnvironments",
+  "environmentVault",
   "worktreeSetup",
   "extensions",
   "contextMenus",
@@ -58,6 +60,7 @@ export const CATEGORY_CARDS = [
   "integrationsHub",
   "developerTokens",
   "automationsCloud",
+  "accountDelete",
 ] as const;
 
 /** A non-schema part a category draws (host lists, the theme studio, file actions). */
@@ -156,10 +159,11 @@ export function shownCategories(devBuild: boolean): readonly Category[] {
 }
 
 /** The category a route shows in this build: a DEV-only or hidden one (a deep link, `app settings
- * --section development`, a focused key) opens the default category. */
+ * --section development`, a focused key) opens the default category instead of an empty page. */
 export function shownSection(section: string, devBuild: boolean): string {
   const category = categoryById(section);
-  return HIDDEN_CATEGORIES.has(category.id) || (category.devOnly && !devBuild) ? defaultCategory : section;
+  if (HIDDEN_CATEGORIES.has(category.id)) return defaultCategory;
+  return category.devOnly && !devBuild ? defaultCategory : section;
 }
 
 /** Where each row lives: its category and group. */

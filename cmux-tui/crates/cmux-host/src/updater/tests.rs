@@ -3208,7 +3208,7 @@ fn target_for_names_only_published_linux_builds() {
     );
 }
 
-// Leo (2026-11-29): "we all need to be building out newer paths as they come to just unfuck
+// Leo (2026-11-29): "we all need to be building out newer paths as they come to just fix
 // ourselves continuously." The census counts turns lost to updates (target 0) from this.
 #[test]
 fn turns_lost_counts_the_sessions_mid_turn_at_the_restart_the_new_acpmux_did_not_keep() {

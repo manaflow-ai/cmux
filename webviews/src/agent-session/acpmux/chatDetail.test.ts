@@ -57,10 +57,34 @@ describe("the ladder", () => {
 
   test("each level opens one more thing", () => {
     // Normal, the default, draws no thoughts at all (https://github.com/manaflow-ai/cmux/issues/66574).
-    expect(detailParts("messages")).toEqual({ tools: false, thoughts: false, thoughtsOpen: false, toolsOpen: false });
-    expect(detailParts("normal")).toEqual({ tools: true, thoughts: false, thoughtsOpen: false, toolsOpen: false });
-    expect(detailParts("thinking")).toEqual({ tools: true, thoughts: true, thoughtsOpen: true, toolsOpen: false });
-    expect(detailParts("verbose")).toEqual({ tools: true, thoughts: true, thoughtsOpen: true, toolsOpen: true });
+    expect(detailParts("messages")).toEqual({
+      tools: false,
+      thoughts: false,
+      thoughtsOpen: false,
+      toolsOpen: false,
+      hooks: false,
+    });
+    expect(detailParts("normal")).toEqual({
+      tools: true,
+      thoughts: false,
+      thoughtsOpen: false,
+      toolsOpen: false,
+      hooks: false,
+    });
+    expect(detailParts("thinking")).toEqual({
+      tools: true,
+      thoughts: true,
+      thoughtsOpen: true,
+      toolsOpen: false,
+      hooks: false,
+    });
+    expect(detailParts("verbose")).toEqual({
+      tools: true,
+      thoughts: true,
+      thoughtsOpen: true,
+      toolsOpen: true,
+      hooks: true,
+    });
   });
 
   test("reads as the old presentation and transcript view the rows still draw by", () => {

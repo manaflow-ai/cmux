@@ -47,7 +47,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressBarView+Debug.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressBarView+Drop.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressBarView.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressField.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserChromeTabState.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/ExtensionsMenu/ExtensionsMenuController.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/ChiefPetHomes.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudProgressHost.swift	1
@@ -64,9 +63,8 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent+Comman
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent+Keys.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupHost.swift	5
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Modal.swift	8
+Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Modal.swift	6
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Mouse.swift	2
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Present.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/ChromeLabel.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/ThemedFieldBox.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/WindowActivation.swift	3

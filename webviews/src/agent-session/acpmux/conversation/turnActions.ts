@@ -20,16 +20,11 @@ import type { HarnessHealth } from "../harnessHealthNoticeModel";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import type { Subagent } from "../subagents/subagentFold";
 import type { RetryNote, RetryTarget } from "../subagents/retryState";
-import type { MessageBranch } from "./branches";
 import type { SlashCommand } from "../slashCommands";
 import type { RetryModel } from "./retryModelSections";
 import type { QueuedMessageActionsValue } from "./QueuedMessageCard";
 
 export type TurnActions = {
-  /// Rewind to before this turn (MessageActions.tsx RewindButton): `ready` is the prompt row ids whose
-  /// turn has a Cloud checkpoint taken before it; `before` restores it, settling with the seconds taken.
-  /// Absent for non-Cloud chats or hosts without rewind (App.tsx `cloudTurnRewind`).
-  rewind?: { ready: ReadonlySet<string>; before(rowId: string): Promise<{ seconds: number }> };
   /// Fork through the turn whose summary event is `throughSeq`; absent when acpmux serves no forks.
   fork?: (throughSeq: number) => void;
   /// The latest completed turn (`latestForkSeq`), the only fork target unless `forkAny`.
@@ -43,13 +38,6 @@ export type TurnActions = {
   edit?: {
     seqs: ReadonlyMap<string, number>;
     send: (rowId: string, throughSeq: number, text: string) => Promise<boolean>;
-  };
-  /// Prompt versions (cx-ncc.61): prompts an edit replaced or made, with sibling chats, and the open
-  /// that shows one in this pane.
-  branches?: {
-    of: ReadonlyMap<string, MessageBranch>;
-    running?: ReadonlySet<string>;
-    open: (sessionId: string) => void;
   };
   /// Data URL of image `id` a prompt sent (its `images`); undefined when acpmux has none.
   promptImage?: (id: string) => Promise<string | undefined>;

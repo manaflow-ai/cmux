@@ -33,8 +33,16 @@ struct AgentSessionAttachServed: Sendable {
     var hostedMcp = false
     /// `agent-session-trust-vm-kind-v1`.
     var trustVMKind = false
+    /// ``AgentSessionAttachClient/prewarmCapability``.
+    var prewarm = false
+    /// ``AgentSessionAttachClient/prewarmChatFolderCapability``.
+    var prewarmChatFolder = false
+    /// ``AgentSessionAttachClient/prewarmClaudeAuthCapability``.
+    var prewarmClaudeAuth = false
     /// ``AgentSessionAttachClient/prewarmTrustCapability``.
     var prewarmTrust = false
+    /// ``AgentSessionAttachClient/prewarmEarlyCapability``.
+    var prewarmEarly = false
     /// `agent-session-children-v1`.
     var children = false
     /// `agent-session-fork-v1`.
@@ -93,7 +101,11 @@ struct AgentSessionAttachServed: Sendable {
         self.claudeTeamRoute = supports(AgentSessionAttachClient.startClaudeTeamRouteCapability)
         self.hostedMcp = supports(AgentSessionAttachClient.startHostedMcpCapability)
         self.trustVMKind = supports(DaemonCapability.agentSessionTrustVMKind.rawValue)
+        self.prewarm = supports(AgentSessionAttachClient.prewarmCapability)
+        self.prewarmChatFolder = supports(AgentSessionAttachClient.prewarmChatFolderCapability)
+        self.prewarmClaudeAuth = supports(AgentSessionAttachClient.prewarmClaudeAuthCapability)
         self.prewarmTrust = supports(AgentSessionAttachClient.prewarmTrustCapability)
+        self.prewarmEarly = supports(AgentSessionAttachClient.prewarmEarlyCapability)
         self.children = supports(DaemonCapability.agentSessionChildren.rawValue)
         self.fork = supports(DaemonCapability.agentSessionFork.rawValue)
         self.forkLive = supports(DaemonCapability.agentSessionForkLive.rawValue)

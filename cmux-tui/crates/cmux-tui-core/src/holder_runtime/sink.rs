@@ -45,8 +45,15 @@ struct SinkState {
     exit: Option<ExitStatus>,
     /// No holder streams this terminal any more (a holder restart failed).
     lost: bool,
+    /// Lost because its shell was already gone when a new holder was to
+    /// take it over: it died with the old holder (a reboot ends both), so
+    /// no holder could ever see how it ended ([`HolderSink::lose_shell_gone`]).
+    shell_gone: bool,
     /// The daemon is shutting down and leaves the terminal running.
     detached: bool,
+    /// The shell state the newest holder prologue started with, until the reader takes it
+    /// ([`HolderSink::take_handed_shell_state`]).
+    handed_shell_state: Option<crate::terminal_activity::ShellActivitySnapshot>,
     /// Offsets where a holder died inside a PTY read that started there:
     /// the bytes it took are lost, and the output from each on does not
     /// follow the output before ([`HolderSink::cut_at`]). Only offsets the
@@ -312,6 +319,15 @@ impl HolderSink {
 
     /// Bytes the parser reads before the holder's (an archived terminal's
     /// replay); they take no holder offset.
+    /// The shell state a holder prologue handed on, once: the reader applies it to the
+    /// terminal's metadata unless the shell's own marks came first
+    /// (`TerminalMetadata::restore_handed_shell_state`).
+    pub(crate) fn take_handed_shell_state(
+        &self,
+    ) -> Option<crate::terminal_activity::ShellActivitySnapshot> {
+        self.state.lock().recover_poison().handed_shell_state.take()
+    }
+
     pub(crate) fn prepend(&self, seed: &[u8]) {
         if seed.is_empty() {
             return;
@@ -419,6 +435,15 @@ impl HolderSink {
     pub(crate) fn lose(&self) {
         let mut state = self.state.lock().recover_poison();
         state.lost = true;
+        self.wake(state);
+    }
+
+    /// End it as lost with its shell: the shell died with the holder that
+    /// ran it, before a new holder could adopt it.
+    pub(crate) fn lose_shell_gone(&self) {
+        let mut state = self.state.lock().recover_poison();
+        state.lost = true;
+        state.shell_gone = true;
         self.wake(state);
     }
 
@@ -534,6 +559,7 @@ impl HolderSink {
         match (state.detached, state.exit) {
             (true, _) => SinkEnd::Detached,
             (false, Some(status)) => SinkEnd::Exited(status),
+            (false, None) if state.shell_gone => SinkEnd::ShellGone,
             (false, None) => SinkEnd::Lost,
         }
     }
@@ -597,7 +623,16 @@ impl TerminalSink for HolderSink {
     }
 
     fn prologue(&self, base: u64, bytes: &[u8]) {
+        // The shell state the daemon that wrote the prologue put first: this holder frame is
+        // the only place it is read from, never the shell's output.
+        let (handed, bytes) = crate::terminal_activity::ShellActivitySnapshot::take_from_prologue(
+            bytes,
+            crate::workspace_registry::unix_epoch_ms().ok(),
+        );
         let mut state = self.state.lock().recover_poison();
+        if handed.is_some() {
+            state.handed_shell_state = handed;
+        }
         state.push_unnumbered(bytes);
         if base < state.received {
             // A snapshot older than the holder's ring: the output between
@@ -653,6 +688,9 @@ pub(crate) enum SinkEnd {
     Exited(ExitStatus),
     /// No holder could stream it any more.
     Lost,
+    /// Its shell died with the holder that ran it, before a new holder
+    /// adopted it.
+    ShellGone,
     /// The daemon left it running for its shutdown.
     Detached,
 }

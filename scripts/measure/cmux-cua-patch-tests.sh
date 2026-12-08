@@ -68,10 +68,10 @@ listed="$(bash -c 'eval "$(sed -n "/^CMUX_CUA_PATCH_RELATIVE_PATHS=(/,/^)/p" "$1
 pin="$(sed -n 's/^CMUX_CUA_PINNED_SHA="\([0-9a-f]*\)"$/\1/p' "$tree/scripts/build-cmux-cua.sh")"
 [[ -n "$listed" && "$pin" =~ ^[0-9a-f]{40}$ ]] || { finish "could not read the pin or patch list of $ref's build-cmux-cua.sh"; exit 4; }
 for p in ${patches[@]+"${patches[@]}"}; do
-  grep -qxF "$p" <<<"$listed" || printf 'warning: %s is not in build-cmux-cua.sh, so it is not applied or tested\n' "$p" >>"$out/summary.txt"
+  grep -qxF "$p" < <(printf '%s\n' "$listed") || printf 'warning: %s is not in build-cmux-cua.sh, so it is not applied or tested\n' "$p" >>"$out/summary.txt"
 done
-digest="$(cd "$tree" && while IFS= read -r p; do cat "$p"; done <<<"$listed" | shasum -a 256 | awk '{print $1}')"
-printf 'pin %s\npatches %s\n' "$pin" "$(tr '\n' ' ' <<<"$listed")" >>"$out/summary.txt"
+digest="$(cd "$tree" && while IFS= read -r p; do cat "$p"; done < <(printf '%s\n' "$listed") | shasum -a 256 | awk '{print $1}')"
+printf 'pin %s\npatches %s\n' "$pin" "$(tr '\n' ' ' < <(printf '%s\n' "$listed"))" >>"$out/summary.txt"
 
 note "STAGE toolchain"
 command -v cargo >/dev/null || ./scripts/install-rust-ci.sh >"$out/toolchain.log" 2>&1

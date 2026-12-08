@@ -76,6 +76,7 @@ impl Engine {
         let delivery = parse_delivery(args)?;
         let (window, target) = self.pointer_window(ctx, args, "move_pointer")?;
         let app = self.act_on(config, ctx, &window, delivery, true)?;
+        self.sync_preview_window(ctx, &window, &app);
         let target = match target {
             Some(t) => t,
             None => self.pointer_target(ctx, &window, args)?,

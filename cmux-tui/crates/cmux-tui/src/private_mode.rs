@@ -7,6 +7,9 @@ use crate::client_log;
 #[cfg(unix)]
 use crate::terminal_paste;
 
+#[path = "client_contract.rs"]
+mod client_contract;
+
 /// Runs the mode `args` names and returns its exit code; nil for
 /// every other invocation.
 pub(crate) fn run(args: &[String]) -> Option<i32> {
@@ -25,6 +28,12 @@ pub(crate) fn run(args: &[String]) -> Option<i32> {
                 1
             }
         }),
+        // What this client serves of the app's spawn list, for a build that
+        // bundles a client of another commit (client_contract.rs).
+        Some("--contract") => {
+            println!("{}", client_contract::report());
+            Some(0)
+        }
         // cmux NEXT NIGHTLY's install check after an update: whether this
         // build is due its canary chat, and what its result decides
         // (cmux-install-check).

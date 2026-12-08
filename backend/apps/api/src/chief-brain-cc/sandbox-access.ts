@@ -32,7 +32,7 @@ const write = (b: ChiefBrainDO, a: Access | null) => (a ? writeConfig(b.sql, { [
 /** One client-session call on the platform; a failure comes back as a CcError with the platform's message. */
 const access = async <T>(b: ChiefBrainDO, method: string, ...args: Array<unknown>): Promise<T> => {
   try {
-    return (await providerCall(b.doEnv, { kind: "chiefVm", method: method as never, args })) as T
+    return (await providerCall(b.doEnv, { kind: "chiefVm", method, args })) as T
   } catch (e) {
     throw new CcError(e instanceof Error ? e.message : `${method}: failed`)
   }

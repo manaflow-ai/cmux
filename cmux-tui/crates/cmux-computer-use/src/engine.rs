@@ -270,6 +270,8 @@ pub struct Engine {
     /// The display recordings ([`crate::record`], the `record` tool).
     recorder: Arc<crate::record::Recorder>,
     targets: Option<TargetObserver>,
+    /// Which session drives which window ([`crate::leases`]).
+    leases: Arc<crate::leases::Leases>,
 }
 
 /// What a capture checks before it reads a window.
@@ -348,6 +350,7 @@ impl Engine {
             clock: parts.clock,
             stops: parts.stops,
             targets: parts.targets,
+            leases: crate::leases::Leases::new(),
         }
     }
 
@@ -391,6 +394,11 @@ impl Engine {
         &self.sessions
     }
 
+    /// Which session drives which window ([`crate::leases`]).
+    pub fn leases(&self) -> &Arc<crate::leases::Leases> {
+        &self.leases
+    }
+
     /// The agent session ended: hide its cursor and forget what it saw.
     pub fn end_session(&self, session: &str) {
         self.cursor.show(CursorEvent::Hide { session: session.to_string() });
@@ -398,6 +406,7 @@ impl Engine {
         lock(&self.last_display).remove(session);
         lock(&self.agent_front).remove(session);
         self.forget_session_seen(session);
+        self.leases.release_session(session);
     }
 
     pub fn call(&self, ctx: &CallContext, name: &str, args: &Value) -> ToolOutput {
@@ -428,6 +437,24 @@ impl Engine {
             Ok(None) => args,
             Err(refused) => return refused,
         };
+        // The platform reads the calling session's leases on this thread.
+        let _current = crate::leases::enter(&self.leases, &ctx.session, &ctx.label);
+        // An acting call on a window another agent session drives is refused
+        // before it does anything (it would click and type into that agent's
+        // page); the new-window chord is let through ([`crate::leases`]).
+        if tool.acts()
+            && let Some(window_id) = args.get("window_id").and_then(Value::as_str)
+            && !crate::leases::opens_new_window(name, args)
+            && let crate::leases::Claim::Held { label, idle } =
+                self.leases.claim_at(window_id, &ctx.session, &ctx.label, std::time::Instant::now())
+        {
+            let out = ToolOutput::error(
+                crate::leases::LEASED_CODE,
+                crate::leases::refusal(window_id, &label, idle),
+            );
+            self.write_audit(ctx, name, None, &out);
+            return out;
+        }
         // An acting call is recorded on disk before it acts and again with its
         // result, so a retry (same call_id), even after a worker restart,
         // never acts twice.
@@ -758,12 +785,7 @@ impl Engine {
                 let window = self.window(need(args, "window_id")?)?;
                 let app = self.app_of(&window);
                 self.authorize(&config, ctx, Access::Observe, Some(&app), false)?;
-                self.cursor.show(CursorEvent::Look {
-                    session: ctx.session.clone(),
-                    label: ctx.label.clone(),
-                    at: Some(center(&window.frame)),
-                    rect: Some(window.frame),
-                });
+                self.show_look(ctx, Some(&window.id), Some(window.frame));
                 let max_nodes = args
                     .get("max_nodes")
                     .and_then(Value::as_u64)
@@ -842,6 +864,7 @@ impl Engine {
             "scroll" => {
                 let window = self.window(need(args, "window_id")?)?;
                 let app = self.act_on(&config, ctx, &window, Delivery::Background, true)?;
+                self.sync_preview_window(ctx, &window, &app);
                 let guarded = self.guard(ctx, "scroll", &window, args, None)?;
                 let target = match guarded.element {
                     Some(element_id) => PointerTarget::Element { window_id: window.id, element_id },
@@ -873,6 +896,7 @@ impl Engine {
                 let window = self.window(need(args, "window_id")?)?;
                 let delivery = parse_delivery(args)?;
                 let app = self.act_on(&config, ctx, &window, delivery, true)?;
+                self.sync_preview_window(ctx, &window, &app);
                 let g = self.pixel_geometry(ctx, &window)?;
                 let from = g.to_global(need_f64(args, "from_x")?, need_f64(args, "from_y")?);
                 let to = g.to_global(need_f64(args, "to_x")?, need_f64(args, "to_y")?);
@@ -1055,6 +1079,10 @@ impl Engine {
                     o.remove("id");
                 }
                 set_key(&mut v, "app_name", json!(t.name));
+                // Another agent session drives it: acting on it is refused.
+                if let Some(label) = crate::leases::held_by_other(&w.id) {
+                    set_key(&mut v, "leased_by", json!(label));
+                }
                 if let Some(r) = blocked {
                     set_key(&mut v, "title", json!(""));
                     set_key(&mut v, "denied", json!(true));
@@ -1185,6 +1213,7 @@ impl Engine {
     ) -> Result<TargetApp, ToolOutput> {
         let app = self.app_of(window);
         self.authorize(config, ctx, Access::Act, Some(&app), delivery == Delivery::Foreground)?;
+        self.cursor.set_target_window(&ctx.session, Some(&window.id));
         self.sync_menu_policy(config);
         // Background input meets the person's own only where theirs goes:
         // foreground input is system-wide; keys posted to an app reach its key
@@ -1353,6 +1382,7 @@ impl Engine {
             ));
         }
         let app = self.act_on(config, ctx, &window, delivery, true)?;
+        self.sync_preview_window(ctx, &window, &app);
         let target = match target {
             Some(t) => t,
             None => self.pointer_target(ctx, &window, args)?,
@@ -1889,12 +1919,11 @@ impl Engine {
             }
         };
         if look {
-            self.cursor.show(CursorEvent::Look {
-                session: ctx.session.clone(),
-                label: ctx.label.clone(),
-                at: look_rect.as_ref().map(center),
-                rect: look_rect,
-            });
+            let wid = match &target {
+                CaptureTarget::Window(id) => Some(id.as_str()),
+                CaptureTarget::Display(_) => None,
+            };
+            self.show_look(ctx, wid, look_rect);
         }
         // Denied, protected and Never apps never reach an agent's screenshot.
         // Where the display capture can leave whole processes out (macOS:

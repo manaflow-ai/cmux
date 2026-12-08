@@ -33,16 +33,16 @@ fi
 
 # The settings the fix chose (the defaults), and the neighbours it was chosen over.
 for setting in "default::" "old-settings:1:-1" "scale=1:1:" "scale=2,vision-min:2:-1" "scale=3:3:"; do
-  IFS=: read -r name scale min <<<"$setting"
+  IFS=: read -r name scale min < <(printf '%s\n' "$setting")
   out=$(env ${scale:+SCREEN_EVAL_OCR_SCALE=$scale} ${min:+SCREEN_EVAL_OCR_MIN_TEXT_PX=$min} \
     SCREEN_EVAL_OCR_TEXT=1 "$work/ocr" "$fixture.png" "$fixture.png" "$fixture.txt")
-  echo "$name: $(python3 -I -c 'import json, sys; o = json.load(sys.stdin); print(json.dumps({k: o[k] for k in ("host_cer_vs_truth", "host_chars", "truth_chars", "cer", "engine")}))' <<<"$out")"
+  echo "$name: $(python3 -I -c 'import json, sys; o = json.load(sys.stdin); print(json.dumps({k: o[k] for k in ("host_cer_vs_truth", "host_chars", "truth_chars", "cer", "engine")}))' < <(printf '%s\n' "$out"))"
   [[ "$name" != default ]] || default_out=$out
 done
 echo "default host text:"
-python3 -I -c 'import json, sys; print(json.load(sys.stdin)["host_text"])' <<<"$default_out"
+python3 -I -c 'import json, sys; print(json.load(sys.stdin)["host_text"])' < <(printf '%s\n' "$default_out")
 
-got=$(host_cer <<<"$default_out")
+got=$(host_cer < <(printf '%s\n' "$default_out"))
 if python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= float(sys.argv[2]) else 1)' "$got" "$limit"; then
   echo "PASS: host OCR vs drawn 13 pt text $got <= $limit"
 else

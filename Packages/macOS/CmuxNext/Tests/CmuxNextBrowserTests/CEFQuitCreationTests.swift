@@ -287,7 +287,14 @@ import Testing
         let tab = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
         host.add(tab)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
-        defer { window.closeAfterTest() }
+        // The tab's view leaves the window here, while the caller still holds the runtime. Closed with
+        // it inside, it leaves in `NSWindow.dealloc`, which an autorelease pool runs on a later
+        // main-queue turn, after the test freed the runtime: `CEFTabContentView.viewDidMoveToWindow`
+        // then read the tab's `unowned` runtime (`showsPaneGround`) and aborted the test process.
+        defer {
+            tab.contentView.removeFromSuperview()
+            window.closeAfterTest()
+        }
         let content = try #require(window.contentView)
         let parked = NSView(frame: content.bounds)
         parked.isHidden = true

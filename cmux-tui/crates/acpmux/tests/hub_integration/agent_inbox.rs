@@ -415,7 +415,7 @@ async fn the_persons_steer_goes_in_while_a_prompt_waits() {
     }
 }
 
-/// Leo, 2026-11-05: "WHY THE FUCK ARE MY MESSAGES BEING QUEUED INSTEAD OF STEERING". The person's
+/// Leo, 2026-11-05: "Why are my messages being queued instead of steering". The person's
 /// Return steers into the running turn even when another agent's message started it (a lane
 /// report, an inbox notice): it never queues behind that turn as one of its own (takes back the
 /// person's half of #35142). Other agents' messages still wait behind the person's turn and

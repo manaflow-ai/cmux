@@ -137,8 +137,8 @@ test("the stacked-material screenshot keeps every panel and all five tray entrie
     sessions: snapshot.sessions,
     asks: [],
   });
-  expect(hatShows(questions)).toBe(true);
-  expect(questions[0]?.prompt).toBe(STACK_QUESTION);
+  expect(hatShows(questions)).toBe(false);
+  expect(questions).toEqual([]);
   const children = startedSessions(snapshot.sessions, snapshot.sessionId);
   const agents = snapshot.rows.flatMap((row) => row.subagents ?? []);
   expect(trayItems(agents, [], children, false).map((item) => item.kind)).toEqual(["session", "session"]);

@@ -48,12 +48,11 @@ import Testing
         return (0..<rep.pixelsHigh).map { y in (0..<rep.pixelsWide).map { Double(rep.colorAt(x: $0, y: y)?.alphaComponent ?? 0) }.max() ?? 0 }
     }
 
-    /// Lucas 2026-11-17: "maybe make the search icon 1px taller too for default", and Compact's stays exactly as it is
-    /// ("its perfect"). Measured from the search glyph's own pixels at 2x (an empty tab; a loaded page draws its
-    /// page-info glyph): Default's ink is 2 rows (1 pt) taller than Compact's, and Compact's glyph keeps its 17 pt box.
-    /// Then Lucas 2026-11-18: "the search glyph on default density can be 0.5px shorter in height". The box snaps to half
-    /// points: an 18 pt box draws 1.5 rows over Compact's (0.36 pt under the 18.5 box), the nearest to 0.5 pt under it.
-    @Test func defaultsSearchGlyphIsALittleTaller() throws {
+    /// The search glyph draws in a tab icon's box, in both address bar layouts (Lucas 2026-12-04: "icon alignment with
+    /// the new tab icon and the search icon"): 15 pt at Compact, 16.5 pt at Default. Before, the box was the omnibar's
+    /// own (17 and 18 pt, tuned by hand, Lucas 2026-11-17 and 2026-11-18). Measured from the search glyph's own pixels
+    /// at 2x (an empty tab; a loaded page draws its page-info glyph): the ink grows with the box.
+    @Test func theSearchGlyphTakesTheTabIconsBox() throws {
         func ink(_ preset: DensityPreset) throws -> (rows: Double, side: CGFloat) {
             let design = DesignSettings.shared
             let saved = design.densityTokens
@@ -76,10 +75,11 @@ import Testing
             return (rows, icon.frame.height)
         }
         let compact = try ink(.compact), cozy = try ink(.cozy)
-        #expect(compact.side == 17, "Compact's search glyph keeps its 17 pt box: \(compact.side)")
-        #expect(cozy.side == 18, "Default's search glyph has an 18 pt box: \(cozy.side)")
-        #expect(abs(cozy.rows - compact.rows - 1.5) <= 0.25,
-                "Default's search glyph is \(cozy.rows) rows at 2x, Compact's \(compact.rows): want 1.5 rows more")
+        #expect(compact.side == 15, "Compact's search glyph has a tab icon's 15 pt box: \(compact.side)")
+        #expect(cozy.side == 16.5, "Default's search glyph has a tab icon's 16.5 pt box: \(cozy.side)")
+        let want = compact.rows * cozy.side / compact.side
+        #expect(cozy.rows > compact.rows && abs(cozy.rows - want) <= 0.5,
+                "Default's search glyph is \(cozy.rows) rows at 2x, Compact's \(compact.rows): want \(want), in proportion to its box")
     }
 
     @Test(arguments: DensityPreset.allCases)
@@ -116,8 +116,12 @@ import Testing
             } ?? fieldX
         }
         let glyphCenter = (glyph.lowerBound + glyph.upperBound) / 2, capsCenter = (capitals.lowerBound + capitals.upperBound) / 2
-        #expect(abs(capsCenter - glyphCenter) <= 0.25,
+        // The glyph's box starts on a pixel, as a tab's icon: half a pixel under the bar's middle where the bar less the
+        // icon is an odd count of pixels (`OmnibarStyle.chipCenterShift`, Default's 30 less 16.5).
+        let snap = OmnibarStyle.chipCenterShift
+        #expect(abs(snap) <= 0.25, "\(preset): the glyph's box is \(snap) pt off the bar's middle, over half a pixel")
+        #expect(abs(capsCenter - glyphCenter) <= 0.25 + abs(snap),
                 "\(preset): the H spans \(capitals) and centers at \(capsCenter); the search glyph spans \(glyph) and centers at \(glyphCenter)")
-        #expect(abs(glyphCenter - bar.bounds.height / 2) <= 0.25, "\(preset): the search glyph centers on the bar's middle")
+        #expect(abs(glyphCenter - (bar.bounds.height / 2 + snap)) <= 0.25, "\(preset): the search glyph centers on the bar's middle, on its pixel row")
     }
 }

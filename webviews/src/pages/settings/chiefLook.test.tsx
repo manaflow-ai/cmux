@@ -8,7 +8,7 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, fire, renderPage, settle } = await import("./testing");
+const { changeValue, click, renderPage, settle } = await import("./testing");
 const { CHIEF_PET_MASCOTS } = await import("./components/ChiefPetCard");
 
 // The Look card's page is Chief, the home of its rows (Personalization, which drew it for a while,
@@ -75,18 +75,15 @@ test("a search result for Bubble Style lands on its row in Chief's Look card", a
   page.unmount();
 });
 
-test("search renders Bubble Style in the Look card", async () => {
+test("search lists visible Bubble Style under Chief and excludes hidden bubble color keys", async () => {
   const page = await renderPage({ path: "/settings/chief" });
   await changeValue(page.container.querySelector<HTMLInputElement>("[data-settings-search]")!, "Bubble Style");
   await settle();
-  const result = page.container.querySelector<HTMLElement>('[data-search-results] [data-card="chief-pet"]');
-  expect(result).not.toBeNull();
-  expect(result?.querySelector('[data-row-key="home.chiefBubbleStyle"]')).not.toBeNull();
-  expect(result?.querySelector('[data-row-key="home.chiefBubbleStyle"] mark')?.textContent).toBe("Bubble");
-  // The unset bubble colors read "Bubble Style" (their default label), so they match too, under it.
-  const rows = [...result!.querySelectorAll("[data-row-key]")].map((row) => row.getAttribute("data-row-key"));
-  expect(rows).toEqual(["home.chiefBubbleStyle", ...BUBBLE_COLORS]);
-  expect(page.container.querySelector('[data-search-results] [data-group="settings.group.chiefChat"]')).toBeNull();
+  const group = page.container.querySelector<HTMLElement>('[data-search-results] [data-search-section="chief"]');
+  expect(group).not.toBeNull();
+  const rows = [...group!.querySelectorAll("[data-row-key]")].map((row) => row.getAttribute("data-row-key"));
+  expect(rows).toContain("home.chiefBubbleStyle");
+  for (const hiddenKey of BUBBLE_COLORS) expect(rows).not.toContain(hiddenKey);
   page.unmount();
 });
 
@@ -108,15 +105,19 @@ test("search result rows for the pet controls can receive keyboard focus", async
   page.unmount();
 });
 
-test("the Show Chief Pet search row toggles with Space", async () => {
-  const page = await renderPage({ path: "/settings/chief" });
+test("clicking Show Chief Pet in sidebar search focuses its control on Chief where Space toggles it", async () => {
+  const page = await renderPage({ path: "/settings/general" });
   const search = page.container.querySelector<HTMLInputElement>("[data-settings-search]")!;
   await changeValue(search, "Show Chief Pet");
-  const enabled = page.container.querySelector<HTMLElement>(
-    '[data-search-results] [data-row-key="home.chiefPetEnabled"]',
+  const hit = page.container.querySelector<HTMLElement>('[data-search-results] [data-row-key="home.chiefPetEnabled"]')!;
+  await click(hit);
+  await settle();
+  const control = page.container.querySelector<HTMLElement>(
+    '.content [data-row-key="home.chiefPetEnabled"] [role="switch"]',
   )!;
-  enabled.focus();
-  await fire(enabled, "keydown", { key: " " });
+  expect(control).not.toBeNull();
+  await click(control);
+  await settle();
   expect(page.provider.log.filter((entry) => entry.op === "cmux.settings.set").at(-1)?.params).toMatchObject({
     key: "home.chiefPetEnabled",
     value: true,

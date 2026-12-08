@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
+import { MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../../ui/Menu";
 import { useT } from "../i18n";
 import { cloudSnapshotsFromReply, type CloudSnapshotRow } from "./cloudOptionsModel";
 import type { CloudOptionsSectionProps } from "./types";
@@ -8,19 +8,28 @@ const FRESH = "";
 /// Rows the menu lists, newest first; the rest stay in the Cloud page.
 const SHOWN = 10;
 
-/// The snapshot a Cloud machine boots from: a fresh machine, or one of the account's snapshots
-/// (`cloud.snapshot.list`), read each time the menu opens. A picked snapshot no longer listed still shows checked
-/// until the list answers, then falls back to a fresh machine.
+/// The snapshot a Cloud machine boots from: a fresh machine, or one of the selected team's snapshots
+/// (`cloud.snapshot.list`), read each time the submenu opens or the selected team changes. A picked snapshot no
+/// longer listed still shows checked until the list answers, then falls back to a fresh machine.
 export function SnapshotSection({
   value,
   onChange,
   disabled,
+  team,
   load,
   onLoaded,
+  onOpenSetup,
+  onOpenSettings,
 }: CloudOptionsSectionProps & {
-  load(): Promise<unknown>;
-  /// The list as read, so the chip can name the picked snapshot.
+  /// Selected team id; undefined reads the active team's snapshots.
+  team?: string;
+  load(team?: string): Promise<unknown>;
+  /// The list as read, so the chip and parent row can name the picked snapshot.
   onLoaded?(rows: CloudSnapshotRow[]): void;
+  /// Opens the Cloud Environment editor at the Setup script section.
+  onOpenSetup?(): void;
+  /// Opens Settings > Cloud to manage snapshots and Cloud settings.
+  onOpenSettings?(): void;
 }) {
   const t = useT();
   const [rows, setRows] = useState<CloudSnapshotRow[] | undefined>(undefined);
@@ -30,10 +39,11 @@ export function SnapshotSection({
     loadRef.current = load;
     onLoadedRef.current = onLoaded;
   });
-  // mount-read: snapshot list is read once each time the menu popup opens.
+  // mount-read: snapshot list is read once each time the submenu popup opens or the picked team changes.
   useEffect(() => {
     let live = true;
-    loadRef.current().then(
+    setRows(undefined);
+    loadRef.current(team).then(
       (reply) => {
         if (!live) return;
         const read = cloudSnapshotsFromReply(reply);
@@ -47,12 +57,12 @@ export function SnapshotSection({
     return () => {
       live = false;
     };
-  }, []);
+  }, [team]);
   const shown = (rows ?? []).slice(0, SHOWN);
   const listed = value.snapshot !== undefined && (rows === undefined || rows.some((row) => row.id === value.snapshot));
   const picked = listed ? value.snapshot! : FRESH;
   return (
-    <MenuGroup label={t("cloudOptions.snapshot")}>
+    <>
       <MenuRadioGroup
         value={picked}
         onValueChange={(id) => {
@@ -76,6 +86,21 @@ export function SnapshotSection({
       ) : rows.length === 0 ? (
         <MenuItem disabled>{t("cloudOptions.snapshotsEmpty")}</MenuItem>
       ) : null}
-    </MenuGroup>
+      {(onOpenSetup || onOpenSettings) && (
+        <>
+          <MenuSeparator />
+          {onOpenSetup && (
+            <MenuItem data-value="cloudOptions.snapshotSetup" disabled={disabled} onSelect={onOpenSetup}>
+              {t("environment.edit")}
+            </MenuItem>
+          )}
+          {onOpenSettings && (
+            <MenuItem data-value="cloudOptions.snapshotSettings" disabled={disabled} onSelect={onOpenSettings}>
+              {t("permission.external.openSettings")}
+            </MenuItem>
+          )}
+        </>
+      )}
+    </>
   );
 }

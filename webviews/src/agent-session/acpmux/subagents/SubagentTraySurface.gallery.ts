@@ -2,7 +2,7 @@
 // The settled tray (SubagentTray.tsx): nothing runs, four subagents ended, the tray opened. Leo's
 // screenshot (2026-11-01) showed it on the chat's own glass with a 3/4 ring before "Subagents" and a
 // "View all 4" row under three lines: "why did you guys not remove the 3/4 and why did you still not
-// fix the stupid gap and you fucking glassed way too hard now there's no difference at all but ok but
+// fix the stupid gap and you glassed way too hard now there's no difference at all but ok but
 // why is there even a view all 5 button it's useless just let it be scroll-downable". Here the header
 // has no mark, every line is in the list (it scrolls past five), and the tray keeps a surface of its
 // own: compare the arms of traySurface.experiment.ts (view Compare arms); `tint` ships.

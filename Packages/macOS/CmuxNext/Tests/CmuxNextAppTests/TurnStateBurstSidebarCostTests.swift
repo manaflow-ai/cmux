@@ -8,7 +8,7 @@ import CmuxNextRemote
 import Foundation
 import Testing
 
-/// Leo, 2026-11-29: "man what the fuck is happening with cmux everything is lagging to absolute fucking bits". His
+/// Leo, 2026-11-29: "man what is happening with cmux everything is lagging to absolute bits". His
 /// NIGHTLY (45a777e, 176 machines, 48 acpmux sessions) spent 236 of 247 main-thread samples in the sidebar rows pass
 /// (`SidebarSameTurn.observe` -> `SidebarBridge.passSections`), which walks every machine's workspaces, woken by the
 /// turn-state watch (`AgentTurnStateFeed.handle` -> `AgentLaneStore.set`). This drives one turn-state burst, 48

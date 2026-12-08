@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
 import type { AgentToolsCardRow, AgentToolsCardRun, AgentToolsCardState } from "../ops";
 import { t } from "../strings";
 
@@ -26,7 +26,7 @@ function statusPillFor(state: AgentToolsCardRow["state"]): { status: string; lab
 
 export function AgentToolsCard() {
   const store = useStore();
-  const [state, setState] = useState<AgentToolsCardState | null>(null);
+  const [state, setState] = useCardMemory<AgentToolsCardState>("agentTools");
   const [busy, setBusy] = useState(false);
   const [copiedLine, setCopiedLine] = useState<string | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -87,31 +87,18 @@ export function AgentToolsCard() {
       <section className="group">
         <div className="accounts-sec-head">
           <h3 className="group-title">{t("settingsWindow.agentTools.title")}</h3>
-          {state?.loaded && (
+          {state?.loaded && !on && (
             <div className="accounts-buttons">
-              {!on && (
-                <Button
-                  type="button"
-                  variant="solid"
-                  size="sm"
-                  className="button accounts-primary-btn"
-                  data-agent-tools-action="turnOn"
-                  disabled={working}
-                  onClick={() => run({ action: "turnOn" })}
-                >
-                  {t("settingsWindow.agentTools.add")}
-                </Button>
-              )}
               <Button
                 type="button"
-                variant="ghost"
+                variant="solid"
                 size="sm"
-                className="accounts-sec-action"
-                data-agent-tools-action="refresh"
+                className="button accounts-primary-btn"
+                data-agent-tools-action="turnOn"
                 disabled={working}
-                onClick={() => run({ action: "refresh" })}
+                onClick={() => run({ action: "turnOn" })}
               >
-                Refresh
+                {t("settingsWindow.agentTools.add")}
               </Button>
             </div>
           )}

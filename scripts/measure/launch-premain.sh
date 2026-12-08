@@ -244,7 +244,7 @@ main() {
   # Two warm launches, as run5.sh made them: one ended with SIGTERM at its window, one quit after 10 s.
   launch open prime 0 term >/dev/null || rc=1
   launch open prime 10 quit >/dev/null || rc=1
-  local list; IFS=, read -r -a list <<<"$arms"
+  local list; IFS=, read -r -a list < <(printf '%s\n' "$arms")
   # bytes=: the bundle-size study (header) runs in place of the arms.
   [[ -n "$BYTES" ]] && { bytes_study "$out" "$reps" || rc=1; reps=0; }
   for ((rep = 1; rep <= reps; rep++)); do
@@ -304,7 +304,7 @@ PY
 # bytes_study OUT REPS: the bytes= study (header): templates under OUT/templates, rounds under OUT/runs.
 bytes_study() {
   local out="$1" reps="$2" t="$1/templates" mb kind v name rep k n base copy rc=0 max=0 variants=(orig orig-q adhoc-0)
-  local mbs kinds; IFS=, read -r -a mbs <<<"$BYTES"; IFS=, read -r -a kinds <<<"$FILLER"
+  local mbs kinds; IFS=, read -r -a mbs < <(printf '%s\n' "$BYTES"); IFS=, read -r -a kinds < <(printf '%s\n' "$FILLER")
   name="$(basename "$APP")"
   mkdir -p "$t" "$out/runs" "$out/filler"
   for mb in "${mbs[@]}"; do ((10#$mb > max)) && max=$((10#$mb)); done

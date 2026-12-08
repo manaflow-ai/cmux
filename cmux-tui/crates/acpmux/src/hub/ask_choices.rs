@@ -81,7 +81,7 @@ fn choice(id: &str, label: &str, kind: &'static str, option: String) -> Choice {
 
 /// What `request` is and the choices it carries, in the order they show.
 pub(crate) fn choices(request: &Value) -> (Ask, Vec<Choice>) {
-    if questions::trust_cwd(request).is_some() {
+    if questions::person_card(request) {
         return (Ask::Question, Vec::new());
     }
     let allow = option_of(request, "allow_once");

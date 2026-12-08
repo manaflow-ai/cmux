@@ -6,8 +6,8 @@ import Foundation
 /// gesture, so the sheet makes the call the user's own). Update, Remove, `set` (turn on or off, the
 /// sandbox), allowing a scope, and an install from outside the page or with more than its required
 /// scopes ask. Reads, Hide/Show (`cmux.apps.hidden.set`), revoking a scope
-/// (`cmux.apps.grant.revoke`) and a plain install from the page need only the person's gesture
-/// (page-router.json `gesture`); Open is the host action `app.open`. In CmuxNextPages (not the app target) so every
+/// (`cmux.apps.grant.revoke`) and a page install of an app whose card grants no more than the tier
+/// defaults (the listing's `one_click`) need only the person's gesture (page-router.json `gesture`); Open is the host action `app.open`. In CmuxNextPages (not the app target) so every
 /// host shares one sheet table.
 public nonisolated struct AppsPageConfirmations {
     public init() {}
@@ -19,28 +19,42 @@ public nonisolated struct AppsPageConfirmations {
     }
 
     /// The sheet for `op` with `params`, or nil when the call needs none. `detail` is the
-    /// listing (`name`, `scopes: [{scope, reason, risk, optional}]`); without it the sheet names
+    /// listing (`name`, `scopes: [{scope, reason, risk, optional, granted_on_install}]`); the install
+    /// and update sheets list only the rows the install grants. Without it the sheet names
     /// the app id.
     ///
+    /// A page install with no sheet goes out without the page's `scopes_digest`: only the sheet binds
+    /// one, so the daemon grants the tier defaults, all one click may grant (the listing's `one_click`),
+    /// even when the manifest changed after the host read the listing.
+    public func unconfirmed(_ op: String, params: JSONValue) -> JSONValue {
+        guard op == "cmux.apps.install", case .object(var fields) = params else { return params }
+        fields["scopes_digest"] = nil
+        return .object(fields)
+    }
+
     /// `fromPage` is the App Store page, where the person's Install click is the consent (Leo,
-    /// 2026-11-16: "if i click install it means it works"; the listing shows what the app may do
-    /// before the click): a plain install there gets no sheet and goes out on that click's
-    /// gesture (page-router.json `gesture`). An install that allows the optional scopes or deploys
-    /// a server to a machine still gets the sheet, and so does every install from the CLI, the
-    /// palette or MCP, which have no click of the person's to stand on.
+    /// 2026-11-16: "if i click install it means it works") only for an app whose card grants
+    /// nothing past the tier defaults (the listing's `one_click`, the daemon's rule): that install
+    /// gets no sheet and goes out on the click's gesture (page-router.json `gesture`). No grant
+    /// without disclosure (Lawrence, 2026-12-03): an app that asks for more (a write scope, a
+    /// network host), a listing without the mark or none read, an install that allows the
+    /// optional scopes or deploys a server all get the sheet, and so does every install from the
+    /// CLI, the palette or MCP, which have no click of the person's to stand on.
     public func confirmation(op: String, params: JSONValue, detail: JSONValue?, fromPage: Bool = false) -> PageConfirmation? {
         let app = params["app"]?.stringValue ?? ""
         let name = detail?["name"]?.stringValue ?? app
         let scopes = (detail?["scopes"]?.arrayValue ?? []).compactMap(Scope.init)
+        // What the install grants (the daemon's `granted_on_install`): the card names no more.
+        let granted = scopes.filter(\.grantedOnInstall)
         switch op {
         case "cmux.apps.install":
             let optional = params["grant_optional"]?.boolValue ?? false
-            if fromPage, !optional, params["deploy"] == nil { return nil }
-            return PageConfirmation(kind: .install, name: name, scopes: scopes.filter { optional || !$0.optional }.map(\.sheet),
+            if fromPage, !optional, params["deploy"] == nil, detail?["one_click"]?.boolValue == true { return nil }
+            return PageConfirmation(kind: .install, name: name, scopes: granted.filter { optional || !$0.optional }.map(\.sheet),
                                     detail: sourceLine(detail), deployTarget: params["deploy"]?["target"]?.stringValue,
-                                    bind: boundCommit(detail))
+                                    bind: bound(detail))
         case "cmux.apps.update":
-            return PageConfirmation(kind: .update, name: name, scopes: scopes.filter { !$0.optional }.map(\.sheet), detail: sourceLine(detail))
+            return PageConfirmation(kind: .update, name: name, scopes: granted.filter { !$0.optional }.map(\.sheet), detail: sourceLine(detail))
         case "cmux.apps.uninstall":
             return PageConfirmation(kind: .uninstall, name: name)
         case "cmux.apps.set":
@@ -67,23 +81,34 @@ public nonisolated struct AppsPageConfirmations {
         }
     }
 
-    /// The commit a git-sourced card listed: the approved install carries it, so what installs is
-    /// what the person saw even if the repository's branch moved since.
-    private func boundCommit(_ detail: JSONValue?) -> [String: String] {
-        guard detail?["repository"]?.stringValue?.isEmpty == false,
-              let commit = detail?["commit"]?.stringValue, !commit.isEmpty else { return [:] }
-        return ["commit": commit]
+    /// What the approved install carries from the card, so what installs is what the person saw:
+    /// a git-sourced card's `commit` (the repository's branch may move since), and the listing's
+    /// `scopes_digest` (the daemon refuses the install if the app asks for other scopes by then; a
+    /// local app's manifest is the maker's file and may change after the card).
+    private func bound(_ detail: JSONValue?) -> [String: String] {
+        var bind: [String: String] = [:]
+        if detail?["repository"]?.stringValue?.isEmpty == false,
+           let commit = detail?["commit"]?.stringValue, !commit.isEmpty {
+            bind["commit"] = commit
+        }
+        if let digest = detail?["scopes_digest"]?.stringValue, !digest.isEmpty {
+            bind["scopes_digest"] = digest
+        }
+        return bind
     }
 
     private struct Scope {
         let sheet: PageConfirmation.Scope
         let optional: Bool
+        /// The install grants it; a daemon from before the mark sends none: listed as before.
+        let grantedOnInstall: Bool
 
         init?(_ value: JSONValue) {
             guard let scope = value["scope"]?.stringValue else { return nil }
             sheet = PageConfirmation.Scope(scope: scope, reason: value["reason"]?.stringValue ?? "",
                                            risk: value["risk"]?.stringValue ?? "standard")
             optional = value["optional"]?.boolValue ?? false
+            grantedOnInstall = value["granted_on_install"]?.boolValue ?? true
         }
     }
 }

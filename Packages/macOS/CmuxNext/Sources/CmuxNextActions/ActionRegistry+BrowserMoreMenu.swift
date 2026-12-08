@@ -1,76 +1,219 @@
 public import AppKit
 
 extension ActionRegistry {
-    /// The browser toolbar's More (⋮) menu for the tab `tabKey`, laid out as ChatGPT Atlas's (Lawrence 2026-11-23:
-    /// "we need better menu design. potentially let's just match these screenshots"; the App draws it on cmux's
-    /// glass): short sections of plain rows with no icon column. Find in Page and Print; the zoom row `zoomRow` makes
-    /// from Zoom Out, Zoom In and Actual Size; Emulate Device and Take Screenshot (a dragged section); the browser's
-    /// own data (Import from Browser, Passwords, Downloads, History, Clear History); Tools; Settings.
+    /// The browser toolbar's More (⋮) menu for the tab `tabKey`, matching Helium's 5-section layout
+    /// with full icon column and Helium-style Zoom row (drawn on cmux's glass with `.browserMore`):
     ///
-    /// Tools holds the rows a page needs less often: `buttons` (the toolbar buttons not shown now), Screenshot Page,
-    /// Bookmark Manager, Manage Extensions, the split, focus and engine rows, the tab group rows, then
-    /// `toolsFooter` (the App's Show in Toolbar). New Tab, New Window, New Incognito Window, Full Screen and Help are
-    /// not in it: the + button, the File, View and Help menus and their shortcuts run them. Rows the tab cannot run
-    /// drop out.
+    /// 1. New Tab, New Window, New Incognito Window
+    /// 2. History ▸, Downloads, Bookmarks ▸, Tab Groups ▸, Extensions, Delete Browsing Data…
+    /// 3. Zoom (`− 100% + | ⛶`)
+    /// 4. Print…, Find and Edit ▸, Save and Share ▸, More Tools ▸
+    /// 5. About cmux, Customize cmux, Settings
     ///
-    /// The menu before this one (Lawrence, 2026-11-20, 4da5e915533f) put the hidden toolbar buttons first and every
-    /// row at the top level with an icon: 22 rows, the debug Design Mode row at the top.
+    /// Rows the tab cannot run drop out cleanly, and empty submenus collapse away.
     ///
     /// - Parameters:
     ///   - tabKey: the tab every row runs on.
-    ///   - buttons: the rows of the toolbar buttons the toolbar does not show now; they go in Tools.
-    ///   - chromium: the tab's page is Chromium's (Tools offers Open in WebKit, else Open in Chromium).
-    ///   - toolsFooter: rows Tools ends with, after a separator (the App's Show in Toolbar).
-    ///   - zoomRow: makes the zoom row from its three items (only when all three can show); nil leaves it out.
+    ///   - buttons: hidden toolbar buttons (e.g. Media Controls, Browser Theme) placed under More Tools.
+    ///   - chromium: whether the tab uses Chromium (offers Open in WebKit, else Open in Chromium).
+    ///   - toolsFooter: toolbar button visibility rows (the App's Show in Toolbar), placed at the bottom of More Tools.
+    ///   - zoomRow: makes the zoom row from `[zoomOut, zoomIn, zoomReset]` plus optional `toggleFullScreen`; nil leaves it out.
     public func makeBrowserMoreMenu(tabKey: String, buttons: [ContextMenuEntry], chromium: Bool, toolsFooter: [NSMenuItem] = [],
                                     zoomRow: ([NSMenuItem]) -> NSMenuItem?) -> NSMenu {
         let target = ActionTargetRef(kind: .tab, id: tabKey)
         let rows = { (entries: [ContextMenuEntry]) in self.contextMenuItems(for: .browserPage, target: target, entries: entries) }
+
+        let creation = rows([.action("newTab.default"), .action("newWindow"), .action("newIncognitoWindow")])
+
+        let historyItem = submenu(
+            title: BrowserMoreMenuStrings.history,
+            symbol: "clock.arrow.circlepath",
+            identifier: "cmux.browser.more.history",
+            sections: [
+                rows([.action("browserShowHistory"), .action("recentlyClosed"), .action("history.reopen")]),
+                rows([.action("history.clear")]),
+            ]
+        )
+        let downloadsItem = rows([.action("browser.downloads.show")]).first.map {
+            $0.title = BrowserMoreMenuStrings.downloads
+            $0.image = rowIcon("arrow.down.to.line")
+            return $0
+        }
+        let bookmarksItem = submenu(
+            title: BrowserMoreMenuStrings.bookmarks,
+            symbol: "star",
+            identifier: "cmux.browser.more.bookmarks",
+            sections: [
+                rows([.action("bookmark.addPage"), .action("bookmark.manager"), .action("bookmark.toggleBar")]),
+                rows([.action("bookmark.importFromBrowser"), .action("bookmark.export")]),
+            ]
+        )
+        let tabGroupsItem = submenu(
+            title: BrowserMoreMenuStrings.tabGroups,
+            symbol: "square.grid.2x2",
+            identifier: "cmux.browser.more.tabGroups",
+            sections: [
+                rows([.action("tabGroup.create"), .choices("tabGroup.addTab"), .action("tabGroup.reopenSaved")]),
+            ]
+        )
+        let extensionsItem = (rows([.action("browser.extensions.manage")]).first
+            ?? rows([.action("browser.extensions.menu")]).first).map {
+            $0.title = BrowserMoreMenuStrings.extensions
+            $0.image = rowIcon("puzzlepiece.extension")
+            return $0
+        }
+        let deleteDataItem = (rows([.action("browserProfile.clearBrowsingData")]).first
+            ?? rows([.action("history.clear")]).first).map {
+            $0.title = BrowserMoreMenuStrings.deleteBrowsingData
+            $0.attributedTitle = nil
+            $0.image = rowIcon("trash")
+            return $0
+        }
+        let dataSection: [NSMenuItem] = [
+            historyItem, downloadsItem, bookmarksItem, tabGroupsItem, extensionsItem, deleteDataItem,
+        ].compactMap(\.self)
+
         let zoom = rows([.action("browserZoomOut"), .action("browserZoomIn"), .action("browserZoomReset")])
-        let tools = toolsMenu(rows: rows, buttons: buttons, chromium: chromium, footer: toolsFooter)
-        let sections: [[NSMenuItem]] = [
-            Self.retitled(rows([.action("find"), .action("browserPrint")]), ["find": BrowserMoreMenuStrings.findInPage]),
-            (zoom.count == 3 ? zoomRow(zoom) : nil).map { [$0] } ?? [],
-            Self.retitled(rows([.action("browserDevice"), .action("browserScreenshotSection")]),
-                          ["browserScreenshotSection": BrowserMoreMenuStrings.takeScreenshot]),
-            Self.retitled(rows([.action("importFromBrowser"), .action("passwords.open"), .action("browser.downloads.show"),
-                                .action("browserShowHistory"), .action("history.clear")]),
-                          ["browser.downloads.show": BrowserMoreMenuStrings.downloads, "browserShowHistory": BrowserMoreMenuStrings.history]),
-            tools.map { [$0] } ?? [],
-            rows([.action("openSettings")]),
-        ]
+        let zoomSection: [NSMenuItem] = (zoom.count == 3 ? zoomRow(zoom + rows([.action("toggleFullScreen")])) : nil).map { item in
+            if item.image == nil { item.image = rowIcon("plus.magnifyingglass") }
+            return [item]
+        } ?? []
+
+        let printItem = rows([.action("browserPrint")]).first
+        let findRows = Self.retitled(
+            rows([.action("find"), .action("findNext"), .action("browser.findPrevious")]),
+            ["find": BrowserMoreMenuStrings.findInPage]
+        )
+        let findAndEditItem = findRows.isEmpty ? nil : submenu(
+            title: BrowserMoreMenuStrings.findAndEdit,
+            symbol: "doc.text.magnifyingglass",
+            identifier: "cmux.browser.more.findAndEdit",
+            sections: [
+                findRows,
+                [
+                    nativeEditItem(title: BrowserMoreMenuStrings.cut, action: #selector(NSText.cut(_:)), key: "x", symbol: "scissors"),
+                    nativeEditItem(title: BrowserMoreMenuStrings.copy, action: #selector(NSText.copy(_:)), key: "c", symbol: "doc.on.doc"),
+                    nativeEditItem(title: BrowserMoreMenuStrings.paste, action: #selector(NSText.paste(_:)), key: "v", symbol: "doc.on.clipboard"),
+                ],
+            ]
+        )
+        let saveAndShareItem = submenu(
+            title: BrowserMoreMenuStrings.saveAndShare,
+            symbol: "square.and.arrow.down",
+            identifier: "cmux.browser.more.saveAndShare",
+            sections: [
+                Self.retitled(
+                    rows([.action("browser.copyURL"), .action("browserScreenshotSection"), .action("browserScreenshotPage")]),
+                    [
+                        "browserScreenshotSection": BrowserMoreMenuStrings.takeScreenshot,
+                        "browserScreenshotPage": BrowserMoreMenuStrings.screenshotFullPage,
+                    ]
+                ),
+                rows([.action("palette.browserOpenDefault")]),
+            ]
+        )
+        let extraButtons = buttons.filter { entry in
+            switch entry {
+            case .action("browser.extensions.menu"), .action("toggleBrowserDeveloperTools"), .action("browser.profile.choose"):
+                return false
+            default:
+                return true
+            }
+        }
+        let moreToolsItem = submenu(
+            title: BrowserMoreMenuStrings.moreTools,
+            symbol: "briefcase",
+            identifier: "cmux.browser.more.tools",
+            sections: [
+                Self.retitled(
+                    rows([.action("toggleBrowserDeveloperTools"), .action("showBrowserJavaScriptConsole"), .action("inspectBrowserElement")]),
+                    [
+                        "toggleBrowserDeveloperTools": BrowserMoreMenuStrings.developerTools,
+                        "showBrowserJavaScriptConsole": BrowserMoreMenuStrings.javaScriptConsole,
+                    ]
+                ),
+                rows([.action("passwords.open"), .action("browserDevice"), .action("palette.openTaskManager"), .action("importFromBrowser")]),
+                Self.retitled(
+                    rows([.action("toggleBrowserFocusMode"), .action(chromium ? "browser.openInWebKit" : "browser.openInChromium")] + extraButtons),
+                    ["toggleBrowserFocusMode": BrowserMoreMenuStrings.focusMode]
+                ),
+                toolsFooter,
+            ]
+        )
+        let toolsSection: [NSMenuItem] = [printItem, findAndEditItem, saveAndShareItem, moreToolsItem].compactMap(\.self)
+
+        let appSection = Self.retitled(
+            rows([.action("about"), .action("appearance.customize"), .action("openSettings")]),
+            [
+                "appearance.customize": BrowserMoreMenuStrings.customizeCmux,
+                "openSettings": BrowserMoreMenuStrings.settings,
+            ]
+        )
+        for item in appSection where Self.menuRun(of: item)?.id == "appearance.customize" {
+            item.image = rowIcon("pencil")
+        }
+
+        let sections: [[NSMenuItem]] = [creation, dataSection, zoomSection, toolsSection, appSection]
         let menu = NSMenu()
         for section in sections where !section.isEmpty {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             section.forEach(menu.addItem)
         }
-        Self.dropIcons(menu)
+        ensureSubmenuRowIcons(menu)
         return menu
     }
 
-    /// Tools: the hidden toolbar buttons, then the rows a page needs less often, then `footer`. Nil when it has no row.
-    private func toolsMenu(rows: ([ContextMenuEntry]) -> [NSMenuItem], buttons: [ContextMenuEntry], chromium: Bool,
-                           footer: [NSMenuItem]) -> NSMenuItem? {
-        let sections: [[NSMenuItem]] = [
-            rows(buttons),
-            rows([.action("browserScreenshotPage"), .action("bookmark.manager"), .action("browser.extensions.manage")]),
-            rows([.action("splitBrowserRight"), .action("toggleBrowserFocusMode"), .action("palette.browserOpenDefault"),
-                  .action(chromium ? "browser.openInWebKit" : "browser.openInChromium")]),
-            rows([.action("tabGroup.create"), .choices("tabGroup.addTab")]),
-            footer,
-        ]
-        guard sections.contains(where: { !$0.isEmpty }) else { return nil }
-        let title = MenuFolder.tools.title
-        let submenu = NSMenu(title: title)
-        submenu.autoenablesItems = true
-        for section in sections where !section.isEmpty {
-            if !submenu.items.isEmpty { submenu.addItem(.separator()) }
-            section.forEach(submenu.addItem)
+    /// System, Light and Dark, each running `browserTheme`; the current scheme is checked.
+    public func makeBrowserThemeMenu(target: ActionTargetRef) -> NSMenu {
+        let built = makeContextMenu(for: .browserPage, target: target, entries: [.choices("browserTheme")])
+        guard let item = built.items.first, let submenu = item.submenu else { return built }
+        item.submenu = nil
+        return submenu
+    }
+
+    private func submenu(title: String, symbol: String, identifier: String, sections: [[NSMenuItem]]) -> NSMenuItem? {
+        let nonEmpty = sections.filter { !$0.isEmpty }
+        guard !nonEmpty.isEmpty else { return nil }
+        let sub = NSMenu(title: title)
+        sub.autoenablesItems = true
+        for section in nonEmpty {
+            if !sub.items.isEmpty { sub.addItem(.separator()) }
+            section.forEach(sub.addItem)
         }
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.identifier = NSUserInterfaceItemIdentifier("cmux.browser.more.tools")
-        item.submenu = submenu
+        item.identifier = NSUserInterfaceItemIdentifier(identifier)
+        item.image = rowIcon(symbol)
+        item.submenu = sub
         return item
+    }
+
+    private func nativeEditItem(title: String, action: Selector, key: String, symbol: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.keyEquivalentModifierMask = [.command]
+        item.image = rowIcon(symbol)
+        return item
+    }
+
+    /// Ensures choice submenus (like `Add Tab to Group` and `Browser Theme`) carry their catalog
+    /// symbol so no icon-column menu mixes icon and iconless rows (`MenuIconColumnTests`).
+    private func ensureSubmenuRowIcons(_ menu: NSMenu) {
+        let rows = menu.items.filter { !$0.isSeparatorItem && $0.view == nil }
+        let hasIcons = rows.contains { $0.image != nil }
+        for item in rows {
+            if hasIcons, item.image == nil {
+                if let firstChild = item.submenu?.items.first(where: { !$0.isSeparatorItem }),
+                   let id = Self.menuRun(of: firstChild)?.id,
+                   let symbol = descriptor(for: id)?.symbol, !symbol.isEmpty {
+                    item.image = rowIcon(symbol)
+                } else if let id = Self.menuRun(of: item)?.id,
+                          let symbol = descriptor(for: id)?.symbol, !symbol.isEmpty {
+                    item.image = rowIcon(symbol)
+                } else {
+                    item.image = rowIcon("ellipsis.circle")
+                }
+            }
+            if let sub = item.submenu { ensureSubmenuRowIcons(sub) }
+        }
     }
 
     /// `items` with the menu-only titles `titles` gives by the action each runs (Find… reads Find in Page here).
@@ -80,14 +223,5 @@ extension ActionRegistry {
             if let id, let title = titles[id] { item.title = title }
         }
         return items
-    }
-
-    /// Atlas's rows are plain text: no icon column in the menu or its submenus. A row's icon is still its
-    /// action's in the palette.
-    private static func dropIcons(_ menu: NSMenu) {
-        for item in menu.items {
-            item.image = nil
-            if let submenu = item.submenu { dropIcons(submenu) }
-        }
     }
 }

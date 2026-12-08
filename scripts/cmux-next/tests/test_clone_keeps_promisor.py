@@ -4,6 +4,11 @@
 cmux#64610's ui-proof look (2026-11-30) died in swap-binary.sh. Its warm src was a
 `git clone` of the step checkout, which is blob:none and whose promisor bundle the step had removed. The clone had
 the commits but neither the blobs nor a promisor, so its checkout failed with "unable to read sha1 file of PATH".
+
+And it is a no-op, never an exit, for a checkout that is no partial clone. On 2026-12-02 a nightly runner's checkout
+came from github.com (a plain shallow fetch) when the fleet git mirror lacked the commit. The promisor lookup's
+`git config --get-regexp` found nothing and exited 1, and under the callers' `set -euo pipefail` swap-binary.sh ended
+with no message: nightly.yml's build-live-code-variant failed for fbee8f92 and 2a0d743a.
     python3 scripts/cmux-next/tests/test_clone_keeps_promisor.py
 """
 
@@ -18,6 +23,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 LIB = ROOT / "scripts/cmux-next/lib/clone-keeps-promisor.sh"
+SWAP_BINARY = ROOT / "scripts/cmux-next/swap-binary.sh"
+# The shell options every caller sources the library under (swap-binary.sh, scripts/measure/*.sh).
+CALLER_OPTIONS = "set -euo pipefail"
 
 _spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
 git_fixture_env = importlib.util.module_from_spec(_spec)
@@ -57,9 +65,10 @@ class CloneKeepsPromisorTests(unittest.TestCase):
         return r
 
     def keep(self, frm, to):
-        r = subprocess.run(["bash", "-c", f'source "{LIB}"; clone_keeps_promisor "$1" "$2"', "_", str(frm), str(to)],
+        script = f'{CALLER_OPTIONS}; source "{LIB}"; clone_keeps_promisor "$1" "$2"; echo kept'
+        r = subprocess.run(["bash", "-c", script, "_", str(frm), str(to)],
                            env={**self.env, "CMUX_PROMISOR_URL": self.url}, text=True, capture_output=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "kept"), r.stderr)
 
     def test_a_plain_clone_of_the_step_checkout_checks_out(self):
         control = self.tmp / "control"
@@ -83,7 +92,7 @@ class CloneKeepsPromisorTests(unittest.TestCase):
 
     def test_a_bare_shared_mirror_adds_a_worktree(self):
         mirror = self.tmp / "mirror.git"
-        self.git("clone", "-q", "--bare", "--shared", str(self.step), str(mirror))
+        git_fixture_env.clone_repo(self.step, mirror, "--bare", "--shared", env=self.env)
         self.keep(self.step, mirror)
         self.git("-C", str(mirror), "worktree", "add", "-q", "--detach", str(self.tmp / "arm"), "HEAD")
         self.assertEqual((self.tmp / "arm/design/shot1.png").read_text(), "pixels 1\n")
@@ -93,7 +102,8 @@ class CloneKeepsPromisorTests(unittest.TestCase):
         self.git("clone", "-q", "--filter=blob:none", "--no-checkout", self.url, str(step2))
         src = self.tmp / "src2"
         self.git("clone", "-q", "--no-checkout", str(step2), str(src))
-        r = subprocess.run(["bash", "-c", f'source "{LIB}"; clone_keeps_promisor "$1" "$2"', "_", str(step2), str(src)],
+        r = subprocess.run(["bash", "-c", f'{CALLER_OPTIONS}; source "{LIB}"; clone_keeps_promisor "$1" "$2"', "_",
+                            str(step2), str(src)],
                            env={**self.env, "CMUX_PROMISOR_URL": "https://example.invalid/x.git"}, text=True,
                            capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -104,6 +114,28 @@ class CloneKeepsPromisorTests(unittest.TestCase):
         self.git("clone", "-q", "--no-checkout", str(full), str(dest))
         self.keep(full, dest)
         self.assertNotEqual(self.git("-C", str(dest), "config", "extensions.partialclone", check=False).returncode, 0)
+
+    def test_swap_binary_builds_from_a_checkout_that_is_no_partial_clone(self):
+        # The checkout a nightly runner gets from github.com when the fleet mirror lacks the commit: actions/checkout's
+        # init, then a plain depth-1 fetch of the sha (no filter), then a detached checkout.
+        head = self.git("-C", str(self.upstream), "rev-parse", "HEAD").stdout.strip()
+        step = self.tmp / "github-step"
+        self.git("init", "-q", str(step))
+        self.git("-C", str(step), "remote", "add", "origin", self.url)
+        self.git("-C", str(step), "fetch", "-q", "--no-tags", "--depth=1", "origin",
+                 f"+{head}:refs/remotes/origin/nightly-next")
+        self.git("-C", str(step), "checkout", "-q", "--detach", head)
+        self.assertNotEqual(self.git("-C", str(step), "config", "extensions.partialclone", check=False).returncode, 0)
+        # swap-binary.sh build's own source step (prepare_src), under the script's own shell options, into a cold src.
+        src = self.tmp / "root/src"
+        r = subprocess.run(["bash", str(SWAP_BINARY), "prepare-src", str(src), str(step), head], text=True,
+                           capture_output=True, env={**self.env, "CMUX_SWAP_BINARY_FETCH_URL": self.url,
+                                                     "CMUX_PROMISOR_URL": self.url})
+        self.assertEqual(r.returncode, 0, f"swap-binary.sh prepare-src ended {r.returncode} (stderr: {r.stderr!r})")
+        self.assertEqual(self.git("-C", str(src), "rev-parse", "HEAD").stdout.strip(), head)
+        self.assertEqual((src / "design/shot1.png").read_text(), "pixels 1\n")
+        # A full checkout needs no promisor, so none is added.
+        self.assertNotEqual(self.git("-C", str(src), "config", "extensions.partialclone", check=False).returncode, 0)
 
     def test_every_local_clone_of_the_checkout_keeps_its_promisor(self):
         # The class: any script that `git clone`s its own checkout ("$repo") must call clone_keeps_promisor after it.

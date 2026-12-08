@@ -97,7 +97,10 @@ import Testing
 
     @Test func sendWithEffectCarriesTheEffectOnTheRowAndTheDraft() async throws {
         let backend = ScriptedBackend(total: 5)
-        let store = ConversationStore(backend: backend, pageSize: 30, makeClientMessageID: { "fx-1" })
+        // One client id per message: it is the message's idempotency key (a second send under an
+        // acknowledged key is that message again, ConversationSendOutbox).
+        let ids = ClientIDSequence(prefix: "fx")
+        let store = ConversationStore(backend: backend, pageSize: 30, makeClientMessageID: { ids.next() })
         store.apply(.connected(info: backend.info, meID: "me", lagged: false))
         try await waitUntil { store.hasLoadedNewest }
         let rowID = try #require(store.send(text: "boom", effect: .slam))
@@ -135,9 +138,6 @@ import Testing
         store.send(text: "one")
         store.send(text: "two")
         store.send(text: "three")
-        // Wait for the first dispatch (a loaded runner can take longer than a fixed sleep), then give
-        // a wrong second dispatch time to show.
-        try await waitUntil { !backend.sentClientIDs.isEmpty }
         try await Task.sleep(for: .milliseconds(50))
         // The server numbers messages in arrival order, so a later send must not
         // be dispatched while an earlier one is still in flight.

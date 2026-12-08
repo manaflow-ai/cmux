@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ios-placeholder-bounds, the headless half: every placeholder in the iOS app has a bound.
 
-Leo, 2026-11-24: "holy shit this is a huge problem in ios... wer need to chase all these
+Leo, 2026-11-24: "wow this is a huge problem in ios... wer need to chase all these
 placeholders doen and prevent them". A placeholder is a view drawn in place of real content while
 the content is on its way: a stand-in thumbnail, an empty bubble, a skeleton row, a spinner where
 text goes, a "Connecting" chip, a greyed row. The rule (handbook: ios-placeholder-bounds) is

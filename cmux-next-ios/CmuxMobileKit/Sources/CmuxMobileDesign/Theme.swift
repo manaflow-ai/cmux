@@ -8,8 +8,8 @@ public struct CmuxMobileTypography: Sendable {
     public var screenTitle = Font.headline
     public var sidebarTitle = Font.title2.weight(.semibold)
     public var heroTitle = Font.title.weight(.bold)
-    /// The welcome headline: a quiet serif display line (SPEC 5.2).
-    public var welcomeTitle = Font.system(.title, design: .serif)
+    /// The welcome and first-run headline (SPEC 5.2): SF Pro, never a serif (Aziz 2026-11-18).
+    public var welcomeTitle = Font.title.weight(.semibold)
     /// The "cmux" wordmark beside the chevron at the top of the welcome.
     public var welcomeWordmark = Font.title2.weight(.semibold)
     public var sheetTitle = Font.title3.weight(.semibold)
@@ -41,8 +41,6 @@ public struct CmuxMobileMetrics: Sendable {
     public var composerMinHeight: CGFloat = 96
     public var composerSideMargin: CGFloat = 12
     public var smallCircle: CGFloat = 36
-    /// A mini working spinner's backing disc, kept clear of a control's main symbol.
-    public var workingIndicatorBadge: CGFloat = 16
     public var ctaLargeHeight: CGFloat = 52
     /// The welcome's sign-in rows: their minimum height (they grow with
     /// Dynamic Type) and the gap between them.
@@ -149,8 +147,8 @@ public final class CmuxMobileHaptics: Sendable {
     public init() {}
 
     public var isEnabled: Bool {
-        if CmuxMobileLowPowerMode.isOn { return false }
-        return UserDefaults.standard.object(forKey: settingKey) as? Bool ?? false
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return false }
+        return UserDefaults.standard.object(forKey: settingKey) as? Bool ?? true
     }
 
     /// Send, submit, approve.
@@ -161,26 +159,19 @@ public final class CmuxMobileHaptics: Sendable {
     @MainActor public func copy() { impact(.light, intensity: 0.7) }
     /// Team switch, segment and picker changes, stream start.
     @MainActor public func selection() {
-        selectionChanged()
+        guard isEnabled else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
     }
     @MainActor public func success() { notify(.success) }
     @MainActor public func warning() { notify(.warning) }
     @MainActor public func error() { notify(.error) }
 
-    /// Emits impact feedback when the in-app haptics setting allows it.
-    @MainActor public func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle, intensity: CGFloat = 1) {
+    @MainActor private func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle, intensity: CGFloat) {
         guard isEnabled else { return }
         UIImpactFeedbackGenerator(style: style).impactOccurred(intensity: intensity)
     }
 
-    /// Emits selection feedback when the in-app haptics setting allows it.
-    @MainActor public func selectionChanged() {
-        guard isEnabled else { return }
-        UISelectionFeedbackGenerator().selectionChanged()
-    }
-
-    /// Emits notification feedback when the in-app haptics setting allows it.
-    @MainActor public func notify(_ type: UINotificationFeedbackGenerator.FeedbackType) {
+    @MainActor private func notify(_ type: UINotificationFeedbackGenerator.FeedbackType) {
         guard isEnabled else { return }
         UINotificationFeedbackGenerator().notificationOccurred(type)
     }
@@ -214,29 +205,28 @@ public struct CmuxMobileTheme: Sendable {
 
     public var palette: CmuxMobilePalette { CmuxMobilePalette(colors: colors) }
 
+    /// The app's tint (`cmuxMobileTint()`), set at its root (`ShellTabs`), and on a still drawn
+    /// outside it (`StillDrawing`).
+    public var tint: Color { colors.label.color }
+
     public init() {}
 
     public static let standard = CmuxMobileTheme()
 }
 
 extension View {
+    /// The app's tint: `label`, a neutral accent, never the system blue. The app's tabs set it on
+    /// everything under them; a view drawn outside them (a tab's card drawn into a still or lifted
+    /// into a long-press preview) sets it itself, so its controls draw as the page's do (a chat's
+    /// share glyph drew blue in every card picture, Aziz, 2026-12-04).
+    public func cmuxMobileTint() -> some View {
+        tint(CmuxMobileTheme.standard.tint)
+    }
+
     /// Plays `feedback` on `trigger` changes only while haptics are enabled.
     public func cmuxMobileSensoryFeedback<T: Equatable>(_ feedback: SensoryFeedback, trigger: T) -> some View {
         sensoryFeedback(trigger: trigger) { _, _ in
             CmuxMobileTheme.standard.haptics.isEnabled ? feedback : nil
-        }
-    }
-
-    /// Plays `feedback` only when haptics are enabled and `condition` accepts
-    /// the trigger transition.
-    public func cmuxMobileSensoryFeedback<T: Equatable>(
-        _ feedback: SensoryFeedback,
-        trigger: T,
-        _ condition: @escaping (T, T) -> Bool
-    ) -> some View {
-        sensoryFeedback(trigger: trigger) { oldValue, newValue in
-            guard CmuxMobileTheme.standard.haptics.isEnabled, condition(oldValue, newValue) else { return nil }
-            return feedback
         }
     }
 

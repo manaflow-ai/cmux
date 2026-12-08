@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { axeReport, axeSummary, brokenReason, brokenStates, judge, shardStates, stateKey, summary } from "./health";
+import {
+  brokenReason,
+  brokenStates,
+  judge,
+  shardStates,
+  stateKey,
+  stillBroken,
+  summary,
+  axeReport,
+  axeSummary,
+} from "./health";
 
 const ready = { id: "a", params: { entry: "ui.select", variant: "open" }, ready: "1" };
 
@@ -49,6 +59,22 @@ test("states are keyed by entry and variant, whatever the theme or width", () =>
   const light = { ...ready, id: "light", ready: null, params: { ...ready.params, theme: "light" } };
   expect(stateKey(dark)).toBe("ui.select#open");
   expect(brokenStates([dark, light])).toEqual(new Map([["ui.select#open", "the stage reported an error"]]));
+});
+
+test("a state broken on every render carries the newest render's reason", () => {
+  // Batch run 46553659118, leg 15: no ready report on the loaded first render, the play's own
+  // failure on the quieter retries, which is what the one-at-a-time base replay reports too.
+  const first = new Map([
+    ["a#one", "never reported ready"],
+    ["b#two", "never reported ready"],
+  ]);
+  const retry = new Map([
+    ["a#one", "play threw: the send moved in 2 phases"],
+    ["c#three", "the stage reported an error"],
+  ]);
+  // b#two rendered on the retry: no longer broken. c#three was not broken before: not retried as broken.
+  expect(stillBroken(first, retry)).toEqual(new Map([["a#one", "play threw: the send moved in 2 phases"]]));
+  expect(stillBroken(first, new Map())).toEqual(new Map());
 });
 
 test("only unlisted broken states fail; listed states that render are reported as fixed", () => {

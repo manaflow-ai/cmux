@@ -59,19 +59,33 @@ def needs():
     return module
 
 
-def app_references_fail(checkout: Path) -> str | None:
-    """check-app-capability-references.py's complaint about the app at `checkout`, or None when it passes
-    (or the checkout lacks the sources it reads)."""
+def start_app_references(checkout: Path) -> subprocess.Popen | None:
+    """Start check-app-capability-references.py on the app at `checkout` (None when the checkout lacks the
+    sources it reads). It runs beside the two source reads: run 47451759537 spent a third of this
+    script's time waiting on it after them."""
     if not ((checkout / "Packages/macOS/CmuxNext/Sources").is_dir()
             and (checkout / "cmux-tui/crates/cmux-tui-core").is_dir()):
         return None
     script = HERE.parent / "cmux-next" / "check-app-capability-references.py"
-    result = subprocess.run([sys.executable, "-I", str(script), "--repo", str(checkout)],
-                            capture_output=True, text=True, timeout=300)
-    if result.returncode == 0:
+    return subprocess.Popen([sys.executable, "-I", str(script), "--repo", str(checkout)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def app_references_fail(started: subprocess.Popen | None) -> str | None:
+    """check-app-capability-references.py's complaint about the app, or None when it passes
+    (or the checkout lacks the sources it reads)."""
+    if started is None:
         return None
-    lines = (result.stderr + result.stdout).strip().splitlines()
-    return lines[-1] if lines else f"exit {result.returncode}"
+    try:
+        stdout, stderr = started.communicate(timeout=300)
+    except subprocess.TimeoutExpired:
+        started.kill()
+        started.communicate()
+        raise
+    if started.returncode == 0:
+        return None
+    lines = (stderr + stdout).strip().splitlines()
+    return lines[-1] if lines else f"exit {started.returncode}"
 
 
 def checker():
@@ -87,34 +101,56 @@ def git(repo: Path, *args: str, data: bytes | None = None) -> bytes:
     return subprocess.run(["git", "-C", str(repo), *args], input=data, capture_output=True, check=True).stdout
 
 
+def read_blobs(repo: Path, commit: str, names: list[str], root: Path) -> None:
+    """Write `commit`'s blobs at `names` under `root` (one cat-file --batch)."""
+    if not names:
+        return
+    blobs = git(repo, "cat-file", "--batch", data="".join(f"{commit}:{n}\n" for n in names).encode())
+    at = 0
+    for name in names:
+        header_end = blobs.index(b"\n", at)
+        header = blobs[at:header_end].split()
+        if len(header) < 3 or header[1] != b"blob":
+            raise RuntimeError(f"{commit}:{name} is not a blob")
+        size = int(header[2])
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(blobs[header_end + 1:header_end + 1 + size])
+        at = header_end + 1 + size + 1
+
+
 def daemon_capabilities(repo: Path, commit: str, refs) -> set[str]:
-    """The capability strings the daemon source of `commit` defines, read from git into a scratch tree."""
+    """The capability strings the daemon source of `commit` defines, read from git into a scratch tree.
+
+    Only what rust_capabilities reads is written: the Cargo.toml files first (daemon_source_roots reads
+    the workspace's and cmux-tui-core's), then the .rs files under the roots they name. Writing every
+    crate's sources (about 15,000 files a commit, then removing them) was most of this script's time:
+    "fallback capabilities" took 43 s of resolve-nightly-cmux-tui-client in run 47451759537 (2026-12-05),
+    ahead of nightly-next-one.
+    """
     names = git(repo, "ls-tree", "-r", "-z", "--name-only", commit, "--", "cmux-tui/Cargo.toml", "cmux-tui/crates")
-    wanted = [n for n in names.decode().split("\0") if n.endswith(".rs") or n.endswith("Cargo.toml")]
-    if not wanted:
+    names = [n for n in names.decode().split("\0") if n]
+    tomls = [n for n in names if n.endswith("Cargo.toml")]
+    sources = [n for n in names if n.endswith(".rs")]
+    if not sources:
         raise RuntimeError(f"{commit} has no cmux-tui sources")
-    blobs = git(repo, "cat-file", "--batch", data="".join(f"{commit}:{n}\n" for n in wanted).encode())
     with tempfile.TemporaryDirectory(prefix="fallback-caps.") as scratch:
-        root, at = Path(scratch), 0
-        for name in wanted:
-            header_end = blobs.index(b"\n", at)
-            header = blobs[at:header_end].split()
-            if len(header) < 3 or header[1] != b"blob":
-                raise RuntimeError(f"{commit}:{name} is not a blob")
-            size = int(header[2])
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(blobs[header_end + 1:header_end + 1 + size])
-            at = header_end + 1 + size + 1
+        root = Path(scratch)
+        read_blobs(repo, commit, tomls, root)
+        # daemon_source_roots keeps a crate only when its src directory exists.
+        for directory in {str(Path(n).parent) for n in sources}:
+            (root / directory).mkdir(parents=True, exist_ok=True)
+        roots = [str(r.relative_to(root)) + "/" for r in refs.daemon_source_roots(root)]
+        read_blobs(repo, commit, [n for n in sources if n.startswith(tuple(roots))], root)
         return set(refs.rust_capabilities(root))
 
 
-def references_refuse(args: argparse.Namespace) -> bool:
+def references_refuse(args: argparse.Namespace, started: subprocess.Popen | None) -> bool:
     """With --app-references: True (after saying why) when check-app-capability-references.py refuses the app."""
     if args.app_references is None:
         return False
     try:
-        complaint = app_references_fail(args.app_references)
+        complaint = app_references_fail(started)
     except (OSError, subprocess.TimeoutExpired) as error:
         print(f"nightly_fallback_covers: could not run check-app-capability-references.py: {error}", file=sys.stderr)
         return False
@@ -132,6 +168,12 @@ def main() -> int:
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--app-references", type=Path, default=None)
     args = parser.parse_args()
+    started = None
+    if args.app_references is not None:
+        try:
+            started = start_app_references(args.app_references)
+        except OSError as error:
+            print(f"nightly_fallback_covers: could not run check-app-capability-references.py: {error}", file=sys.stderr)
     try:
         refs = checker()
         app = json.loads(git(args.repo, "show", f"{args.app_commit}:{CAPABILITIES}"))
@@ -143,16 +185,19 @@ def main() -> int:
         detail = error.stderr.decode(errors="replace").strip() if isinstance(error, subprocess.CalledProcessError) else error
         print(f"nightly_fallback_covers: could not read the sources: {detail}", file=sys.stderr)
         print("missing=")
-        return 3 if references_refuse(args) else 2
+        return 3 if references_refuse(args, started) else 2
     missing = sorted((needed & at_app) - at_client)
     print("missing=" + ",".join(missing))
     if missing:
+        if started is not None:
+            started.kill()
+            started.communicate()
         print(f"nightly_fallback_covers: the client at {args.client_commit[:12]} does not define "
               f"{', '.join(missing)}, which the app at {args.app_commit[:12]} needs", file=sys.stderr)
         return 1
     # The references check comes after the manifest so a tree that lacks a capability is named with it
     # (exit 1, skip it); the app's own tree lacks none, so the bundle step's own-tree probe still gets 3.
-    if references_refuse(args):
+    if references_refuse(args, started):
         return 3
     print(f"nightly_fallback_covers: the client at {args.client_commit[:12]} defines every one of the "
           f"{len(needed & at_app)} listed capabilities the app's daemon source defines", file=sys.stderr)

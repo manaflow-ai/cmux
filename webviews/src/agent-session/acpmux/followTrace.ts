@@ -27,6 +27,10 @@ export type FollowArm = {
   top: number | null;
 };
 
+/// A list that keeps its own follow state (the anchored list, list/listFollowTrace.ts): the trace
+/// reads it when asked, where the shipped list tells the trace in each pass (`update`).
+export type FollowView = { node: HTMLElement | null; totalHeight: number; following: boolean };
+
 const stops: FollowStop[] = [];
 const arms: FollowArm[] = [];
 let lastInput = 0;
@@ -35,6 +39,13 @@ const targets: number[] = [];
 let scroller: HTMLElement | null = null;
 let total = 0;
 let following = true;
+/// The lists that keep their own state, the one that spoke last at the end: a snapshot shows that one.
+const live: (() => FollowView)[] = [];
+
+function unwatch(view: () => FollowView) {
+  const at = live.indexOf(view);
+  if (at >= 0) live.splice(at, 1);
+}
 
 export const followTrace = {
   input() {
@@ -50,6 +61,14 @@ export const followTrace = {
     total = totalHeight;
     following = follows;
   },
+  /// `view` is what a snapshot shows from now, until it is taken off (`unwatch`) or another list
+  /// speaks. A list taken off leaves the one that spoke before it.
+  watch(view: () => FollowView) {
+    if (live.at(-1) === view) return;
+    unwatch(view);
+    live.push(view);
+  },
+  unwatch,
   stopped(stop: Omit<FollowStop, "at" | "inputAgoMs" | "setsAgo">) {
     const now = performance.now();
     let index = targets.length - 1;
@@ -68,12 +87,14 @@ export const followTrace = {
     if (arms.length > 20) arms.shift();
   },
   snapshot() {
+    const view = live.at(-1)?.();
+    const node = view ? view.node : scroller;
     return {
-      following,
-      scrollTop: scroller?.scrollTop ?? null,
-      clientHeight: scroller?.clientHeight ?? null,
-      scrollHeight: scroller?.scrollHeight ?? null,
-      totalHeight: total,
+      following: view ? view.following : following,
+      scrollTop: node?.scrollTop ?? null,
+      clientHeight: node?.clientHeight ?? null,
+      scrollHeight: node?.scrollHeight ?? null,
+      totalHeight: view ? view.totalHeight : total,
       programmaticSets: programmatic,
       stops: [...stops],
       arms: [...arms],

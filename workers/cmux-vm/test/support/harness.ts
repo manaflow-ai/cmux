@@ -4,6 +4,7 @@
  * fake upstream provider behind the real upstream client.
  */
 import type { Defer } from "../../src/after-response.ts";
+import { setCloudCreatorRule } from "../../src/domain/principal.ts";
 import type { ApiVersionTable } from "../../src/api-version.ts";
 import { Effect, Layer, Option, Redacted } from "effect";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -39,6 +40,8 @@ const UPSTREAM_URL = "https://upstream.test";
 const UPSTREAM_KEY = "upstream-test-key";
 
 export interface HarnessOptions {
+  /** false runs with CMUX_VM_CLOUD_CREATOR_RULE=off. */
+  readonly cloudCreatorRule?: boolean;
   /** The Worker's per-request middleware (src/db/sql.ts withRequestConnection); none by default. */
   readonly perRequest?: <A, E, R>(app: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   /** What `request` passes as the Worker's waitUntil; none by default, so deferred work runs inline. */
@@ -84,6 +87,8 @@ export interface HarnessOptions {
   readonly createSwitches?: CreateSwitches;
   /** The CMUX_VM_TEAM_KEYS var (src/auth/team-keys.ts), merged with the service keys as the Worker does. */
   readonly teamKeys?: string;
+  /** Awaited by the ownership store's `find` before it answers, so a test can hold the ownership read open. */
+  readonly ownershipFindWaits?: () => Promise<void>;
 }
 
 export interface CreateSwitches {
@@ -118,6 +123,7 @@ interface StoredKey extends ApiKeyRecord {
 }
 
 export async function makeHarness(options: HarnessOptions = {}) {
+  setCloudCreatorRule(options.cloudCreatorRule !== false);
   const resources: OwnedResource[] = [];
   const recordFault = { before: 0, after: 0 };
   const meshRecordFault = { before: 0, after: 0 };
@@ -192,8 +198,11 @@ export async function makeHarness(options: HarnessOptions = {}) {
       return row?.creation?.key ?? null;
     }),
     find: (tenantId, kind, cmuxId) =>
-      Effect.sync(() =>
-        Option.fromNullable(resources.find((row) => row.tenantId === tenantId && row.kind === kind && row.cmuxId === cmuxId && live(row))),
+      Effect.zipRight(
+        options.ownershipFindWaits === undefined ? Effect.void : Effect.promise(options.ownershipFindWaits),
+        Effect.sync(() =>
+          Option.fromNullable(resources.find((row) => row.tenantId === tenantId && row.kind === kind && row.cmuxId === cmuxId && live(row))),
+        ),
       ),
     findMany: (tenantId, kind, cmuxIds) =>
       Effect.sync(() => {

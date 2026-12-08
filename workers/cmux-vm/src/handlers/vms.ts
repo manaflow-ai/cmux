@@ -20,10 +20,11 @@ import { cleanupForkSnapshot } from "./fork-snapshot-cleanup.ts";
 import { recoverWithdrawnImage } from "./image-recovery.ts";
 import { replayVm } from "./replay-vm.ts";
 import { retireVm } from "./retire.ts";
+import { setVmIdleTimeout } from "./idle-timeout.ts";
 import { VmInstanceIdentity } from "../api/instance-identity.ts";
 import { INSTANCE_IDENTITY_SCHEME } from "../../../../libs/vm-instance-identity/src/identity.ts";
 import { name, type Named } from "@gdp-ts/core";
-import { Cause, Clock, Effect, Either, Exit, FiberRef, Option, Schema } from "effect";
+import { Cause, Clock, Effect, Either, Exit, Fiber, FiberRef, Option, Schema } from "effect";
 import { idempotent, requestFingerprint } from "./idempotency.ts";
 import type { VmCreationProbe, RetainedVmCreation } from "../domain/vm-creation.ts";
 import { CREATE_SEND_GRACE_MS, createSendOpen, type IdempotencyProgress, type ForkCaptureProgress } from "../limits/ledger.ts";
@@ -55,7 +56,7 @@ import {
   vmNotFound,
   type BadRequest,
   Conflict,
-  type ServiceUnavailable,
+  ServiceUnavailable,
 } from "../errors.ts";
 import { newSnapshotId, newVmId, parseMeshId, parseSnapshotId, parseVmId, TenantId, type MeshId, type SnapshotId, type VmId } from "../lib/ids.ts";
 import { logTimedEvent, timedPhase, type TimedPhases } from "../lib/timing.ts";
@@ -66,7 +67,7 @@ import { keyHasScope, type KeyHasScope } from "../proofs/key-has-scope.ts";
 import { vmNetworkAllowed, vmNetworkEvidenceOf, type VmNetworkAllowed } from "../proofs/vm-network.ts";
 import { tenantMayCreate, type TenantMayCreate } from "../proofs/tenant-may-create.ts";
 import { tenantDeletedVm, tenantOwnsMesh, tenantOwnsSnapshot, tenantOwnsVm, visitOwnedVms, type TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
-import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_PAST_DEADLINE, CREATE_QUEUE_FULL, UpstreamClient, UpstreamError, type SizeRequest } from "../upstream/client.ts";
+import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_PAST_DEADLINE, CREATE_QUEUE_FULL, UpstreamClient, UpstreamError, type SizeRequest, type StartSlot } from "../upstream/client.ts";
 import { ORPHAN_MIN_AGE_MS } from "../upstream/orphan-sweep.ts";
 import { audited, auditableVmId, dependencyDown, withCaller, withOwnedVm } from "./common.ts";
 import { meshEnabledFor } from "./mesh.ts";
@@ -92,7 +93,11 @@ const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | Quot
     return new Conflict({ message: `This VM creation's record refuses this attempt (${refused}); retrying this Idempotency-Key never creates it`, code: "creation.intent_refused" });
   // The provider create queue had no slot within the create's budget (limits/create-admission.ts): nothing was sent,
   // and the same key's retry is welcome. Named, so the platform's line says why instead of "(no response)".
-  if (error.operation === CREATE_QUEUE_FULL) return unavailable(`vm-provider.${CREATE_QUEUE_FULL}`);
+  // It carries the estimated wait and how many are ahead, so a client can say "starting, N ahead" instead of failing.
+  if (error.operation === CREATE_QUEUE_FULL) {
+    const refused = unavailable(`vm-provider.${CREATE_QUEUE_FULL}`);
+    return error.queue === undefined ? refused : new ServiceUnavailable({ message: refused.message, retryAfterMs: error.queue.retryAfterMs, ...(error.queue.ahead === undefined ? {} : { queueAhead: Math.max(0, Math.round(error.queue.ahead)) }) });
+  }
   // The create's own deadline (x-cmux-create-deadline, less the margin) has passed: nothing was sent, and no retry under
   // that deadline can finish. Its own name, so the platform fails the create at once instead of retrying it
   // (cmux-platform vmapi/CloudProvider.ts createPastDeadline). Still a 503: a platform from before the name retries it
@@ -148,6 +153,7 @@ interface NewVm {
   readonly idleTimeoutSeconds: number;
   readonly maxRunSeconds: number | undefined;
   readonly autoDeleteSeconds: number | undefined;
+  readonly ttlSeconds: number | undefined;
   readonly size: SizeRequest | undefined;
   /** `x-cmux-create-priority: background`: a create no one is waiting on (a spare), queued behind everyone else's. */
   readonly background?: boolean;
@@ -292,7 +298,8 @@ const vmCreateLine = (phases: TimedPhases, request: { readonly ok: boolean; read
   ...("admitWaitMs" in phases ? {
     admitWaitMs: phases["admitWaitMs"], admitQueueMs: phases["admitQueueMs"] ?? null,
     admitInFlight: phases["admitInFlight"] ?? null, admitQueued: phases["admitQueued"] ?? null,
-    ...(phases["admission"] === undefined ? {} : { admission: phases["admission"], admitRetryAfterMs: phases["admitRetryAfterMs"] ?? null }),
+    ...(phases["admission"] === undefined ? {} : { admission: phases["admission"], admitRetryAfterMs: phases["admitRetryAfterMs"] ?? null, admitAhead: phases["admitAhead"] ?? null }),
+    ...(phases["admitLimit"] === undefined ? {} : { admitLimit: phases["admitLimit"], admitSoftMs: phases["admitSoftMs"] ?? null }),
   } : {}),
   createMs: phases["createMs"] ?? null,
   ...("send" in phases ? { send: phases["send"] } : {}),
@@ -407,6 +414,7 @@ const createRecordedTimed = <C, S, M>(
           idleTimeoutSeconds: spec.idleTimeoutSeconds,
           ...(spec.maxRunSeconds === undefined ? {} : { maxRunSeconds: spec.maxRunSeconds }),
           ...(spec.autoDeleteSeconds === undefined ? {} : { autoDeleteSeconds: spec.autoDeleteSeconds }),
+          ...(spec.ttlSeconds === undefined ? {} : { ttlSeconds: spec.ttlSeconds }),
           ...(spec.size === undefined ? {} : { size: spec.size }),
           environment: policy.environment,
           ...(caller.value.actor.kind === "service" && policy.createsWithoutReads(caller.value.actor.serviceId) ? { withoutReads: true } : {}),
@@ -652,6 +660,8 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
       if (networkIntent !== undefined) request.push(networkIntent.fingerprint);
       // Likewise an omitted mesh: only a create that names one carries it, so a key is never replayed onto another mesh.
       if (payload.meshId !== undefined) request.push(`mesh:${payload.meshId}`);
+      // And an omitted deadline, so every create from before the field keeps its fingerprint.
+      if (payload.ttlSeconds !== undefined) request.push(`ttl:${payload.ttlSeconds}`);
       const clientFingerprint = payload.image === undefined ? undefined : yield* requestFingerprint(["createVm:client:v1", request, payload.image.id, payload.image.revision]);
       // A listed service's image create may boot the image's large snapshot, by the size it asks for.
       const sizedFor = principal.actor.kind === "service" && (yield* TenantPolicy).bootsSizedImage(principal.actor.serviceId) ? payload.resources : undefined;
@@ -668,6 +678,7 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
         idleTimeoutSeconds,
         maxRunSeconds: payload.maxRunSeconds,
         autoDeleteSeconds: payload.autoDeleteSeconds,
+        ttlSeconds: payload.ttlSeconds,
         size: payload.resources,
         ...(background ? { background: true } : {}),
         ...(deadlineAt === undefined ? {} : { deadlineAt }),
@@ -789,6 +800,38 @@ const reattachMeshAddress = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmI
     }));
   });
 
+/**
+ * The start's provider slot (the `admit` step), asked for as soon as the caller's rate spend passes, so it waits beside
+ * the ownership read (withOwnedVm's `read`) instead of after it: the two are independent, and a start paid both in turn
+ * (cmuxterm-hq goals/cloud-resume-gap.md). The ask acts on no VM; the start is still sent only after ownership and every
+ * check pass, and in the slot. A caller refused scope or rate never asks. `run` gets `onRated` for withOwnedVm and the
+ * slot, an effect that answers once it is granted, which upstream startVm waits for before its call and gives back
+ * after it. A route that ends without taking the slot (not found, state, budget, re-attach, or any other refusal) stops
+ * the ask and gives back a slot already granted before it answers. A queue refusal still answers only once the start
+ * would have been sent: a VM the caller does not own is a 404, never a queue answer.
+ */
+const withStartSlot = <A, E, R>(
+  headers: { readonly "x-cmux-create-priority"?: string | undefined },
+  run: (onRated: Effect.Effect<void>, slot: Effect.Effect<StartSlot, UpstreamError>) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const upstream = yield* UpstreamClient;
+    const principal = yield* CurrentPrincipal;
+    const ask = upstream.admitStart({ tenant: principal.tenantId, background: startsInBackground(headers, principal) });
+    let asked: Fiber.RuntimeFiber<StartSlot, UpstreamError> | undefined;
+    let taken = false;
+    // A daemon: the rate leg that starts it ends long before the slot is granted. Every path below joins or stops it.
+    const onRated = Effect.flatMap(Effect.forkDaemon(ask), (fiber) => Effect.sync(() => { asked = fiber; }));
+    const slot = Effect.suspend(() => asked === undefined ? ask : Fiber.join(asked)).pipe(Effect.tap(() => Effect.sync(() => { taken = true; })));
+    return yield* run(onRated, slot).pipe(Effect.onExit(() => taken || asked === undefined
+      ? Effect.void
+      : Effect.flatMap(Fiber.interrupt(asked), (exit) => Exit.isSuccess(exit) ? exit.value() : Effect.void)));
+  });
+
+/** A start queues behind interactive ones when the caller asked for it, or is an agent or a run-capped key. */
+const startsInBackground = (headers: { readonly "x-cmux-create-priority"?: string | undefined }, caller: Principal) =>
+  headers["x-cmux-create-priority"] === "background" || caller.agent !== undefined || caller.maxRunSeconds !== undefined;
+
 const timedStart = <A, E, R>(route: "start" | "resume", run: (phases: TimedPhases) => Effect.Effect<A, E, R>) =>
   Effect.flatMap(Clock.currentTimeMillis, (entered) => {
     const phases: TimedPhases = { enteredAt: entered };
@@ -839,6 +882,8 @@ const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string 
           payload.autoDeleteSeconds ?? null,
           sortedLabels(payload.labels),
         ];
+        // Only a fork that names a deadline carries it, so every fork from before the field keeps its fingerprint.
+        if (payload.ttlSeconds !== undefined) request.push(`ttl:${payload.ttlSeconds}`);
         const limits = yield* TenantLimits;
         const generated = idempotencyKey === undefined ? yield* issueCreation(principal, "fork", payload, source.value) : undefined;
         const effectiveKey = generated?.key ?? idempotencyKey;
@@ -877,6 +922,7 @@ const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string 
               idleTimeoutSeconds,
               maxRunSeconds: payload.maxRunSeconds,
               autoDeleteSeconds: payload.autoDeleteSeconds,
+              ttlSeconds: payload.ttlSeconds,
               size: undefined,
             };
             return yield* withCreateSlot(caller, (mayCreate) =>
@@ -1115,6 +1161,8 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
       return new VmInstanceIdentity({ id: vm.value, scheme: INSTANCE_IDENTITY_SCHEME, fingerprint, ...(presence === undefined ? {} : { presence }) });
     })))
     .handle("retireVm", ({ path }) => audited("vm.retire", auditableVmId(path.vmId), retireVm(path.vmId)))
+    .handle("setVmIdleTimeout", ({ path, payload }) =>
+      audited("vm.idle_timeout", auditableVmId(path.vmId), setVmIdleTimeout(path.vmId, payload.idleTimeoutSeconds)))
     .handle("getVm", ({ path }) =>
       withOwnedVm(path.vmId, "vm:read", "read", (_caller, vm, proofs) =>
         Effect.gen(function* () {
@@ -1146,7 +1194,7 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
       timedStart("start", (phases) => audited(
         "vm.start",
         auditableVmId(path.vmId),
-        withOwnedVm(path.vmId, "vm:write", "write", (caller, vm, proofs) =>
+        withStartSlot(headers, (onRated, slot) => withOwnedVm(path.vmId, "vm:write", "write", (caller, vm, proofs) =>
           Effect.gen(function* () {
             const upstream = yield* UpstreamClient;
             yield* ownedAt(phases);
@@ -1156,20 +1204,22 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
             yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs));
             const started = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
               tenant: caller.value.tenantId,
-              background: headers["x-cmux-create-priority"] === "background" || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined,
+              background: startsInBackground(headers, caller.value),
+              slot,
             }))
               .pipe(Effect.mapError(onVm("The VM cannot start now: it no longer exists or no capacity is available")));
             phases["stateAfter"] = started.state;
             return toVm(vm.value, proofs.owns, started);
           }),
-        ),
+          onRated,
+        )),
       )),
     )
     .handle("resumeVm", ({ path, headers }) =>
       timedStart("resume", (phases) => audited(
         "vm.resume",
         auditableVmId(path.vmId),
-        withOwnedVm(path.vmId, "vm:write", "write", (caller, vm, proofs) =>
+        withStartSlot(headers, (onRated, slot) => withOwnedVm(path.vmId, "vm:write", "write", (caller, vm, proofs) =>
           Effect.gen(function* () {
             const upstream = yield* UpstreamClient;
             yield* ownedAt(phases);
@@ -1183,13 +1233,15 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
             yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs));
             const resumed = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
               tenant: caller.value.tenantId,
-              background: headers["x-cmux-create-priority"] === "background" || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined,
+              background: startsInBackground(headers, caller.value),
+              slot,
             }))
               .pipe(Effect.mapError(onVm("The VM cannot resume now: no capacity is available")));
             phases["stateAfter"] = resumed.state;
             return toVm(vm.value, proofs.owns, resumed);
           }),
-        ),
+          onRated,
+        )),
       )),
     )
     .handle("pauseVm", ({ path }) =>
