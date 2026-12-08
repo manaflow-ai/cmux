@@ -70,13 +70,12 @@ import Testing
                 case .busy where method == "_acpmux/harnesses": reply(#"{"harnesses":[]}"#)
                 case .loaded where method == "_acpmux/sessions":
                     let continuation = continuation
-                    let filler = String(repeating: "x", count: 15_000)
+                    // As the link sends a message larger than one frame: full-size frames, then
+                    // the rest (PROTOCOL.md "Link"), 15 parts in all.
+                    let size = AcpmuxConnection.MessageJoiner.chunk
+                    let filler = String(repeating: "x", count: size * 14)
                     let whole = Data(#"{"jsonrpc":"2.0","id":\#(id),"result":{"sessions":[{"sessionId":"s1","harness":"fake","note":"\#(filler)"}],"nextCursor":null}}"#.utf8)
-                    let parts = 15
-                    let size = (whole.count + parts - 1) / parts
                     Task {
-                        // A prefix of a JSON object never parses, so each part but the last is a
-                        // message on its way.
                         for start in stride(from: 0, to: whole.count, by: size) {
                             continuation.yield(whole.subdata(in: start..<min(start + size, whole.count)))
                             try? await Task.sleep(for: .milliseconds(100)) // test: the Mac's frame cadence, not a sync
