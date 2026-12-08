@@ -213,7 +213,6 @@ jobs:
           --health-interval 1s
           --health-timeout 5s
           --health-retries 30
-    env:
     steps:
       - name: Point DATABASE_URL at the service's random host port
         env:
