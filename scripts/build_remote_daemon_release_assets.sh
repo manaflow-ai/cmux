@@ -134,7 +134,7 @@ trap 'rm -f "$ENTRIES_FILE"' EXIT
 BUILD_PIDS=()
 BUILD_LABELS=()
 for target in "${TARGETS[@]}"; do
-  read -r GOOS GOARCH <<<"$target"
+  read -r GOOS GOARCH < <(printf '%s\n' "$target")
   ASSET_NAME="cmuxd-remote-${GOOS}-${GOARCH}${SUFFIX_TAG}"
   OUTPUT_PATH="${OUTPUT_DIR}/${ASSET_NAME}"
 
@@ -165,7 +165,7 @@ fi
 # Assemble checksums and manifest entries in stable target order after every
 # parallel build succeeds. Parallel workers only write their own binary.
 for target in "${TARGETS[@]}"; do
-  read -r GOOS GOARCH <<<"$target"
+  read -r GOOS GOARCH < <(printf '%s\n' "$target")
   ASSET_NAME="cmuxd-remote-${GOOS}-${GOARCH}${SUFFIX_TAG}"
   OUTPUT_PATH="${OUTPUT_DIR}/${ASSET_NAME}"
   BUILD_PATH="${OUTPUT_DIR}/cmuxd-remote-${GOOS}-${GOARCH}.build"

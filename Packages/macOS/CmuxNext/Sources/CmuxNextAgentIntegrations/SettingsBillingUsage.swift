@@ -9,6 +9,11 @@ public import Foundation
 /// mapping (`planName`, the app passes `BillingStrings.planName`), so the page says "cmux NEXT Pro" as every
 /// other billing surface does. Every number is the server's.
 ///
+/// `account_usage` rides along: the Cloud control plane's `GET /v1/account/usage` answer as it is (the included
+/// models' quotas, the credit balance, the data tier's switch state, the packs), which the page's Inference &
+/// Credits rows draw. The app reads none of its fields, so the server changes them with no app release. A read
+/// that gave nothing leaves the field out and the card shows the rest.
+///
 /// No bundled CLI, or a failed run is one refusal, which the page draws as "couldn't
 /// load" with Retry. It reads only on the page's ask (mount and Retry); it never polls.
 ///
@@ -20,19 +25,26 @@ public final class SettingsBillingUsage: PageProvider {
 
     private let cli: @MainActor () async -> URL?
     private let planName: @MainActor (String) -> String?
+    private let accountUsage: @MainActor () async -> JSONValue?
     private let runCLI: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
 
-    /// `planName`: a plan id's product name (nil: keep the CLI's). `runCLI` is the bundled CLI's runner (a fake in tests).
+    /// `planName`: a plan id's product name (nil: keep the CLI's). `accountUsage`: the control plane's account usage,
+    /// nil when it could not be read. `runCLI` is the bundled CLI's runner (a fake in tests).
     public init(cli: @escaping @MainActor () async -> URL?, planName: @escaping @MainActor (String) -> String? = { _ in nil },
+                accountUsage: @escaping @MainActor () async -> JSONValue? = { nil },
                 runCLI: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run) {
         self.cli = cli
         self.planName = planName
+        self.accountUsage = accountUsage
         self.runCLI = runCLI
     }
 
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard op == Self.summaryOp else { throw PageError.unknownOp(op) }
         guard let cli = await cli() else { throw Self.unavailable("no bundled cmux CLI") }
+        // Both reads start together: the card waits for the slower one, not their sum.
+        let readUsage = accountUsage
+        async let usage = readUsage()
         let reply = try? await runCLI(cli, ["--json", "billing", "usage"])
         guard let reply, reply.0 == 0, let summary = SettingsIntegrationsHub.lastLine(reply.1),
               summary["plan_id"] != nil else {
@@ -40,7 +52,14 @@ public final class SettingsBillingUsage: PageProvider {
             throw PageError(code: failure?["error"]?["code"]?.stringValue ?? "cmux.page.unavailable",
                             message: failure?["error"]?["message"]?.stringValue ?? "billing usage did not answer")
         }
-        return Self.named(summary, planName)
+        return Self.with(accountUsage: await usage, in: Self.named(summary, planName))
+    }
+
+    /// The summary with `account_usage` when the control plane answered one (an object); otherwise as it is.
+    static func with(accountUsage usage: JSONValue?, in summary: JSONValue) -> JSONValue {
+        guard case .object(var fields) = summary, let usage, usage.objectValue != nil else { return summary }
+        fields["account_usage"] = usage
+        return .object(fields)
     }
 
     /// The summary with `plan_name` from `planName` when the account has a plan.

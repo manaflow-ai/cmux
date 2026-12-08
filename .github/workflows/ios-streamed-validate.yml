@@ -113,11 +113,11 @@ jobs:
               { mkdir -p /usr/local/bin && ln -sf "$COMP" /usr/local/bin/idb_companion; } || true
           fi
           echo "idb_companion: ${COMP:-<not found>} ; /usr/local/bin symlink: $(ls -l /usr/local/bin/idb_companion 2>/dev/null || echo none)"
-          # fb-idb (the `idb` CLI, requires-python >=3.10) goes into a dedicated venv on the fleet's
-          # pinned Python (3.15: cmuxterm-hq scripts/lib/pinned-python, ~/.local/bin/python3.15), and
-          # that venv's bin goes on PATH for later steps, so `idb` resolves the same on every host.
-          IDB_PY="$HOME/.local/bin/python3.15"
-          [ -x "$IDB_PY" ] || IDB_PY="$(command -v python3.15 || true)"
+          # fb-idb (the `idb` CLI, requires-python >=3.10) goes into a dedicated venv on a Python 3.15 picked
+          # at run time: the first python3.15 on PATH, else uv's (`uv python find` also finds one uv installed
+          # earlier), else Homebrew's. No home folder's interpreter path is named (tests/test_hook_python.py).
+          # That venv's bin goes on PATH for later steps, so `idb` resolves the same on every host.
+          IDB_PY="$(command -v python3.15 || true)"
           if [ -z "$IDB_PY" ] && command -v uv >/dev/null 2>&1; then
             uv python install 3.15 >/dev/null 2>&1 || true
             IDB_PY="$(uv python find 3.15 2>/dev/null || true)"
@@ -316,8 +316,8 @@ jobs:
           # workspace shells (and the agents they run) inherit it.
           # No team login or other model route left in the GUI environment from an
           # earlier job on a reused runner: the stub run sends only its throwaway login.
-          for key in CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL \
-            CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX ANTHROPIC_CUSTOM_HEADERS; do
+          for key in CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_CUSTOM_HEADERS \
+            CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX ANTHROPIC_BASE_URL; do  # no-llm-ok: clears any model route before the stub run
             launchctl unsetenv "$key" 2>/dev/null || true
           done
           # The shared model stub on loopback, for as long as this step runs.
@@ -331,7 +331,7 @@ jobs:
           [ -s "$STUB_DIR/ready.json" ] || { echo "::error::the model stub did not start ($(command -v python3))"; cat "$STUB_DIR/out.txt"; exit 1; }
           STUB_URL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$STUB_DIR/ready.json")"
           echo "model stub on $STUB_URL"
-          launchctl setenv ANTHROPIC_BASE_URL "$STUB_URL"
+          launchctl setenv ANTHROPIC_BASE_URL "$STUB_URL"  # no-llm-ok: the local model stub on loopback
           # A throwaway bearer login: Claude Code signs in without the team's login.
           STUB_LOGIN="stub-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
           launchctl setenv ANTHROPIC_AUTH_TOKEN "$STUB_LOGIN"
@@ -402,7 +402,7 @@ jobs:
           rm -f "$HOME/.secrets/cmuxterm-dev.env"
           rmdir "$HOME/.secrets" 2>/dev/null || true
           launchctl unsetenv CLAUDE_CODE_OAUTH_TOKEN 2>/dev/null || true
-          launchctl unsetenv ANTHROPIC_BASE_URL 2>/dev/null || true
+          launchctl unsetenv ANTHROPIC_BASE_URL 2>/dev/null || true  # no-llm-ok: removes the stub route
           launchctl unsetenv ANTHROPIC_AUTH_TOKEN 2>/dev/null || true
           launchctl unsetenv ANTHROPIC_API_KEY 2>/dev/null || true
           # The model stub this job started (its own pid, recorded at start).

@@ -213,6 +213,43 @@ fn no_socket_is_not_sent_and_a_silent_prompt_is_unsure() {
     ));
 }
 
+/// cmux#73990: the machine's daemon took the link connection and never answered the attach; the send waited its
+/// whole 10 s before the exec route sent the prompt. A step before the prompt now gives up at
+/// [`BEFORE_PROMPT_WAIT`], as NotSent (the prompt never went), however long the send's own wait.
+#[test]
+fn an_attach_that_never_answers_is_not_sent_within_the_before_prompt_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("silent-attach.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut lines = BufReader::new(stream);
+        let mut line = String::new();
+        let mut held = Vec::new();
+        while lines.read_line(&mut line).unwrap_or(0) > 0 {
+            let request: Value = serde_json::from_str(line.trim()).unwrap();
+            line.clear();
+            if request["cmd"] == "identify" {
+                let data = json!({"capabilities": [ATTACH]});
+                writeln!(writer, "{}", json!({"id": request["id"], "ok": true, "data": data}))
+                    .unwrap();
+            } else {
+                held.push(request);
+            }
+        }
+    });
+    let began = Instant::now();
+    let sent = send(&path, 7, &[], Some(("p1", "x")), Duration::from_secs(10));
+    let took = began.elapsed();
+    assert!(matches!(sent, Err(SendFailure::NotSent(_))), "{sent:?}");
+    assert!(took >= BEFORE_PROMPT_WAIT, "{took:?}");
+    assert!(
+        took < BEFORE_PROMPT_WAIT + Duration::from_secs(2),
+        "gave up in {took:?}, not the send's 10 s"
+    );
+}
+
 /// A daemon that serves `capabilities`, refuses the command `refuse`, and hands back every request it read.
 fn recording(
     capabilities: &'static [&'static str],

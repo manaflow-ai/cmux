@@ -142,13 +142,6 @@ import Testing
                                    .output(TerminalReclaimHold.reset), .output(Data("vim".utf8))])
     }
 
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
-    }
-
     @Test func aPageThatIsShownNeverHoldsTheMacsGrid() {
         let (session, box) = shownAtPhoneGrid()
         // Another device sets a wider grid while this page is on screen:

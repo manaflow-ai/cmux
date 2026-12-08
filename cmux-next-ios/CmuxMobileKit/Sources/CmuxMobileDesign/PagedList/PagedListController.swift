@@ -1644,11 +1644,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     // MARK: Scrolling
 
-    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
-                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        pullToRefresh?.willEndDragging(targetContentOffset: targetContentOffset)
-    }
-
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         scrollDepth += 1
         defer { scrollDepth -= 1 }
@@ -1765,7 +1760,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        pullToRefresh?.endedDecelerating()
         settleOnNewest()
         takePlace()
         probe?.scrolling?(false)

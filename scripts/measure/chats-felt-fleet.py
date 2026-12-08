@@ -251,7 +251,8 @@ def main():
     app = next((a for a in ("/Applications/cmux NIGHTLY.app", os.path.expanduser("~/Applications/cmux NIGHTLY.app"))
                 if os.path.exists(os.path.join(a, "Contents", "Info.plist"))), None)
     report = {"schema": "chats-felt-nightly/fleet-v1", "mode": "fleet", "sizes": sizes, "seconds": seconds, "drive_scroll": drive,
-              "cpu_load": cpu, "keys": keys, "key_interval_ms": key_interval, "request_120hz": request_120hz(),
+              "cpu_load": cpu, "keys": keys, "key_interval_ms": key_interval,
+              "in_tree_requested": "off" if keys > 0 else "keep", "request_120hz": request_120hz(),
               "facts": display_facts(vdisplay_line)}
     if not app:
         report["error"] = "no cmux NIGHTLY.app installed"
@@ -279,6 +280,11 @@ def main():
         def prepare(env):
             env["ACPMUX_HOME"], env["ACPMUX_SOCKET"] = daemon.home, daemon.sock
             env.pop("CMUX_NEXT_NO_ACTIVATE", None)  # a fleet Mac's screen: the chat window is key, so the scroll lands in it
+            if keys > 0:
+                # perf.drive.keys types into the chat's own page window (PerfKeyDriver: a key window with a parent),
+                # which exists only with in-tree Chromium pages off, and they are on by default. A Release NIGHTLY
+                # has no debug.cef to read the mode back, so the report names what was asked (in_tree_requested).
+                env["CMUX_IN_TREE_PAGES"] = "0"
 
         def rpc(sock, method, params=None, timeout=60.0):
             import socket as s

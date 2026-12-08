@@ -50,15 +50,29 @@ pub(crate) fn open(socket: &Path, within: Duration) -> io::Result<Opened> {
     let deadline = Instant::now() + within;
     let runtime =
         tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build()?;
-    let upgraded = runtime.block_on(bounded(deadline, async {
-        let (reader, writer) = tokio::net::UnixStream::connect(socket).await?.into_split();
-        tokio_list::open(reader, writer).await
-    }))?;
+    let upgraded = block_on(
+        &runtime,
+        bounded(deadline, async {
+            let (reader, writer) = tokio::net::UnixStream::connect(socket).await?.into_split();
+            tokio_list::open(reader, writer).await
+        }),
+    )?;
     Ok(match upgraded {
         Upgraded::List(connection) => Opened::List(Source { runtime, connection, deadline }),
         // The halves are dropped here: the v1 path opens its own connection.
         Upgraded::Fallback { .. } => Opened::V1,
     })
+}
+
+/// `work` run to its end on `runtime`, its state on the heap. The callers run on std threads with
+/// small stacks (the attach worker's is 256 KiB, `agent_session_attach.rs` `THREAD_STACK_BYTES`), and
+/// a list read's future is large: the connection's reads keep 16 KiB buffers across their awaits.
+/// Handed to `block_on` by value, each layer of tokio's current-thread scheduler held a copy of it on
+/// the stack (frames of 50 to 88 KiB each), so an attach that read its chat's kin overflowed the
+/// worker's stack and aborted the whole daemon, at every attach of that chat (cmux#74023). Boxed, the
+/// scheduler moves a pointer.
+fn block_on<T>(runtime: &tokio::runtime::Runtime, work: impl Future<Output = T>) -> T {
+    runtime.block_on(Box::pin(work))
 }
 
 /// `work`, or a timeout error at `deadline`.
@@ -79,15 +93,18 @@ impl Source {
         mut each: impl FnMut(Vec<Summary>) -> ControlFlow<()>,
     ) -> io::Result<()> {
         let Self { runtime, connection, deadline } = self;
-        runtime.block_on(bounded(*deadline, async {
-            let mut reading = connection.read(Read::Walk { view, filter }).await?;
-            while let Some(page) = reading.next().await? {
-                if each(page.rows).is_break() {
-                    break;
+        block_on(
+            runtime,
+            bounded(*deadline, async {
+                let mut reading = connection.read(Read::Walk { view, filter }).await?;
+                while let Some(page) = reading.next().await? {
+                    if each(page.rows).is_break() {
+                        break;
+                    }
                 }
-            }
-            Ok(())
-        }))
+                Ok(())
+            }),
+        )
     }
 }
 
@@ -144,21 +161,26 @@ impl Family for Source {
         each: &mut dyn FnMut(FamilyPage) -> ControlFlow<()>,
     ) -> io::Result<()> {
         let Self { runtime, connection, deadline } = self;
-        runtime.block_on(bounded(*deadline, async {
-            let mut reading = connection.read(Read::Family { root: root.clone(), cold }).await?;
-            while let Some(page) = reading.next().await? {
-                let deeper = page
-                    .deeper
-                    .iter()
-                    .map(|key| RowKey::new(&*key.origin, &*key.chat_id))
-                    .collect();
-                let page = FamilyPage { rows: page.rows, cold_unread: page.cold_unread, deeper };
-                if each(page).is_break() {
-                    break;
+        block_on(
+            runtime,
+            bounded(*deadline, async {
+                let mut reading =
+                    connection.read(Read::Family { root: root.clone(), cold }).await?;
+                while let Some(page) = reading.next().await? {
+                    let deeper = page
+                        .deeper
+                        .iter()
+                        .map(|key| RowKey::new(&*key.origin, &*key.chat_id))
+                        .collect();
+                    let page =
+                        FamilyPage { rows: page.rows, cold_unread: page.cold_unread, deeper };
+                    if each(page).is_break() {
+                        break;
+                    }
                 }
-            }
-            Ok(())
-        }))
+                Ok(())
+            }),
+        )
     }
 }
 

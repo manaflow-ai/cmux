@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture commands, not shipped UI.
 // A running tray command line is never a clipped word (Leo, 2026-11-04, on lines reading "Command
-// hold" and "Command review result": "wtf are these holds"). The commands are the Claude Monitor
+// hold" and "Command review result": "what are these holds"). The commands are the Claude Monitor
 // calls from that tray: `sleep 840; echo t` named "hold" and a wait for a file named "review result".
 import { describe, expect, test } from "bun:test";
 import { setPaneLanguage, translate } from "../src/agent-session/acpmux/i18n";

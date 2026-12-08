@@ -13,7 +13,7 @@ import Testing
 ///
 /// A window enters a live resize through AppKit's notification, which a test posts to a private
 /// center for its own window (`LiveResizePerWindowTests.tracked`). Every test is synchronous.
-@MainActor @Suite(.serialized, .closesItsWindows) struct LiveResizeChildWindowTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct LiveResizeChildWindowTests {
     /// A window and a panel attached to it the way `WindowOverlayHost` attaches its overlay panel.
     @MainActor final class Family {
         /// Made at once (`defer: false`), as the app's windows are when a panel attaches to them.

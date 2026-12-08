@@ -1,7 +1,6 @@
 import { type Dispatch, type RefObject, type SetStateAction } from "react";
 import { type ComposerAttachment } from "../attachments";
 import { callNative } from "../callNative";
-import { type CloudComposeReservation } from "../cloudComposeReservation";
 import { type useChatCloudEnvironment } from "../chatCloudEnvironment";
 import { type useChatCloudOptions } from "../cloudOptions/chatCloudOptions";
 import { currentCloudPlan, readCloudPlanFresh } from "../cloudMachines";
@@ -16,7 +15,6 @@ import {
   type CloudStart,
   type CloudStartAnswer,
   type cloudSendAfterCheck,
-  type grantedCloudStart,
   heldPromptShown,
   cloudPageFolderBack,
 } from "../cloudRun";
@@ -118,9 +116,8 @@ export interface CloudSendDeps {
   cloudOptions: ReturnType<typeof useChatCloudOptions>;
   cloudDraftMachineID: RefObject<string | null | undefined>;
   cloudSwitchTeam: ReturnType<typeof cloudStartTeam>;
-  cloudReservation: CloudComposeReservation;
   cloudStartKeys: ReturnType<typeof makeCloudStartKeys>;
-  startCloud: ReturnType<typeof grantedCloudStart>;
+  startCloud: (start: CloudStart, key?: string) => Promise<CloudStartAnswer> | undefined;
   harnessSwitch: HarnessSwitch;
   notices: PaneNotices;
   cancelCloudSignIn: () => void;
@@ -174,8 +171,6 @@ export function sendToCloudWith(
     cloudSwitchTeam,
     emptyLocalChat,
     snapshot,
-    cloudReservation,
-    cloudStartKeys,
     beginCloudSend,
   } = deps;
   const refused = cloudPageRefusal({ offerable: cloudOfferable, checked: sandbox.checked });
@@ -244,7 +239,7 @@ export function sendToCloudWith(
   const environment = cloudEnvironment.forSend(start.environment ?? optionsEnvironment, retryEnvironment);
   const machine = cloudDraftMachineID.current;
   const team = cloudSwitchTeam.forSend() ?? optionsTeam;
-  const unreserved: CloudStart = {
+  const request: CloudStart = {
     task: text,
     attachments,
     ...options,
@@ -255,16 +250,6 @@ export function sendToCloudWith(
     // The empty chat this start replaces: the host closes this tab with it once the Cloud chat opens.
     ...(emptyLocalChat && snapshot.sessionId ? { replacesChat: snapshot.sessionId } : {}),
   };
-  // The compose's warm machine goes only with the Send it first went with (or that Send's retry,
-  // the same start key): after a refused start, another prompt from this page would be refused
-  // by the platform as `409 reservation.bound` (cloudComposeReservation.ts `handoff`).
-  // A picked size or snapshot needs its own machine: the compose's warm one is the default size, fresh.
-  const ownMachine = Boolean(machine || options.size || options.snapshot);
-  if (ownMachine) cloudReservation.abandon();
-  const reservationKey = ownMachine
-    ? undefined
-    : cloudReservation.handoff(environment, cloudStartKeys.keyFor(unreserved));
-  const request: CloudStart = { ...unreserved, ...(reservationKey ? { reservationKey } : {}) };
   // A page's send leaves the page: its draft comes back in the chat composer, compared there.
   const preserved = fromPage || heldStillShown === false ? undefined : composerHandle.current?.draft();
   const started = beginCloudSend(request, false, preserved, fromPage);
@@ -307,7 +292,6 @@ export function beginCloudSendWith(
     setCloudStartsEnded,
     heldBack,
     runCloudHere,
-    cloudReservation,
     cloudRetryFolder,
     restoreCloudPageFolder,
     cloudFolderMark,
@@ -367,8 +351,7 @@ export function beginCloudSendWith(
       setCloudStart((current) => cloudStartEnded(current, key, answer));
       return Promise.resolve(answer);
     }
-    // The first send's compose reservation was handed off with it; the resumed send asks for none.
-    const { reservationKey: _spentReservation, ...resumed } = request;
+    const resumed = request;
     // The prompt is the start's message again, as on the first Send: it leaves the composer, and
     // what was typed after it (a failed start's) stays, so the composer holds only new text while
     // the start runs. A failed or cancelled start puts the prompt back in front of it.
@@ -465,9 +448,6 @@ export function beginCloudSendWith(
       runCloudHere(key);
       return;
     }
-    // A folder the host refused before binding the compose's reservation: that machine is given back now.
-    if (!answer.ok && answer.code === "cloud_folder_too_big" && request.reservationKey)
-      cloudReservation.returned(request.reservationKey);
     if (answer.ok) {
       cloudRetryFolder.current = undefined;
       // The chat opened on its machine: a pick's local session on this page (pickOnlyChat) is nobody's now.

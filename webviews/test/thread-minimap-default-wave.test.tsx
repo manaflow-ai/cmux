@@ -160,7 +160,11 @@ async function render(arms?: Record<string, string>) {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await nextFrame();
   });
+  // The reader scrolls up from the end with the wheel. A bare offset write with no input is no reader
+  // leaving: the view follows its latest row until one (VirtualTranscript.tsx `readerLeft`; "Following
+  // is reader intent, not proximity"), so it would settle straight back to the end.
   await act(async () => {
+    scroller.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -600, bubbles: true, cancelable: true }));
     scroller.scrollTop = 900;
     scroller.dispatchEvent(new dom.window.Event("scroll"));
     await nextFrame();

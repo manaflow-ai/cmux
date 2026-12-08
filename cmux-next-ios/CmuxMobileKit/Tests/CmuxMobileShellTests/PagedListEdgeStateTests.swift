@@ -62,14 +62,21 @@ import UIKit
             }
         }
 
-        /// The window y of item `item`'s top (the edge is item 0 of an `.up` list, the oldest row item 1).
+        /// The window y of item `item`'s top in the list's order: the edge (0), then the rows, oldest
+        /// first (1...).
         func top(_ item: Int) -> CGFloat? {
-            guard let attributes = list.layoutAttributesForItem(at: IndexPath(item: item, section: 0)) else { return nil }
+            guard let attributes = list.layoutAttributesForItem(at: path(item)) else { return nil }
             return list.convert(attributes.frame.origin, to: nil).y
         }
 
         func height(_ item: Int) -> CGFloat? {
-            list.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame.height
+            list.layoutAttributesForItem(at: path(item))?.frame.height
+        }
+
+        /// The edge is a section of its own above the rows' section (an `.up` list's older edge is
+        /// on top, `PagedListSectionKey.edge`), so item 0 is the edge and item n the rows' n-1.
+        private func path(_ item: Int) -> IndexPath {
+            item == 0 ? IndexPath(item: 0, section: 0) : IndexPath(item: item - 1, section: 1)
         }
 
         /// Drags to the oldest end (the edge in view at the top), as a finger does; `holding` keeps the

@@ -268,8 +268,7 @@ fn single_reads(workspaces: usize) {
         reads_of(&mux, &listed, panes[0]),
         &mut failures,
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(&root);
     assert!(failures.is_empty(), "{workspaces} workspaces: {failures:#?}");
 }

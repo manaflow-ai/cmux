@@ -216,8 +216,8 @@ build() {
   # selects it; see PRODUCT_PROFILES in product_input_identity.py, which also
   # documents the ordering.
   local -a schemes=() actions=()
-  read -r -a schemes <<<"$(python3 "$SCRIPT_DIR/product_input_identity.py" schemes)"
-  read -r -a actions <<<"$(python3 "$SCRIPT_DIR/product_input_identity.py" actions)"
+  read -r -a schemes < <(printf '%s\n' "$(python3 "$SCRIPT_DIR/product_input_identity.py" schemes)")
+  read -r -a actions < <(printf '%s\n' "$(python3 "$SCRIPT_DIR/product_input_identity.py" actions)")
   [ "${#schemes[@]}" -gt 0 ] || { echo "empty product profile scheme list" >&2; exit 1; }
   [ "${#schemes[@]}" -eq "${#actions[@]}" ] || { echo "product profile schemes and actions disagree" >&2; exit 1; }
   # shellcheck disable=SC2016 # Xcode expands $(TARGET_NAME), not the shell
@@ -249,7 +249,7 @@ build() {
   local -a fleet_cache_setting=()
   while IFS= read -r setting; do
     fleet_cache_setting+=("$setting")
-  done < <(bash "$SCRIPT_DIR/fleet-compilation-cache.sh")
+  done < <(CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash "$SCRIPT_DIR/fleet-compilation-cache.sh")
   # xcodebuild runs under the resolve's fixed environment (see resolve()), but
   # the app's script phases still need the caller's: PATH for cargo, rustup,
   # go and zig (the diff sidecar, wireguard-go, bundled

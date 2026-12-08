@@ -8,7 +8,10 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
+import { CLOUD_PLANS, isCloudPlanId } from "../../../agent-session/acpmux/cloudPlans";
+import { useT } from "../../../agent-session/acpmux/i18n";
 import { useStore } from "../context";
+import { BillingInference } from "./BillingInference";
 import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
 import { locale, t } from "../strings";
@@ -75,6 +78,12 @@ export function BillingCard() {
       }}
       onUpgrade={(plan) => void runBillingAction("palette.pro.upgrade", { plan, source: "settings" })}
       onManageBilling={() => void runBillingAction("billing.openPortal", {})}
+      // The billing page sells the packs (cmux.com's dashboard, Stripe Checkout); it is told which one was clicked.
+      onBuyCredits={(pack) => void runBillingAction("billing.openPortal", { credits: "any", pack, source: "settings" })}
+      // Seats are managed where the plan is paid for: the billing page, told which way.
+      onSeats={(change) => void runBillingAction("billing.openPortal", { seats: change, source: "settings" })}
+      // The agreement and its switch are Settings > Cloud's.
+      onSharedData={() => void (window.location.hash = "#/settings/cloud")}
     />
   );
 }
@@ -93,6 +102,9 @@ export type BillingCardViewProps = {
   onRetry(): void;
   onUpgrade?(plan: string): void;
   onManageBilling?(): void;
+  onBuyCredits?(pack: string): void;
+  onSeats?(change: "add" | "remove"): void;
+  onSharedData?(): void;
 };
 
 const METER_TITLE: Record<BillingMeter["id"], string> = {
@@ -101,11 +113,15 @@ const METER_TITLE: Record<BillingMeter["id"], string> = {
   memory: "settingsPage.billing.meter.memory",
   saved_machines: "settingsPage.billing.meter.savedMachines",
   spend_past_plan: "settingsPage.billing.meter.spendPastPlan",
+  ai_models: "settingsPage.billing.meter.aiModels",
 };
 
 function amount(unit: BillingMeter["unit"], value: number): string {
   const language = locale();
   if (unit === "usd") return intl.NumberFormat(language, { style: "currency", currency: "USD" }).format(value);
+  // Plan credits (the AI models a plan includes): whole numbers, worded by the catalog.
+  if (unit === "credits")
+    return t("settingsPage.billing.credits", intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(value));
   // Hours and gigabytes are worded by Intl in the page's language: no catalog string to keep.
   const style = unit === "hours" ? { unit: "hour" } : unit === "gib" ? { unit: "gigabyte" } : null;
   return intl
@@ -184,7 +200,11 @@ export function BillingCardView({
   onRetry,
   onUpgrade,
   onManageBilling,
+  onBuyCredits,
+  onSeats,
+  onSharedData,
 }: BillingCardViewProps) {
+  const p = useT();
   const title = (
     <h3 className="group-title" id="billing-card-title">
       {t("settingsPage.billing.title")}
@@ -224,7 +244,19 @@ export function BillingCardView({
           "settingsPage.billing.periodEnds",
           intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(summary.period_end_ms)),
         );
-  const anyOver = summary.meters.some((meter) => meter.state === "over");
+  // Running low on anything the next plan has more of (a meter near or past its limit, a model quota four fifths
+  // used): the upgrade leads, where otherwise it is one quiet button among the others.
+  const runningLow =
+    summary.meters.some((meter) => meter.state === "over" || meter.state === "near") ||
+    (summary.account_usage?.bars ?? []).some((bar) => !bar.member && bar.limit > 0 && bar.used / bar.limit >= 0.8);
+  // The plan that lifts the limits: the summary's, else the one the account's own usage names (the plan whose
+  // included usage the rows below draw), so a plan with a way up always has its button.
+  const usageUpgrade = summary.account_usage?.plan.upgrade_to;
+  const upgradePlan = summary.upgrade_plan ?? (isCloudPlanId(usageUpgrade) ? usageUpgrade : null);
+  // The button names the plan it leads to where the page knows it ("Upgrade to cmux NEXT Pro").
+  const upgradeLabel = isCloudPlanId(upgradePlan)
+    ? p("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[upgradePlan].name })
+    : t("settingsPage.billing.upgrade");
   return (
     <section
       className="group"
@@ -255,15 +287,16 @@ export function BillingCardView({
                   {t("settingsPage.billing.choosePlan")}
                 </Button>
               )}
-              {summary.has_plan && summary.upgrade_plan && onUpgrade && (
+              {summary.has_plan && upgradePlan && onUpgrade && (
                 <Button
                   size="sm"
-                  variant={anyOver ? "solid" : "subtle"}
+                  variant={runningLow ? "solid" : "subtle"}
                   data-billing-action="upgrade"
+                  {...(runningLow ? { "data-billing-nudge": "" } : {})}
                   disabled={busy}
-                  onClick={() => onUpgrade(summary.upgrade_plan!)}
+                  onClick={() => onUpgrade(upgradePlan)}
                 >
-                  {t("settingsPage.billing.upgrade")}
+                  {upgradeLabel}
                 </Button>
               )}
               {summary.has_plan && onManageBilling && (
@@ -288,6 +321,15 @@ export function BillingCardView({
         {summary.meters.map((meter) => (
           <MeterRow key={meter.id} meter={meter} />
         ))}
+        {summary.account_usage && (
+          <BillingInference
+            usage={summary.account_usage}
+            busy={busy}
+            {...(onBuyCredits ? { onBuyCredits } : {})}
+            {...(onSeats ? { onSeats } : {})}
+            {...(onSharedData ? { onSharedData } : {})}
+          />
+        )}
         {summary.missing.length > 0 && (
           <div className="row settings-error-row" data-billing-partial="">
             <p className="row-error">{t("settingsPage.billing.partial")}</p>

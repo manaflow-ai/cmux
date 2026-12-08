@@ -45,7 +45,7 @@ start() {
   for _ in $(seq 1 600); do [[ -s "$work/port-$1" ]] && break; sleep 0.1; done
   [[ -s "$work/port-$1" ]] || { echo "FAIL: the $1 stub did not start:" >&2; sed 's/^/    | /' "$work/stub-$1.log" >&2; exit 1; }
 }
-fail() { echo "FAIL: $1; it printed:" >&2; sed 's/^/    | /' <<<"$out" >&2; exit 1; }
+fail() { echo "FAIL: $1; it printed:" >&2; sed 's/^/    | /' < <(printf '%s\n' "$out") >&2; exit 1; }
 
 start 502
 start sr2
@@ -55,7 +55,7 @@ sr2="http://127.0.0.1:$(cat "$work/port-sr2")"
 status=0
 out="$(python3 -I "$tool" probe --url "$bad" --timeout 10 2>&1)" || status=$?
 [[ "$status" == 3 ]] || fail "a route whose requests answer 502 probes with exit $status, not 3"
-grep -q 'FIRST-TURN-COST the route .* answered 502' <<<"$out" || fail "no line names the 502"
+grep -q 'FIRST-TURN-COST the route .* answered 502' < <(printf '%s\n' "$out") || fail "no line names the 502"
 
 status=0
 out="$(python3 -I "$tool" probe --url "$sr2" --timeout 10 2>&1)" || status=$?
@@ -74,5 +74,5 @@ PY
 status=0
 out="$(python3 -I "$tool" count "$work/run" --url "$sr2" --limit 50000 2>&1)" || status=$?
 [[ "$status" == 0 ]] || fail "count exits $status"
-grep -q '"source": "count_tokens"' <<<"$out" || fail "count fell back to the estimate: the user agent was not forwarded"
+grep -q '"source": "count_tokens"' < <(printf '%s\n' "$out") || fail "count fell back to the estimate: the user agent was not forwarded"
 echo "PASS first-turn-cost route probe (502 behind a 200 ready fails fast; Claude Code's user agent reaches SR2)"

@@ -12,8 +12,7 @@ nonisolated enum PromptThemeFile {
     /// Experiments > Themed Floating Prompts is off, the default): removes the file this app wrote, so cmux Remote
     /// draws its prompts as it did before (``PromptTheme/load(from:)`` is nil).
     static func publish(_ tokens: ThemeTokens, enabled: Bool) {
-        guard !BuildStatePaths.current.ownsState,
-              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+        guard !BuildStatePaths.current.ownsState, !TestProcess.isCurrent,
               let url = PromptTheme.defaultURL else { return }
         guard enabled else {
             // task-owner: one small remove when the switch is off; a later publish writes the file again

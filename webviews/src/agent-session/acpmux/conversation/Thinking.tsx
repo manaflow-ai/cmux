@@ -1,5 +1,5 @@
 // "Thinking 4s": a running turn before its first output, with the time since the prompt (`since`),
-// ticking each second. No mark blinks before it (Leo, 2026-10-20: "wtf have we removed this yet");
+// ticking each second. No mark blinks before it (Leo, 2026-10-20: "have we removed this yet");
 // the word carries the motion: a theme-accent light band sweeps across it (`is-shimmer`,
 // conversation.css), still under Reduce Motion and the static status look. Before the turn, while
 // the prompt waits for its agent, the line already reads "Thinking" with no start status and no
@@ -41,6 +41,7 @@ import { thinkingIndicatorSlot, type ThinkingIndicatorProps } from "../../../slo
 import { DefaultThinkingIndicator } from "../../../slots/thinkingIndicator/DefaultThinkingIndicator";
 import { formatDuration, spanDuration } from "./turns";
 import { WaitingOnContext } from "./waitingOn";
+import { LiveLinkLine } from "./LiveLinkLine";
 import { LiveReconnectingContext } from "./reconnectingLine";
 import { usePageNow as useTicking } from "../../../ui/pageClock";
 import { WorkingCountsContext, workingParts } from "./workingForModel";
@@ -860,11 +861,7 @@ function ThinkingLine({
         data-lead-slot
         data-reconnecting=""
       >
-        <output className={`cv-thinking ${SHIMMER_CLASS}`}>
-          <span className="cv-shimmer__row">
-            <LiveShimmer label={reconnecting} />
-          </span>
-        </output>
+        <LiveLinkLine label={reconnecting} className="cv-thinking" />
       </div>
     );
   }

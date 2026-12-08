@@ -240,7 +240,7 @@ extension CloudGitHubCompletion {
 }
 
 /// The app's own GitHub panel (CmuxNextAccounts `GitHubInstallSheet`): which pages open in it, which return ends it, which
-/// goes on, and how the app finishes it. Leo, 2026-11-25: "you're already in the app. so it shouldnt say shit".
+/// goes on, and how the app finishes it. Leo, 2026-11-25: "you're already in the app. so it shouldnt say stuff".
 extension CloudGitHubCompletion {
     /// A github.com page over https (the App's install page, its account chooser, an installation's settings).
     public static func opensInApp(_ url: URL) -> Bool {

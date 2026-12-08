@@ -502,8 +502,7 @@ fn persistent_provider_managed_mux_keeps_registry_durable_and_lifecycle_guarded(
     });
     let error = recovered.close_workspace_at_revision(1, None).unwrap_err();
     assert!(error.to_string().contains("provider-managed workspace directly"));
-    recovered.shutdown();
-    drop(recovered);
+    stop_test_daemon(recovered);
     std::fs::remove_dir_all(root).unwrap();
 }
 

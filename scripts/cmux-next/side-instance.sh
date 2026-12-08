@@ -242,9 +242,10 @@ clear_state() {
 # so the app keeps its session there: CmuxAuthRuntime FallbackTokenStore), never another build's: a copy
 # never reuses the NIGHTLY's session (skills/cmux-dev-workflow/references/dev-build-spaces.md).
 kept="$root/.kept-sign-in/$name"
-# BUNDLE: set the identity's credentials.json files aside in $kept, with the bundle id they belong to.
+# BUNDLE: set the identity's credentials.json files (and the copy's config/cmux-next.json, e.g. Cloud
+# toggle and AutoCloud settings) aside in $kept, with the bundle id they belong to.
 keep_sign_in() {
-  local bundle="$1" base rel file
+  local bundle="$1" base rel file kept_any=""
   [[ "$bundle" == *.side-"$name"-* ]] || die "unexpected bundle id $bundle"
   rm -rf "$kept"
   for base in "$HOME/Library/Application Support/cmux-next/$bundle" "$HOME/Library/Application Support/cmux/$bundle"; do
@@ -253,25 +254,42 @@ keep_sign_in() {
       rel="${file#"$HOME/"}"
       (umask 077; mkdir -p "$kept/files/$(dirname "$rel")")
       cp -p "$file" "$kept/files/$rel"
+      kept_any=1
     done < <(find "$base" -name credentials.json -type f -print0)
   done
-  if [[ -d "$kept/files" ]]; then
+  if [[ -f "$dir/config/cmux-next.json" ]]; then
+    (umask 077; mkdir -p "$kept/config")
+    cp -p "$dir/config/cmux-next.json" "$kept/config/cmux-next.json"
+    kept_any=1
+  fi
+  if [[ -n "$kept_any" ]]; then
     chmod 700 "$root/.kept-sign-in" "$kept"
     printf '%s\n' "$bundle" >"$kept/bundle"
-    echo "$name: kept its sign-in for its next make"
+    if [[ -d "$kept/files" ]]; then
+      echo "$name: kept its sign-in for its next make"
+    else
+      echo "$name: kept its settings for its next make"
+    fi
   fi
 }
-# BUNDLE: put a kept session back when it belongs to BUNDLE; a kept session never goes to another identity.
+# BUNDLE: put a kept session (and config/cmux-next.json) back when it belongs to BUNDLE; never to another identity.
 restore_sign_in() {
   local bundle="$1" file rel
   [[ -f "$kept/bundle" ]] || { rm -rf "$kept"; return 0; }
   if [[ "$(cat "$kept/bundle")" == "$bundle" ]]; then
-    while IFS= read -r -d '' file; do
-      rel="${file#"$kept/files/"}"
-      (umask 077; mkdir -p "$HOME/$(dirname "$rel")")
-      cp -p "$file" "$HOME/$rel"
-    done < <(find "$kept/files" -type f -print0)
-    echo "$name: signed in as before (its own session, kept from its last copy)"
+    if [[ -d "$kept/files" ]]; then
+      while IFS= read -r -d '' file; do
+        rel="${file#"$kept/files/"}"
+        (umask 077; mkdir -p "$HOME/$(dirname "$rel")")
+        cp -p "$file" "$HOME/$rel"
+      done < <(find "$kept/files" -type f -print0)
+      echo "$name: signed in as before (its own session, kept from its last copy)"
+    fi
+    if [[ -f "$kept/config/cmux-next.json" ]]; then
+      mkdir -p "$dir/config"
+      cp -p "$kept/config/cmux-next.json" "$dir/config/cmux-next.json"
+      echo "$name: kept its settings from its last copy"
+    fi
   fi
   rm -rf "$kept"
 }
@@ -433,6 +451,7 @@ case "$cmd" in
     bundle="$original.side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
     scheme="cmux-side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
     plist_set "$plist" CFBundleIdentifier "$bundle"
+    plist_set "$plist" CrProductDirName "$bundle/Chromium"
     plist_set "$plist" CFBundleName "$label"
     plist_set "$plist" CFBundleDisplayName "$label"
     # No updates: the updater stays off without a feed key, so the copy never turns back into the

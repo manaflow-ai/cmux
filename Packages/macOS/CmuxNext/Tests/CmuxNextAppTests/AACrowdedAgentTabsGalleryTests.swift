@@ -42,7 +42,7 @@ import Testing
         #expect(tar.terminationStatus == 0)
     }
 
-    static func render(_ variant: TabBarPlaygroundVariant, dark: Bool) throws -> CGImage {
+    static func render(_ variant: TabBarPlaygroundVariant, dark: Bool, tabCount: Int = tabCount) throws -> CGImage {
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

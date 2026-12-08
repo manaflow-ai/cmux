@@ -17,8 +17,10 @@
 //! made. Over the 24 hours before this guard, the only senders past the limit were the stale
 //! boot hooks; the fleet's own tools peaked at 6 sessions, each with its own text.
 //!
-//! The record is in memory, one per daemon ([`record`]), and bounded: [`MAX_TEXTS`] texts, the
-//! oldest dropped.
+//! The record is in memory, one per daemon (`Hub::script_fanout`), and bounded: [`MAX_TEXTS`]
+//! texts, the oldest dropped. It lives on the hub, not in a process static, so each test's hub
+//! counts only its own sends: one static made every outbox test that sends the same text to a
+//! far session share one count, and the ninth such test was refused.
 //!
 //! [`check`] is the send-side gate: both ways a send leaves call it, `send_queue` (`outbox.rs`
 //! `queue`: every `--no-wait`, classed and agent send) and a waiting `session/prompt` to a peer's
@@ -112,12 +114,6 @@ impl Fanout {
     }
 }
 
-/// This daemon's record.
-fn record() -> &'static StdMutex<Fanout> {
-    static RECORD: std::sync::OnceLock<StdMutex<Fanout>> = std::sync::OnceLock::new();
-    RECORD.get_or_init(Default::default)
-}
-
 /// The text of a `session/prompt` request's text blocks, which the record counts by.
 pub(crate) fn prompt_text(request: &serde_json::Value) -> String {
     request
@@ -155,8 +151,11 @@ pub(super) fn check(hub: &Hub, conn: &Conn, request: &Value, target: &str) -> Re
     };
     let key = text_key(&prompt_text(request));
     let now = crate::store::now_ms();
-    let admitted =
-        record().lock().unwrap_or_else(|e| e.into_inner()).admit(&key, target, &machine, now);
+    let admitted = hub
+        .script_fanout
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .admit(&key, target, &machine, now);
     admitted.map_err(|refused| {
         tracing::warn!(
             target,

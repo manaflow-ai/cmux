@@ -492,7 +492,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("../scripts/ci/guards_new_reds.py ../scripts/ci/webviews_test_history.py", text)
         self.assertIn("printf '{}\\n' > \"$BASE_RESULTS\"", text)
         self.assertNotIn('cp "$HEAD_RESULTS" "$BASE_RESULTS"', text)
-        self.assertIn('CMUX_WEB_TEST_FILES="$(cat "$files")"', text)
+        self.assertIn('CMUX_WEB_TEST_FILES_FROM="$files"', text)
         shard = text[text.index("  react-apps-check-shard:"):text.index("  react-doctor:")]
         self.assertIn("fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}", shard)
 

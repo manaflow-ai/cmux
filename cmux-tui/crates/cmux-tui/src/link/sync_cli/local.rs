@@ -32,9 +32,8 @@
 //! A symlink whose target stays inside the folder goes as a symlink
 //! ([`super::links`]); other symlinks, special files and names the machine
 //! cannot hold (control characters, over 255 bytes, not UTF-8) are skipped. Every skip is
-//! named with why ([`Skips`]), except the git path's non-UTF-8 paths,
-//! which are counted. A git copy names what git ignores the same way (`node_modules/`, once, as
-//! the folder; at most [`skips::IGNORED_LISTED`] named, the count covers the rest).
+//! named with why ([`Skips`]), except non-UTF-8 git paths (counted). A git copy names ignored
+//! paths the same way (`node_modules/`, once; at most [`skips::IGNORED_LISTED`] named).
 
 use cmux_process::Command;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -42,6 +41,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
+use ignore::gitignore::Gitignore;
 
 use super::place;
 use super::skips::{self, Skips, Why};
@@ -270,7 +270,7 @@ pub(super) fn listed(
 
 #[path = "local_projection.rs"]
 mod projection;
-pub(super) use projection::listed_projection;
+pub(super) use projection::{harness, worktree_root};
 
 /// Whether `relative` is a repository's own state (`.git` or inside one, at any depth).
 pub(super) fn in_history(relative: &str) -> bool {
@@ -455,7 +455,7 @@ fn note_ignored(set: &mut LocalSet, folder: &Path) {
 
 /// The `.gitignore` files of `top` and the folders below it down to `dir` (outermost first), for
 /// a folder outside git: the rules a copy honours there.
-fn plain_ignores(top: &Path, dir: &Path) -> Vec<ignore::gitignore::Gitignore> {
+pub(super) fn plain_ignores(top: &Path, dir: &Path) -> Vec<Gitignore> {
     let mut found = Vec::new();
     let mut at = top.to_path_buf();
     let below = dir.strip_prefix(top).unwrap_or(Path::new(""));
@@ -470,7 +470,7 @@ fn plain_ignores(top: &Path, dir: &Path) -> Vec<ignore::gitignore::Gitignore> {
 }
 
 /// `dir`'s own `.gitignore` as rules, when it is a regular file (never a symlink) of a sane size.
-fn read_gitignore(dir: &Path) -> Option<ignore::gitignore::Gitignore> {
+pub(super) fn read_gitignore(dir: &Path) -> Option<Gitignore> {
     let file = dir.join(".gitignore");
     let meta = std::fs::symlink_metadata(&file).ok()?;
     if !meta.file_type().is_file() || meta.len() > 1 << 20 {
@@ -482,7 +482,7 @@ fn read_gitignore(dir: &Path) -> Option<ignore::gitignore::Gitignore> {
 }
 
 /// Whether the innermost `.gitignore` of `ignores` that has a say on `path` ignores it.
-fn ignored_by(ignores: &[ignore::gitignore::Gitignore], path: &Path, folder: bool) -> bool {
+pub(super) fn ignored_by(ignores: &[Gitignore], path: &Path, folder: bool) -> bool {
     for gitignore in ignores.iter().rev() {
         match gitignore.matched(path, folder) {
             ignore::Match::Ignore(_) => return true,
@@ -652,7 +652,7 @@ const ALTERNATES_DEPTH: usize = 5;
 /// The object folders `objects` borrows from (`info/alternates`), and the
 /// ones those borrow from in turn, each once, nearest first. A path in an
 /// alternates file is absolute or relative to the object folder holding it.
-fn borrowed_objects(objects: &Path) -> anyhow::Result<Vec<PathBuf>> {
+pub(super) fn borrowed_objects(objects: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut seen: BTreeSet<PathBuf> =
         BTreeSet::from([std::fs::canonicalize(objects).unwrap_or_else(|_| objects.into())]);
     let mut found = Vec::new();
@@ -725,7 +725,7 @@ fn unquote(line: &[u8]) -> Vec<u8> {
 /// Whether a file of a borrowed object folder (by its path in the folder)
 /// stays here: its own alternates and the indexes that describe only its
 /// packs or commits (the repository's own describe the copy).
-fn borrowed_skipped(relative: &str) -> bool {
+pub(super) fn borrowed_skipped(relative: &str) -> bool {
     matches!(
         relative,
         "info/alternates"
@@ -742,7 +742,7 @@ fn borrowed_skipped(relative: &str) -> bool {
 /// is one of git's object files: a loose object (`xx/` and 38 more hex
 /// digits, 62 for SHA-256), a pack and its companions, or a commit graph.
 /// Symlinks are never followed ([`walk`], [`add`]).
-fn borrowed_object(relative: &str) -> bool {
+pub(super) fn borrowed_object(relative: &str) -> bool {
     let hex = |text: &str| {
         !text.is_empty() && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
     };
@@ -869,7 +869,7 @@ fn working_files_at(
 /// `git submodule add` and `clone --recurse-submodules` leave them), by path. Read from
 /// `.gitmodules`, so a repository without one costs one stat. A submodule not checked out, or
 /// with its own `.git` folder, is left as its gitlink.
-fn checked_out_submodules(folder: &Path) -> HashSet<String> {
+pub(super) fn checked_out_submodules(folder: &Path) -> HashSet<String> {
     if !folder.join(".gitmodules").is_file() {
         return HashSet::new();
     }
@@ -894,7 +894,7 @@ fn checked_out_submodules(folder: &Path) -> HashSet<String> {
 /// Runs git as [`git_bytes`] does and calls `each` with every NUL-ended name
 /// it prints, as it prints it. An error from `each` stops git (killed, then
 /// reaped) and is returned.
-fn git_listing(
+pub(super) fn git_listing(
     folder: &Path,
     args: &[&str],
     each: &mut dyn FnMut(Vec<u8>) -> anyhow::Result<()>,
@@ -973,7 +973,7 @@ fn git_command(folder: &Path, args: &[&str]) -> Command {
 }
 
 /// Whether `relative` (in a git folder) is a checkout's own state.
-fn is_per_worktree(relative: &str) -> bool {
+pub(super) fn is_per_worktree(relative: &str) -> bool {
     PER_WORKTREE.iter().any(|name| relative == *name || relative.starts_with(&format!("{name}/")))
 }
 
@@ -1000,14 +1000,14 @@ fn add_git(
     entry: place::Entry,
 ) -> anyhow::Result<()> {
     let target = format!(".git/{relative}");
-    match walk::git_pick(relative, path, dir, name, &entry)? {
-        walk::GitPick::Leave => Ok(()),
-        walk::GitPick::Bytes(bytes) => {
+    match git_pick(relative, path, dir, name, &entry)? {
+        GitPick::Leave => Ok(()),
+        GitPick::Bytes(bytes) => {
             let size = bytes.len() as u64;
             let source = Source::Bytes(bytes);
             set.add(target, LocalFile { source, permissions: 0o644, id: None }, size)
         }
-        walk::GitPick::AsIs => add_entry(set, target, path, dir, name, entry),
+        GitPick::AsIs => add_entry(set, target, path, dir, name, entry),
     }
 }
 
@@ -1066,7 +1066,7 @@ fn walk_plain(
 
 #[path = "local_walk.rs"]
 mod walk;
-use walk::walk_plain_in;
+pub(super) use walk::{GitPick, git_pick, read_exclude, walk_plain_in};
 
 /// Whether opening a folder failed because something else is at its name
 /// now (a symlink, a file).

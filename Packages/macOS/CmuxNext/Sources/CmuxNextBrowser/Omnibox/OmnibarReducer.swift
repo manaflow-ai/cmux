@@ -95,6 +95,9 @@ nonisolated struct OmnibarStep {
             state.mouse = .init(pressed: false, clickCount: 0, button: .left, selectAllOnRelease: true)
         }
         effects.append(.began)
+        if source == .mouse || source == .keyboard {
+            query()
+        }
     }
 
     mutating func focusLost() {
@@ -224,6 +227,9 @@ nonisolated struct OmnibarStep {
     var commitDestination: URL? {
         switch state.phase {
         case .focused:
+            if let selected = state.popup.selected, state.popup.rows.indices.contains(selected), !state.popup.stale {
+                return state.popup.rows[selected].url
+            }
             let text = state.permanentText
             return text.isEmpty ? nil : resolver.destination(for: text)?.url
         case .editing:
@@ -239,16 +245,17 @@ nonisolated struct OmnibarStep {
 
     // MARK: Suggestions
 
-    /// Asks for rows for the typed text, or closes the popup when it is blank.
+    /// Asks for rows for the typed text, or zero-prefix recent rows when focused with no query.
     mutating func query() {
         if let keyword = state.keyword { return keywordQuery(keyword) }
-        guard !state.edit.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard state.hasFocus else {
             closePopup()
             effects.append(.cancelQuery)
             return
         }
+        let text = state.phase == .editing ? state.edit.userText : ""
         state.generation &+= 1
-        effects.append(.query(generation: state.generation, text: state.edit.userText))
+        effects.append(.query(generation: state.generation, text: text))
     }
 
     /// The visible rows no longer match the text: keep them on screen until
@@ -259,7 +266,7 @@ nonisolated struct OmnibarStep {
         if !state.popup.rows.isEmpty {
             state.popup.stale = true
             if !keepSelection {
-                state.popup.selected = 0
+                state.popup.selected = state.isZeroPrefix ? nil : 0
                 state.popup.hover = nil
                 state.popup.source = .keyboard
             }
@@ -279,7 +286,8 @@ nonisolated extension OmnibarState {
     /// What the user sees as their text: the arrowed row's text, else what
     /// they typed without the inline completion.
     var visibleUserText: String {
-        if let selected = popup.selected, selected > 0, popup.rows.indices.contains(selected) {
+        if let selected = popup.selected, popup.rows.indices.contains(selected),
+           selected > 0 || isZeroPrefix {
             return OmnibarRules.fillText(for: popup.rows[selected])
         }
         return edit.userText

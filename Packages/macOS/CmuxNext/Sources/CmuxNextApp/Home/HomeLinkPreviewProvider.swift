@@ -91,7 +91,7 @@ final class HomeLinkPreviewProvider: HomeLinkPreviewing {
             fallthrough  // the pane's cached live picture too, with PanePictures on
         default:
             guard tab.kind == .browser || PanePictures.isEnabled else { break }
-            out.thumbnail = await services.previews.previewImage(for: TabID(tab.id), maxPixelSize: CGSize(width: 600, height: 300))
+            out.thumbnail = await services.previews.previewImage(for: TabID(tab.id), maxPixelSize: CGSize(width: 600, height: 300), prompts: false)
         }
         return out
     }

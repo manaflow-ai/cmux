@@ -27,7 +27,8 @@ struct PinnedRowDoubleClickRenameTests {
         private(set) var intents: [SidebarIntent] = []
         var list: SidebarListView { sidebar.list }
 
-        init(pinnedListRow: WorkspaceID? = nil) {
+        /// `busy`: every pinned row and list row works (a spinner) and has unread news, so each draws trailing marks.
+        init(pinnedListRow: WorkspaceID? = nil, busy: Bool = false) {
             _ = NSApplication.shared
             let top = LayoutSection(id: SidebarLayoutDocument.topSectionID, region: .top, look: .builtIn, arrangement: .list,
                                     items: [PinnedRowDoubleClickRenameTests.home])
@@ -38,7 +39,8 @@ struct PinnedRowDoubleClickRenameTests {
                 SidebarSection(kind: .custom(SidebarCustomSection(id: top.id.rawValue)), nodes: []),
                 SidebarSection(kind: .custom(SidebarCustomSection(id: pinned.id.rawValue)), nodes: []),
                 SidebarSection(kind: .machine(machine), nodes: zip(PinnedRowDoubleClickRenameTests.loose, titles).map { id, title in
-                    .workspace(SidebarWorkspace(id: id, title: title))
+                    .workspace(SidebarWorkspace(id: id, title: title, unread: busy ? .count(3) : .none,
+                                                activity: busy ? .working(progress: nil) : .idle))
                 }),
             ])
             model.layout = SidebarLayoutDocument(sections: [top, pinned])
@@ -49,6 +51,7 @@ struct PinnedRowDoubleClickRenameTests {
                 info.workspace = WorkspaceID(pin.ref.value.replacingOccurrences(of: "local:", with: ""))
                 // The second pin has news: its trailing dot must stay where it is while its name is edited.
                 info.unreadDot = index == 1
+                if busy { info.activity = .working(progress: nil) }
                 infos[pin.id] = info
             }
             model.itemInfo = infos
@@ -250,9 +253,8 @@ struct PinnedRowDoubleClickRenameTests {
         #expect(editingRow.hoverUnpin?.isHidden != false, "the pinned row's unpin button stayed visible while renaming")
         if let more {
             #expect(editingRow.hoverMore.map { $0.convert($0.bounds, to: nil) } == more, "the more button moved while renaming")
-            #expect(field.frame.maxX <= editingRow.convert(editingRow.hoverMore!.frame, to: field.superview).minX,
-                    "the editor runs over the more button")
         }
+        Self.expectNothingDrawnUnder(field, in: editingRow, besides: [editingRow.title, editingRow.icon, editingRow.pin])
         if let dot { #expect(editingRow.convert(editingRow.rowBadge.frame, to: nil) == dot, "the trailing dot moved while renaming") }
 
         harness.clearIntents()
@@ -283,6 +285,66 @@ struct PinnedRowDoubleClickRenameTests {
         #expect(harness.renames.isEmpty, "Escape renamed: \(harness.renames)")
         let shown = try harness.pin(Self.pins[0].id)
         #expect(!shown.title.isHidden && shown.titleText == Self.pinTitles[0], "the title does not show after Escape")
+    }
+
+    /// No view of `row` but `besides` (the title it hides and the leading glyphs) draws where `field` does: a mark or
+    /// control under the editor drew over the typed name (Lucas 2026-12-02: a working row's spinner on its last letters).
+    static func expectNothingDrawnUnder(_ field: NSTextField, in row: NSView, besides: [NSView?]) {
+        let kept = besides.compactMap(\.self)
+        let editor = row.convert(field.frame, from: field.superview).insetBy(dx: 0.5, dy: 0.5)
+        for view in row.subviews where !kept.contains(where: { $0 === view }) {
+            guard let box = row.drawnIconBox(view), box.intersects(editor) else { continue }
+            Issue.record("\(type(of: view)) at \(box) draws under the rename editor at \(editor)")
+        }
+    }
+
+    /// A working row with unread news: while its name is edited, the spinner, the count and the dot clear, the editor
+    /// runs to the trailing column, and nothing draws under it; they come back when the rename ends.
+    @Test func aBusyRowClearsItsTrailingMarksWhileRenaming() throws {
+        defer { Motion.reduceMotionOverride = nil }
+        let harness = Harness(busy: true)
+        defer { harness.close() }
+
+        let pinItem = Self.pins[1]
+        var pinRow = try harness.pin(pinItem.id)
+        #expect(pinRow.activity.showsGlyph && pinRow.activity.alphaValue > 0, "the busy pinned row draws no spinner")
+        var title = pinRow.convert(pinRow.titleFrame, to: nil)
+        var point = NSPoint(x: title.minX + 6, y: title.midY)
+        harness.hover(point)
+        try harness.doubleClick(at: point)
+        var field = try #require(harness.field, "a double-click on the busy pinned row opened no rename editor")
+        pinRow = try harness.pin(pinItem.id)
+        #expect(pinRow.activity.alphaValue == 0, "the pinned row's spinner stayed drawn while renaming")
+        #expect(pinRow.rowBadge.isHidden || pinRow.rowBadge.alphaValue == 0, "the pinned row's dot stayed drawn while renaming")
+        #expect(abs(pinRow.convert(field.frame, from: field.superview).maxX - pinRow.bandColumns(in: pinRow.bounds).trailingEdge) < 1,
+                "the pinned row's editor does not run to the trailing column")
+        Self.expectNothingDrawnUnder(field, in: pinRow, besides: [pinRow.title, pinRow.icon, pinRow.pin])
+        try harness.escape()
+        harness.hover(.zero) // the pointer leaves: a hovered row's controls replace its marks
+        pinRow = try harness.pin(pinItem.id)
+        #expect(pinRow.activity.alphaValue == 1, "the pinned row's spinner did not come back after renaming")
+
+        let id = Self.loose[1]
+        var row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
+        row.layoutSubtreeIfNeeded()
+        let marks: [NSView] = [row.activity, row.badge].filter { row.drawnIconBox($0) != nil }
+        #expect(!marks.isEmpty, "the busy list row draws no trailing mark")
+        title = row.convert(row.title.frame, to: nil)
+        point = NSPoint(x: title.minX + 6, y: title.midY)
+        harness.hover(point)
+        try harness.doubleClick(at: point)
+        field = try #require(harness.field, "a double-click on the busy list row opened no rename editor")
+        row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
+        row.layoutSubtreeIfNeeded()
+        for mark in marks { #expect(row.drawnIconBox(mark) == nil, "\(type(of: mark)) stayed drawn while renaming") }
+        let end = SidebarStyle.columns(rowWidth: row.layoutBounds.width, depth: row.treeDepth).trailingEdge
+        #expect(abs(row.convert(field.frame, from: field.superview).maxX - end) < 1, "the list row's editor does not run to the trailing column")
+        Self.expectNothingDrawnUnder(field, in: row, besides: [row.title, row.icon, row.subtitle])
+        try harness.escape()
+        harness.hover(.zero)
+        row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
+        row.layoutSubtreeIfNeeded()
+        for mark in marks { #expect(row.drawnIconBox(mark) != nil, "\(type(of: mark)) did not come back after renaming") }
     }
 
     /// The comparison: an unpinned list row, and a pinned workspace drawn as a list row, rename the same way.

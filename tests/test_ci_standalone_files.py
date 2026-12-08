@@ -48,6 +48,10 @@ from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 MANIFEST = ".github/standalone-files.json"
 # One run of a script's module-level code; a script that blocks at import (a server at module level)
 # counts as loaded, in both trees alike.
@@ -205,8 +209,8 @@ def has_main_guard(script: str, root: Path = ROOT) -> bool:
 
 def load(script_path: Path, cwd: Path, home: Path) -> tuple[bool, str]:
     """(loaded, stderr tail) for one run of the script's module-level code."""
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "LANG": "C.UTF-8",
-           "TMPDIR": str(home), "PYTHONDONTWRITEBYTECODE": "1"}
+    env = git_fixture_env.fixture_env({"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home),
+                                       "LANG": "C.UTF-8", "TMPDIR": str(home), "PYTHONDONTWRITEBYTECODE": "1"})
     try:
         result = subprocess.run([sys.executable, "-I", "-c", LOADER, str(script_path)], cwd=cwd, env=env,
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=RUN_SECONDS)
