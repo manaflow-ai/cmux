@@ -243,6 +243,13 @@ PARTS = [
                                      "--activation=active", "--window-placement=restore", "--fresh-copy",
                                      "--ready-mark=reveal.home"],
      "artifact": "artifacts/split-spring/report.json", "kind": "launch", "needs": "launch-cold"},
+    # A relaunch into a restored chat, as a Dock click opens it: the realistic profile's seeded chat in front, the daemon
+    # kept (warm). The chat page's script is compiled cold on every relaunch (its profile keeps no code cache), so this
+    # measures the cold chat page: rows launch.chat.warm.<mark> and the page's span from its view made to its first
+    # paint (LAUNCH_CHAT_SPANS).
+    {"name": "launch-chat", "args": [*MEASURE, "--suite=launch", "--profile=realistic", "--mode=warm", "--runs=5",
+                                     "--timeout=30", "--activation=active", "--window-placement=restore"],
+     "artifact": "artifacts/split-spring/report.json", "kind": "launch", "needs": "launch-chat", "row_prefix": "launch.chat"},
     # 400 workspaces, 6 scenarios: not timed against 900 s yet (perf-budgets' own per-bench cap is 900 s).
     {"name": "sidebar", "args": [*MEASURE, "--suite=budgets", "--only=sidebar"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "run_seconds": 1500},
@@ -455,7 +462,7 @@ PARTS = [
     # and 1,000 workspaces (a terminal tab and an agent chat each) through simulated days; memory vs empty, idle CPU
     # and growth per day, the rows behind goal infinite-items-flat in cmuxterm-hq's NOW.
     # build_seconds: the cap of its two build runs. The Linux job has no Rust cache, and on 2026-11-29 (run
-    # 46295522453, cmux-gcp-perf-jit-x64) the cold musl build outlasted its own 1800 s and the suite's 1800 s behind
+    # 46295522453, cmux-need-quiet-m) the cold musl build outlasted its own 1800 s and the suite's 1800 s behind
     # it (the suite builds what the build left), so the product arm left no rows and the part failed after 7184 s; the
     # third run finished the build about 18 minutes in, some 78 minutes of building in all.
     {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat",
@@ -585,7 +592,7 @@ ROW_PARTS = [
     (r"^(tab_switch|palette)\.", "switch"), (r"^perf_gate\.", "perf-gate"), (r"^(sidebar|workspace_switch)\.", "sidebar"),
     (r"^workspace_scaling\.", "workspace-scaling"),
     (r"^memory\.app_agents\.", "memory-agents"), (r"^idle_budget\.", "idle-budget"), (r"^(home|idle)\.", "home-idle"), (r"^(acp|anim)\.", "chat-anim"), (r"^launch\.dock\.", "launch-dock"),
-    (r"^launch\.cold\.", "launch-cold"),
+    (r"^launch\.cold\.", "launch-cold"), (r"^launch\.chat\.", "launch-chat"),
     (r"^launch\.relaunch\.", "relaunch"), (r"^launch\.wake_proxy\.", "wake"), (r"^launch\.", "launch"),
     (r"^terminal\.throughput\.", "throughput"), (r"^typing\.", "typing-load"),
     (r"^terminal\.throughput\.", "throughput"), (r"^cef_resize\.", "cef-resize"), (r"^terminal\.scroll\.", "terminal-scroll"),
@@ -664,7 +671,16 @@ LAUNCH_DOCK_BUDGETS = {"did_finish_launching_start": 250, "did_finish_launching_
 # main_start on a cold copy is the system's policy check and dyld (launch-shell-first.md: 1495 ms, nightly, n=5); its
 # budget is the same 166 ms as a relaunch's, since stage 0's 300 ms frame has no room for more.
 LAUNCH_COLD_BUDGETS = {"main_start": 166, "first_window_frame_committed": 300, "reveal.home": 600}
-LAUNCH_BUDGETS_BY_PART = {"launch-dock": LAUNCH_DOCK_BUDGETS, "launch-cold": LAUNCH_COLD_BUDGETS}
+# A relaunch into a chat (launch-chat). agent_pane.painted, the chat drawn live: cmuxterm-hq goals/restart-to-chat.md,
+# "the open chat is drawn live within 600 ms" (1515 ms in launch-shell-first.md, mini-3, nightly, n=10).
+LAUNCH_CHAT_BUDGETS = {"main_start": 166, "first_window_frame_committed": 300, "agent_pane.painted": 600}
+# Spans between two marks of one run: row name -> (from mark, to mark, budget ms). The chat page from its view made to
+# its first paint is launch-shell-first.md's 663 ms ("browser created to chat painted", pane.js compiled cold);
+# its budget is the 200 ms that doc sets for the whole chat-live relaunch, which bounds any span inside it.
+LAUNCH_CHAT_SPANS = {"page_view_to_paint": ("agent_pane.view_created", "agent_pane.painted", 200)}
+LAUNCH_BUDGETS_BY_PART = {"launch-dock": LAUNCH_DOCK_BUDGETS, "launch-cold": LAUNCH_COLD_BUDGETS,
+                          "launch-chat": LAUNCH_CHAT_BUDGETS}
+LAUNCH_SPANS_BY_PART = {"launch-chat": LAUNCH_CHAT_SPANS}
 
 
 def now_utc():
@@ -1053,6 +1069,13 @@ def rows_of_part(part, report, budgets_mod, budgets):
                         p50, p95 = budgets_mod.pct(values, 0.5), budgets_mod.pct(values, 0.95)
                         out[f"{prefix}.{mode}.{mark}"] = {"p50": round(p50, 1), "p95": round(p95, 1), "unit": "ms",
                                                         "budget": budget, "floor": 20.0}
+                for name, (start, end, budget) in LAUNCH_SPANS_BY_PART.get(part["name"], {}).items():
+                    values = [r[end] - r[start] for r in runs if isinstance(r, dict)
+                              and isinstance(r.get(start), (int, float)) and isinstance(r.get(end), (int, float))]
+                    if values:
+                        p50, p95 = budgets_mod.pct(values, 0.5), budgets_mod.pct(values, 0.95)
+                        out[f"{prefix}.{mode}.{name}"] = {"p50": round(p50, 1), "p95": round(p95, 1), "unit": "ms",
+                                                         "budget": budget, "floor": 20.0}
     elif part["kind"] == "typing_frame":
         out.update(typing_frame_rows(report))
     elif part["kind"] == "diff":
@@ -3515,6 +3538,12 @@ def supported_parts_at(sha):
             bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
                                    capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
             ok = "--suite=launch" in text and '"--fresh-copy"' in bench and '"--ready-mark"' in bench
+        elif need == "launch-chat":
+            # A seeded chat with a session (SEED_CHAT_ACTION): an older bench seeds a New Agent Chat chat, a New Tab page
+            # that never marks agent_pane.painted, so the part ran its 5 relaunches for no row.
+            bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
+                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
+            ok = '"--activation"' in bench and "SEED_CHAT_ACTION" in bench
         elif need in ("perf-gate", "launch", "memory-agents", "relaunch", "wake", "power", "chat-size", "cef-resize",
                       "chat-snappy", "graceful-swap", "infinite-tabs"):
             text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],

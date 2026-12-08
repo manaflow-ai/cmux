@@ -102,6 +102,15 @@ class VerdictTests(unittest.TestCase):
         for name in ("Nightly NEXT", "Dev build", "Promote", "Release", "Publish"):
             self.assertEqual(why(run(**base, name=name)), "keep:protected-workflow", name)
 
+    def test_base_range_workflows_keep_each_push_until_their_next_success(self):
+        base = dict(head_branch="feat-cmux-next", event="push")
+        for path in shed.BASE_RANGE_PATHS:
+            old = run(**base, path=path, created_at="2026-12-07T20:02:17Z")
+            newer = run(**base, path=path, head_sha="later", created_at="2026-12-07T20:03:42Z")
+            self.assertEqual(why(old, [newer]), "keep:answers-every-push-since", path)
+            # Range coverage only applies to the base branches whose later pushes it covers.
+            self.assertEqual(why(run(event="push", path=path)), "superseded", path)
+
 
     def test_a_path_filtered_base_run_is_kept_until_its_own_workflow_runs_again(self):
         # 2026-11-29: cmux-mobile-ffi.yml runs only on its paths, so its runs are almost never at the tip. Each
@@ -380,7 +389,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_runs_on_owned_label_never_blacksmith_or_hosted(self):
         runs_on = self.job["runs-on"]
-        self.assertEqual(runs_on, "cmux-gcp-pr-control-jit-x64")  # CI_CONTROL_RUNNER's label, as a literal (cmux#53974)
+        self.assertEqual(runs_on, "cmux-need-gate-control")  # CI_CONTROL_RUNNER's label, as a literal (cmux#53974)
         self.assertNotIn("vars.", runs_on)
         for bad in ("blacksmith", "ubuntu-", "RUNNER_POOLS", "LINUX_RUNNER", "cmux-fleet-linux"):
             self.assertNotIn(bad, runs_on)

@@ -13,7 +13,7 @@ extension ImmersiveOnboardingHostImpl {
                 await ImmersiveDemoContent.writeTempText(line, toPath: "/tmp/cmux-onboarding-prep.log")
             }
         }
-        guard await waitForAppAndDaemon(maxAttempts: 250, intervalMs: 20) else { return }
+        guard await waitForAppAndDaemon(maxAttempts: 500, intervalMs: 20) else { return }
         logPrep("ctrlReady")
         if let win = adapter.realAppWindow() {
             opticalRegistry.setTreeAlpha(0, window: win)

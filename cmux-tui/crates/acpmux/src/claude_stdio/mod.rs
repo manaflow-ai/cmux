@@ -366,7 +366,7 @@ mod resume_cut_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 mod steer_now_tests;
 // A "success" result after Claude Code's own API error line is the turn's failure.
-mod api_error;
+pub(crate) mod api_error;
 #[cfg(all(test, acpmux_tests_rest))]
 mod api_error_tests;
 // Claude's background shells, a workflow agent's under its agent (`background_shells.rs`).

@@ -385,19 +385,23 @@ export class SettingsStore {
     // Subscribe all at once (one round trip), before the reads, so no change lands between.
     const listening = Promise.all([
       this.listen("cmux.settings.host.changed", (host) => this.queryClient.setQueryData(settingsKeys.host, host)),
-      this.listen("cmux.settings.accounts.changed", (accounts) =>
-        this.queryClient.setQueryData(settingsKeys.accounts, accounts),
-      ),
+      this.listen("cmux.settings.accounts.changed", (accounts) => {
+        const prev = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
+        this.queryClient.setQueryData(settingsKeys.accounts, accounts);
+        const scopeOf = (state: AccountsState | undefined) =>
+          `${state?.cmux.detail ?? ""}\0${state?.teams?.options.find((option) => option.active)?.id ?? ""}`;
+        if (prev === undefined || scopeOf(prev) !== scopeOf(accounts)) {
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "cloudInference"] });
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "billing"] });
+        }
+      }),
       this.listen("cmux.settings.harnesses.changed", (harnesses) =>
         this.queryClient.setQueryData(settingsKeys.harnesses, harnesses),
       ),
       this.listen("cmux.settings.devices.changed", (devices) =>
         this.queryClient.setQueryData(settingsKeys.devices, devices),
       ),
-      this.listen("cmux.settings.models.changed", (models) => {
-        if (models.personal.available) this.modelsRead(true);
-        this.queryClient.setQueryData(settingsKeys.models, models);
-      }),
+      this.listen("cmux.settings.models.changed", (models) => this.modelsPushed(models)),
       // Extension installed, removed or saved (hot reload): Extensions re-reads.
       this.listen("cmux.settings.extensions.changed", () => {
         for (const listener of this.extensionListeners) listener();
@@ -2094,6 +2098,26 @@ export class SettingsStore {
     } catch {
       // A host without this stream: the page still works, it only misses live updates.
     }
+  }
+
+  /** A pushed Models state. The host pushes the card's state on any change of it (a Cloud runner's
+   * link, the team's keys), and before the card's first acpmux read that state says unavailable
+   * without having asked (cmux#74437). Such a push never stands in for a read: seeded into the
+   * cache, it made the section's `ensureQueryData` skip the read, so the card showed its error until
+   * Try again. A later unavailable push re-reads quietly, as an unavailable read does. */
+  private modelsPushed(models: ModelsState): void {
+    if (models.personal.available) {
+      this.modelsRead(true);
+      this.queryClient.setQueryData(settingsKeys.models, models);
+      return;
+    }
+    const state = this.queryClient.getQueryState<ModelsData>(settingsKeys.models);
+    // Never read: the section's own read asks the host when it opens.
+    if (state?.data === undefined) return;
+    // A read in flight or a re-read already scheduled answers for this push. The re-read is scheduled
+    // before the write, so the page the write redraws already draws it as loading, not as the error.
+    if (state.fetchStatus !== "fetching" && this.modelsRetryTimer === undefined) this.modelsRead(false);
+    this.queryClient.setQueryData(settingsKeys.models, models);
   }
 
   /** One Models read's outcome: an available one ends the re-reads; an unavailable one schedules

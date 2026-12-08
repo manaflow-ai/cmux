@@ -288,8 +288,7 @@ pub fn override_block(text: &str, scope: &str) -> Value {
 /// Capture preset bytes as well as the injected addition so later config edits do not
 /// change the effective text reported for an existing chat.
 pub fn snapshot_session(meta: &SessionMeta, cfg: &Config) -> Vec<ContextPart> {
-    let auto = meta.auto_session.as_ref().is_some_and(|a| a.auto);
-    let mut parts = snapshot_with(cfg, &meta.cwd, &meta.harness, meta.remote_origin, auto);
+    let mut parts = snapshot_with(cfg, &meta.cwd, &meta.harness, meta.remote_origin, false);
     // A folder set up for another harness: its instructions, which this one does not read itself.
     let family = family_for_folder(cfg, &meta.harness);
     parts.extend(crate::folder_instructions::part(&family, &meta.cwd));

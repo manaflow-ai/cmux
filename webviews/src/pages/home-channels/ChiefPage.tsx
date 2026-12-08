@@ -42,6 +42,8 @@ export interface ChiefPageProps {
   picture?: string;
   /** Names a Chief that made a revision (History: "who"). */
   chiefName?: (id: string) => string | undefined;
+  /** Whether the `chiefs` (create/manage Chiefs) tool checkbox is shown. */
+  allowChiefsTool?: boolean;
 }
 
 const profileOf = (chief?: HomeChief): HomeChiefProfile => ({
@@ -63,7 +65,14 @@ const grantOf = (chief?: HomeChief): HomeChiefGrant => ({
 });
 const same = (a: readonly string[], b: readonly string[]) => [...a].sort().join() === [...b].sort().join();
 
-export function ChiefPage({ service, strings, chief: given, picture, chiefName }: ChiefPageProps) {
+export function ChiefPage({
+  service,
+  strings,
+  chief: given,
+  picture,
+  chiefName,
+  allowChiefsTool = true,
+}: ChiefPageProps) {
   const { t, format } = strings;
   const titleId = useId();
   const lockId = useId();
@@ -393,7 +402,7 @@ export function ChiefPage({ service, strings, chief: given, picture, chiefName }
           <fieldset className="ce-field ce-grant lg-grant" disabled={readOnly}>
             <legend className="ce-label">{t("chief.field.tools")}</legend>
             <span className="ce-grant-items">
-              {CHIEF_TOOLS.map((tool) => (
+              {(allowChiefsTool ? CHIEF_TOOLS : CHIEF_TOOLS.filter((tool) => tool !== "chiefs")).map((tool) => (
                 <label key={tool} className="ce-grant-item">
                   <input
                     type="checkbox"
