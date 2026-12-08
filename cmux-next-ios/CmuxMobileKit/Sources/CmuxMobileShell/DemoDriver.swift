@@ -189,7 +189,7 @@ struct DemoDriver {
             // (the conversation's own select and Forward paths, driven by its lab verbs).
             ChiefSources.shared.showDemoCloudChief(named: "Atlas", brains: true)
             ChiefSources.shared.mac.macName = "Mac Studio"
-            MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: await macChiefConversation())
+            MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: ChiefSources.shared.mac.conversationID)
             shell.tab = .chief
             shell.openInChief(.chief(.cloud))
             await pause(2.5)
@@ -205,7 +205,7 @@ struct DemoDriver {
             if name != "new-message-mac-only" { ChiefSources.shared.showDemoCloudChief(named: "Atlas", brains: true) }
             ChiefSources.shared.mac.macName = "Mac Studio"
             // The Mac Chief's row is its session's conversation, as on a real Mac's list.
-            MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: await macChiefConversation(),
+            MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: ChiefSources.shared.mac.conversationID,
                                                   moreChiefs: name == "new-message-many" ? 26 : 0)
             shell.tab = .chief
         case "chief-list", "chief-list-placed", "chief-list-cloud-only":
@@ -218,7 +218,7 @@ struct DemoDriver {
             ChiefSources.shared.showDemoCloudChiefs(chiefs, open: name == "chief-list-placed" ? 2 : 0)
             if name != "chief-list-cloud-only" {
                 ChiefSources.shared.mac.macName = "Mac Studio"
-                MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: await macChiefConversation())
+                MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: ChiefSources.shared.mac.conversationID)
             }
             shell.tab = .chief
         case "chief-open":
@@ -513,18 +513,6 @@ struct DemoDriver {
 
     func pause(_ seconds: Double) async {
         try? await Task.sleep(for: .seconds(seconds))
-    }
-
-    /// The Mac Chief's conversation once its session has one (the demo's mock Chief sets it as it
-    /// opens), for the Mac's seeded rows. Seeded before, the rows named a stand-in id that the session's
-    /// own id then replaced, so the main Chief's row read as another Chief: New Message opened it over
-    /// the root instead of sending on the root (`testNewMessageToTheMainChiefSendsOnTheRoot`, when the
-    /// mock opened late). Still nil after `seconds` (no Mac Chief session): nil, and the rows' stand-in
-    /// is the main Chief while the session has no id of its own.
-    private func macChiefConversation(seconds: Double = 10) async -> String? {
-        let deadline = Date().addingTimeInterval(seconds)
-        while ChiefSources.shared.mac.conversationID == nil, Date() < deadline { await pause(0.05) }
-        return ChiefSources.shared.mac.conversationID
     }
 
     /// A finger drag of `distance` points over `duration`, released with the
