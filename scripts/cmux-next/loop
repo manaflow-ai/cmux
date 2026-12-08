@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Warm build slots on fleet Macs: `loop push` puts a lane's change into a running dev build in seconds
+# (docs/cmux-next/warm-loop.md). Everything is in loop.py beside this file.
+exec python3 "$(dirname "${BASH_SOURCE[0]}")/loop.py" "$@"
