@@ -8458,6 +8458,13 @@ a.cv-sha:focus-visible {
    scroller itself (its mask, its scroll padding) and on the jump buttons, which set their own. Not
    inherited, so the composer growing a line restyles the scroller and none of its rows: inherited,
    each wrap restyled every row in WebKit, 13-16 ms in the key's frame (composer-typing.bench.ts L0). */
+/* The room a line of the prompt field took that the list has yet to draw (useListView.ts `useListDock`):
+   read by the spacer alone, so it restyles no row either. */
+@property --acpmux-room-lag {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 @property --acpmux-dock-space {
   syntax: "*";
   inherits: false;

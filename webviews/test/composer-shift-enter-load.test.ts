@@ -245,7 +245,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         ...(video ? { recordVideo: { dir: videoDir, size: { width: 1100, height: 820 } } } : {}),
       });
       const page = await context.newPage();
-      page.on("console", (m) => { if (m.text().startsWith("GT")) console.log(m.text()); });
+      page.on("console", (m) => { if (m.type() === "error" || m.text().startsWith("GT")) console.log("CONS", m.location().url, m.text().slice(0, 300)); });
 page.on("pageerror", (e) => console.log("PAGEERR", e.message));
 page.on("response", async (r) => { if (r.status() >= 400) console.log("HTTP", r.status(), r.url(), (await r.text().catch(() => "")).slice(0, 600)); });
       await page.emulateMedia({ reducedMotion: "no-preference" });

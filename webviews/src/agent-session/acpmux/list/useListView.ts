@@ -176,7 +176,7 @@ export function useListDock(
   const [measured, setMeasured] = useState(NO_DOCK);
   /// What the list drew last, and what was measured last: they differ while a growth of the field's room
   /// waits to be drawn (the spacer's `ROOM_LAG_PROPERTY` holds the difference meanwhile).
-  const drawn = useRef({ shown: NO_DOCK, latest: NO_DOCK });
+  const roomDrawn = useRef({ shown: NO_DOCK, latest: NO_DOCK });
   /// The chat drawn, and the mounted stack's queue read (set by the effect below).
   const drawnRef = useRef<{ chat: string | undefined; queue?: () => void }>({ chat });
   useLayoutEffect(() => {
@@ -219,7 +219,7 @@ export function useListDock(
         list !== undefined &&
         last.space > 0 &&
         now.space > 0 &&
-        drawn.current.shown.space > 0 &&
+        roomDrawn.current.shown.space > 0 &&
         last.holes === now.holes &&
         last.tray === now.tray &&
         last.notice === now.notice &&
@@ -228,13 +228,13 @@ export function useListDock(
       if (grew) {
         const room = now.space - last.space;
         last = now;
-        drawn.current.latest = now;
-        view.style.setProperty(ROOM_LAG_PROPERTY, `${now.space - drawn.current.shown.space}px`);
+        roomDrawn.current.latest = now;
+        view.style.setProperty(ROOM_LAG_PROPERTY, `${now.space - roomDrawn.current.shown.space}px`);
         view.style.setProperty("--acpmux-dock-space", `${now.space}px`);
-        if (list.follows()) list.moveBy(room);
+        if (list.follows()) list.moveBy(room, true);
         clearTimeout(settle);
         settle = setTimeout(() => {
-          const next = drawn.current.latest;
+          const next = roomDrawn.current.latest;
           setMeasured((before) => (sameDock(before, next) ? before : next));
         }, ROOM_SETTLE_MS);
         return;
@@ -242,7 +242,7 @@ export function useListDock(
       clearTimeout(settle);
       if (changed) last = now;
       const next = last;
-      drawn.current.latest = next;
+      roomDrawn.current.latest = next;
       drawNow(() => setMeasured((before) => (sameDock(before, next) ? before : next)), fromObserver && changed);
     };
     measure(false);
@@ -273,8 +273,8 @@ export function useListDock(
   }, [dock, ref, list]);
   // What the list drew is what the spacer holds: the room it waited with is in its height now.
   useLayoutEffect(() => {
-    drawn.current.shown = measured;
-    ref.current?.style.setProperty(ROOM_LAG_PROPERTY, `${drawn.current.latest.space - measured.space}px`);
+    roomDrawn.current.shown = measured;
+    ref.current?.style.setProperty(ROOM_LAG_PROPERTY, `${roomDrawn.current.latest.space - measured.space}px`);
   }, [measured, ref]);
   useLayoutEffect(() => {
     drawnRef.current.chat = chat;

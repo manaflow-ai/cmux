@@ -579,20 +579,24 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     [recordProgrammaticWrite],
   );
 
+  const quietTopRef = useRef<number | undefined>(undefined);
+  const quietOffset = useCallback((offset: number) => quietTopRef.current !== undefined && Math.abs(offset - quietTopRef.current) < 0.5, []);
   const [riseView] = useState(() => ({
     follows: () => followingRef.current,
-    moveBy: (delta: number) => {
+    moveBy: (delta: number, quiet = false) => {
       const node = scroller.current;
       if (!node || !delta) return 0;
       const before = node.scrollTop;
       const next = Math.max(0, before + delta);
       writeScrollTop(node, next, "lift");
       const landed = node.scrollTop;
+      quietTopRef.current = quiet ? landed : undefined;
       recordProgrammaticWrite(landed);
       return landed - before;
     },
   }));
   const stack = useListDock(dock, scroller, sessionId, props.queueIds, riseView);
+  { const w = window as any; w.__dbg = w.__dbg ?? {}; const k = JSON.stringify([stack.space, stack.card]); if (w.__dbg.k !== k) { console.log('GT stack', k); w.__dbg.k = k; } console.log('GT render', performance.now() | 0, new Error().stack?.split('\n').slice(2, 3).join('|')); }
   useBesideStack(dock, scroller, TRAY_GHOST);
 
   const { scale: chatScale } = useChatSizing();
@@ -824,6 +828,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     initialOffset,
     initialRect,
     onProgrammaticWrite: noteProgrammaticWrite,
+    quietOffset,
   });
 
   const virtualItems = virtualizer.virtualItems;
