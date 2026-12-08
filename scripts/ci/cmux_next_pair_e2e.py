@@ -1942,8 +1942,14 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
     # never `debug.agent_pane new_chat`: that opened a second chat over the tab's that no workspace held, so its
     # start had no folder (path.no_start_folder, "no workspace holds the chat"; step ccc20d04) and each send was
     # refused ("This folder is outside the folders this pane may use"). The workspace's own agent-home folder fills it.
+    # The chat's folder goes in New Agent Chat's own arguments (its seed), as the #76176 Mac proof gave it: the page
+    # starts the chat at once, so a folder picked after that came too late (step 79a8c9e7 on cmux37: the start had
+    # no folder, path.no_start_folder, and each send was "Refused by the cmux host"). A trusted project folder of
+    # the run starts with no question.
+    folder = trust_project_folder(project) if project else None
+    args = dict({"harness": TEST_AGENT_HARNESS}, **({"cwd": folder} if folder else {}))
     made = rpc("action.run", {"action": "palette.newAgentChat", "target": f"workspace:{workspace}",
-                              "args": {"harness": TEST_AGENT_HARNESS}, "focus": True, "origin": "script"}) if workspace else {}
+                              "args": args, "focus": True, "origin": "script"}) if workspace else {}
     found = wait_for(lambda: new_tab_in(workspace), 30, every=1) if workspace else None
     if not found:
         note(f"- read-on-phone: no new agent chat with a link id in the new workspace in 30 s "
@@ -1969,11 +1975,9 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
              f"({redact(json.dumps(pane('chat_state')))[:200]}) -> FAIL")
         return False
     pane_id = keyed
-    # The chat's folder, picked as a person picks one on the folder chip. A chat New Agent Chat makes in a new
-    # workspace is not in that workspace's list yet when it starts, so it got no agent-home folder:
-    # path.no_start_folder ("no workspace holds the chat"), and each send was "Refused by the cmux host" (step
-    # 3f585f92). A trusted project folder of the run starts it with no question, as the #76176 Mac proof did.
-    picked = pane("pick_folder", pane=pane_id, cwd=trust_project_folder(project)) if project else None
+    # The same folder on the folder chip, as a person picks it: a start the page made before the seed reached it
+    # starts again there.
+    picked = pane("pick_folder", pane=pane_id, cwd=folder) if folder else None
 
     # The app's own acpmux (`agent.acpmux`: its socket and home), for its daemon log and for `acpmux wait`.
     where = rpc("agent.acpmux")

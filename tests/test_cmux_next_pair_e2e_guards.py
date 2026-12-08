@@ -432,7 +432,7 @@ class ReadOnPhoneTestAgent(unittest.TestCase):
         source = inspect.getsource(PAIR.read_on_phone_leg)
         self.assertNotIn('pane("new_chat"', source)
         self.assertIn('"target": f"workspace:{workspace}"', source)
-        self.assertIn('"args": {"harness": TEST_AGENT_HARNESS}', source)
+        self.assertIn('dict({"harness": TEST_AGENT_HARNESS}', source)
         self.assertNotIn('harness="claude"', source)
 
     def test_the_leg_waits_for_the_chat_page_and_its_link_id(self):
@@ -543,7 +543,12 @@ class ReadOnPhoneProjectFolder(unittest.TestCase):
 
     def test_the_leg_picks_it_on_the_chat_before_the_first_send(self):
         source = inspect.getsource(PAIR.read_on_phone_leg)
-        pick = source.index('pane("pick_folder", pane=pane_id, cwd=trust_project_folder(project))')
+        # The folder is in New Agent Chat's own arguments (its seed), before the chat starts (step 79a8c9e7).
+        seed = source.index('{"cwd": folder}')
+        self.assertLess(source.index("folder = trust_project_folder(project)"), seed)
+        self.assertLess(seed, source.index('"action": "palette.newAgentChat"'))
+        self.assertIn('"args": args', source)
+        pick = source.index('pane("pick_folder", pane=pane_id, cwd=folder)')
         self.assertLess(source.index("pane_id = keyed"), pick)
         self.assertLess(pick, source.index('text="ticking:3:50"'))
         self.assertIn('project=os.path.join(rig, "read-on-phone")', inspect.getsource(PAIR.main))
