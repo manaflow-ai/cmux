@@ -111,6 +111,9 @@ tests. Nothing in this matrix was tried in the running app.
   group from one in the Pinned band. A legacy pin of a grouped workspace now pins inside the group.
 - The iPhone app lists a member pinned in its group in its group, in the document's order (pinned members
   first), and draws no pin mark on it yet.
+- The terminal UI's pin key and menu read the document: a row of Pinned and a member pinned in its group read
+  pinned (Unpin), a plain member of a pinned group reads unpinned (Pin). Its rail lists pinned members first and
+  draws no pin mark.
 - Cmd-1 to Cmd-9 follow the order the sidebar lists, so a pin inside a group moves the numbers of that
   group's rows only.
 - Group by Status dissolves groups: a pin inside a group has no place to show there, and the rows list
