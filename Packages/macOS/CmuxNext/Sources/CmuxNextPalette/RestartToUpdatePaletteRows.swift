@@ -45,8 +45,8 @@ public struct RestartToUpdatePaletteRows {
                 simulatePending: (@MainActor () -> Void)? = nil,
                 devBuildOnly: Bool = DevTools.isDebugBuild) {
         self.staged = staged
-        self.simulateRelaunch = simulateRelaunch
-        self.simulatePending = simulatePending
+        self.simulateRelaunch = devBuildOnly ? simulateRelaunch : nil
+        self.simulatePending = devBuildOnly ? simulatePending : nil
         self.devBuildOnly = devBuildOnly
     }
 
