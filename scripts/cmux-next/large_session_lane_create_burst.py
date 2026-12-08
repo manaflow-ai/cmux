@@ -299,17 +299,55 @@ def summarize(times, pressed: dict, made: int | None, held: bool, refresh_ms: fl
     return out
 
 
-def other_work(intervals, begin_s: float, end_s: float) -> list:
-    """The named work that is no press's own record (`create`, `stall`, ...) and began in [begin_s, end_s], by name,
-    the largest total first (pure): [{"name", "category", "count", "total_ms", "p50_ms", "max_ms"}]."""
+def point_events(lines, timebase, module) -> list:
+    """The signposts that are one event and no interval (`stall.busy_turn ms= stage=`, `stall.over_budget class= owner=
+    ms=`), on the clock of the module's `parse` (pure): [{"name", "category", "at_s", "fields"}]."""
+    numer, denom = timebase or (0, 0)
+    out = []
+    for raw in lines:
+        line = raw.strip()
+        header = module.TIMEBASE_HEADER.match(line)
+        if header:
+            numer, denom = int(header.group(1)), int(header.group(2))
+            continue
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        mach = event.get("machTimestamp")
+        if (event.get("eventType") != "signpostEvent" or event.get("subsystem") != SUBSYSTEM or event.get("signpostType") != "event"
+                or not isinstance(mach, int) or not denom):
+            continue
+        out.append({"name": event.get("signpostName"), "category": event.get("category"), "at_s": mach * numer / denom / 1e9,
+                    "fields": module.fields(event.get("eventMessage", ""))})
+    return out
+
+
+def other_work(intervals, begin_s: float, end_s: float, events=()) -> list:
+    """The named work that is no press's own record and began in [begin_s, end_s]: the intervals of the other
+    categories (`create.tab`, `stall.main_task` by its owner) and the events that carry their own `ms` (`stall.busy_turn`
+    by its stage, `stall.over_budget` by its owner), the largest total first (pure):
+    [{"name", "category", "what", "count", "total_ms", "p50_ms", "max_ms"}]."""
     by_name: dict = {}
     for interval in intervals:
         if interval.get("category") in ("action", "key") or not begin_s <= interval["at_s"] <= end_s:
             continue
-        by_name.setdefault((interval.get("name"), interval.get("category")), []).append(interval["ms"])
-    rows = [{"name": name, "category": category, "count": len(values), "total_ms": round(sum(values), 1), "p50_ms": pct(values, .5),
-             "max_ms": pct(values, 1)} for (name, category), values in by_name.items()]
-    return sorted(rows, key=lambda r: -r["total_ms"])[:20]
+        told = interval.get("fields") or {}
+        by_name.setdefault((interval.get("name"), interval.get("category"), told.get("owner") or told.get("kind") or ""), []).append(interval["ms"])
+    for event in events:
+        told = event.get("fields") or {}
+        if event.get("category") in ("action", "key") or not begin_s <= event["at_s"] <= end_s:
+            continue
+        try:
+            took = float(told["ms"])
+        except (KeyError, ValueError):
+            continue
+        by_name.setdefault((event.get("name"), event.get("category"), told.get("stage") or told.get("owner") or ""), []).append(took)
+    rows = [{"name": name, "category": category, "what": what, "count": len(values), "total_ms": round(sum(values), 1),
+             "p50_ms": pct(values, .5), "max_ms": pct(values, 1)} for (name, category, what), values in by_name.items()]
+    return sorted(rows, key=lambda r: -r["total_ms"])[:24]
 
 
 def made_meanwhile(before: dict, now: dict, unit: str) -> dict:
@@ -504,7 +542,8 @@ class Bursts:
         record.update(summarize(times, pressed, made, bool(held), refresh, key_up_s=base + up / 1000))
         record["rows"] = [{k: v for k, v in row.items() if k not in ("commit_end_s", "run_s")} for row in pressed["rows"]]
         # What else the main thread did from the first key to a second after the last: the work a later key can wait behind.
-        record["other_work"] = other_work(parsed["intervals"], times[0], times[-1] + 1.0)
+        record["other_work"] = other_work(parsed["intervals"], times[0], times[-1] + 1.0,
+                                          point_events(lines, self.signposts.local_timebase(), self.signposts))
         record["frames_report"] = {k: frames.get(k) for k in ("frames", "refresh_ms", "p50_ms", "p95_ms", "max_ms", "missed", "main_p95_ms", "main_max_ms")} if isinstance(frames, dict) else None
         record["tabs_before"] = before.get("tabs")
         self.say(f"create_burst {name}: ran {record.get('ran')}/{presses}, made {made}, queue {(record.get('queue_wait_ms') or {}).get('p50')} ms, "
@@ -691,14 +730,22 @@ def self_test() -> int:
     assert summary["shown_late"] == 1 and summary["runs_after_key_up"] == 1, summary  # press 1: shown after 162 ms, run 44 ms after the release
     assert summary["kept_by_hold"] == 1, summary  # press 1 waited in a hold
     made = [dict(interval("terminal.surface", at, ms), category="create") for at, ms in ((100.02, 18.0), (100.12, 22.0), (300.0, 9.0))]
-    work = other_work(intervals + made, 100.0, 101.2)
+    module = signposts_module()
+    busy = ['#timebase 1/1', json.dumps({"eventType": "signpostEvent", "subsystem": SUBSYSTEM, "category": "stall", "signpostName": "stall.busy_turn",
+                                        "signpostType": "event", "machTimestamp": 100_500_000_000, "eventMessage": "ms=31 stage=display stepped=0"}),
+            json.dumps({"eventType": "signpostEvent", "subsystem": SUBSYSTEM, "category": "action", "signpostName": "action.stage",
+                        "signpostType": "event", "machTimestamp": 100_600_000_000, "eventMessage": "id=x stage=chrome ms=9.00"}), "not json"]
+    events = point_events(busy, None, module)
+    assert [(e["name"], round(e["at_s"], 1), e["fields"].get("stage")) for e in events] == [("stall.busy_turn", 100.5, "display"), ("action.stage", 100.6, "chrome")], events
+    work = other_work(intervals + made, 100.0, 101.2, events)
     saved = {k: os.environ.pop(k, None) for k in ("CMUX_CREATE_BURST_COMMANDS", "CMUX_CREATE_BURST_ROWS", "CMUX_CREATE_BURST_PHASES")}
     assert plan(None) == {"commands": list(COMMANDS), "rates": RATES, "held": ("fastest", "default"), "slow": (660, 2000), "phases": ["quiet", "streaming"]}
     os.environ.update(CMUX_CREATE_BURST_COMMANDS="terminal_tab,nope", CMUX_CREATE_BURST_ROWS="held", CMUX_CREATE_BURST_PHASES="quiet")
     assert plan(None) == {"commands": ["terminal_tab"], "rates": (), "held": ("fastest", "default"), "slow": (), "phases": ["quiet"]}, plan(None)
     for k, v in saved.items():
         os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-    assert work == [{"name": "terminal.surface", "category": "create", "count": 2, "total_ms": 40.0, "p50_ms": 18.0, "max_ms": 22.0}], work
+    assert work == [{"name": "terminal.surface", "category": "create", "what": "", "count": 2, "total_ms": 40.0, "p50_ms": 18.0, "max_ms": 22.0},
+                    {"name": "stall.busy_turn", "category": "stall", "what": "display", "count": 1, "total_ms": 31.0, "p50_ms": 31.0, "max_ms": 31.0}], work
     assert made_meanwhile({"tab_ids": ["a"]}, {"tab_ids": ["a", "pending_tab_1", "tab_9", "pending_tab_2"]}, "tabs") == {"stand_ins": 2, "daemon_made": 1}
     # A held key's row has the same bars: a repeat that makes nothing misses.
     assert not summarize(times, pressed, 2, held=True, key_up_s=100.208)["target"]["ok"]

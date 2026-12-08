@@ -68,7 +68,17 @@ class CreateBurstLane(unittest.TestCase):
     def test_the_named_work_beside_the_presses(self):
         made = [dict(interval("terminal.surface", at, ms), category="create") for at, ms in ((1.02, 18.0), (1.12, 22.0), (9.0, 9.0))]
         self.assertEqual(lane.other_work(press(1.0) + made, 1.0, 2.2),
-                         [{"name": "terminal.surface", "category": "create", "count": 2, "total_ms": 40.0, "p50_ms": 18.0, "max_ms": 22.0}])
+                         [{"name": "terminal.surface", "category": "create", "what": "", "count": 2, "total_ms": 40.0, "p50_ms": 18.0, "max_ms": 22.0}])
+
+    def test_a_busy_turn_is_named_by_its_stage_and_a_task_by_its_owner(self):
+        tasks = [dict(interval("stall.main_task", 1.05, 12.0, owner="terminal.standIn"), category="stall"),
+                 dict(interval("stall.main_task", 1.15, 14.0, owner="terminal.standIn"), category="stall"),
+                 dict(interval("stall.main_task", 1.16, 2.0, owner="sidebar"), category="stall")]
+        busy = [{"name": "stall.busy_turn", "category": "stall", "at_s": 1.3, "fields": {"ms": "31", "stage": "display"}},
+                {"name": "action.stage", "category": "action", "at_s": 1.3, "fields": {"ms": "9.00", "stage": "chrome"}},
+                {"name": "stall.busy_turn", "category": "stall", "at_s": 7.0, "fields": {"ms": "80", "stage": "event"}}]
+        self.assertEqual([(r["name"], r["what"], r["count"], r["total_ms"]) for r in lane.other_work(press(1.0) + tasks, 1.0, 2.2, busy)],
+                         [("stall.busy_turn", "display", 1, 31.0), ("stall.main_task", "terminal.standIn", 2, 26.0), ("stall.main_task", "sidebar", 1, 2.0)])
 
     def test_the_environment_narrows_a_run(self):
         with mock.patch.dict(os.environ, {}, clear=False):
