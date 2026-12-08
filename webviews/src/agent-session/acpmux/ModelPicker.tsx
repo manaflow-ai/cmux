@@ -1410,14 +1410,14 @@ export function ModelPicker(given: ModelPickerProps) {
   // already parsed (a typed /model command) is searched as given.
   const quickSearch = useMemo(() => {
     const kept = new Map<string, QuickModel[]>();
-    // Legacy Gemini CLI beside a working Antigravity (the Antigravity tab's preferred route, `leadRoute`)
-    // lists after the ready harnesses, as one a pick signs in first: its sign-in reads unknown until its
-    // own probe fails, and a start on it then fails (2026-12-06, a new profile: "neon xhigh" started a
-    // signed-out Gemini CLI chat while Antigravity still listed only "default"). A chat that runs on
-    // Gemini CLI keeps its place, as `leadRoute` keeps it.
-    const antigravityWorks = quickSearchable.some((entry) => isAntigravityRoute(entry.id) && !needsSetup(entry));
+    // Legacy Gemini CLI beside an installed Antigravity (the Antigravity tab's primary route, `leadRoute`)
+    // always lists after ready harnesses so a transient Antigravity probe failure or sign-out never
+    // silently promotes legacy Gemini CLI to the top of search. A chat running Gemini CLI keeps its place.
+    const antigravityInstalled = harnesses.some(
+      (entry) => isAntigravityRoute(entry.id) && !missingHere(entry) && !blockedProfile(entry),
+    );
     const behindAntigravity = (entry: HarnessChoice) =>
-      antigravityWorks && entry.id === "gemini" && !entry.ids.includes(harness ?? "");
+      antigravityInstalled && entry.id === "gemini" && !entry.ids.includes(harness ?? "");
     const search = (typed: ParsedQuery): QuickModel[] => {
       // Harnesses set up here first, then those a pick signs in first, then legacy Gemini CLI beside a
       // working Antigravity (`behindAntigravity`).
@@ -1505,6 +1505,8 @@ export function ModelPicker(given: ModelPickerProps) {
     needsSetup,
     quickIndex,
     quickSearchable,
+    harnesses,
+    missingHere,
     lang,
     harness,
     props.model,

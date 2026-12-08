@@ -229,6 +229,14 @@ export function inlineTokenSpans(
   return spans;
 }
 
+/// Removes inline attachment tokens whose ids are not recognized by `known` (neither staged nor
+/// being read), while keeping tokens for known attachments and any lone U+FFFC text intact.
+/// Shared by both `Composer` and `NewTabScreen` so orphaned UUID tokens never leak to an agent.
+export function stripDeadInlineTokens(text: string, known: InlineKnownIds): string {
+  const dead = inlineTokenSpans(text, (id) => known(id)).filter((span) => !span.known);
+  return dead.reduceRight((rest, span) => rest.slice(0, span.from) + rest.slice(span.to), text);
+}
+
 type InlineRun = { type: "text"; text: string } | { type: "token"; id: string };
 
 /// `text` read against `known` (`inlineTokenSpans`): each known id's first token is its place; other U+FFFC is the person's text. A text placing an attachment by id is the composer's, so its other tokens are stale and go as nothing. A text placing none keeps token-shaped runs as the person's words unless `dropped` names the id.

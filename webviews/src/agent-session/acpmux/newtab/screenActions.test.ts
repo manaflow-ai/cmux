@@ -215,3 +215,25 @@ test("a local queued send passes its text and attachments to leave() so a failed
   await actions.onAsk("antigravity", "keep this prompt", "/tmp/widget", "gemini-4-neon", false, [attachment]);
   expect(leftWith).toEqual([{ text: "keep this prompt", attachments: [attachment] }]);
 });
+
+test("a local queued send that rejects after leave() invokes onStartFailed so App returns to New Tab", async () => {
+  const failures: Array<[unknown, string]> = [];
+  const boom = new Error("transport disconnected");
+  const actions = newTabScreenActions({
+    callNative: async (method) => {
+      if (method === "chat.new") throw boom;
+      return undefined;
+    },
+    cwd: "/tmp/widget",
+    chatCwd: "/tmp/widget",
+    leave: () => {},
+    onStartFailed: (error, harness) => {
+      failures.push([error, harness]);
+    },
+    selectSession: () => {},
+    showAllChats: () => {},
+    runShell: () => {},
+  });
+  await expect(actions.onAsk("antigravity", "keep this prompt", "/tmp/widget", "gemini-4-neon")).rejects.toBe(boom);
+  expect(failures).toEqual([[boom, "antigravity"]]);
+});

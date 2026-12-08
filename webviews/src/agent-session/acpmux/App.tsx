@@ -10715,6 +10715,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setNewTab(left);
     return true;
   }, []);
+  const recoverNewTabStart = useCallback(
+    (error: unknown, harness?: string) => {
+      if (!isTrustRefusal(error) && !isStartCancelled(error)) returnToNewTab(newTabStartFailureOf(error, harness));
+    },
+    [returnToNewTab],
+  );
   // Before paint: the failed chat view never draws a frame.
   useLayoutEffect(() => {
     const left = startLeftNewTab.current;
@@ -13037,6 +13043,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     extensionCommands,
     newTabStartFailure,
     leaveNewTabForStart,
+    recoverNewTabStart,
     newTabKnownProjects,
     startFolder,
     onNewTabPromptTyped,

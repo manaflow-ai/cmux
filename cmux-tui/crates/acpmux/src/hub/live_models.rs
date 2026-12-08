@@ -447,9 +447,14 @@ impl Hub {
         let models = match listed {
             Ok(models) => models,
             Err(e) => {
-                tracing::warn!(agent = %harness, error = %format!("{e:#}"), "live model list failed");
-                // A cached or reported list stays; the reason shows beside it.
-                self.record_probe_error(&harness, format!("{e:#}")).await;
+                let timed_out = e.downcast_ref::<crate::live_models::ProbeTimedOut>().is_some();
+                if !timed_out {
+                    tracing::warn!(agent = %harness, error = %format!("{e:#}"), "live model list failed");
+                }
+                let has_cached =
+                    self.live_models_for(&harness).is_some_and(|list| !list.is_empty());
+                self.record_model_probe_failure(&harness, format!("{e:#}"), timed_out, has_cached)
+                    .await;
                 return;
             }
         };

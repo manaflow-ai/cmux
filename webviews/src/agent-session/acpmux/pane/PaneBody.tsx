@@ -316,6 +316,8 @@ export type PaneBodyDeps = NewTabShown &
     newTabStartFailure: Omit<NewTabStartFailure, "retry"> | undefined;
     /// Leaves New Tab for a start, keeping the page until it opens a chat or fails (App.tsx).
     leaveNewTabForStart: (sent?: { text: string; attachments: ComposerAttachment[] }) => void;
+    /// Recovers a New Tab whose queued start rejected after `leaveNewTabForStart` already ran.
+    recoverNewTabStart: (error: unknown, harness?: string) => void;
     newTabKnownProjects: readonly string[] | null;
     startFolder: string | undefined;
     onNewTabPromptTyped: (text: string, target?: { harness?: string; cwd?: string }) => void;
@@ -638,6 +640,7 @@ export function drawPaneBody({
   holdsForComputerUseSetup,
   newTabStartFailure,
   leaveNewTabForStart,
+  recoverNewTabStart,
   newTabKnownProjects,
   startFolder,
   onNewTabPromptTyped,
@@ -1243,6 +1246,7 @@ export function drawPaneBody({
                             // Kept until the start opens a chat or fails (`startLeftNewTab`).
                             leaveNewTabForStart(sent);
                           },
+                          onStartFailed: recoverNewTabStart,
                           selectSession,
                           showAllChats,
                           runShell: (command, cwd) => {

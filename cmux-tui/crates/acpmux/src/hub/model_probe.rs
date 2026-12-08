@@ -389,24 +389,23 @@ impl Hub {
         }
     }
 
-    /// Handles a failed ACP model probe. A timeout while a non-empty cached model list already
-    /// exists (and no outdated-CLI hint applies) leaves `probe_errors` untouched: background
-    /// probes run at low CPU priority and can time out under load without the harness being broken
-    /// or signed out, whereas recording `probeError` marks the harness unavailable in pickers
-    /// (e.g. falling Antigravity back to legacy Gemini CLI without reasoning levels). Non-timeout
-    /// failures, outdated binaries, and first-time timeouts with no cached list still record
-    /// `probeError`.
-    pub(super) async fn record_acp_probe_failure(
+    /// Single policy for failed model probes (both ACP probes and live CLI probes). A timeout
+    /// while a non-empty cached model list already exists (and no outdated-CLI hint applies)
+    /// leaves `probe_errors` untouched: background probes run at low CPU priority and can time
+    /// out under load without the harness being broken or signed out, whereas recording
+    /// `probeError` marks the harness unavailable in pickers (e.g. falling Antigravity back to
+    /// legacy Gemini CLI without reasoning levels). Non-timeout failures, outdated binaries, and
+    /// first-time timeouts with no cached list still record `probeError`.
+    pub(super) async fn record_model_probe_failure(
         &self,
         harness: &str,
         error: String,
         timed_out: bool,
+        has_cached_models: bool,
     ) {
         let outdated_hint = self.agy_too_old_hint(harness);
         if timed_out {
-            if outdated_hint.is_none()
-                && self.model_lists.acp(harness).is_some_and(|list| !list.is_empty())
-            {
+            if outdated_hint.is_none() && has_cached_models {
                 tracing::warn!(
                     agent = %harness,
                     error = %error,
@@ -421,6 +420,17 @@ impl Hub {
             None => error,
         };
         self.record_probe_error(harness, reason).await;
+    }
+
+    /// Handles a failed ACP model probe using the shared [`Self::record_model_probe_failure`] policy.
+    pub(super) async fn record_acp_probe_failure(
+        &self,
+        harness: &str,
+        error: String,
+        timed_out: bool,
+    ) {
+        let has_cached = self.model_lists.acp(harness).is_some_and(|list| !list.is_empty());
+        self.record_model_probe_failure(harness, error, timed_out, has_cached).await;
     }
 
     /// Records a probe or sign-in start failure for `harness` and notifies watchers if the error

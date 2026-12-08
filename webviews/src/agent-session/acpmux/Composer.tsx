@@ -33,11 +33,11 @@ import {
   bindMarks,
   MAX_IMAGE_BYTES,
   placeInline,
+  stripDeadInlineTokens,
   withoutInlineTokens,
   type ComposerAttachment,
   type DroppedKind,
   type KnownPaths,
-  inlineTokenSpans,
 } from "./attachments";
 import { annotationShots, useReleasedPicks } from "./designSelection";
 import type { SendGesture } from "./heldPrompt";
@@ -2090,10 +2090,7 @@ function ComposerFrame({
     return plus && plus.written === text ? plus.original : text;
   };
   /// `text` without tokens of attachments neither staged nor being read.
-  const withoutDeadTokens = (text: string) => {
-    const dead = inlineTokenSpans(text, (id) => attachmentId(id)).filter((span) => !span.known);
-    return dead.reduceRight((rest, span) => rest.slice(0, span.from) + rest.slice(span.to), text);
-  };
+  const withoutDeadTokens = (text: string) => stripDeadInlineTokens(text, attachmentId);
   /// An attachment id, staged or being read: its token in the text is a place, not words.
   const attachmentId = (id: string) =>
     attachmentsRef.current.some((chip) => chip.id === id) || pendingRef.current.some((chip) => chip.id === id);

@@ -72,8 +72,8 @@ import { SavedEnvironmentPanel } from "../SavedEnvironmentPanel";
 import { useSavedEnvironments } from "./savedEnvironments";
 import {
   inlineTokenIds,
-  inlineTokenSpans,
   placeInline,
+  stripDeadInlineTokens,
   withoutInlineTokens,
   type ComposerAttachment,
   type DroppedKind,
@@ -1146,9 +1146,8 @@ export function NewTabScreen(props: Props) {
     const knownAttachmentId = (id: string) =>
       attachments.some((chip) => chip.id === id) || reading.some((chip) => chip.id === id);
     // Strip orphaned inline attachment tokens whose attachment is neither staged nor being read
-    // (mirroring Composer.tsx `withoutDeadTokens`) so raw U+FFFC UUID tokens never leak to the agent.
-    const deadTokens = inlineTokenSpans(prompt, knownAttachmentId).filter((span) => !span.known);
-    const cleanPrompt = deadTokens.reduceRight((rest, span) => rest.slice(0, span.from) + rest.slice(span.to), prompt);
+    // (shared with Composer.tsx via stripDeadInlineTokens) so raw U+FFFC UUID tokens never leak.
+    const cleanPrompt = stripDeadInlineTokens(prompt, knownAttachmentId);
     // Held for Computer Use before anything starts (an Ask row's click too): the prompt stays.
     // cmux's own commands go first (`/import @computer-use` opens its picker); an address is no prompt.
     if (command.intercept(cleanPrompt, agent, attachments.length, true)) return false;

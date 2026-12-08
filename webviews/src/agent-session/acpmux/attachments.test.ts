@@ -14,6 +14,7 @@ import {
   promptBlocks,
   promptText,
   linkAttachment,
+  stripDeadInlineTokens,
   withoutInlineTokens,
   type ComposerAttachment,
 } from "./attachments";
@@ -306,6 +307,16 @@ test("ids and cleanup read against the attachments agree with placement", () => 
   expect(withoutInlineTokens(`${MARK} a${inlineToken("gone")}${inlineToken("one")}`, known)).toBe(`${MARK} a`);
   // Text with no token of a known id is the person's, as written.
   expect(withoutInlineTokens(`a${MARK}b${MARK}c`, known)).toBe(`a${MARK}b${MARK}c`);
+});
+
+test("stripDeadInlineTokens removes unknown attachment tokens while preserving known ones and lone marks", () => {
+  const known = (id: string) => id === "kept";
+  expect(stripDeadInlineTokens(`${inlineToken("dead")}hello ${inlineToken("kept")} ${MARK}tail`, known)).toBe(
+    `hello ${inlineToken("kept")} ${MARK}tail`,
+  );
+  expect(
+    stripDeadInlineTokens(`${inlineToken("b415c447-da7b-441b-906a-c3250c42f4e1")}this is good now`, () => false),
+  ).toBe("this is good now");
 });
 
 // Review (Astra, e082): a recording the model cannot hear is taken out before the prompt goes; its

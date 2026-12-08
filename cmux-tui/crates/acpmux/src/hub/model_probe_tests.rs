@@ -1233,3 +1233,33 @@ async fn probe_timeout_for_outdated_agy_records_update_hint() {
     let err = row["probeError"].as_str().expect("outdated agy should record probeError");
     assert!(err.contains("1.4.12") && err.contains("agy update"), "{err}");
 }
+
+/// Live CLI model probes (Claude Code, Codex) share the same timeout policy: a timeout while a
+/// cached live list already exists keeps the harness available without setting `probeError`.
+#[tokio::test]
+async fn live_probe_timeout_with_cached_list_keeps_harness_available() {
+    let hub = hub_with_harnesses(json!({
+        "codex": {"argv": ["codex-acp"]},
+    }));
+    let model =
+        serde_json::from_value(json!({"id": "gpt-6-astra", "name": "GPT-6 Astra"})).unwrap();
+    let now = hub.model_lists.stamp();
+    hub.model_lists.put_live("codex", vec![model], None, now);
+
+    let mut changes = hub.subscribe_harness_changes();
+    let timeout_err = anyhow::Error::new(crate::live_models::ProbeTimedOut(15));
+    let timed_out = timeout_err.downcast_ref::<crate::live_models::ProbeTimedOut>().is_some();
+    assert!(timed_out);
+    let has_cached = hub.live_models_for("codex").is_some_and(|list| !list.is_empty());
+    hub.record_model_probe_failure("codex", format!("{timeout_err:#}"), timed_out, has_cached)
+        .await;
+    assert!(changes.try_recv().is_err(), "live probe timeout with cached list should not announce");
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["harness"] == "codex")
+        .unwrap();
+    assert!(row.get("probeError").is_none(), "cached live list stays usable: {row}");
+}
