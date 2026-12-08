@@ -56,6 +56,7 @@ pub fn machine(name: &str, kind: Kind, health: &Value, logins: Vec<Family>) -> M
             .unwrap_or(kind == Kind::ThisMac),
         live_sessions: health["liveSessions"].as_u64().unwrap_or(0) as usize,
         logins,
+        harnesses: None,
     }
 }
 
