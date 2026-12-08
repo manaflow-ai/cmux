@@ -20,23 +20,22 @@
 use crate::hub::{Control, Hub, Session};
 use crate::rpc::method;
 use serde_json::json;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
+use std::sync::{Arc, PoisonError, Weak};
 use tokio::sync::Notify;
 
-/// A continuation waiting for its retry that the phone served as the app sent ([`Hub::phone_wait`]).
-struct Wait {
-    session: Weak<Session>,
+/// A continuation waiting for its retry that the phone served as the app sent
+/// ([`Hub::phone_wait`]), kept by its chat (`FloorState`).
+pub(super) struct Wait {
     control: Control,
     device: String,
     wake: Weak<Notify>,
 }
 
-static WAITS: LazyLock<Mutex<Vec<Wait>>> = LazyLock::new(Default::default);
-
-fn waits() -> std::sync::MutexGuard<'static, Vec<Wait>> {
-    let mut all = WAITS.lock().unwrap_or_else(PoisonError::into_inner);
-    // A continuation that ran or was stopped drops its wake.
-    all.retain(|w| w.wake.strong_count() > 0 && w.session.strong_count() > 0);
+/// The continuations `session` keeps waiting ([`Wait`]): one that ran or was stopped dropped its
+/// wake, and goes.
+fn waits(session: &Session) -> std::sync::MutexGuard<'_, Vec<Wait>> {
+    let mut all = session.floor.phone_waits.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|w| w.wake.strong_count() > 0);
     all
 }
 
@@ -57,12 +56,8 @@ impl Hub {
             wake.notify_one();
             return;
         }
-        waits().push(Wait {
-            session: Arc::downgrade(session),
-            control,
-            device: device.to_owned(),
-            wake: Arc::downgrade(wake),
-        });
+        let wait = Wait { control, device: device.to_owned(), wake: Arc::downgrade(wake) };
+        waits(session).push(wait);
     }
 
     /// Refuses now, in every chat, what the phone served as the app sent that has not run and
@@ -75,20 +70,15 @@ impl Hub {
             self.refuse_queued_ended(&s);
             self.withdraw_steers_ended(&s);
             self.refuse_held_ended(&s);
-        }
-        // Taken out under the table's lock, checked outside it.
-        let candidates: Vec<(Arc<Session>, Control, String, Arc<Notify>)> = waits()
-            .iter()
-            .filter_map(|w| {
-                Some((w.session.upgrade()?, w.control, w.device.clone(), w.wake.upgrade()?))
-            })
-            .collect();
-        // Only this hub's chats: another hub (a test's) has its own pairing.
-        let mine = self.sessions();
-        for (session, control, device, wake) in candidates {
-            let ours = mine.iter().any(|s| Arc::ptr_eq(s, &session));
-            if ours && self.phone_as_app_ended(control, Some(&device)).is_some() {
-                wake.notify_one();
+            // Taken out under the chat's lock, checked outside it.
+            let waiting: Vec<(Control, String, Arc<Notify>)> = waits(&s)
+                .iter()
+                .filter_map(|w| Some((w.control, w.device.clone(), w.wake.upgrade()?)))
+                .collect();
+            for (control, device, wake) in waiting {
+                if self.phone_as_app_ended(control, Some(&device)).is_some() {
+                    wake.notify_one();
+                }
             }
         }
     }

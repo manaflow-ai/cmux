@@ -109,6 +109,9 @@ pub(crate) struct FloorState {
     /// `last_model_at` 0 does not mean it never answered (`turn_retry.rs`). Cleared when this
     /// daemon starts a host for it (`new_host_here`).
     pub(super) adopted_host: AtomicBool,
+    /// Continuations of its cut turns that the phone served as the app sent, waiting for their
+    /// retry: woken once that phone's Full access ends (`phone_sweep.rs` `Hub::phone_wait`).
+    phone_waits: StdMutex<Vec<phone_sweep::Wait>>,
 }
 
 impl FloorState {
