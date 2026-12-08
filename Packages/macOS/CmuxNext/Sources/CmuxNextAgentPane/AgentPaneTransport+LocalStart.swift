@@ -52,10 +52,25 @@ extension AgentPaneTransport {
         return !isSensitiveHomeFolder(canonicalPath, home: home)
     }
 
-    /// Returns the canonical primary `cwd` when a local `session/new` may start there without a
-    /// prior pane root or single-use gesture credit (cmux#74853): strictly under `~`, never `~` or
-    /// above, never a folder outside `~`, never `_acpmux/harness_enable`, and NEVER an extra folder
-    /// such as `additionalDirectories` (which acpmux's trust gate does not check).
+    /// Scoped start-folder authorization for a single frame without widening `addedRoots`.
+    nonisolated enum ExtraStartRoot: Sendable, Equatable {
+        /// Canonical folder strictly under `~` (excluding sensitive home subfolders).
+        case underHome(String)
+        /// Broad folder above `~` (such as `/`) explicitly confirmed via "Trust folder"; matched
+        /// by exact canonical equality only, never subtree `contains`.
+        case confirmedExact(String)
+    }
+
+    /// Local start and composer-preflight methods allowed for canonical folders strictly under `~`
+    /// without a single-use gesture credit (cmux#74853) and without widening `addedRoots`.
+    private nonisolated static let localStartMethods: Set<String> = [
+        "session/new", "_acpmux/harnesses", "_acpmux/start_mode", "_acpmux/session/auth", "_acpmux/prewarm",
+    ]
+
+    /// Returns the canonical primary `cwd` when a local `session/new` or composer preflight may
+    /// target it without a prior pane root or single-use gesture credit (cmux#74853): strictly
+    /// under `~`, never `~` or above, never a folder outside `~`, never `_acpmux/harness_enable`,
+    /// and NEVER an extra folder such as `additionalDirectories`.
     /// When `refusedPath` is supplied, also requires `canonicalCwd == refusedPath`.
     /// Runs its canonicalization off the main actor.
     @concurrent nonisolated static func localStartFreeCwd(
@@ -65,7 +80,7 @@ extension AgentPaneTransport {
         remoteWire: Bool,
         home: String?
     ) async -> String? {
-        guard !remoteWire, facts.method == "session/new", !facts.harnessEnable,
+        guard !remoteWire, let method = facts.method, localStartMethods.contains(method), !facts.harnessEnable,
               let rawCwd, let canonicalCwd = AcpmuxPathPolicy.canonical(rawCwd),
               isStrictlyUnderHome(canonicalCwd, home: home) else {
             return nil
@@ -78,7 +93,8 @@ extension AgentPaneTransport {
     /// (`confirmedStartFolders`) may target at its exact canonical `cwd`, without widening
     /// `addedRoots` for arbitrary file-open or preview reads across the disk.
     private nonisolated static let confirmedStartMethods: Set<String> = [
-        "session/new", "acp.trust.get", "acp.trust.set", "_acpmux/harnesses",
+        "session/new", "acp.trust.get", "acp.trust.set",
+        "_acpmux/harnesses", "_acpmux/start_mode", "_acpmux/session/auth", "_acpmux/prewarm",
     ]
 
     /// Returns the canonical `cwd` when the user explicitly confirmed this broad folder (such as `/`)
@@ -112,18 +128,23 @@ extension AgentPaneTransport {
         if carryGesture, socket != nil { pickCredit.give(connection: current, at: gestures.uptime) }
     }
 
-    /// Resolves either an un-gestured subfolder under `~` (`session/new`) or a broad folder above `~`
-    /// explicitly confirmed via "Trust folder" (`confirmedStartFolders`).
-    func extraStartRoot(for box: FrameBox, refusedPath: String, facts: Facts) async -> String? {
-        let rawCwd = box.param("cwd")
+    /// Resolves either an un-gestured subfolder under `~` (`localStartMethods`) or a broad folder
+    /// above `~` explicitly confirmed via "Trust folder" (`confirmedStartFolders`).
+    func extraStartRoot(for box: FrameBox, refusedPath: String?, facts: Facts) async -> ExtraStartRoot? {
+        let rawCwd = box.param("cwd") ?? (facts.method == "_acpmux/session/auth"
+            ? box.withParam("target") { ($0 as? [String: Any])?["cwd"] as? String }
+            : nil)
         if let free = await Self.localStartFreeCwd(rawCwd: rawCwd, refusedPath: refusedPath, facts: facts,
                                                    remoteWire: remoteWire, home: homeFolder) {
-            return free
+            return .underHome(free)
         }
         let hasExtraDirs = box.withParam("additionalDirectories") { ($0 as? [Any])?.isEmpty == false }
-        return await Self.confirmedStartCwd(rawCwd: rawCwd, refusedPath: refusedPath, facts: facts,
-                                            remoteWire: remoteWire, hasAdditionalDirectories: hasExtraDirs,
-                                            confirmedStartFolders: confirmedStartFolders)
+        if let confirmed = await Self.confirmedStartCwd(rawCwd: rawCwd, refusedPath: refusedPath, facts: facts,
+                                                        remoteWire: remoteWire, hasAdditionalDirectories: hasExtraDirs,
+                                                        confirmedStartFolders: confirmedStartFolders) {
+            return .confirmedExact(confirmed)
+        }
+        return nil
     }
 
     /// Whether `facts` still requires a live user gesture or ticket under the first-party pane

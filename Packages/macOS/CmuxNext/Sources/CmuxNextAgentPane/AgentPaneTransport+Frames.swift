@@ -329,15 +329,17 @@ extension AgentPaneTransport {
     }
 
     /// The frame's paths against the pane's roots and the folders the user added.
-    /// `extraStartRoot` is scoped to this single `session/new` frame only and never widens
-    /// `addedRoots` (so `fileOpenRoots()` and `replyPathScope()` are untouched without a gesture).
-    private func checkPathsInScope(_ box: FrameBox, extraStartRoot: String? = nil,
+    /// `extraStartRoot` is scoped to this single frame only and never widens `addedRoots`
+    /// (so `fileOpenRoots()` and `replyPathScope()` are untouched without a gesture).
+    private func checkPathsInScope(_ box: FrameBox, extraStartRoot: ExtraStartRoot? = nil,
                                    includeGestureRoots: Bool = true) async -> Result<[String], AcpmuxPathPolicy.Refusal> {
         var scopeRoots = roots()
-        if let extraStartRoot, !scopeRoots.contains(extraStartRoot) { scopeRoots.append(extraStartRoot) }
+        if case .underHome(let folder) = extraStartRoot, !scopeRoots.contains(folder) { scopeRoots.append(folder) }
+        let confirmedExact: [String] = if case .confirmedExact(let folder) = extraStartRoot { [folder] } else { [] }
         var scope = AcpmuxPathPolicy.Scope(roots: scopeRoots, gestureRoots: includeGestureRoots ? gestureRoots() : [],
                                            fillCwd: primaryRoot(), agentHome: agentHome(), home: homeFolder,
-                                           granted: addedRoots, workspaceID: workspaceID(), inheritedCwds: inheritedFolders())
+                                           granted: addedRoots, confirmedExactFolders: confirmedExact,
+                                           workspaceID: workspaceID(), inheritedCwds: inheritedFolders())
         scope.endsTerminal = endsTerminal
         return await Self.checkPaths(box, scope: scope)
     }
@@ -372,7 +374,7 @@ extension AgentPaneTransport {
             // single-use gesture credit (cmux#74853) and without widening `addedRoots` (acpmux's
             // own trust gate still governs the folder, and `additionalDirectories` outside roots
             // still require an existing root or a real gesture).
-            var localStartRoot: String?
+            var localStartRoot: ExtraStartRoot?
             if case .failure(let refusal) = result, refusal.error == .pathOutsideRoots, let folder = refusal.outsidePath,
                let freeCwd = await extraStartRoot(for: box, refusedPath: folder, facts: facts) {
                 guard id == current, self.socket === socket else { return .stop(.staleConnection) }
@@ -405,12 +407,11 @@ extension AgentPaneTransport {
                     if gestures.consumeForStart(connection: id) {
                         startGesture = true
                         addedRoots += gestureRootsUsed.filter { !addedRoots.contains($0) }
-                    } else if let freeCwd = await Self.localStartFreeCwd(rawCwd: box.param("cwd"), refusedPath: nil,
-                                                                         facts: facts, remoteWire: remoteWire, home: homeFolder) {
+                    } else if let extra = await extraStartRoot(for: box, refusedPath: nil, facts: facts) {
                         guard id == current, self.socket === socket else { return .stop(.staleConnection) }
                         // Re-check with gestureRoots disabled and ONLY the canonical primary `cwd`
                         // added so sibling `additionalDirectories` under a broader gestureRoot cannot ride through.
-                        let recheck = await checkPathsInScope(box, extraStartRoot: freeCwd, includeGestureRoots: false)
+                        let recheck = await checkPathsInScope(box, extraStartRoot: extra, includeGestureRoots: false)
                         guard id == current, self.socket === socket else { return .stop(.staleConnection) }
                         guard case .success(let remaining) = recheck, remaining.isEmpty else {
                             return Self.refuse(.refuse(.pathOutsideRoots, method: facts.method, requestID: facts.pageID), socket: socket)

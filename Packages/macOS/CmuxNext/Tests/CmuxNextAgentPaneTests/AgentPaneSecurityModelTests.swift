@@ -388,4 +388,62 @@ struct AgentPaneSecurityModelTests {
         #expect(env["CMUX_CLOUD_API_KEY"] == nil)
         #expect(env["CMUX_ANYTHING_ELSE"] == nil)
     }
+
+    @Test func confirmedExactFolderAllowsRootStartAndPreflightsWithoutAuthorizingSubtrees() async throws {
+        let dirs = try makeHomeAndProject()
+        defer { dirs.cleanup() }
+
+        // End-to-end AcpmuxPathPolicy check: confirmedExactFolders allows exact "/" on session/new
+        // and composer preflights, even when home is under "/" (where !homeOrAbove filters roots).
+        let rootScope = AcpmuxPathPolicy.Scope(roots: [], home: dirs.home, confirmedExactFolders: ["/"])
+        for frame in [
+            #"{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/"}}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"_acpmux/start_mode","params":{"harness":"claude","cwd":"/"}}"#,
+            #"{"jsonrpc":"2.0","id":3,"method":"_acpmux/session/auth","params":{"target":{"harness":"claude","cwd":"/"}}}"#,
+            #"{"jsonrpc":"2.0","id":4,"method":"_acpmux/prewarm","params":{"cwd":"/"}}"#,
+            #"{"jsonrpc":"2.0","id":5,"method":"_acpmux/harnesses","params":{"cwd":"/"}}"#,
+            #"{"jsonrpc":"2.0","id":6,"method":"acp.trust.set","params":{"cwd":"/","level":"trusted"}}"#,
+        ] {
+            let res = AcpmuxPathPolicy.checkNow(frame, scope: rootScope)
+            if case .failure(let refusal) = res {
+                Issue.record("expected confirmed exact / to pass for \(frame), got \(refusal.error)")
+            }
+        }
+
+        // Exact-match security invariant: confirming "/" MUST NOT authorize any descendant (/tmp) or additionalDirectories.
+        let descendant = AcpmuxPathPolicy.checkNow(
+            #"{"jsonrpc":"2.0","id":7,"method":"session/new","params":{"cwd":"/tmp"}}"#,
+            scope: rootScope
+        )
+        guard case .failure(let descRefusal) = descendant, descRefusal.error == .pathOutsideRoots else {
+            Issue.record("expected /tmp to stay refused when only exact / is confirmed")
+            return
+        }
+        let extraDir = AcpmuxPathPolicy.checkNow(
+            #"{"jsonrpc":"2.0","id":8,"method":"session/new","params":{"cwd":"/","additionalDirectories":["/tmp"]}}"#,
+            scope: rootScope
+        )
+        guard case .failure(let extraRefusal) = extraDir, extraRefusal.error == .pathOutsideRoots else {
+            Issue.record("expected additionalDirectories to stay refused when only exact / is confirmed")
+            return
+        }
+
+        // Preflight methods also pass for normal folders under ~ via localStartFreeCwd,
+        // including nested target.cwd on _acpmux/session/auth.
+        let transport = AgentPaneTransport()
+        transport.homeFolder = dirs.home
+        let authBox = AgentPaneFrameBox(["jsonrpc": "2.0", "id": 9, "method": "_acpmux/session/auth",
+                                         "params": ["target": ["harness": "claude", "cwd": dirs.project]]])
+        var authFacts = AgentPaneTransport.Facts()
+        authFacts.method = "_acpmux/session/auth"
+        let authExtra = await transport.extraStartRoot(for: authBox, refusedPath: dirs.project, facts: authFacts)
+        #expect(authExtra == .underHome(dirs.project))
+
+        // Confirmed "/" resolves via extraStartRoot for _acpmux/session/auth's nested target.cwd too.
+        transport.grantConfirmedStartFolder("/")
+        let rootAuthBox = AgentPaneFrameBox(["jsonrpc": "2.0", "id": 10, "method": "_acpmux/session/auth",
+                                             "params": ["target": ["harness": "claude", "cwd": "/"]]])
+        let rootAuthExtra = await transport.extraStartRoot(for: rootAuthBox, refusedPath: "/", facts: authFacts)
+        #expect(rootAuthExtra == .confirmedExact("/"))
+    }
 }

@@ -84,6 +84,10 @@ nonisolated enum AcpmuxPathPolicy {
         public var home: String? = nil
         /// Folders the user added or picked by a gesture: roots as given.
         public var granted: [String] = []
+        /// Broad folders above `~` (such as `/`) explicitly confirmed via "Trust folder" for this
+        /// frame only: matched by exact canonical equality (never subtree `contains`), so confirming
+        /// `/` permits `cwd: "/"` without authorizing `/etc` or arbitrary `additionalDirectories`.
+        public var confirmedExactFolders: [String] = []
         /// The pane's cmux workspace key, from the host (never the page): a local `session/new`
         /// carries it as `_meta.acpmux.workspaceId` (``stampWorkspace(_:id:)``).
         public var workspaceID: String?
@@ -98,7 +102,8 @@ nonisolated enum AcpmuxPathPolicy {
         public var endsTerminal: AgentPaneAdopt?
 
         public init(roots: [String], gestureRoots: [String] = [], fillCwd: String? = nil, agentHome: AgentHomeFill? = nil,
-                    home: String? = nil, granted: [String] = [], workspaceID: String? = nil, inheritedCwds: [String] = []) {
+                    home: String? = nil, granted: [String] = [], confirmedExactFolders: [String] = [],
+                    workspaceID: String? = nil, inheritedCwds: [String] = []) {
             self.inheritedCwds = inheritedCwds
             self.roots = roots
             self.gestureRoots = gestureRoots
@@ -106,6 +111,7 @@ nonisolated enum AcpmuxPathPolicy {
             self.agentHome = agentHome
             self.home = home
             self.granted = granted
+            self.confirmedExactFolders = confirmedExactFolders
             self.workspaceID = workspaceID
         }
     }
@@ -141,6 +147,7 @@ nonisolated enum AcpmuxPathPolicy {
         var context = Context(roots: scope.roots.compactMap(canonical).filter { !homeOrAbove($0) }
                                   + scope.granted.compactMap(canonical).filter { $0 == userHome || !homeOrAbove($0) },
                               gestureRoots: scope.gestureRoots.compactMap(canonical).filter { !homeOrAbove($0) },
+                              exactFolders: Set(scope.confirmedExactFolders.compactMap(canonical)),
                               home: userHome)
         // The agent-home folder is a root once it exists (a running chat may still name it).
         if let fill = scope.agentHome, let path = fill.home.path(for: fill.workspace), canonical(path) == path, !homeOrAbove(path) {
@@ -307,6 +314,8 @@ nonisolated enum AcpmuxPathPolicy {
     struct Context {
         var roots: [String]
         var gestureRoots: [String]
+        /// Explicitly confirmed broad folders matched by exact canonical equality only (never subtree).
+        var exactFolders: Set<String> = []
         /// The user's canonical home folder, if any.
         var home: String? = nil
         var changed = false
@@ -341,6 +350,7 @@ nonisolated enum AcpmuxPathPolicy {
             throw Refusal(error: .pathInvalid, requestID: nil, method: nil)
         }
         if context.roots.contains(where: { contains(root: $0, path: resolved) }) { return resolved }
+        if context.exactFolders.contains(resolved) { return resolved }
         if let root = context.gestureRoots.first(where: { contains(root: $0, path: resolved) }) {
             context.used.insert(root)
             return resolved
