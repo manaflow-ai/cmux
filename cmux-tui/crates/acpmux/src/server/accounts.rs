@@ -404,6 +404,10 @@ pub(super) struct Login {
     pub(super) signed_in: bool,
     pub(super) plan: Option<String>,
     pub(super) email: Option<String>,
+    /// The account the login is for, stable across sign-ins and sources (never shown): ChatGPT's
+    /// `chatgpt_account_id` and user `sub`, Claude's `accountUuid` and `organizationUuid`.
+    /// Settings > Models lists one row per account (`connections/same_account.rs`).
+    pub(super) account: Option<String>,
 }
 
 /// A Codex login folder's sign-in: its `auth.json`, and the plan and email
@@ -427,10 +431,16 @@ pub(super) fn codex_login(folder: &Path) -> Login {
     let text_at = |v: &Value, pointer: &str| {
         v.pointer(pointer).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
     };
+    let workspace = text_at(&claims, "/https:~1~1api.openai.com~1auth/chatgpt_account_id")
+        .or_else(|| text_at(&auth, "/tokens/account_id"));
     Login {
         signed_in: crate::agent_login::signed_in_at(crate::agent_login::Agent::Codex, folder),
         plan: text_at(&claims, "/https:~1~1api.openai.com~1auth/chatgpt_plan_type"),
         email: text_at(&claims, "/email"),
+        account: super::connections::chatgpt_account(
+            workspace.as_deref(),
+            text_at(&claims, "/sub").as_deref(),
+        ),
     }
 }
 
@@ -462,6 +472,10 @@ pub(super) fn claude_login(folder: Option<&Path>) -> Login {
         signed_in: credentials || account.is_some_and(|a| !a.is_null()),
         plan: None,
         email: text_at("emailAddress"),
+        account: text_at("accountUuid").map(|id| match text_at("organizationUuid") {
+            Some(org) => format!("{id}:{org}"),
+            None => id,
+        }),
     }
 }
 

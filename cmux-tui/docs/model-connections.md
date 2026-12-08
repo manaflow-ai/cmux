@@ -69,6 +69,12 @@ person can open Settings > Cloud > Cloud models.
 - **Your connections**: this person's, in priority order. Default order with no explicit order set:
   the picker's default account per family first, then the other signed-in accounts, then keys.
   Existing Mac logins appear here with no action (zero setup).
+- **One row per account** (`server/connections/same_account.rs`): connections of one account
+  (provider plus ChatGPT `chatgpt_account_id` and user `sub`, or Claude `accountUuid` and
+  `organizationUuid`) list as one row at the first one's place, led by the best credential (signed
+  in and on, then Cloud-capable). The others stay routes, named in the row's `merged_ids`. Rows cmux
+  named are named for the provider ("ChatGPT", "Claude"), with the plan or a number only when one
+  provider has two accounts. Keys, Claude Code tokens and endpoints carry no account and never merge.
 - **Spread usage across my subscriptions** (`spread`, default off): a thread may move to another
   connection that serves the same model when one is out, staying on one while its cache is warm.
 - **Organization connections**: the team's, used after a member's own: the team gateway
