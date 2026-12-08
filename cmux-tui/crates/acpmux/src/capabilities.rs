@@ -588,6 +588,9 @@ pub const CAPABILITIES: &[Capability] = &[
     // A chat adopted or watched from Claude Code pages its older turns in from the transcript,
     // past the newest page its log was seeded with (`hub/native_history.rs`).
     Capability { id: "native-history-v1", wire: &[method::MUX_NATIVE_HISTORY] },
+    // Full canonical prompt index for a chat (native transcript chain + events-index),
+    // built via parallel streaming SIMD scan with singleflight + disk caching.
+    Capability { id: "prompt-index-endpoint-v1", wire: &[method::MUX_PROMPT_INDEX] },
     Capability {
         id: "durable-watches-v1",
         wire: &[method::MUX_WATCH_ADD, method::MUX_WATCH_LS, method::MUX_WATCH_RM],

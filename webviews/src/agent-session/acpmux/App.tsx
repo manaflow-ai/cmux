@@ -11344,6 +11344,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   earlier={
                                                                     !childRows ? snapshot.earlierPrompts : undefined
                                                                   }
+                                                                  promptIndexPending={
+                                                                    !childRows ? snapshot.promptIndexPending : undefined
+                                                                  }
                                                                   promptCount={
                                                                     !childRows ? snapshot.promptCount : undefined
                                                                   }

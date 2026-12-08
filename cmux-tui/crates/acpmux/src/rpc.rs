@@ -583,6 +583,11 @@ pub mod method {
     /// `{sessionId, before}` → `{events, before, turns, read}`, `before` a `native_history`
     /// cursor (`hub/native_history.rs`).
     pub const MUX_NATIVE_HISTORY: &str = "_acpmux/native_history";
+    /// Full canonical prompt index for a chat (unadopted native transcript chain + adopted
+    /// `events-index`), built via parallel streaming SIMD scan with singleflight coalescing and
+    /// atomic disk caching: `{sessionId}` → `{sessionId, complete, prompts, stats}`
+    /// (`hub/prompt_index_service.rs`).
+    pub const MUX_PROMPT_INDEX: &str = "_acpmux/prompt_index";
     /// Every Claude workflow of this daemon's chats: `{includeEnded?}` →
     /// `{workflows}` (`hub/workflow_index.rs`).
     pub const MUX_WORKFLOWS: &str = "_acpmux/workflows";

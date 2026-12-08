@@ -20,8 +20,8 @@ mod page;
 #[path = "transcript_page.rs"]
 mod transcript_page;
 pub use page::{
-    ClaudePage, PAGE_TURNS, claude_page, claude_page_with_turns, newest_claude_page,
-    newest_prompt_start,
+    ClaudePage, PAGE_MAX_BYTES, PAGE_TURNS, claude_page, claude_page_with_turns,
+    newest_claude_page, newest_prompt_start,
 };
 pub(crate) use page::{claude_page_with_turns_open, newest_prompt_start_open};
 pub(crate) use transcript_page::transcript_page_from;
@@ -419,17 +419,40 @@ fn claude_steps(record: &Value, at: Option<u64>) -> Vec<Step> {
             steps.extend(text_of(content).map(Step::Answer));
             steps
         }
-        Some("user") => claude_prompt(content).into_iter().collect(),
+        Some("user") => claude_prompt(content).map(Step::Prompt).into_iter().collect(),
         _ => Vec::new(),
     }
 }
 
 /// A Claude Code prompt: a user message's text, unless it echoes a command or a hook or marks
 /// an interruption.
-fn claude_prompt(content: &Value) -> Option<Step> {
+fn claude_prompt(content: &Value) -> Option<String> {
     let text = text_of(content)?;
     let echo = ECHOES.iter().any(|prefix| text.trim_start().starts_with(prefix));
-    (!echo).then_some(Step::Prompt(text))
+    (!echo).then_some(text)
+}
+
+/// Extracts a person-typed user prompt from one Claude Code transcript record using the exact
+/// filtering rules of [`claude_steps`] (`!isSidechain`, `!isCompactSummary`, `!isMeta`,
+/// `LineOrigin::Person`, `type == "user"`, no `tool_result` block, not a command/interrupt echo).
+pub(crate) fn claude_prompt_line(record: &Value) -> Option<String> {
+    let flag = |key: &str| record.get(key).and_then(Value::as_bool) == Some(true);
+    if flag("isSidechain") || flag("isCompactSummary") || flag("isMeta") {
+        return None;
+    }
+    if line_origin(record) != LineOrigin::Person {
+        return None;
+    }
+    if record.get("type").and_then(Value::as_str) != Some("user") {
+        return None;
+    }
+    let content = record.pointer("/message/content")?;
+    if content.as_array().is_some_and(|blocks| {
+        blocks.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+    }) {
+        return None;
+    }
+    claude_prompt(content)
 }
 
 /// What a Claude Code user line starts with when it echoes a command or a hook or marks an

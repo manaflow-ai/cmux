@@ -741,6 +741,14 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/prompt_index",
+      "params": {
+        "$ref": "#/types/PromptIndexParams"
+      },
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/workflows",
       "params": true,
       "result": true
@@ -1289,6 +1297,7 @@
       "name": "_acpmux/wake",
       "params": true,
       "result": true
+
     },
     {
       "kind": "request",
@@ -1799,6 +1808,7 @@
       "result": true
     },
     {
+
       "kind": "request",
       "name": "_acpmux/file_put_status",
       "params": true,
@@ -3190,6 +3200,7 @@
       "name": "_acpmux/read_grant_set",
       "params": true,
       "result": true
+
     },
     {
       "kind": "request",
@@ -3702,6 +3713,7 @@
         "promptFileText": true,
         "promptId": true,
         "promptSuggestion": true,
+
         "provenance": true,
         "reportTo": true,
         "requestId": true,
@@ -4072,6 +4084,7 @@
           "type": [
             "boolean",
             "null"
+
           ]
         },
         "quietHidden": {
@@ -4549,6 +4562,7 @@
         }
       ]
     },
+
     "CustomizeRunParams": {
       "additionalProperties": false,
       "properties": {
@@ -5353,6 +5367,7 @@
         "capsule": true,
         "checkpoint": true,
         "handoffId": true,
+
         "promptId": true,
         "revision": true
       },
@@ -6587,6 +6602,7 @@
         "name",
         "sessionId"
       ],
+
       "type": "object"
     },
     "ModelsParams": {
@@ -7558,6 +7574,16 @@
           "type": "string"
         }
       ]
+    },
+    "PromptIndexParams": {
+      "additionalProperties": false,
+      "properties": {
+        "_meta": {
+          "$ref": "#/types/RequestMeta"
+        },
+        "sessionId": true
+      },
+      "type": "object"
     },
     "PromptsDeleteParams": {
       "additionalProperties": false,
@@ -10190,6 +10216,7 @@
         },
         "watching": {
           "description": "The family of a conversation another app runs that this chat only shows; null otherwise.",
+
           "type": [
             "string",
             "null"
@@ -11018,6 +11045,7 @@
           ]
         },
         "client": {
+
           "type": "string"
         },
         "prompt": {

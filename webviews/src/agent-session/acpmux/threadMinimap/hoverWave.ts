@@ -60,16 +60,32 @@ export class HoverWave {
   /// The pointer is over the ticks at `clientY`: the bump eases toward its row.
   aim(clientY: number): void {
     const list = this.list();
+    if (!list) return;
+    this.aimFocus((clientY - listOrigin(list)) / this.pitch);
+  }
+
+  /// Single-source-of-truth hover target: the exact DOM-hit-tested row index under the pointer,
+  /// centered on that row (`index + 0.5` matches `waveProgress`), eliminating drift from stale
+  /// cached container coordinates.
+  aimRow(index: number): void {
+    this.aimFocus(Math.floor(index) + 0.5);
+  }
+
+  /// The list scrolled under a still pointer at `index`: a running wave follows the row now under it.
+  followRow(index: number): void {
+    if (this.active) this.aimRow(index);
+  }
+
+  private aimFocus(focus: number): void {
     const rail = this.rail();
-    if (!list || !rail) return;
+    if (!this.list() || !rail) return;
     // A rail that mounted again (shown again, or back from the full map) under a pointer that never
     // left: the wave starts over on it rather than writing to the old rail's ticks.
     if (this.active && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
     // Reduce Motion read live as the pointer arrives (the rail's own state updates on the tick's
     // enter, which comes after this): the stepped fisheye, which switches at once, draws instead.
     if (!this.active && reducedMotion()) return;
-    const row = (clientY - listOrigin(list)) / this.pitch;
-    this.target = Math.max(0, Math.min(this.rows(), row));
+    this.target = Math.max(0, Math.min(this.rows(), focus));
     const now = performance.now();
     if (!this.active) {
       // Arriving: the bump starts at the pointer, grown in from rest.
@@ -184,15 +200,25 @@ export class ZipperWave {
   /// The pointer is over the ticks at `clientY`: the row under it becomes the hovered one.
   aim(clientY: number): void {
     const list = this.list();
+    if (!list) return;
+    const rows = this.rows();
+    if (rows <= 0) return;
+    const row = Math.max(0, Math.min(rows - 1, Math.floor((clientY - listOrigin(list)) / this.pitch)));
+    this.aimRow(row);
+  }
+
+  /// Single-source-of-truth hover target: the exact DOM-hit-tested row index under the pointer,
+  /// eliminating drift from stale cached container coordinates.
+  aimRow(index: number): void {
     const rail = this.rail();
-    if (!list || !rail) return;
+    if (!this.list() || !rail) return;
     // A rail that mounted again under a pointer that never left starts over on the new rail.
     if (this.on && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
     // Reduce Motion: the stepped fisheye, which switches at once, draws instead.
     if (!this.on && reducedMotion()) return;
     const rows = this.rows();
     if (rows <= 0) return;
-    const row = Math.max(0, Math.min(rows - 1, Math.floor((clientY - listOrigin(list)) / this.pitch)));
+    const row = Math.max(0, Math.min(rows - 1, Math.floor(index)));
     if (!this.on) {
       this.on = true;
       rail.setAttribute(WAVE_ATTRIBUTE, "");
@@ -201,6 +227,11 @@ export class ZipperWave {
     this.hovered = row;
     zipRetarget(this.motions, row, rows, zipClock());
     this.schedule(rail);
+  }
+
+  /// The list scrolled under a still pointer at `row`: the hovered row follows it.
+  followRow(row: number): void {
+    if (this.hovered !== undefined) this.aimRow(row);
   }
 
   /// The list scrolled under a still pointer at `clientY`: the hovered row follows it.

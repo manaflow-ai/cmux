@@ -351,6 +351,7 @@ mod prompt_accept_tests;
 pub(crate) mod prompt_admission;
 mod prompt_attribution;
 pub(crate) mod prompt_images;
+pub(crate) mod prompt_index_service;
 mod prompt_ledger;
 mod prompt_line;
 #[cfg(test)]
@@ -619,6 +620,7 @@ pub use model_options::{
     web_url_for_session,
 };
 pub use native_history::FEATURE as NATIVE_HISTORY_FEATURE;
+pub use prompt_index_service::FEATURE as PROMPT_INDEX_ENDPOINT_FEATURE;
 pub use outside_hooks::prompt_attribution_lead;
 #[cfg(test)]
 pub(crate) use outside_hooks::prompt_attribution_mark;
@@ -1203,6 +1205,8 @@ pub struct Hub {
     pub(crate) usage_stats: usage_view::UsageCache,
     /// `_acpmux/usage`'s last answer, kept by its list position (`usage_answer.rs`).
     pub(crate) usage_answers: usage_answer::UsageAnswers,
+    /// Dedicated `_acpmux/prompt_index` singleflight + cache service (`prompt_index_service.rs`).
+    pub(crate) prompt_index_service: prompt_index_service::PromptIndexService,
     /// What every turn here cost, indexed by day and session (`hub/ledger`, `_acpmux/ledger`).
     pub(crate) ledger: ledger::Ledger,
     /// `_acpmux/models` replies now asking peers for theirs
@@ -1889,6 +1893,7 @@ impl Hub {
             requests_in_flight: Default::default(),
             usage_stats,
             usage_answers: Default::default(),
+            prompt_index_service: Default::default(),
             ledger,
             models_fanouts: std::sync::atomic::AtomicUsize::new(0),
             review_index: Default::default(),

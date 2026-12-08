@@ -1028,9 +1028,23 @@ export function visibleTurns(
     const index = turns.at(at)!.index;
     return ((index < 0 ? undefined : (tops.end?.(index) ?? tops(index + 1))) ?? totalHeight) > edge;
   };
-  if (top >= foot || !endsInView(first)) return { first, last, lit: first + 1, end };
+  if (top >= foot || !endsInView(first)) {
+    // Scrolled inside a turn's tool calls / thinking / reply with no prompt bubble strictly in view:
+    // keep the enclosing pair lit (the turn above and the next boundary below) so the reader always
+    // sees 2 white anchor lines bracketing where they are instead of the entire rail going dim.
+    if (top >= foot && firstLoaded > 0) {
+      return { first, last, lit: firstLoaded - 1, end: firstLoaded };
+    }
+    const nextBelow = Math.min(turns.length - 1, first + 1);
+    return { first, last, lit: first, end: Math.max(end, nextBelow) };
+  }
   let lit = first;
   while (lit > firstLoaded && endsInView(lit - 1)) lit -= 1;
+  // When only 1 prompt bubble is visible while its tool calls / thinking extend down past the
+  // viewport foot, also light the next prompt below (if one exists) so 2 white lines bracket the view.
+  if (lit === end && end + 1 < turns.length && topOf(end + 1) >= foot) {
+    end += 1;
+  }
   return { first, last, lit, end };
 }
 
@@ -1242,7 +1256,8 @@ export function railEntries(
   loadedStart: number,
   show: RailShow,
 ): { turns: readonly MinimapTurn[]; ticks: readonly MinimapTick[]; loadedStart: number } {
-  if (show === "prompts" || show === "mine" || show === "received")
+  if (show === "prompts") return { turns, ticks, loadedStart };
+  if (show === "mine" || show === "received")
     return filterTurns(turns, ticks, loadedStart, show === "received" ? "agents" : "mine");
   const keptTurns: MinimapTurn[] = [];
   const keptTicks: MinimapTick[] = [];

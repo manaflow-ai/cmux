@@ -4,7 +4,7 @@ use super::*;
 
 /// How much of a prompt's text an entry of the prompt index keeps: the rail's hover card title
 /// clamps to three lines, so a pasted log never travels whole.
-pub(super) const PROMPT_INDEX_TEXT_CHARS: usize = 240;
+pub(crate) const PROMPT_INDEX_TEXT_CHARS: usize = 240;
 
 /// How much of a turn's reply an entry of the prompt index keeps (`msg.reply`): the rail's hover
 /// card shows a few blocks of the reply's start (webviews `replyPreview`), so the first agent

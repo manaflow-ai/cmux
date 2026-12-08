@@ -1771,6 +1771,10 @@ export type AcpmuxSnapshot = {
    * row (`user-<seq>`, promptId, start of text). Absent while unread or with no older history.
    */
   earlierPrompts?: PromptHeads;
+  /// True while the full prompt index (native transcript chain + events-index) is still loading:
+  /// the timeline scrubber waits to mount until the complete user-message index is ready so the
+  /// rail never grows or shifts while scrolling a static chat.
+  promptIndexPending?: boolean;
   /**
    * Prompt count from the summary (`turnCount`) while the pane lacks some prompts (index unanswered or
    * absent) and older history remains: the thread rail sizes to it. Absent once `earlierPrompts` is read.
