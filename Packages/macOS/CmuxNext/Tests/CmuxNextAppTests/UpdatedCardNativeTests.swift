@@ -106,6 +106,13 @@ struct UpdatedCardNativeTests {
                      ReleaseNotesIndexEntry(build: "150", shortVersion: "1.0.0-nightly.150", date: "", highlights: 0),
                      ReleaseNotesIndexEntry(build: "100", shortVersion: "1.0.0-nightly.100", date: "", highlights: 0)]
         #expect(UpdatedCardText.spanBuilds(in: index, of: changelog) == ["200", "150"])
+        // As the page's compareVersions: a release is newer than its own nightlies, so it leads the span.
+        #expect(UpdatedCardText.compare("2.0.0-nightly.9", "2.0.0") < 0)
+        #expect(UpdatedCardText.compare("2.0.0", "1.9.9") > 0)
+        #expect(UpdatedCardText.compare("2.0.0-nightly.10", "2.0.0-nightly.9") > 0)
+        let release = [ReleaseNotesIndexEntry(build: "9", shortVersion: "2.0.0-nightly.9", date: "", highlights: 0),
+                       ReleaseNotesIndexEntry(build: "R", shortVersion: "2.0.0", date: "", highlights: 0)]
+        #expect(UpdatedCardText.spanBuilds(in: release, of: .init(from: "1.0.0", to: "2.0.0")) == ["R", "9"])
         let empty = UpdateHighlights(version: "1.0.0-nightly.200", build: "200", fromVersion: "1.0.0-nightly.100",
                                      fromBuild: "100", notes: nil, appcast: nil)
         let spanned = UpdatedCardText(empty, background: false,
