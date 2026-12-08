@@ -527,6 +527,13 @@ impl Hub {
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(name.to_owned(), b.clone());
         }
+        // The same for its sign-in: a sign-in after a probe refused as signed out probes again.
+        if let Some(a) = &auth {
+            self.probed_auths
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.to_owned(), a.clone());
+        }
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);
@@ -632,7 +639,17 @@ impl Hub {
                 .collect()
         };
         let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        self.acp_ages.lock().unwrap_or_else(PoisonError::into_inner).claim_due(names, now)
+        let failed: std::collections::BTreeSet<String> = self
+            .probe_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect();
+        self.acp_ages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .claim_due_failing(names, &failed, now)
     }
 
     /// ACP harnesses whose executable binary or auth files changed on disk since their model list
@@ -653,7 +670,7 @@ impl Hub {
                         // No list: its last probe failed or listed nothing (an `agy` older than
                         // 1.5.0 has no `agy acp`; a signed-out one lists no models). The binary
                         // that probe ran is the one an update replaces.
-                        None => (Some(self.probed_binary(name)?), None),
+                        None => (self.probed_binary(name), self.probed_auth(name)),
                     };
                     if read_binary.is_none() && read_auth.is_none() {
                         return None;
@@ -700,6 +717,20 @@ impl Hub {
                         if let Some(current) = current_binary {
                             probed.insert(harness.clone(), current);
                         }
+                        changed.insert(harness.clone());
+                    }
+                }
+                // A sign-in or account change since the failed probe (its auth files changed):
+                // claimed here, once per new sign-in state (a probe refused as signed out stays
+                // refused only until the person signs in).
+                if read_auth.is_some() && current_auth != read_auth {
+                    let mut probed =
+                        self.probed_auths.lock().unwrap_or_else(PoisonError::into_inner);
+                    if probed.get(&harness) == read_auth.as_ref() {
+                        match current_auth {
+                            Some(current) => probed.insert(harness.clone(), current),
+                            None => probed.remove(&harness),
+                        };
                         changed.insert(harness);
                     }
                 }
@@ -716,6 +747,42 @@ impl Hub {
             }
         }
         changed
+    }
+
+    /// The auth files' state as the last probe of `name` started (`probed_auths`).
+    fn probed_auth(
+        &self,
+        name: &str,
+    ) -> Option<crate::harness_health::agent_files::AuthFingerprint> {
+        self.probed_auths.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
+    }
+
+    /// A harness health check found these harnesses signed in while their last model probe had
+    /// failed: probe them again now, so a sign-in (or a check that went green) never leaves a stale
+    /// refusal on the picker (Leo Int 2026-12-08: agy's "Authentication required").
+    pub(super) fn reprobe_signed_in_failures(
+        self: &Arc<Self>,
+        rows: &[crate::harness_health::HarnessHealth],
+    ) {
+        let failed: std::collections::BTreeSet<String> = {
+            let errors = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner);
+            rows.iter()
+                .filter(|row| {
+                    row.auth == crate::harness_health::Auth::SignedIn
+                        && errors.contains_key(&row.id)
+                })
+                .map(|row| row.id.clone())
+                .collect()
+        };
+        if failed.is_empty() {
+            return;
+        }
+        tracing::info!(agents = ?failed, "signed in since a failed model probe; probing again");
+        let hub = self.clone();
+        // Owned by the hub's scope: its close ends a probe still running (check-spawn-owner).
+        self.scope.spawn_named("acp-model-reprobe-signed-in", async move {
+            hub.probe_models_with(true, false, Some(failed)).await;
+        });
     }
 
     /// The binary the last probe of `name` ran (`probed_binaries`).

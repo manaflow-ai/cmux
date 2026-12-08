@@ -1037,3 +1037,63 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_err());
 }
+
+/// Leo Int 2026-12-08: agy's probe was refused ("Authentication required") and recorded no list,
+/// so a sign-in after it had no fingerprint to compare and the refusal outlived the sign-in. The
+/// auth files the failed probe started under now stand in: a sign-in or account change after a
+/// failed probe is probed again at once, once per new sign-in state.
+#[tokio::test]
+async fn a_sign_in_after_a_failed_probe_is_probed_again_once() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("agy");
+    std::fs::write(&bin, b"agy-1.5.26").unwrap();
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {
+            "argv": [bin, "acp"],
+            "env": {"HOME": home.path()},
+        },
+    }));
+    let env = hub.config.read().await.harnesses["antigravity"].env.clone();
+    // The refused probe started signed out: no list, its binary and auth files recorded.
+    hub.probed_binaries
+        .lock()
+        .unwrap()
+        .insert("antigravity".into(), crate::live_models::CacheKey::of(&bin).unwrap());
+    hub.probed_auths.lock().unwrap().insert(
+        "antigravity".into(),
+        crate::harness_health::agent_files::auth_fingerprint("antigravity", &env).unwrap(),
+    );
+    hub.record_probe_error("antigravity", "Authentication required (code -32000)".into()).await;
+    assert_eq!(hub.model_lists.acp("antigravity"), None);
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "nothing changed yet");
+
+    // The person signs in: agy writes its token.
+    let cli_dir = home.path().join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(&cli_dir).unwrap();
+    std::fs::write(cli_dir.join("antigravity-oauth-token"), b"signed-in").unwrap();
+    assert_eq!(
+        hub.changed_acp_fingerprints().await,
+        std::collections::BTreeSet::from(["antigravity".to_owned()])
+    );
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per sign-in");
+}
+
+/// A failed probe's answer is due again after `FAILED_MAX_AGE` (minutes), not `LIVE_MAX_AGE`: a
+/// picker read past it probes the harness again.
+#[tokio::test]
+async fn a_failed_probe_is_due_again_after_minutes() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+    }));
+    let t0 = std::time::Instant::now();
+    hub.acp_ages.lock().unwrap().started("antigravity", t0);
+    hub.acp_ages.lock().unwrap().started("opencode", t0);
+    hub.record_probe_error("antigravity", "Authentication required (code -32000)".into()).await;
+    let soon = t0 + super::super::live_ages::FAILED_MAX_AGE;
+    assert_eq!(
+        hub.stale_acp_probes(soon).await,
+        std::collections::BTreeSet::from(["antigravity".to_owned()])
+    );
+    assert!(hub.stale_acp_probes(soon).await.is_empty(), "one probe per claim");
+}

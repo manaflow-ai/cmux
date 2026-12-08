@@ -68,6 +68,7 @@ impl Hub {
             // waits for startup, as the daemon's own does (`run_health`).
             self.wait_startup().await;
             rows = self.health.check(self.health_subjects().await, check_latest).await;
+            self.reprobe_signed_in_failures(&rows);
         } else {
             // Even a persisted health snapshot needs the current profile's login command:
             // account-home changes are not reflected in the cached row.
@@ -266,7 +267,8 @@ impl Hub {
         loop {
             every.tick().await;
             // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
-            self.health.check_in_background(self.health_subjects().await).await;
+            let rows = self.health.check_in_background(self.health_subjects().await).await;
+            self.reprobe_signed_in_failures(&rows);
             self.announce_harnesses().await;
             self.auto_update_harnesses().await;
         }
