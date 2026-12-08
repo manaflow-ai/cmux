@@ -51,7 +51,7 @@ class FakeCodexImport:
 
 class CloudChatProofTests(unittest.TestCase):
     def run_proof(self, *, backend_name="staging", backend=None, environment=None, wrong_bundle=False,
-                  signed_in=True, reply="CLOUD_BROWSER_PROOF_OK title=Example Domain h1=Example Domain", cleanup_exit=0, app_exits=True,
+                  signed_in=True, reply="CLOUD_BROWSER_PROOF_OK title=Example Domain", cleanup_exit=0, app_exits=True,
                   from_folder=False, folder_reply=True, cut_off_chat=False, grant=False, login="", agent="claude",
                   cache=False, secret_exit=0, shipped=False, codex_import=None):
         calls = []
@@ -367,7 +367,7 @@ class CloudChatProofTests(unittest.TestCase):
                 # run rounds it to 0 ms, so the proof asserts that it was recorded, never that it is
                 # above a threshold.
                 self.assertIsInstance(steps["selected backend active and signed in"]["elapsed_ms"], int)
-                self.assertEqual(steps["cloud start-chat"]["reply"], "CLOUD_BROWSER_PROOF_OK title=Example Domain h1=Example Domain")
+                self.assertEqual(steps["cloud start-chat"]["reply"], "CLOUD_BROWSER_PROOF_OK title=Example Domain")
                 self.assertEqual(steps["cloud start-chat"]["thread_id"], "thread-proof")
                 self.assertEqual(steps["cloud start-chat"]["machine_id"], "machine-proof")
                 self.assertEqual(steps["cloud machines delete"]["exit"], 0)
@@ -533,7 +533,7 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertTrue(evidence["from_folder"])
         chat = next(step for step in evidence["steps"] if step["step"] == "cloud start-chat")
         self.assertTrue(chat["folder_proof"]["word_in_reply"])
-        self.assertTrue(chat["reply"].startswith("CLOUD_BROWSER_PROOF_OK title=Example Domain h1=Example Domain folder=folder"))
+        self.assertTrue(chat["reply"].startswith("CLOUD_BROWSER_PROOF_OK title=Example Domain folder=folder"))
 
     def test_from_folder_fails_when_the_reply_lacks_the_folder_word(self):
         code, evidence, calls = self.run_proof(from_folder=True, folder_reply=False)
