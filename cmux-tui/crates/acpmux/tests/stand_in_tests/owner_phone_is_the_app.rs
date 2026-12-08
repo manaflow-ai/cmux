@@ -726,6 +726,235 @@ async fn turning_full_access_off_or_removing_the_phone_ends_its_running_turn() {
     }
 }
 
+/// A prompt the phone queued while served as the app runs as the app only while its Full access
+/// holds: turned off, or the phone removed, before its turn comes, it is refused at its dispatch
+/// (`Hub::phone_as_app_ended`) and its agent never reads it. Nothing changed, it runs.
+#[tokio::test]
+async fn a_prompt_the_phone_queued_runs_as_the_app_only_while_its_full_access_holds() {
+    for (tag, change) in
+        [("queue-kept", None), ("queue-off", Some(false)), ("queue-gone", Some(true))]
+    {
+        let mut f = fixture(tag).await;
+        let s = f.phone.started(&f.d, "fagent").await;
+        let fifo = f.d.join("gate");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let gate = format!("gate: {}", fifo.display());
+        let busy = f.person.send(method::SESSION_PROMPT, prompt(&s, &gate)).await;
+        wait_events(&mut f.person, &s, "before-gate").await;
+        let queued = f.phone.send(method::SESSION_PROMPT, prompt(&s, "queued-from-phone")).await;
+        wait_events(&mut f.person, &s, "queued-from-phone").await;
+        let r = match change {
+            None => json!({}),
+            Some(true) => f.person.call(method::MUX_PAIR_REVOKE, json!({"id": f.phone_id})).await,
+            Some(false) => {
+                let off = json!({"id": f.phone_id, "fullAccess": false});
+                f.person.call(method::MUX_PAIR_SET, off).await
+            }
+        };
+        assert!(r.get("error").is_none(), "{tag}: {r}");
+        tokio::task::spawn_blocking(move || std::fs::write(fifo, "go")).await.unwrap().unwrap();
+        assert!(f.person.reply(busy).await.get("error").is_none(), "{tag}");
+        let r = f.phone.reply(queued).await;
+        let events = f.person.call("_acpmux/events", json!({"sessionId": s, "limit": 500})).await;
+        let read = events.to_string().contains("echo: queued-from-phone");
+        if change.is_none() {
+            assert_eq!(r["result"]["stopReason"], "end_turn", "{tag}: {r}");
+            assert!(read, "{tag}: its agent read it: {events}");
+        } else {
+            assert_eq!(reason(&r), "remote.full_access_ended", "{tag}: {r}");
+            assert!(!read, "{tag}: its agent read it: {events}");
+        }
+        f.hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&f.d);
+    }
+}
+
+/// The Mac app issues the phone a new credential at each launch and sync reconnect: a new record
+/// replaces the old one and keeps its Full access. A prompt the phone queued under the old one is
+/// still that phone's (`Pairing::current_phone`): it runs while Full access stays on, and is
+/// refused once the phone is removed after the reissue, also when it is paired again.
+#[tokio::test]
+async fn a_prompt_the_phone_queued_outlives_its_credential_being_reissued() {
+    for (tag, removed) in [("reissue-kept", false), ("reissue-gone", true)] {
+        let mut f = fixture(tag).await;
+        let s = f.phone.started(&f.d, "fagent").await;
+        let fifo = f.d.join("gate");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let gate = format!("gate: {}", fifo.display());
+        let busy = f.person.send(method::SESSION_PROMPT, prompt(&s, &gate)).await;
+        wait_events(&mut f.person, &s, "before-gate").await;
+        let _queued = f.phone.send(method::SESSION_PROMPT, prompt(&s, "queued-from-phone")).await;
+        wait_events(&mut f.person, &s, "queued-from-phone").await;
+        let (again, _) = f.hub.pairing.issue_phone("phone-iphone").unwrap();
+        assert_ne!(again.id, f.phone_id, "{tag}: a new record");
+        let now = f.hub.pairing.current_phone(&f.phone_id);
+        assert_eq!(now.as_deref(), Some(again.id.as_str()), "{tag}: the old id reads as the new");
+        assert!(f.hub.pairing.full_access(&again.id), "{tag}: the new record keeps Full access");
+        if removed {
+            let r = f.person.call(method::MUX_PAIR_REVOKE, json!({"id": again.id})).await;
+            assert!(r.get("error").is_none(), "{tag}: {r}");
+            drop(f.hub.pairing.issue_phone("phone-iphone").unwrap());
+        }
+        tokio::task::spawn_blocking(move || std::fs::write(fifo, "go")).await.unwrap().unwrap();
+        assert!(f.person.reply(busy).await.get("error").is_none(), "{tag}");
+        let ended = if removed { "remote.full_access_ended" } else { "echo: queued-from-phone" };
+        wait_events(&mut f.person, &s, ended).await;
+        let events = f.person.call("_acpmux/events", json!({"sessionId": s, "limit": 500})).await;
+        let read = events.to_string().contains("echo: queued-from-phone");
+        assert_eq!(read, !removed, "{tag}: whether its agent read it: {events}");
+        f.hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&f.d);
+    }
+}
+
+/// A turn the phone runs as the app, in a mode that does not ask, goes on when the Mac app issues
+/// the phone a new credential and then another device's Full access goes off: the policies held
+/// again (`Hub::hold_policies_again`) read the phone's replaced id as its record now.
+#[tokio::test]
+async fn a_phones_running_turn_outlives_its_credential_being_reissued() {
+    let mut f = fixture("reissue-turn").await;
+    let s = f.phone.started(&f.d, "claude").await;
+    let bypass = json!({"sessionId": s, "modeId": "bypassPermissions"});
+    let r = f.phone.call(method::SESSION_SET_MODE, bypass).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let _turn = f.phone.send(method::SESSION_PROMPT, prompt(&s, "long-step")).await;
+    let running = |r: &Value| !r["result"]["turn"].is_null();
+    while !running(&f.person.call(method::MUX_INFO, json!({"sessionId": s})).await) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(f.hub.pairing.issue_phone("phone-iphone").unwrap());
+    let r = f.person.call(method::MUX_PAIR_REVOKE, json!({"id": f.off_id})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    for _ in 0..50 {
+        let r = f.person.call(method::MUX_INFO, json!({"sessionId": s})).await;
+        assert!(running(&r), "the phone's turn ended: {}", r["result"]["lastTurn"]);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
+/// A steer the phone sent as the app that Claude Code reads only after the person's turn it went
+/// into ended starts the agent's own next turn, the phone's (`Hub::carried_turn`). The phone's Full
+/// access went off before that turn starts, so it is cancelled at its start (`start_carried`), as a
+/// prompt the phone queued is refused; the person's own turn ends as it would.
+#[tokio::test]
+async fn a_carried_turn_on_the_phones_steer_ends_once_its_full_access_went_off() {
+    let mut f = fixture("carried-off").await;
+    let s = f.person.started(&f.d, "claude").await;
+    let gates = f.d.join("gates");
+    let gated = format!("gated: {}", gates.display());
+    let turn = f.person.send(method::SESSION_PROMPT, prompt(&s, &gated)).await;
+    wait_events(&mut f.person, &s, "gated turn 1").await;
+    let steer = json!({"sessionId": s, "prompt": [{"type": "text", "text": "PHONE-STEER"}],
+                       "_meta": {"acpmux": {"promptId": "p-phone", "steer": true}}});
+    let _steer = f.phone.send(method::SESSION_PROMPT, steer).await;
+    // Written to Claude Code's stdin, where it waits for the gate (`fake_claude.py` "gated").
+    let written = |e: &acpmux::store::EventRecord| {
+        e.kind == "claude.stdin" && e.msg.to_string().contains("PHONE-STEER")
+    };
+    let mut on_stdin = false;
+    for _ in 0..400 {
+        on_stdin = f.hub.events(&s, 0, 10_000).unwrap().iter().any(written);
+        if on_stdin {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(on_stdin, "the phone's steer never reached Claude Code");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let off = json!({"id": f.phone_id, "fullAccess": false});
+    let r = f.person.call(method::MUX_PAIR_SET, off).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let open = |n: u32, how: &str| {
+        let tmp = gates.with_extension(format!("{n}.tmp"));
+        std::fs::write(&tmp, how).unwrap();
+        std::fs::rename(&tmp, format!("{}.{n}", gates.display())).unwrap();
+    };
+    open(1, "end");
+    let r = f.person.reply(turn).await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "the person's turn: {r}");
+    wait_events(&mut f.person, &s, "remote_floor_cancel").await;
+    let events = f.person.call("_acpmux/events", json!({"sessionId": s, "limit": 500})).await;
+    let mux = |kind: &str| -> Vec<Value> {
+        let all = events["result"]["events"].as_array().cloned().unwrap_or_default();
+        all.into_iter().filter(|e| e["kind"] == kind).map(|e| e["msg"].clone()).collect()
+    };
+    let started = mux("turn_started");
+    let carried = started.iter().find(|t| !t["carried"].is_null()).expect("a carried turn");
+    let cancels = mux("remote_floor_cancel");
+    assert_eq!(cancels.len(), 1, "{cancels:?}");
+    assert_eq!(cancels[0]["reason"], "remote.full_access_ended", "{cancels:?}");
+    assert_eq!(cancels[0]["turnId"], carried["turnId"], "the carried turn: {started:?}");
+    open(2, "end");
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
+/// A Stop sent on a phone's connection that runs nothing more is refused, never run, as its
+/// requests are (`requests.rs` `handle_notification`, `pairing.rs` `device_refusal`): one on a
+/// credential the Mac app replaced since (a newer one issued), where the phone's bypass turn, still
+/// its own, goes on; one after the person turned its Full access off (the policy hold ends its
+/// turn on this unsandboxed agent by itself, `remote.unsandboxed_agent`); and one on the
+/// connection of a phone the person removed. Without the refusal the Stop runs as the app's and
+/// no `_acpmux/cancel_refused` comes.
+#[tokio::test]
+async fn a_stop_on_a_replaced_or_removed_phones_connection_is_refused() {
+    let cases = [
+        ("stop-replaced", "device.revoked", true),
+        ("stop-off", "device.full_access_changed", false),
+        ("stop-removed", "device.revoked", false),
+    ];
+    for (tag, refusal, goes_on) in cases {
+        let mut f = fixture(tag).await;
+        let s = f.phone.started(&f.d, "claude").await;
+        if tag != "stop-off" {
+            let bypass = json!({"sessionId": s, "modeId": "bypassPermissions"});
+            let r = f.phone.call(method::SESSION_SET_MODE, bypass).await;
+            assert!(r.get("error").is_none(), "{tag}: {r}");
+        }
+        let _turn = f.phone.send(method::SESSION_PROMPT, prompt(&s, "long-step")).await;
+        let running = |r: &Value| !r["result"]["turn"].is_null();
+        while !running(&f.person.call(method::MUX_INFO, json!({"sessionId": s})).await) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let r = match tag {
+            "stop-replaced" => {
+                drop(f.hub.pairing.issue_phone("phone-iphone").unwrap());
+                json!({})
+            }
+            "stop-off" => {
+                let off = json!({"id": f.phone_id, "fullAccess": false});
+                f.person.call(method::MUX_PAIR_SET, off).await
+            }
+            _ => f.person.call(method::MUX_PAIR_REVOKE, json!({"id": f.phone_id})).await,
+        };
+        assert!(r.get("error").is_none(), "{tag}: {r}");
+        let stop = Message::notification(method::SESSION_CANCEL, json!({"sessionId": s}));
+        f.phone.0.send(stop.to_line()).await.unwrap();
+        let refused = loop {
+            let line = tokio::time::timeout(Duration::from_secs(30), f.phone.1.recv())
+                .await
+                .unwrap_or_else(|_| panic!("{tag}: no refusal of the Stop"))
+                .expect("the connection stays open");
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["method"] == "_acpmux/cancel_refused" {
+                break v;
+            }
+        };
+        assert_eq!(refused["params"]["reason"], refusal, "{tag}: {refused}");
+        if goes_on {
+            for _ in 0..25 {
+                let r = f.person.call(method::MUX_INFO, json!({"sessionId": s})).await;
+                assert!(running(&r), "{tag}: the Stop ran: {}", r["result"]["lastTurn"]);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        f.hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&f.d);
+    }
+}
+
 /// MDM (or the team policy) turning `sessions.allowFullAccess` off holds the owner's phone as it
 /// holds the Mac app: no switch into a mode that skips approvals, no approve-all start.
 #[tokio::test]
