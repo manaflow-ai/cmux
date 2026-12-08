@@ -1231,6 +1231,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
 
+      - name: Validate apt package installation helper
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_apt_ensure.py
+
       - name: Validate CLA metadata routing
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cla_guard_metadata_routing.py
