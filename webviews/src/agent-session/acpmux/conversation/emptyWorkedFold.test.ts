@@ -129,4 +129,13 @@ for (const family of ["codex", "claude"]) {
     expect(drawn).toHaveLength(1);
     expect(drawn[0]!.foldEmpty).toBeUndefined();
   });
+
+  test(`a ${family} turn that replied twice keeps its chevron over the earlier reply`, () => {
+    at = 0;
+    const drawn = turnView([prompt(), reply("r0"), reply("r1"), summary("completed")], new Set(), {
+      agentFamily: family,
+    }).filter((entry) => entry.kind === WORKED);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]!.foldEmpty).toBeUndefined();
+  });
 }
