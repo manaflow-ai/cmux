@@ -64,8 +64,14 @@ extension RemoteLocalhostService {
             // A failed listen leaves the next page of the machine to bind it again with the new route.
             _ = try? await proxy.listen(for: newKey, route: proxyRoute(proxied, machine: id))
         }
-        proxy.dropConnections(for: oldKey)
-        return oldKey == newKey ? .reload : .recreate
+        if oldKey == newKey {
+            proxy.dropConnections(for: oldKey)
+            return .reload
+        }
+        // Store key changed (to or from `.local`): close the old store's listener completely so
+        // lingering Service Workers or unrecreated tabs cannot keep using the old route.
+        proxy.closeListener(for: oldKey)
+        return .recreate
     }
 
     /// Gives browser tab `key`'s chrome state the omnibar's egress switch, read on every render (a tab bound to its
@@ -100,9 +106,10 @@ extension RemoteLocalhostService {
             for tab in tabs(boundTo: cloud.machine) {
                 guard let entry = browser(tab) else { continue }
                 entry.state.refreshEgressSwitch()
+                let url = entry.effectiveURL
                 if change == .recreate {
-                    recreate(tab, entry.tab.state.url)
-                } else if entry.tab.state.url != nil {
+                    recreate(tab, url)
+                } else if url != nil {
                     entry.tab.reload()
                 }
             }

@@ -31,7 +31,6 @@ mod snapshot_clear;
 pub(crate) mod start_exe;
 pub(crate) use snapshot_clear::clear_peer_snapshots;
 mod app_orphan;
-pub(crate) use app_orphan::in_dev_bundle;
 #[cfg(unix)]
 pub(crate) use app_orphan::is_app_acpmux;
 // Decided on every platform so its tests run everywhere; used on macOS only.
@@ -916,17 +915,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             tracing::warn!("--person-key-fd: {e}");
         }
     }
-    // The curated model catalog (`catalog/`): the last good copy now, then a fetch of it and
-    // of the public model feed at once and every hour. `ACPMUX_CATALOG_FETCH=0` keeps the
-    // stored or bundled copy and reads no feed.
-    let fetch_catalog = !std::env::var("ACPMUX_CATALOG_FETCH").is_ok_and(|v| v == "0");
-    let fetcher: Option<std::sync::Arc<dyn crate::catalog::Fetcher>> =
-        fetch_catalog.then(|| std::sync::Arc::new(crate::catalog::HttpsFetcher::current()) as _);
-    hub.catalog.attach(home().join("catalog"), fetcher);
-    if fetch_catalog {
-        hub.catalog.attach_feed(std::sync::Arc::new(crate::catalog::feed::FeedFetcher::default()));
-    }
-    if fetch_catalog {
+    // The curated model catalog (`catalog/`): the last good copy now, then a fetch from the
+    // cmux catalog servers at once and every hour. `ACPMUX_CATALOG_FETCH=0` keeps the stored or
+    // bundled copy.
+    if std::env::var("ACPMUX_CATALOG_FETCH").is_ok_and(|v| v == "0") {
+        hub.catalog.attach(home().join("catalog"), None);
+    } else {
+        hub.catalog.attach_daemon(home().join("catalog"));
         let catalog = hub.catalog.clone();
         crate::supervise::restarting("catalog", &hub.fatal, move || catalog.clone().run());
     }
@@ -1318,10 +1313,6 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             cloud_activity::activity_loop(hub.clone())
         });
     }
-    // Auto mode's holder loop on a laptop (`auto_session/laptop.rs`). It asks the Cloud once for
-    // the person's Auto chats this laptop does not have, then nothing until a chat has Auto on.
-    #[cfg(unix)]
-    let _auto_session = crate::auto_session::laptop::start(hub.clone());
     // An update that moves this executable away swaps to the installed build, make-before-break
     // (F9, `daemon/exe_swap.rs`). Ended with the runtime.
     #[cfg(any(target_os = "linux", target_os = "macos"))]

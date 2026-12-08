@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 
 /// The omnibar, drawn by `OmnibarStyle`: a gray
@@ -24,6 +25,7 @@ public final class AddressBarView: NSView {
     /// The page-info button, for anchoring the bubble.
     public var pageInfoAnchor: NSView { chip }
 
+    var displayRegistration: CancellableTracking? // ``followDisplay()``'s armed tracking, cancelled by the next one
     public var suggestionEngine: OmniboxSuggestionEngine {
         didSet {
             controller.send(.searchEngineChanged)
@@ -89,8 +91,8 @@ public final class AddressBarView: NSView {
     /// Set by `focus()` for the responder change it causes.
     var pendingFocusSource: OmnibarInput.FocusSource?
     /// `beginSearch()` ran before the field had focus: the next focus starts the search.
-    private var pendingSearch = false
-    private var security: BrowserSecurityState = .none
+    var pendingSearch = false
+    var security: BrowserSecurityState = .none
     /// Built in init, where `onEffect` is set (no IUO; lazy because its closures capture self).
     private(set) lazy var controller = OmnibarController(
         field: field,
@@ -238,9 +240,9 @@ public final class AddressBarView: NSView {
             density.bind(badges.trailingAnchor.constraint(equalTo: trailingAnchor)) { -OmnibarStyle.badgesTrailingInset },
             badges.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        panel.onPick = { [weak self] row, flags in
+        panel.onPick = { [weak self] row, disposition in
             self?.commitMarkedText()
-            self?.controller.send(.rowClick(row: row, .init(flags)))
+            self?.controller.send(.rowClick(row: row, disposition))
         }
         panel.onHover = { [weak self] row, pointer in self?.controller.send(.rowHover(row: row, pointer: pointer)) }
         density.update { [weak self] in
@@ -484,7 +486,7 @@ public final class AddressBarView: NSView {
 
     /// A click on a row or Paste and Go ends an IME composition first, as a
     /// click elsewhere does; the commit reaches the state machine as an edit.
-    private func commitMarkedText() {
+    func commitMarkedText() {
         guard let editor = field.editor, editor.hasMarkedText() else { return }
         editor.unmarkText()
         editor.inputContext?.discardMarkedText()
@@ -499,6 +501,8 @@ public final class AddressBarView: NSView {
             onEvent?(.didBeginEditing)
             benchProbe?("began.done")
         case .ended(let reason): onEvent?(.didEndEditing(reason))
+        case .openedInBackground(let url): onEvent?(.didOpenInBackground(url))
+        case .keywordOpenedInBackground(let id, let text): onEvent?(.didEnterKeywordInBackground(extensionID: id, text: text))
         case .beep: NSSound.beep()
         case .deleteSuggestion(let url): suggestionEngine.deleteSuggestion(url)
         case .typedNavigation(let url): suggestionEngine.noteTyped(url)
@@ -510,25 +514,6 @@ public final class AddressBarView: NSView {
         case .keywordStarted, .keywordEnded: onKeywordSession?(effect)
         case .query, .cancelQuery, .keywordInput: break
         }
-    }
-
-    // MARK: Paste and Go
-
-    private func pastedText() -> String? {
-        let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text?.isEmpty == false ? text : nil
-    }
-
-    private func pasteAndGoTitle() -> String? {
-        guard !isReadOnly, let text = pastedText(), let destination = resolver.destination(for: text) else { return nil }
-        if case .search = destination { return Strings.pasteAndSearch }
-        return Strings.pasteAndGo
-    }
-
-    private func pasteAndGo() {
-        guard !isReadOnly, let text = pastedText() else { return }
-        commitMarkedText()
-        controller.send(.pasteAndGo(text))
     }
 
     // MARK: The bar around the text
@@ -633,11 +618,16 @@ public final class AddressBarView: NSView {
             if !isServedByPanePointerArea { window?.invalidateCursorRects(for: field) }
         }
         pill.state = state.isPopupOpen ? .card : (state.hasFocus ? .editing : .idle)
-        // The bar's card top fades in with the card (`MotionFade.omniboxPopup`) and goes with it at once.
+        // The bar's card top appears immediately in the rounded shell, or fades in with Helium's card otherwise.
         if state.isPopupOpen, backdrop.isHidden {
-            backdrop.alphaValue = 0
-            backdrop.isHidden = false
-            Motion.overlays.animate(.omniboxPopup, in: backdrop) { backdrop.animator().alphaValue = 1 }
+            if OmnibarStyle.drawsUnifiedCardBorder {
+                backdrop.alphaValue = 1
+                backdrop.isHidden = false
+            } else {
+                backdrop.alphaValue = 0
+                backdrop.isHidden = false
+                Motion.overlays.animate(.omniboxPopup, in: backdrop) { backdrop.animator().alphaValue = 1 }
+            }
         } else if !state.isPopupOpen, !backdrop.isHidden {
             backdrop.isHidden = true
         }
@@ -671,9 +661,8 @@ public final class AddressBarView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if !field.isFieldEditorActive {
-            field.write(controller.state.fieldText, style: OmnibarPresentation(controller.state).style)
-        }
+        repaintInk()
+        updateChrome()
     }
 
     /// Every mark on the bar takes the bar's ink again (`OmnibarStyle.ink`): the look changed (glass, transparent,
@@ -681,6 +670,6 @@ public final class AddressBarView: NSView {
     func repaintInk() {
         field.repaintInk()
         chip.repaintInk()
-        for view in [starButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
+        for view in [starButton, annotateButton, egressButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
     }
 }

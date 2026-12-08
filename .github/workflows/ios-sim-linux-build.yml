@@ -78,15 +78,12 @@ jobs:
           fi
           out="$RUNNER_TEMP/out"
           status=0
-          # A base verdict (this sha is on feat-cmux-next: every PR's land judge waits on it) asks the build fleet's
-          # base-verdict class, which ranks above the land-asked tip checks and the app-try prebuilds (cmuxterm-hq
-          # build-fleet/cmd/controller/base_verdict.go), so it never times out behind them. A client without the class
-          # or a sha only a lane has keeps the default class.
+          # Base-verdict is reserved for the controller's verified GitHub Actions submitter. This gateway's
+          # deployed client can expose the option while submitting a different identity, which the controller rejects
+          # before queueing. Use the supported PR rank instead, and keep the default for older clients.
           class=""
-          if "$client" ios-build --help 2>/dev/null | grep -q base-verdict; then
-            case "$(gh api "repos/$GITHUB_REPOSITORY/compare/feat-cmux-next...$SHA" --jq .status 2>/dev/null)" in
-              identical|behind) class=base-verdict ;;
-            esac
+          if "$client" ios-build --help 2>/dev/null | grep -q -- '--priority'; then
+            class=pr
           fi
           echo "request class: ${class:-default}"
           # The build runs on the Linux pool (cmux-next-linux), whose placement SLO is 30 min and whose run_p90_s for it

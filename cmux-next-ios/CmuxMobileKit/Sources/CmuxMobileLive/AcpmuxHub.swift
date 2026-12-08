@@ -68,6 +68,9 @@ public final class AcpmuxHub {
     @ObservationIgnored public var onDown: (@MainActor () -> Void)?
     /// The one recovery running now; every stalled read waits on it rather than starting its own.
     @ObservationIgnored var recovering: Task<Void, Never>?
+    /// The probe of a stalled channel under way (`AcpmuxHub+Steady.swift`), shared by every read
+    /// that stalled on that channel.
+    @ObservationIgnored var probing: (channel: ObjectIdentifier, task: Task<Bool, Never>)?
     /// Requests ride out a reconnect (wait for the next ready channel) and retry an idempotent read
     /// once on a fresh channel. False: the old behavior, failing at once (the bench's baseline).
     @ObservationIgnored var steadyReads = true
@@ -880,6 +883,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         gapFill = nil
         gapFailures = 0
         lastSeq = 0
+        // What the person saw is counted again on the log it opens on.
+        seenEpoch += 1
+        seenSent = 0
+        seenWaiting = 0
         replay = AcpmuxReplay<AgentSessionEvent>(limit: Self.replayEventLimit)
         openChunk = nil
         openChunkText = ""
@@ -1656,6 +1663,86 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         hub?.refreshPermissions(sessionID: sessionID)
     }
 
+    /// The newest seq the Mac's acpmux was told this phone's person saw (`_acpmux/seen`).
+    private var seenSent = 0
+    /// A seq the person read while a `_acpmux/seen` was on its way: sent after it, as it was
+    /// then (never the records that came once they stopped reading).
+    private var seenWaiting = 0
+    /// A `_acpmux/seen` is on its way: one at a time.
+    private var seenInFlight = false
+    /// Moves when this source forgets what it applied (``dropKept(because:)``): an answer for the
+    /// log before is not counted against the new one.
+    private var seenEpoch = 0
+    /// The Mac's acpmux has no `_acpmux/seen` (an older Mac), or refused it again and again: the
+    /// phone stops asking for this chat.
+    private var seenUnsupported = false
+    /// The Mac's refusals of `_acpmux/seen` in a row (it answered, but not with a cursor).
+    private var seenRefusals = 0
+    /// The person read while the link was down (or the request was lost with it): told when the
+    /// chat attaches again. Cleared once a seen goes, and when the person stops reading.
+    private var seenOwed = false
+
+    /// The person reads the chat on this phone (``AgentChatStore/reading``: on screen, the app
+    /// active, at its newest row): tells the Mac's acpmux they saw it through the newest record
+    /// applied (`_acpmux/seen {sessionId, seq}`, acpmux `server/view.rs` `seen`), as the Mac's page
+    /// does (direct.ts `markSeenThrough`). The Mac then draws no "new since" line for what was read
+    /// here. One request at a time, each seq once; a read while one is on its way goes after it.
+    /// The Mac's refusal is final for that seq (three in a row stop it for the chat); a dropped
+    /// link waits for the next read, which the reattach's events bring while the person reads.
+    public func markSeen() {
+        guard !seenUnsupported, lastSeq > seenSent else { return }
+        // A Mac that lists its surfaces and not this one has no `_acpmux/seen` (capabilities.rs).
+        if let hub, !hub.capabilities.isEmpty, !hub.capabilities.contains("read-through-v1") { return }
+        guard !seenInFlight else {
+            seenWaiting = max(seenWaiting, lastSeq)
+            return
+        }
+        sendSeen(lastSeq)
+    }
+
+    public func stoppedReading() {
+        seenOwed = false
+    }
+
+    private func sendSeen(_ seq: Int) {
+        guard let hub, hub.isReady, attached else {
+            seenOwed = true
+            return
+        }
+        seenOwed = false
+        let sessionID = sessionID, epoch = seenEpoch
+        seenInFlight = true
+        seenWaiting = 0
+        Task { [weak self] in
+            var told = true
+            do {
+                _ = try await hub.request("_acpmux/seen", .object([
+                    "sessionId": .string(sessionID), "seq": .number(Double(seq)),
+                ]))
+                self?.seenRefusals = 0
+            } catch let error as AcpmuxConnection.RPCError {
+                // The Mac answered: no `_acpmux/seen` there, or it refused this seq. Not asked again.
+                if let self {
+                    self.seenRefusals += 1
+                    if error.code == -32601 || self.seenRefusals >= 3 { self.seenUnsupported = true }
+                }
+            } catch {
+                told = false // the link dropped: the reattach sends it again (`seenOwed`)
+                self?.seenOwed = true
+            }
+            guard let self else { return }
+            self.seenInFlight = false
+            guard epoch == self.seenEpoch else { return }
+            if told {
+                self.seenSent = max(self.seenSent, seq)
+                log.info("seen \(sessionID, privacy: .public) through \(seq, privacy: .public)")
+            }
+            let waiting = self.seenWaiting
+            self.seenWaiting = 0
+            if told, !self.seenUnsupported, waiting > self.seenSent { self.sendSeen(waiting) }
+        }
+    }
+
     public var eventJournal: AgentEventJournal? { journal }
 
     /// The most records Replay reads (pages of `pageSize`).
@@ -2246,6 +2333,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         startGapFill()
         emit(.historyLoading(false))
         saveKept()
+        // A read made while the link was down is told now, with the link back.
+        if seenOwed { markSeen() }
         return false
     }
 
@@ -2572,6 +2661,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         } else {
             loadEarlierHistoryDirect()
         }
+    }
+
+    /// Records before the oldest prompt read, over the records from it to the newest (a record's
+    /// seq counts up from the chat's first).
+    public var earlierShare: Double? {
+        guard let before = earlierBefore, before > 0, lastSeq > before else { return nil }
+        return Double(before) / Double(lastSeq - before)
     }
 
     /// Fan-out calls from the hub bypass the generation fan-out to avoid recursion.

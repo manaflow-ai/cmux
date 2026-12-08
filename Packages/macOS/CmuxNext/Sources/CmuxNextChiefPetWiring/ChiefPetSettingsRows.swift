@@ -201,7 +201,7 @@ public final class ChiefPetSettingsRows: NSObject {
             } else if uploads.worn(of: uploadKey, over: pickedMascot) == nil {
                 uploads.wear(uploadKey, over: pickedMascot)
             } else {
-                uploadMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: mascot.uploadCell.bounds.maxY + Metrics.space1),
+                uploadMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: mascot.uploadCell.bounds.maxY + PopupPlacement.defaultGap),
                                    in: mascot.uploadCell)
             }
             return

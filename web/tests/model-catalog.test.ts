@@ -44,6 +44,7 @@ describe("projectCatalog", () => {
       ["hermes", "Hermes Agent", "hermes", "probe"],
       ["deepseek", "DeepSeek", "deepseek", "probe"],
       ["openclaw", "OpenClaw", "openclaw", "probe"],
+      ["kiro", "Kiro", "kiro", "probe"],
     ]);
     expect(catalog).toMatchObject({ schemaVersion: 1, generatedAt: NOW.toISOString(), source: "live" });
   });
@@ -216,6 +217,10 @@ describe("validateCatalog", () => {
       (c) => void (c.harnesses[0]!.docsUrl = "https://evil.example/install.sh"),
       (c) => void c.harnesses[0]!.models.push(c.harnesses[0]!.models[0]!),
       (c) => void ((c.models as Record<string, unknown>)["anthropic/x"] = { name: 5 }),
+      // The app's search words: known tables of single lowercase words only.
+      (c) => void (c.searchWords = { efforts: { high: ["two words"] } }),
+      (c) => void (c.searchWords = { efforts: { high: ["HI"] } }),
+      (c) => void (c.searchWords = { guesses: {} } as never),
     ];
     for (const breakIt of cases) {
       const catalog = good();
@@ -243,6 +248,7 @@ describe("the checked-in catalog", () => {
       "hermes",
       "deepseek",
       "openclaw",
+      "kiro",
     ]);
     expect(harness(catalog, "claude").models.length).toBeGreaterThan(0);
     expect(Buffer.byteLength(JSON.stringify(catalog))).toBeLessThan(MAX_CATALOG_BYTES);

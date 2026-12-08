@@ -26,7 +26,9 @@ extension SidebarListViewComponents {
         }
         // The new list's extent, and the rules for the change to it: they read the rows in view of the shown layout and
         // of `layout` (found by a search), never a copy of every row (826 workspaces: two lists and two id sets per change).
-        let after = layout.viewportFrame(height: height), change = displayed.viewportChange(to: layout, height: height)
+        let past = coveredEnds.bottom
+        let after = layout.viewportFrame(height: height, scrollsPast: past)
+        let change = displayed.viewportChange(to: layout, height: height, scrollsPast: past)
         if displayed.rows.isEmpty {
             // First rows: show the active workspace, no animation. The clip goes to the reveal first and the rows are
             // realized once, there (REOPEN-F7: applied at offset 0 and then scrolled, a reopened window far down its
@@ -114,6 +116,14 @@ extension SidebarListViewComponents {
         return !appliedSections.contains { $0.workspaces.contains { $0.id == id } }
     }
 
+    /// What covers the clip's rows at its ends (sidebar-follows-selection): at the top the band the traffic lights mask
+    /// while the list is scrolled (`stickyTopInset`, the minimal titlebar), at the bottom the Needs You tray, which
+    /// draws over the list and gives the scroll view a bottom content inset to scroll past (`layoutNeedsYou`). A row
+    /// under either is not in view, though it is in the clip.
+    var coveredEnds: (top: CGFloat, bottom: CGFloat) {
+        (max(0, stickyTopInset), max(0, enclosingScrollView?.contentInsets.bottom ?? 0))
+    }
+
     /// The identity a reveal tracks for the selection: its workspace, group or
     /// item (a top item the list draws in a block too). Every entrypoint that
     /// selects (Cmd-1…9, Cmd-Ctrl-[ / ], the palette, the CLI, a click) changes
@@ -135,10 +145,18 @@ extension SidebarListViewComponents {
     /// A top item the band above the list draws reveals the list's top alone.
     /// Read from the drawn rows only: never the whole item order (a space
     /// switch with 500 workspaces). Nil when the list shows nothing for it.
+    ///
+    /// The extent reaches past the row by what covers the clip's ends (`coveredEnds`), so every reveal that reads it
+    /// (a selection change by any path, the list's first viewport, Cmd-`n` again) shows the row clear of the
+    /// traffic lights' mask and the Needs You tray, never under them (sidebar-follows-selection).
     func selectionReveal(in layout: SidebarLayout, height: CGFloat) -> ListViewport<SidebarRowKey>.Item? {
         guard let id = selectionRevealKey else { return nil }
+        let covered = coveredEnds
         // Room above it for the header that sticks over its group (`SidebarListView+StickyHeader`).
-        if let extent = listedReveal(id, in: layout, height: height) { return revealClearOfStuckHeader(extent, in: layout) }
+        if let extent = listedReveal(id, in: layout, height: max(0, height - covered.top - covered.bottom)) {
+            let clear = revealClearOfStuckHeader(extent, in: layout)
+            return .init(id: clear.id, start: clear.start - covered.top, length: clear.length + covered.top + covered.bottom)
+        }
         // A top item the band above the list draws: the list shows its top (#22253).
         if case .topItem? = model.selectedItem { return .init(id: id, start: 0, length: 0) }
         return nil

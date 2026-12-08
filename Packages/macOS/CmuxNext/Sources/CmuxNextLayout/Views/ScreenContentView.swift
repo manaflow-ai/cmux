@@ -392,7 +392,8 @@ final class ScreenContentView: NSView {
                 addSubview(view)
                 dividerViews[kind] = view
             }
-            view.lineThickness = style.dividerThickness
+            view.lineThickness = style.dividerThickness(for: target.axis)
+            view.isShellIslandSplit = style.shellIslands
             view.showsIdleLine = showsIdleLine(kind)
             view.showsActiveLine = style.showsDividerFeedback
             if var frame = dividerFrames[kind] {
