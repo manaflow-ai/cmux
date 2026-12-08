@@ -429,6 +429,21 @@ class WorkflowWiringTests(unittest.TestCase):
                 continue  # an action in this repo, read at the checked-out commit
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
 
+    def test_report_installs_bounded_budget_wait_after_token_routing(self):
+        report = self.text.split("\n  report:\n", 1)[1]
+        token = report.index("run: bash scripts/ci/gh_app_token.sh --install --reads-only")
+        budget = report.index("run: bash scripts/ci/gh_budget_wait.sh --install")
+        attribution = report.index("- name: Attribute new failures to merged pull requests")
+        sync = report.index("- name: Open, update or close the tracking issue")
+        self.assertLess(token, budget)
+        self.assertLess(budget, attribution)
+        self.assertLess(budget, sync)
+        wait = int(re.search(r'GH_BUDGET_WAIT_MAX_SECONDS: "(\d+)"', report).group(1))
+        job_minutes = int(re.search(r"timeout-minutes: (\d+)", report).group(1))
+        attribution_minutes = int(re.search(r"timeout-minutes: (\d+)", report[attribution:]).group(1))
+        self.assertGreater(wait, 0)
+        self.assertLessEqual(wait + attribution_minutes * 60 + 60, job_minutes * 60)
+
     def test_report_only_follows_dispatched_ci_on_main(self):
         report = self.text.split("\n  report:\n", 1)[1]
         condition = report.split("    if: ", 1)[1].splitlines()[0]

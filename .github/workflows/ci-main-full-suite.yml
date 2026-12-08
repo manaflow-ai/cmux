@@ -223,6 +223,8 @@ jobs:
       issues: write
       # Comments on the pull requests suspected of a new failure.
       pull-requests: write
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "420"
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -263,6 +265,11 @@ jobs:
           GH_APP_TOKEN: ${{ steps.read-token.outputs.token }}
           GH_FALLBACK_TOKEN: ${{ github.token }}
         run: bash scripts/ci/gh_app_token.sh --install --reads-only
+
+      # Install after token routing so reads and writes share the same bounded wait.
+      # Detector: tests/test_ci_main_full_suite.py.
+      - name: Wait through GitHub API rate limits and 5xx in this report
+        run: bash scripts/ci/gh_budget_wait.sh --install
 
       - name: Attribute new failures to merged pull requests
         # A report-only heuristic: its failure must not stop the issue sync.
