@@ -139,11 +139,6 @@
   gap: 12px;
   min-width: 0;
   overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.cloud-options-envq-dir-tabs::-webkit-scrollbar {
-  display: none;
 }
 
 .cloud-options-envq-dir-tab-wrap {
@@ -275,7 +270,6 @@
   padding: var(--grid-half-step) 12px 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   list-style: none;
 }
 
