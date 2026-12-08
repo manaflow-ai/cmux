@@ -8,7 +8,7 @@
 //! | `HomeBrainHost` | `bundled_chief_allowed`, `agents_disabled`, `host_resolve_plan`, `host_arguments`, `search_path`, `host_environment`, `host_start_step` |
 //! | `ChiefHostStop` | `lock_pid`, `handoff_target`, `host_process`, `app_acpmux_end_keep` |
 //! | `ChiefBrainWatch` | `watch_step` |
-//! | `ChiefBrainKeeper` | `keeper_ensure`, `keeper_ensure_for_chat`, `keeper_is_running`, `keeper_ask`, `keeper_after_start` |
+//! | `ChiefBrainKeeper` | `keeper_ensure`, `keeper_ensure_for_chat`, `keeper_owner_connected`, `keeper_is_running`, `keeper_ask`, `keeper_after_start` |
 //! | `ChiefAcpmuxHeal` | `heal_plan`, `heal_finish_step` |
 //! | `ChiefReplyWatchdog` | `reply_watchdog` |
 //! | `ChiefSettleNotice` | `settle_notice` |
@@ -50,6 +50,7 @@ pub const OPS: &[&str] = &[
     "watch_step",
     "keeper_ensure",
     "keeper_ensure_for_chat",
+    "keeper_owner_connected",
     "keeper_is_running",
     "keeper_ask",
     "keeper_after_start",
@@ -151,6 +152,7 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let r: keeper::KeeperRequest = parse(request)?;
             reply(&keeper::ensure_for_chat(&r.keeper))
         }
+        "keeper_owner_connected" => reply(&keeper::owner_connected(&parse(request)?)),
         "keeper_is_running" => {
             let r: keeper::KeeperRequest = parse(request)?;
             reply(&json!({ "running": keeper::is_running(&r.keeper) }))
