@@ -1097,7 +1097,7 @@ fn ask_again(
             Ok(answer) => return Ok(answer),
             // A phone's lane whose Full access changed under it ran nothing: asked on a new one.
             Err(e) if (gone_under(&e) || access_changed(&e)) && Instant::now() < until => {
-                link.close()
+                link.close();
             }
             Err(error) => {
                 link.close();
