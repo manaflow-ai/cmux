@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextHibernation
+import CmuxNextPages
 import ImageIO
 public import CmuxNextDesign
 public import CmuxNextWakeups
@@ -67,6 +68,8 @@ public final class AgentPaneLaunchImages {
     private var decodeWaiters: [String: @MainActor () -> Void] = [:]
     /// Counts the frames held: tells a key's frame from the one held for it before (``Held/serial``).
     private var holds = 0
+    /// What became of released pages' held frames since launch, by event (``noteKeptPicture(_:)``), for diagnostics and tests.
+    public private(set) var keptPictureEvents: [String: Int] = [:]
     /// This Mac's machine id: its tabs keep the bare tab id as their key here (``slot(_:machine:)``).
     public var localMachine: () -> String? = { nil }
     /// The launch read of the saved pages, decoded, by tab key (``prefetch(on:keep:mark:)``); nil before it
@@ -232,16 +235,24 @@ public final class AgentPaneLaunchImages {
     ///   handed out and stays kept.
     public func takePicture(_ key: String, size: NSSize = .zero, appearance: NSAppearance.Name? = nil,
                             where covers: (NSImage) -> Bool = { _ in true }) -> AgentPagePicture? {
-        if let kept = held[key], kept.record.appearance == appearance?.rawValue, Self.isSamePane(size, kept.pane) {
-            if let frame = ready.use(key) {
+        if let kept = held[key] {
+            if kept.record.appearance != appearance?.rawValue {
+                noteKeptPicture("other-look")
+            } else if !Self.isSamePane(size, kept.pane) {
+                noteKeptPicture("other-area")
+            } else if let frame = ready.use(key) {
                 let image = NSImage(cgImage: frame, size: kept.page.size)
                 if covers(image) {
                     drop(key)
+                    noteKeptPicture("found")
                     return AgentPagePicture(image: image, page: kept.page, pane: kept.pane)
                 }
             } else {
                 readAhead(key)
-                if decodes[key] != nil { return nil }
+                if decodes[key] != nil {
+                    noteKeptPicture("reading")
+                    return nil
+                }
             }
         }
         guard let read else { return nil }
@@ -329,9 +340,27 @@ public final class AgentPaneLaunchImages {
         let waiter = decodeWaiters.removeValue(forKey: key)
         if held[key]?.serial == serial, !ready.contains(key) {
             // A frame that cannot be read is no frame: the next ask says so at once.
-            if let frame, ready.fits(frame) { ready.insert(frame, for: key) } else { drop(key) }
+            if let frame, ready.fits(frame) {
+                ready.insert(frame, for: key)
+                noteKeptPicture("read")
+            } else {
+                drop(key)
+                noteKeptPicture("unread")
+            }
         }
         waiter?()
+    }
+
+    /// Counts `event` (``keptPictureEvents``) and writes it to the input journal (bench and Debug builds), as
+    /// `kept-picture EVENT`:
+    /// - `kept`, `refused`: a released page's frame was held, or was not (it could not be encoded, or is larger than
+    ///   the whole ceiling); `none`: a release whose page gave no frame at all.
+    /// - `found`: an ask was handed its frame, decoded. `reading`: an ask found a file only, and its read started.
+    /// - `read`, `unread`: a read ended with a frame, or without one.
+    /// - `other-area`, `other-look`: an ask a held frame did not answer, by why.
+    func noteKeptPicture(_ event: String) {
+        keptPictureEvents[event, default: 0] += 1
+        PagePictureJournal.note("kept-picture \(event)")
     }
 
     /// Holds `frame` as tab `key`'s frame until ``take(_:size:appearance:)`` or ``drop(_:)``: a picture of a whole
@@ -355,6 +384,7 @@ public final class AgentPaneLaunchImages {
         // A frame larger than the whole ceiling could never be handed out: it is not kept.
         guard let (data, bitmap) = made, ready.fits(bitmap) else {
             drop(key)
+            noteKeptPicture("refused")
             return false
         }
         heldFrames.insert(HibernationSnapshots.Picture(data: data, image: frame), for: key)
@@ -363,6 +393,7 @@ public final class AgentPaneLaunchImages {
                                                appearance: appearance?.rawValue, frameBytes: data.count),
                          page: page, pane: pane, serial: holds)
         ready.insert(bitmap, for: key)
+        noteKeptPicture("kept")
         decodeWaiters.removeValue(forKey: key)?() // a pane that waited for the frame held before: this one is ready
         return true
     }

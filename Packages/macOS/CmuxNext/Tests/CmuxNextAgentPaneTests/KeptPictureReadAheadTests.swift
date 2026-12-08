@@ -106,6 +106,22 @@ struct KeptPictureReadAheadTests {
         #expect(probe.reads == [false, false], "the prepared pictures were not each read once, off the main thread: \(probe.reads)")
     }
 
+    /// What became of each kept picture is counted, so a released chat that came back without its picture can be
+    /// told from one whose picture was read late: kept, found at once, found a file only and read, or not matched.
+    @Test(.timeLimit(.minutes(1))) func whatBecomesOfAKeptPictureIsCounted() async throws {
+        let images = AgentPaneLaunchImages(directory: nil)
+        for index in 0..<24 {
+            #expect(await images.hold("tab_\(index)", try Self.bitmap(), size: Self.size, appearance: nil))
+        }
+        await images.heldFramesSettled()
+        #expect(images.take("tab_23", size: NSSize(width: 9, height: 9)) == nil)  // another pane size: stays kept
+        #expect(images.take("tab_23", size: Self.size, appearance: .darkAqua) == nil)  // another look: stays kept
+        #expect(images.take("tab_23", size: Self.size) != nil)  // kept decoded: at once
+        #expect(await Self.ask(images, "tab_0") != nil)  // a file only: read, then handed out
+        #expect(images.keptPictureEvents == ["kept": 24, "other-area": 1, "other-look": 1, "found": 2, "reading": 1, "read": 1],
+                "\(images.keptPictureEvents)")
+    }
+
     /// The caller passes every other tab of its pane, released or not: a tab with no kept picture does not use up
     /// one of the few places.
     @Test(.timeLimit(.minutes(1))) func preparingSkipsTheTabsThatKeepNoPicture() async throws {

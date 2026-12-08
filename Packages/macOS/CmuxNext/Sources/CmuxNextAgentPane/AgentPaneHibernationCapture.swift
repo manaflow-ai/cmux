@@ -50,7 +50,7 @@ public struct AgentPaneHibernationCapture {
         let skipsCapture = view.pageDrawsOverCovers && (wasNewTab || view.model.newTab != nil || requiresFrame)
         let frame = skipsCapture ? nil : await snapshot(view)
         var held = false
-        if let frame { held = await images.hold(key, frame, of: view) }
+        if let frame { held = await images.hold(key, frame, of: view) } else if !skipsCapture { images.noteKeptPicture("none") }
         return (state, needsCover && !held ? "no usable first frame" : nil)
     }
 }
