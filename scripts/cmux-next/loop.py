@@ -64,6 +64,11 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlMast
 # Paths whose changes never reach the running app.
 INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/", "web/")
 INERT_SUFFIXES = (".md",)
+# A change to any of these needs a clean build, never a slot's incremental one (exit 3; tools/warm-slot's rule).
+CLEAN_BUILD = ("Package.swift", "Package.resolved", "*.xcodeproj/*", "project.yml", "*.xcconfig", "*.entitlements",
+               "Info.plist")
+EXIT_CLEAN = 3
+MODES = {"swift-live": "live", "rust-swap": "live", "rebuild": "incremental", "none": "live"}
 
 
 def log(msg: str) -> None:
@@ -86,12 +91,24 @@ def hosts_from(args_hosts: list[str] | None) -> list[str]:
         return args_hosts
     if os.environ.get("LOOP_HOSTS"):
         return [h for h in os.environ["LOOP_HOSTS"].split(",") if h]
+    return list(dict.fromkeys(DEFAULT_HOSTS + known_hosts()))
+
+
+def known_hosts() -> list[str]:
+    """Hosts this machine set a slot up on (`loop setup` records each)."""
     cfg = Path.home() / ".config/cmux-loop/hosts"
-    if cfg.is_file():
-        hosts = [line.strip() for line in cfg.read_text().splitlines() if line.strip() and not line.startswith("#")]
-        if hosts:
-            return hosts
-    return DEFAULT_HOSTS
+    if not cfg.is_file():
+        return []
+    return [line.strip() for line in cfg.read_text().splitlines() if line.strip() and not line.startswith("#")]
+
+
+def remember_host(host: str) -> None:
+    if host in known_hosts():
+        return
+    cfg = Path.home() / ".config/cmux-loop/hosts"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    with cfg.open("a") as fh:
+        fh.write(host + "\n")
 
 
 def remote(host: str, op: list[str], stdin: str | None = None, check=True, stream=False, timeout=None):
@@ -176,14 +193,21 @@ def snapshot_commit(repo: Path) -> str:
 def cmd_push(args) -> int:
     t0 = time.monotonic()
     phases: dict[str, float] = {}
-    repo = Path(run(["git", "rev-parse", "--show-toplevel"]).stdout.strip())
+    top = run(["git", "rev-parse", "--show-toplevel"], check=False)
+    repo = Path(top.stdout.strip()) if top.returncode == 0 else None
     branch_name = args.branch
     fetch_ref = None
+    want_sha = args.sha or None
     if branch_name and not args.diff:
-        local = run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{branch_name}^{{commit}}"], check=False)
-        sha = local.stdout.strip() if local.returncode == 0 else None
+        sha = None
+        if repo:
+            local = run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet",
+                         f"{want_sha or branch_name}^{{commit}}"], check=False)
+            sha = local.stdout.strip() if local.returncode == 0 else None
         if not sha:
             fetch_ref = branch_name
+    elif not repo:
+        raise SystemExit("loop push: not in a git checkout; name a branch")
     else:
         sha = snapshot_commit(repo)
         branch_name = run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
@@ -201,22 +225,28 @@ def cmd_push(args) -> int:
             raise SystemExit(f"loop: git push to {host}:{checkout} failed: {res.stderr.strip()[-800:]}")
     phases["send"] = round(time.monotonic() - t, 2)
     op = ["apply", "--slot", slot, "--branch", branch_name or ""]
-    op += ["--sha", sha] if sha else ["--fetch", fetch_ref]
-    if args.rebuild:
+    op += ["--sha", sha] if sha else ["--fetch", fetch_ref] + (["--want-sha", want_sha] if want_sha else [])
+    if args.rebuild or args.bundle:
         op.append("--rebuild")
+    if args.background:
+        op.append("--background")
     log(f"{host}/{slot}: applying {(sha or fetch_ref)[:12]} ({branch_name})")
     res = remote(host, op + ["--json"], check=False, stream=True, timeout=3600)
     try:
         out = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         out = {"ok": False, "error": f"remote apply exited {res.returncode}", "phases": {}}
+    if res.returncode == EXIT_CLEAN:
+        out["needs_clean"] = True
     out["phases"] = {**phases, **out.get("phases", {})}
-    out["total_s"] = round(time.monotonic() - t0, 2)
+    out["total_s"] = out["seconds"] = round(time.monotonic() - t0, 2)
     out["host"] = host
     if args.json:
         print(json.dumps(out))
     else:
         print_push(out)
+    if out.get("needs_clean"):
+        return EXIT_CLEAN
     return 0 if out.get("ok") else 1
 
 
@@ -255,9 +285,10 @@ def cmd_pick(args) -> int:
 
 def cmd_setup(args) -> int:
     op = ["setup", "--slot", args.slot, "--cores", str(args.cores), "--ram-gb", str(args.ram_gb),
-          "--placement", args.placement]
+          "--placement", args.placement, "--build", args.build]
     if args.branch:
         op += ["--branch", args.branch]
+    remember_host(args.host)
     res = remote(args.host, op + (["--json"] if args.json else []), check=False, stream=True, timeout=7200)
     if res.stdout:
         print(res.stdout, end="")
@@ -290,6 +321,7 @@ def slot_paths(slot: str) -> dict[str, Path]:
         "state": cache / "state.json",
         "lock": cache / "busy.lock",
         "dd": cache / "dd-live",
+        "dd_debug": cache / "dd-debug",
         "build": cache / "live-build",
         "cargo": cache / "cargo-target",
         "bin": cache / "bin",
@@ -312,27 +344,67 @@ def load_state(p) -> dict:
 def save_state(p, state: dict) -> None:
     p["cache"].mkdir(parents=True, exist_ok=True)
     tmp = p["state"].with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=2))
+    tmp.write_text(json.dumps({k: v for k, v in state.items() if not k.startswith("_")}, indent=2))
     tmp.replace(p["state"])
 
 
+# The try loop's cargo profile: the workspace's dev profile (opt-level 1, line tables) with the workspace's own crates
+# at opt-level 0, unpacked debug info and incremental on; dependencies keep dev's opt-level 3 (they never rebuild).
+# LOOP_CARGO_PROFILE=dev builds with the plain dev profile instead (the measurement's before arm).
+TRY_PROFILE_ENV = {
+    "CARGO_PROFILE_TRY_INHERITS": "dev",
+    "CARGO_PROFILE_TRY_OPT_LEVEL": "0",
+    "CARGO_PROFILE_TRY_DEBUG": "line-tables-only",
+    "CARGO_PROFILE_TRY_SPLIT_DEBUGINFO": "unpacked",
+    "CARGO_PROFILE_TRY_INCREMENTAL": "true",
+}
+
+
+def cargo_profile() -> str:
+    return os.environ.get("LOOP_CARGO_PROFILE") or "try"
+
+
+def cargo_out(p) -> Path:
+    profile = cargo_profile()
+    return p["cargo"] / ("debug" if profile == "dev" else profile)
+
+
+def host_idle(state) -> bool:
+    """Nobody else is building here: the 1-minute load is under half the cores. Then a push takes every core at
+    normal priority; otherwise it is niced and capped at the slot's --cores (RFD 0106)."""
+    if os.environ.get("LOOP_PRIORITY") in ("low", "background") or os.environ.get("LOOP_BACKGROUND") == "1":
+        return False
+    if os.environ.get("LOOP_PRIORITY") == "full":
+        return True
+    return os.getloadavg()[0] < (os.cpu_count() or 8) * 0.5
+
+
+def jobs(state) -> int:
+    return (os.cpu_count() or 8) if state.get("_idle") else int(state.get("cores") or 6)
+
+
 def build_env(p, state) -> dict:
-    """The environment every build step runs in: capped jobs, the xcodebuild shim first on PATH."""
-    cores = int(state.get("cores") or 6)
+    """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
     env = dict(os.environ)
     env["PATH"] = f"{p['bin']}:{Path.home()}/.local/bin:/opt/homebrew/bin:{env.get('PATH', '')}"
-    env["CARGO_BUILD_JOBS"] = str(cores)
+    env["LOOP_JOBS"] = str(jobs(state))
+    env["CARGO_BUILD_JOBS"] = str(jobs(state))
     env["CARGO_TARGET_DIR"] = str(p["cargo"])
+    env.update(TRY_PROFILE_ENV)
     env["CMUX_LIVE_CODE_DERIVED_DATA"] = str(p["dd"])
     env["CMUX_TUI_TREE_WAIT_SECONDS"] = "0"
+    # The ghostty CLI helper's own zig build is not part of what a try needs, and fails with a zig older than the pin.
+    env.setdefault("CMUX_SKIP_ZIG_BUILD", "1")
     if state.get("daemons") == "local":
-        env["CMUX_NEXT_TUI_BIN"] = str(p["cargo"] / "debug/cmux-tui")
-        env["CMUX_NEXT_ACPMUX_BIN"] = str(p["cargo"] / "debug/acpmux")
+        env["CMUX_NEXT_TUI_BIN"] = str(cargo_out(p) / "cmux-tui")
+        env["CMUX_NEXT_ACPMUX_BIN"] = str(cargo_out(p) / "acpmux")
     env.setdefault("CMUX_RELOAD_NO_GLOBAL_CLI_LINKS", "1")
     return env
 
 
-def low_priority(argv: list[str]) -> list[str]:
+def low_priority(argv: list[str], state: dict | None = None) -> list[str]:
+    if state is not None and state.get("_idle"):
+        return argv
     prefix = ["nice", "-n", "10"]
     if os.environ.get("LOOP_BACKGROUND") == "1":
         prefix = ["taskpolicy", "-b"] + prefix
@@ -364,7 +436,7 @@ real={shlex.quote(real)}
 case " $* " in
   *" -version "*|*" -showsdks "*|*" -list "*|*" -showBuildSettings "*|*" -find"*|*" -resolvePackageDependencies "*) exec "$real" "$@" ;;
 esac
-extra=(-jobs {cores})
+extra=(-jobs "${{LOOP_JOBS:-{cores}}}")
 cas={shlex.quote(cas)}
 script={shlex.quote(str(p['checkout']))}/scripts/ci/fleet-compilation-cache.sh
 if [[ -n "$cas" && -x "$script" ]]; then
@@ -372,7 +444,13 @@ if [[ -n "$cas" && -x "$script" ]]; then
   while IFS= read -r s; do [[ -n "$s" ]] && extra+=("$s"); done < <(
     CMUX_CI_FLEET_CACHE_OFF=1 CMUX_FLEET_CAS_DERIVED_DATA={shlex.quote(str(p['dd']))} "$script" 2>/dev/null)
 fi
-exec "$real" "${{extra[@]}}" "$@"
+tail=()
+# A live code build links CmuxNextApp statically, so there is no framework to embed; Xcode 27.2 names the
+# embed's source CmuxNextApp-product, which scripts/live-code/lib/xcodebuild-args.sh's exclusion missed.
+if [[ "${{CMUX_LIVE_CODE_BUILD:-}}" == 1 ]]; then
+  tail+=('EXCLUDED_SOURCE_FILE_NAMES=$(inherited) CmuxNextApp CmuxNextApp-product')
+fi
+exec "$real" "${{extra[@]}}" "$@" "${{tail[@]}}"
 """
     if not shim.is_file() or shim.read_text() != body:
         shim.write_text(body)
@@ -466,7 +544,15 @@ def resolve_daemons(p, state) -> str:
     """cmux-tui and acpmux for the checked-out tree: the cmux-tui artifacts workflow's published build when
     the tree has one (the audit, hq docs/findings/2026-12-05-xcode-ci-cache-audit.md: 56 of 100 Debug
     compiles rebuilt acpmux from source, 12 min a job), else this slot's own incremental cargo build: a lane's
-    unpublished Rust has no artifact, and that build is the Rust edit's loop."""
+    unpublished Rust has no artifact, and that build is the Rust edit's loop. Asked once per Rust change: a
+    slot already on its own build, or on an artifact with no Rust change since, asks nothing (30 s saved)."""
+    sha = git(p, "rev-parse", "HEAD")
+    if state.get("daemons") == "local":
+        cargo_build(p, state)
+        return "local"
+    if state.get("daemons") == "artifact" and state.get("built_sha") and not any(
+            f.endswith((".rs", "Cargo.toml", "Cargo.lock")) for _, f in changed_files(p, state["built_sha"], sha)):
+        return "artifact"
     env = build_env(p, dict(state, daemons=None))
     res = run([str(p["checkout"] / "scripts/cmux-next/resolve-acpmux.sh"), "--repo", str(p["checkout"])],
               check=False, env=env, cwd=p["checkout"], timeout=300)
@@ -478,11 +564,33 @@ def resolve_daemons(p, state) -> str:
     return state["daemons"]
 
 
-def cargo_build(p, state) -> None:
+RUST_INPUT = ("cmux-tui/",)
+
+
+def rust_changed(p, state, sha: str) -> bool:
+    """Whether cargo has anything to do: a .rs, Cargo.toml or Cargo.lock under cmux-tui/ changed since the sha this
+    slot last built with cargo, or its binaries are missing."""
+    if not (cargo_out(p) / "cmux-tui").is_file() or not (cargo_out(p) / "acpmux").is_file():
+        return True
+    built = (state.get("cargo") or {}).get(cargo_profile())
+    if not built:
+        return True
+    files = git(p, "diff", "--name-only", built, sha, "--", "cmux-tui", check=False).splitlines()
+    return any(f.endswith((".rs", "Cargo.toml", "Cargo.lock", "build.rs")) for f in files)
+
+
+def cargo_build(p, state, force: bool = False) -> float | None:
+    """Incremental cargo build of the daemons; None when nothing Rust changed since the last one (skipped)."""
+    sha = git(p, "rev-parse", "HEAD")
+    if not force and not rust_changed(p, state, sha):
+        return None
+    t = time.monotonic()
     env = build_env(p, state)
-    run(low_priority(["cargo", "build", "-j", str(state.get("cores") or 6), "--message-format=short", "--profile",
-                      "dev", "-p", "cmux-tui", "-p", "acpmux", "--bins"]), cwd=p["checkout"] / "cmux-tui", env=env,
-        timeout=3600)
+    run(low_priority(["cargo", "build", "-j", str(jobs(state)), "--message-format=short", "--profile",
+                      cargo_profile(), "-p", "cmux-tui", "-p", "acpmux", "--bins"], state),
+        cwd=p["checkout"] / "cmux-tui", env=env, timeout=3600)
+    state.setdefault("cargo", {})[cargo_profile()] = sha
+    return round(time.monotonic() - t, 2)
 
 
 def cas_counts(log: Path) -> dict:
@@ -491,12 +599,10 @@ def cas_counts(log: Path) -> dict:
     try:
         with log.open(errors="replace") as fh:
             for line in fh:
-                if "remark:" not in line:
-                    continue
-                low = line.lower()
-                if "cache hit" in low:
+                # Xcode 27.2: "note: local cache hit for key: llvmcas://..." / "... cache miss for key: ...".
+                if "cache hit for key" in line:
                     hits += 1
-                elif "cache miss" in low:
+                elif "cache miss for key" in line:
                     misses += 1
     except OSError:
         pass
@@ -505,7 +611,7 @@ def cas_counts(log: Path) -> dict:
 
 def live_build(p, state) -> str:
     env = build_env(p, state)
-    res = run(low_priority([str(p["checkout"] / "scripts/live-code/build.sh"), str(p["build"]), f"warm-{state['slot']}"]),
+    res = run(low_priority([str(p["checkout"] / "scripts/live-code/build.sh"), str(p["build"]), f"warm-{state['slot']}"], state),
               cwd=p["checkout"], env=env, check=False, timeout=5400)
     (p["cache"] / "build.out").write_text((res.stdout or "") + (res.stderr or ""))
     app = (res.stdout or "").strip().splitlines()[-1] if res.stdout and res.stdout.strip() else ""
@@ -516,10 +622,37 @@ def live_build(p, state) -> str:
     return app
 
 
+def debug_build(p, state) -> str:
+    """The slot's incremental Debug build (reload.sh --build-only) in its own seat's DerivedData; the app's path."""
+    env = build_env(p, state)
+    res = run(low_priority([str(p["checkout"] / "scripts/reload.sh"), "--tag", f"warm-{state['slot']}", "--build-only",
+                            "--derived-data", str(p["dd_debug"])], state),
+              cwd=p["checkout"], env=env, check=False, timeout=5400)
+    text = (res.stdout or "") + (res.stderr or "")
+    (p["cache"] / "build.out").write_text(text)
+    lines = text.splitlines()
+    app = next((lines[i + 1].strip() for i, l in enumerate(lines) if l.startswith("App path:") and i + 1 < len(lines)), "")
+    if not app:
+        built = p["dd_debug"] / "Build/Products/Debug"
+        found = sorted(built.glob("*.app"), key=lambda d: d.stat().st_mtime) if built.is_dir() else []
+        app = str(found[-1]) if found and "BUILD SUCCEEDED" in text else ""
+    if not app or not Path(app).is_dir():
+        raise RuntimeError("Debug build failed:\n" + "\n".join(l for l in lines if "error" in l.lower())[-3000:])
+    log_line = next((l for l in lines if l.startswith("==> log: ")), "")
+    if log_line:
+        state["cas"] = cas_counts(Path(log_line[len("==> log: "):].strip()))
+    return app
+
+
+def app_build(p, state) -> str:
+    return live_build(p, state) if state.get("build") == "live" else debug_build(p, state)
+
+
 def remake_side(p, state, app: str, placement: str) -> None:
     name = side_name(state["slot"])
     side(p, "stop", name, check=False, timeout=120)
-    side(p, "make", name, "--from", app, "--live-code", "--label", f"cmux warm {state['slot']}", timeout=600)
+    live = ["--live-code"] if state.get("build") == "live" else []
+    side(p, "make", name, "--from", app, *live, "--label", f"cmux warm {state['slot']}", timeout=600)
     side(p, "launch", name, f"--{placement}", timeout=300)
     live = side_live_dir(p, state)
     # Patches belong to the build they were compiled against: a remade copy starts from its own code.
@@ -622,7 +755,9 @@ def remote_setup(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
     state.update(slot=args.slot, cores=args.cores, ram_gb=args.ram_gb, placement=args.placement,
-                 checkout=str(p["checkout"]), user=os.environ.get("USER"))
+                 checkout=str(p["checkout"]), user=os.environ.get("USER"), build=args.build)
+    state["_idle"] = host_idle(state)
+    install_keep_warm()
     phases = {}
     with Busy(p, state, f"setup by {os.environ.get('SSH_CLIENT', 'local').split()[0]}"):
         t = time.monotonic()
@@ -644,14 +779,14 @@ def remote_setup(args) -> int:
         resolve_daemons(p, state)
         phases["daemons"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
-        if not p["dd"].exists():
-            phases["restore_base"] = restore_base(p)
+        if not (p["dd"] if args.build == "live" else p["dd_debug"]).exists():
+            phases["restore_base"] = restore_base(p, state)
         need_build = state.get("built_sha") != state["sha"] or not Path(state.get("app") or "/nonexistent").is_dir()
         if need_build:
-            state["app"] = live_build(p, state)
+            state["app"] = app_build(p, state)
             state["built_sha"] = state["sha"]
             state["patched"] = []
-        phases["live_build"] = round(time.monotonic() - t, 2)
+        phases["build"] = round(time.monotonic() - t, 2)
         snapshot_base(p, state)
         t = time.monotonic()
         h = health(p, args.slot)
@@ -676,18 +811,30 @@ def snapshot_base(p, state) -> None:
         return
     snaps = p["cache"] / "snapshots"
     snaps.mkdir(exist_ok=True)
-    target = snaps / f"base-{tip[:12]}"
+    seat = p["dd"] if state.get("build") == "live" else p["dd_debug"]
+    target = snaps / f"base-{seat.name}-{tip[:12]}"
     if not target.exists():
-        run(["cp", "-c", "-R", str(p["dd"]), str(target)], check=False, timeout=600)
+        run(["cp", "-c", "-R", str(seat), str(target)], check=False, timeout=600)
         state["base_snapshot"] = str(target)
 
 
-def restore_base(p) -> float:
+def restore_base(p, state) -> float:
     t = time.monotonic()
-    snaps = sorted((p["cache"] / "snapshots").glob("base-*"), key=lambda d: d.stat().st_mtime)
+    seat = p["dd"] if state.get("build") == "live" else p["dd_debug"]
+    snaps = sorted((p["cache"] / "snapshots").glob(f"base-{seat.name}-*"), key=lambda d: d.stat().st_mtime)
     if snaps:
-        run(["cp", "-c", "-R", str(snaps[-1]), str(p["dd"])], check=False, timeout=600)
+        run(["cp", "-c", "-R", str(snaps[-1]), str(seat)], check=False, timeout=600)
     return round(time.monotonic() - t, 2)
+
+
+class CleanBuild(Exception):
+    pass
+
+
+def needs_clean(files: list[str]) -> list[str]:
+    import fnmatch
+    return [f for f in files if any(fnmatch.fnmatch(f, pat) or fnmatch.fnmatch(f.rsplit("/", 1)[-1], pat)
+                                    for pat in CLEAN_BUILD)]
 
 
 def remote_apply(args) -> int:
@@ -699,6 +846,10 @@ def remote_apply(args) -> int:
     phases: dict[str, float] = {}
     out: dict = {"slot": args.slot, "ok": False, "phases": phases}
     T = time.monotonic()
+    if args.background:
+        os.environ["LOOP_BACKGROUND"] = "1"
+    state["_idle"] = host_idle(state)
+    out["priority"] = "full" if state["_idle"] else "low"
     with Busy(p, state, args.branch or "?"):
         try:
             t = time.monotonic()
@@ -706,8 +857,18 @@ def remote_apply(args) -> int:
                 run(["git", "-C", str(p["checkout"]), "fetch", "--no-recurse-submodules", "origin",
                      f"+{args.fetch}:refs/remotes/origin/{args.fetch}"], timeout=600)
                 sha = git(p, "rev-parse", f"refs/remotes/origin/{args.fetch}")
+                if args.want_sha and not sha.startswith(args.want_sha):
+                    raise RuntimeError(f"origin/{args.fetch} is at {sha[:12]}, not {args.want_sha[:12]}")
             else:
                 sha = args.sha
+            out["sha"] = sha
+            clean = [] if getattr(args, "allow_clean", False) else needs_clean(
+                [f for _, f in changed_files(p, state["built_sha"], sha)])
+            if clean:
+                out.update(needs_clean=clean[:10], mode="clean", error=f"needs a clean build: {', '.join(clean[:3])}")
+                raise CleanBuild()
+            if args.background:
+                os.environ["LOOP_BACKGROUND"] = "1"
             old_pins = git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False)
             git(p, "checkout", "--force", "--quiet", "--detach", sha)
             if git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False) != old_pins:
@@ -717,6 +878,8 @@ def remote_apply(args) -> int:
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
             rung = "rebuild" if args.rebuild else classify(rows)
+            if rung == "swift-live" and state.get("build") != "live":
+                rung = "rebuild"  # a Debug slot has no live code build to patch
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)
@@ -732,10 +895,9 @@ def remote_apply(args) -> int:
                     out["fallback"] = res["why"][-600:]
                     rung = out["rung"] = "rebuild"
             elif rung == "rust-swap":
-                t = time.monotonic()
                 state["daemons"] = "local"
-                cargo_build(p, state)
-                phases["cargo"] = round(time.monotonic() - t, 2)
+                secs = cargo_build(p, state)
+                phases["cargo"] = secs if secs is not None else 0.0
                 t = time.monotonic()
                 try:
                     res = rust_swap(p, state)
@@ -749,7 +911,7 @@ def remote_apply(args) -> int:
                 resolve_daemons(p, state)
                 phases["daemons"] = round(time.monotonic() - t, 2)
                 t = time.monotonic()
-                app = live_build(p, state)
+                app = app_build(p, state)
                 phases["build"] = round(time.monotonic() - t, 2)
                 out["cas"] = state.get("cas")
                 t = time.monotonic()
@@ -761,16 +923,85 @@ def remote_apply(args) -> int:
             phases["health"] = round(time.monotonic() - t, 2)
             out["health"] = h
             out["ok"] = h["ok"]
+            out["app_path"] = state.get("app")
+        except CleanBuild:
+            pass
         except Exception as e:  # noqa: BLE001 - reported to the caller as JSON
             out["error"] = str(e)[-2000:]
-        out["total_s"] = round(time.monotonic() - T, 2)
+        out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
+        out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
         state["last"] = {k: out.get(k) for k in ("sha", "rung", "ok", "phases", "total_s", "error")}
         state["last"]["ts"] = time.time()
         state["health"] = out.get("health")
         with (p["cache"] / "history.jsonl").open("a") as fh:
             fh.write(json.dumps(state["last"]) + "\n")
     print(json.dumps(out))
+    if out.get("needs_clean"):
+        return EXIT_CLEAN
     return 0 if out["ok"] else 1
+
+
+KEEP_WARM_LABEL = "ai.manaflow.cmux-warm-keep"
+
+
+def install_keep_warm() -> None:
+    """A launchd agent of the slot user that runs `remote keep-warm` every 10 minutes (idempotent)."""
+    stable = Path.home() / ".cache/cmux-loop/loop.py"
+    stable.parent.mkdir(parents=True, exist_ok=True)
+    if SCRIPT != stable:
+        shutil.copy2(SCRIPT, stable)
+    plist = Path.home() / f"Library/LaunchAgents/{KEEP_WARM_LABEL}.plist"
+    python = shutil.which("python3") or "/usr/bin/python3"
+    path = f"{Path.home()}/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    body = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>{KEEP_WARM_LABEL}</string>
+<key>ProgramArguments</key><array><string>{python}</string><string>{stable}</string><string>remote</string><string>keep-warm</string></array>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>{path}</string></dict>
+<key>StartInterval</key><integer>600</integer>
+<key>StandardOutPath</key><string>{Path.home()}/Library/Caches/cmux-warm/keep-warm.log</string>
+<key>StandardErrorPath</key><string>{Path.home()}/Library/Caches/cmux-warm/keep-warm.log</string>
+</dict></plist>
+"""
+    if plist.is_file() and plist.read_text() == body:
+        return
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    plist.write_text(body)
+    uid = os.getuid()
+    run(["launchctl", "bootout", f"gui/{uid}/{KEEP_WARM_LABEL}"], check=False)
+    run(["launchctl", "bootstrap", f"gui/{uid}", str(plist)], check=False)
+
+
+def remote_keep_warm(args) -> int:
+    """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
+    old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
+    seconds keeps its branch; one whose last push is older moves to the tip and builds it at low priority."""
+    root = Path.home() / "Library/Caches/cmux-warm"
+    report = []
+    for d in sorted(root.glob("slot-*")):
+        slot = d.name[len("slot-"):]
+        p = slot_paths(slot)
+        state = load_state(p)
+        if not state.get("ready"):
+            continue
+        last = max((state.get("last") or {}).get("ts") or 0, (state.get("setup") or {}).get("ts") or 0)
+        if time.time() - last < args.idle_after:
+            report.append({"slot": slot, "skipped": "in use"})
+            continue
+        run(["git", "-C", str(p["checkout"]), "fetch", "--quiet", "--no-recurse-submodules", "origin",
+             "+feat-cmux-next:refs/remotes/origin/feat-cmux-next"], check=False, timeout=600)
+        tip = git(p, "rev-parse", "refs/remotes/origin/feat-cmux-next", check=False)
+        if not tip or tip == state.get("built_sha"):
+            report.append({"slot": slot, "skipped": "at tip"})
+            continue
+        os.environ["LOOP_BACKGROUND"] = "1"
+        res = remote_apply(argparse.Namespace(slot=slot, sha=tip, fetch=None, want_sha=None, branch="feat-cmux-next",
+                                              rebuild=True, background=True, json=True,
+                                              allow_clean=True))
+        report.append({"slot": slot, "tip": tip, "exit": res})
+    print(json.dumps({"ts": time.time(), "slots": report}))
+    return 0
 
 
 def remote_status(args) -> int:
@@ -791,6 +1022,12 @@ def remote_status(args) -> int:
                 except BlockingIOError:
                     pass
         state["running"] = health(p, state["slot"])["ok"] if not args.fast else None
+        state["state"] = ("busy" if state.get("busy") else "free" if state.get("ready") and state["running"] is not False
+                          else "down" if state.get("ready") else "setup")
+        state["mode"] = MODES.get((state.get("last") or {}).get("rung") or "", "incremental")
+        state["app_path"] = state.get("app")
+        stamp = (state.get("last") or {}).get("ts") or (state.get("setup") or {}).get("ts")
+        state["updated_at"] = stamp
         slots.append(state)
     out = {"host": os.uname().nodename, "load": list(os.getloadavg()), "cores": os.cpu_count(), "slots": slots}
     print(json.dumps(out) if args.json else json.dumps(out, indent=2))
@@ -830,6 +1067,8 @@ def main() -> int:
     s.add_argument("--cores", type=int, default=6)
     s.add_argument("--ram-gb", type=int, default=12)
     s.add_argument("--placement", choices=["parked", "shown"], default="parked")
+    s.add_argument("--build", choices=["debug", "live"], default="debug",
+                   help="debug: the incremental Debug build (default); live: the live code build Swift patches go into")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_setup)
 
@@ -839,6 +1078,9 @@ def main() -> int:
     s.add_argument("--host")
     s.add_argument("--slot")
     s.add_argument("--rebuild", action="store_true")
+    s.add_argument("--sha", help="the commit REF must be at (checked on the slot)")
+    s.add_argument("--bundle", action="store_true", help="an incremental build, never a live patch: app_path is a built app")
+    s.add_argument("--background", action="store_true", help="build at background QoS (taskpolicy -b) on the slot")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_push)
 
@@ -867,14 +1109,21 @@ def main() -> int:
     s.add_argument("--cores", type=int, default=6)
     s.add_argument("--ram-gb", type=int, default=12)
     s.add_argument("--placement", default="parked")
+    s.add_argument("--build", default="debug")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_setup)
+    s = rsub.add_parser("keep-warm")
+    s.add_argument("--idle-after", type=int, default=600)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=remote_keep_warm)
     s = rsub.add_parser("apply")
     s.add_argument("--slot", default="a")
     s.add_argument("--sha")
     s.add_argument("--fetch")
+    s.add_argument("--want-sha")
     s.add_argument("--branch")
     s.add_argument("--rebuild", action="store_true")
+    s.add_argument("--background", action="store_true")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_apply)
     s = rsub.add_parser("status")
