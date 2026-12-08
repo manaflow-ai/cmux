@@ -58,9 +58,9 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// through it.
     let focus: FocusCoordinator
     var gestureTransactions = GestureTransactionNumbers()
-    /// The last key-turn pane create (Cmd-D's split, New Column, New Row) still sending: the next one sends after
-    /// it, so one pressed on its stand-in names the daemon's pane (`createInKeysTurn`, `PaneHandlers.split`).
-    var pendingCreate: ActionWork?
+    /// The last key-turn pane create (Cmd-D's split, New Column, New Row) still sending: the next one sends after it, so one pressed on its stand-in names the daemon's pane
+    /// (`createInKeysTurn`, `PaneHandlers.split`). `pendingNewTerminal`: that create when it is a New Terminal Tab, with its request's write: the next New Terminal Tab waits for that write only (`newTerminalTabNow`).
+    var pendingCreate: ActionWork?, pendingNewTerminal: (work: ActionWork, written: RequestWritten)?
     /// Kept mounted off screen by its window (a workspace it showed): its panes report hidden, so
     /// their surfaces pause and only the warm set's LRU may destroy one; it sends no focus events,
     /// because the window's focus follows the shown workspace.
