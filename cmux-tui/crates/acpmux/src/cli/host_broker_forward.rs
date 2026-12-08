@@ -112,14 +112,15 @@ impl Owners {
     /// 643 ms while a healthy second owner answered in 76 ms.
     pub fn order(&self) -> Vec<String> {
         let records = self.lock();
-        let best = records
-            .iter()
-            .filter(|r| r.healthy == Some(true))
-            .filter_map(|r| r.rtt_ms)
-            .min();
+        let best =
+            records.iter().filter(|r| r.healthy == Some(true)).filter_map(|r| r.rtt_ms).min();
         let rank = |r: &OwnerRecord| match r.healthy {
             Some(true) => match (best, r.rtt_ms) {
-                (Some(best), Some(rtt)) if rtt > best.saturating_mul(2).saturating_add(RTT_BAND_MS) => 1,
+                (Some(best), Some(rtt))
+                    if rtt > best.saturating_mul(2).saturating_add(RTT_BAND_MS) =>
+                {
+                    1
+                }
                 _ => 0,
             },
             None => 2,
@@ -339,6 +340,7 @@ fn bind(socket: &Path) -> Result<UnixListener> {
     }
     match std::fs::symlink_metadata(socket) {
         Ok(meta) if meta.file_type().is_socket() => {
+            // bounded: this is a local AF_UNIX probe used only to distinguish a live listener from a stale inode.
             if std::os::unix::net::UnixStream::connect(socket).is_ok() {
                 return Err(anyhow!("{} is already served", socket.display()));
             }
@@ -389,6 +391,7 @@ pub fn read_socket(socket: &Path) -> SocketRead {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => SocketRead::Dead,
         Err(_) => SocketRead::Other,
         Ok(meta) if !meta.file_type().is_socket() => SocketRead::Other,
+        // bounded: this local AF_UNIX probe only checks whether the broker forward accepts.
         Ok(_) => match std::os::unix::net::UnixStream::connect(socket) {
             Ok(_) => SocketRead::Listening,
             Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => SocketRead::Dead,
@@ -635,6 +638,7 @@ async fn first_bytes(client: &mut UnixStream) -> Vec<u8> {
 /// whose stream starts with `early`, sent with the request so the daemon puts them behind the
 /// stream's OPEN.
 pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Result<UnixStream> {
+    // bounded: every caller wraps this local daemon connect in HEALTH_BOUND or OPEN_BOUND.
     let mut stream = UnixStream::connect(daemon)
         .await
         .with_context(|| format!("this machine's daemon at {}", daemon.display()))
