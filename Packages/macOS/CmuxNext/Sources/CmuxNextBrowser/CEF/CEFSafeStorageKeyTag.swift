@@ -101,7 +101,7 @@ nonisolated enum CEFKeyTagMigration {
     /// The keychain step before `CefInitialize`: a copy of every store on a new version (``CEFStoreBackup``), then
     /// ``CEFKeychainMigration/prepare(item:profileRoot:keychain:fileManager:)``, then
     /// ``runIfNeeded(item:outcome:root:keychain:)``.
-    static func prepareKeychain(item: CEFKeychainItem, root: URL, version: String,
+    static func prepareKeychain(item: CEFKeychainItem, root: URL, version: String = CEFStoreBackup.appVersion,
                                 keychain: any CEFKeychainAccess) -> CEFKeychainMigration.Outcome {
         let backup = CEFStoreBackup.takeOnVersionChange(root: root, version: version)
         if backup == .failed { logger.error("key tag: no store backup for \(version, privacy: .public)") }
