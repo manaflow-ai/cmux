@@ -8,29 +8,29 @@
 # tool managers re-prepend their own directories at each prompt), right before
 # the command line is resolved, and keeps the command's status for the prompt.
 _cmux_tui_agent_shims_first() {
-    builtin local -i ret=$?
-    builtin emulate -L zsh -o no_warn_create_global -o no_aliases
-    builtin local dir=${CMUX_TUI_AGENT_SHIMS-}
+    'builtin' 'local' '-i' ret=$?
+    'builtin' 'emulate' '-L' 'zsh' '-o' 'no_warn_create_global' '-o' 'no_aliases'
+    'builtin' 'local' dir=${CMUX_TUI_AGENT_SHIMS-}
     if [[ -n $dir && -d $dir && ${path[1]-} != "$dir" ]]; then
         path=("$dir" "${(@)path:#${~${(b)dir}}}")
     fi
-    builtin return ret
+    'builtin' 'return' ret
 }
 # Registered from the first precmd, after .zshrc: a framework that resets
 # preexec_functions there would otherwise drop the hook.
 _cmux_tui_agent_shims_install() {
-    builtin local -i ret=$?
-    builtin emulate -L zsh -o no_warn_create_global -o no_aliases
-    builtin typeset -ag precmd_functions preexec_functions
+    'builtin' 'local' '-i' ret=$?
+    'builtin' 'emulate' '-L' 'zsh' '-o' 'no_warn_create_global' '-o' 'no_aliases'
+    'builtin' 'typeset' -ag precmd_functions preexec_functions
     precmd_functions=("${(@)precmd_functions:#_cmux_tui_agent_shims_install}")
     preexec_functions=("${(@)preexec_functions:#_cmux_tui_agent_shims_first}" _cmux_tui_agent_shims_first)
-    builtin unfunction _cmux_tui_agent_shims_install
-    builtin return ret
+    'builtin' 'unfunction' '_cmux_tui_agent_shims_install'
+    'builtin' 'return' ret
 }
 if [[ -o interactive && -n ${CMUX_TUI_AGENT_SHIMS-} ]]; then
     () {
-        builtin emulate -L zsh -o no_aliases
-        builtin typeset -ag precmd_functions
+        'builtin' 'emulate' '-L' 'zsh' '-o' 'no_aliases'
+        'builtin' 'typeset' -ag precmd_functions
         precmd_functions+=(_cmux_tui_agent_shims_install)
     }
 fi
