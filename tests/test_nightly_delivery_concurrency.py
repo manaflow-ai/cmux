@@ -326,6 +326,29 @@ def test_the_tick_is_the_only_promoter_and_the_rolling_rule_gates_its_events() -
             assert "NIGHTLY_NEXT_PROMOTE" not in (step.get("env") or {}), name
 
 
+def test_the_tick_materializes_mirror_source_only_for_promotion() -> None:
+    tick = yaml.safe_load((WORKFLOWS / "nightly-next-tick.yml").read_text(encoding="utf-8"))
+    steps = tick["jobs"]["request"]["steps"]
+    mirror = next(step for step in steps if step.get("id") == "mirror")
+    rolling = next(step for step in steps if step.get("id") == "rolling")
+    materialize = next(step for step in steps if step.get("id") == "mirror-source")
+    fallback = next(step for step in steps if step.get("id") == "mirror-source-fallback")
+    retry = next(step for step in steps if step.get("if") == "steps.mirror-source-fallback.outcome == 'failure'")
+    request = next(step for step in steps if step.get("id") == "request")
+
+    assert 'git -C "$ws" update-ref --no-deref HEAD "$sha"' in mirror["run"]
+    assert 'checkout -q --detach "$TOOLS_SHA"' in mirror["run"]
+    assert steps.index(rolling) < steps.index(materialize) < steps.index(fallback) < steps.index(retry) < steps.index(request)
+    assert materialize["if"] == request["if"] + " && steps.mirror.outputs.served == 'true'"
+    assert materialize["env"]["TICK_SOURCE_SHA"] == "${{ steps.mirror.outputs.sha }}"
+    assert fallback["if"] == "steps.mirror-source.outcome == 'failure'"
+    assert fallback["with"] == retry["with"]
+    assert fallback["with"]["ref"] == "${{ steps.mirror.outputs.sha }}"
+    assert fallback["with"]["path"] == ".tick-source"
+    assert request["working-directory"] == "${{ steps.mirror-source.outcome == 'failure' && '.tick-source' || '.' }}"
+    assert '"$GITHUB_WORKSPACE/.tick-tooling/scripts/ci/nightly_next_precheck_scan.py"' in request["run"]
+
+
 def test_the_tick_marks_every_revisions_promotion_request(tmp_path: Path) -> None:
     """Main's promote job admits only "tick:" requests from github-actions[bot] (promote-nightly-next.mjs
     decideRequest); the tick's gh shim adds the prefix to whatever form each revision's script dispatches."""
