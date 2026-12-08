@@ -339,6 +339,44 @@ import Testing
         try Self.expectRightOrDown(h, "a frame later")
     }
 
+    /// A launch: a header is made and told its group is open before any window holds its view, then the window takes
+    /// it and lays it out. It rests down there; the user's fold of it turns it from down to right through the quarter
+    /// between them, and the user's opening of it again ends down. Seen in a built app before the fix: after one
+    /// launch two open groups' arrows rested up in the list, and a click turned one from up to right through the
+    /// quarter above.
+    @Test func aHeaderToldOpenBeforeItsWindowRestsDownAndItsFoldTurnsInTheQuarter() throws {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+        var early: GroupHeaderRowView?
+        let h = try Self.make(beforeItsWindow: { sidebar in
+            early = sidebar.list.rowViews[.group(Self.first)] as? GroupHeaderRowView
+        })
+        defer { h.window.close() }
+        Self.runFrame(h.window)
+        let header = try #require(h.list.rowViews[.group(Self.first)] as? GroupHeaderRowView, "the list shows no header of the first group")
+        // What the run exercised, for the reader of its log: whether the header's view was made before the window.
+        print("GROUP-CHEVRON launch: header made before its window \(early != nil), the same view in the window \(early === header)")
+        #expect(header.debugDisclosure?.icon == "disclosure.expanded", "the first group's header reads \(String(describing: header.debugDisclosure))")
+        try Self.expectRightOrDown(h, "launch, first frame in the window")
+        let glyph = try Self.chevron(header).glyph
+        let down = Self.rotation(glyph)
+        h.model.noteUserIntent()
+        #expect(h.model.setGroupCollapsed(Self.first, true), "the model lists no first group to fold")
+        if let turn = glyph.animation(forKey: DisclosureChevronView.rotation) as? CASpringAnimation {
+            let from = try #require(Self.radians(turn.fromValue), "the fold's turn has no start")
+            #expect(abs(from - down) < 0.001, "the fold's turn starts at \(from) rad, not where the arrow rested (\(down) rad)")
+        }
+        let folding = try Self.expectTurnsStayInTheQuarter(h, "launch, the user's fold as it starts")
+        Self.runFrame(h.window)
+        try Self.expectRightOrDown(h, "launch, folded by the user")
+        h.model.noteUserIntent()
+        #expect(h.model.setGroupCollapsed(Self.first, false), "the model lists no first group to open")
+        let opening = try Self.expectTurnsStayInTheQuarter(h, "launch, the user's opening as it starts")
+        Self.runFrame(h.window)
+        try Self.expectRightOrDown(h, "launch, opened again by the user")
+        print("GROUP-CHEVRON launch: \(folding) turns ran for the fold, \(opening) for the opening")
+    }
+
     /// The sidebar leaves its window, its groups change while it is out (a user's fold, then another list of groups),
     /// and it comes back.
     @Test func aSidebarThatLeavesItsWindowAndComesBackShowsEveryArrowRightOrDown() throws {
