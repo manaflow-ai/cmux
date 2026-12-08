@@ -268,5 +268,19 @@ class ChromiumRows(unittest.TestCase):
         self.assertIn("could not be focused again", driver.rows["chromium_split_right"]["error"])
 
 
+class EvictedSwitch(unittest.TestCase):
+    def test_the_evicted_switch_runs_its_own_ten_rounds_whatever_the_runs_rounds(self):
+        arm = FakeArm(rounds=1)
+        arm.created = [f"ws_{index}" for index in range(40)]
+        arm.stages_by_row["switch_workspace_warm_setup"] = dict(reply(), workspace="ws_neighbour")
+        with mock.patch.object(stages.time, "sleep", lambda _seconds: None), mock.patch.object(stages.Driver, "chromium", lambda self: None):
+            rows = stages.Driver(arm, 1).run()
+        self.assertEqual(stages.EVICTED_ROUNDS, 10)
+        self.assertEqual(rows["switch_workspace_evicted"]["ran"], 10)
+        self.assertEqual(rows["switch_workspace_cold"]["ran"], 1)
+        shown = [args["workspace"] for action, _, args in arm.acted if action == "goToWorkspace"]
+        self.assertEqual(sum(1 for ref in shown if ref == "ws_11"), 10)  # the twelfth of the crowd, once a round
+
+
 if __name__ == "__main__":
     unittest.main()

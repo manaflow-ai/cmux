@@ -44,6 +44,10 @@ STAGES = ("dispatched", "handler", "local", "commit", "chrome", "work_done", "ac
 # A row stops early after this many rounds that missed a stage: each such round waited its whole timeout.
 MAX_MISSES = 2
 TIMEOUT_MS = 8000
+# The evicted switch's rounds, its own number (not the run's --rounds): each one first shows EVICTED_CROWD other
+# workspaces, more than the app keeps parked, so a round costs about 3 s whatever the row itself takes.
+EVICTED_ROUNDS = 10
+EVICTED_CROWD = 12
 
 
 def number(value):
@@ -390,9 +394,9 @@ class Driver:
             for _ in range(self.rounds):
                 self.row_once("switch_workspace_warm", lambda: stage("switch_workspace_warm", "workspace", run="nextSidebarTab"))
                 self.row_once("switch_workspace_warm", lambda: stage("switch_workspace_warm", "workspace", run="prevSidebarTab"))
-            crowd = others[: 12]
+            crowd = others[:EVICTED_CROWD]
             if len(crowd) >= 10:
-                for _ in range(2):
+                for _ in range(EVICTED_ROUNDS):
                     for ref in crowd:
                         go(ref)
                     go(neighbour)
