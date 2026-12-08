@@ -371,9 +371,42 @@ import Testing
         #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
         #expect(defaults.data(forKey: UpdateRelaunchFocus.key) != nil)
 
-        // Abandoned install clears UpdateRelaunchFront.
+        // Abandoned install clears UpdateRelaunchFront and stale installingBuild.
         UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        clicked.installingBuild = "200"
         clicked.abandonInstall()
         #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+        #expect(clicked.installingBuild == nil)
+    }
+
+    @Test func consumeAtLaunchRespectsNoActivateAndReopenedBehindPrecedence() {
+        let defaults = Self.defaults()
+        UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        // noActivate leaves both UserDefaults records untouched.
+        let skipped = UpdateRelaunchFront.consumeAtLaunch(noActivate: true, defaults: defaults, build: "200", arguments: [], now: Self.start)
+        #expect(skipped.behind == nil && !skipped.toFront)
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) != nil)
+
+        // --cmux-update-reopened-behind wins over a stale UpdateRelaunchFront record.
+        let behind = UpdateRelaunchFront.consumeAtLaunch(
+            noActivate: false, defaults: defaults, build: "200",
+            arguments: ["cmux", UpdateRelaunchFocus.reopenArgument], now: Self.start
+        )
+        #expect(behind.behind != nil && !behind.toFront)
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+    }
+
+    @Test func simulateUpdateRelaunchClearsStaleInstallStateAndWritesCurrentBuildFront() {
+        let defaults = Self.defaults()
+        let updater = Self.updater(defaults: defaults, front: Self.nightly)
+        updater.automaticInstallInFlight = true
+        updater.installingBuild = "stale-999"
+        var relaunched = 0
+        updater.relaunchInstalledBuild = { relaunched += 1 }
+        updater.simulateUpdateRelaunch()
+        #expect(relaunched == 1)
+        #expect(!updater.automaticInstallInFlight)
+        let front = UpdateRelaunchFront.consume(defaults: defaults, build: updater.identity.build, now: Self.start.addingTimeInterval(2))
+        #expect(front?.targetBuild == updater.identity.build)
     }
 }

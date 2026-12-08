@@ -146,7 +146,7 @@ public final class LaunchShell {
         // (Upgrade, display change, unreadable record) fall back to the layout cache's validated
         // frame unless the daemon session changed (`SessionDiffers`).
         let restoredFrame: CGRect?
-        if sessionDiffers {
+        if sessionDiffers || (read && (plan.reason == 9 || plan.uses_default_frame)) {
             restoredFrame = nil
         } else if read, plan.pins_frame {
             restoredFrame = WindowPlacementFallback.visible(
@@ -268,7 +268,8 @@ public final class LaunchShell {
             }
             return false
         }
-        if let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0,
+        if LaunchDisplay.current == nil, WindowPlacement.testScreen == nil,
+           let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0,
            real.frame.integral != plannedFrame.integral {
             real.setFrame(plannedFrame, display: false)
             mark("launch_shell.frame_pinned")
@@ -295,12 +296,18 @@ public final class LaunchShell {
             // still takes the planned frame before its first commit, so it never draws at its own
             // initial frame and moves after (relaunch-shift window_moves 1 at 673ea3fe; Leo,
             // 2026-11-27: "look like as it was asap").
-            if let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0, real.frame != plannedFrame {
+            if LaunchDisplay.current == nil, WindowPlacement.testScreen == nil,
+               let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0, real.frame != plannedFrame {
                 real.setFrame(plannedFrame, display: false)
                 mark("launch_shell.frame_pinned")
             }
             if keyLeftForReal, NSApp.keyWindow == nil {
                 FocusRoute(.system, "stage 0 closed at the backstop holding key; the real launch window takes it").makeKey(real)
+            }
+            if activatesForRelaunch {
+                WindowActivation.activateApp(ignoringOtherApps: true)
+                activatesForRelaunch = false
+                WindowActivation.relaunchToFront = false
             }
             keyLeftForReal = false
             return replay(to: real)
@@ -356,18 +363,14 @@ public final class LaunchShell {
     public func swap(to real: NSWindow, front: Bool = false) {
         if front {
             FocusRoute(.system, "the real launch window takes over from stage 0").makeKey(real, front: true)
-            if activatesForRelaunch {
-                WindowActivation.activateApp(ignoringOtherApps: true)
-                activatesForRelaunch = false
-                WindowActivation.relaunchToFront = false
-            }
+            if activatesForRelaunch { WindowActivation.activateApp(ignoringOtherApps: true) }
         } else if let window, Self.handsKey(from: window, keyWindow: NSApp.keyWindow) {
             FocusRoute(.system, "stage 0 held key; the real launch window takes it at the swap").makeKey(real)
-            if activatesForRelaunch {
-                WindowActivation.activateApp(ignoringOtherApps: true)
-                activatesForRelaunch = false
-                WindowActivation.relaunchToFront = false
-            }
+            if activatesForRelaunch { WindowActivation.activateApp(ignoringOtherApps: true) }
+        }
+        if activatesForRelaunch {
+            activatesForRelaunch = false
+            WindowActivation.relaunchToFront = false
         }
         dismiss(swappedTo: real)
         replay(to: real)
@@ -400,12 +403,24 @@ public final class LaunchShell {
         backstopTimer.cancel()
         if showsBare, let view = window.contentView { content.handoff?(view) }
         heldForReal += window.takeHeld()
-        if real == nil { keyLeftForReal = Self.handsKey(from: window, keyWindow: NSApp.keyWindow) }
+        let heldKey = Self.handsKey(from: window, keyWindow: NSApp.keyWindow)
+        if real == nil { keyLeftForReal = heldKey }
         mismatched = real?.frame != window.frame || !contentMatched
         let kind = real == nil ? "dismissed" : mismatched ? "swapped.mismatch" : "swapped"
         window.orderOut(nil)
         window.close()
         mark("launch_shell.\(kind)")
+        // Backstop fired after `presented(real)` already ordered `real` below stage 0: hand key/focus now and clear relaunch flags.
+        if real == nil, let live = self.real {
+            if heldKey { FocusRoute(.system, "stage 0 closed at the backstop holding key; the real launch window takes it").makeKey(live, front: true) }
+            if activatesForRelaunch {
+                WindowActivation.activateApp(ignoringOtherApps: true)
+                activatesForRelaunch = false
+                WindowActivation.relaunchToFront = false
+            }
+            keyLeftForReal = false
+            replay(to: live)
+        }
     }
 }
 

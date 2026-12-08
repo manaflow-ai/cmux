@@ -87,6 +87,14 @@ import Testing
         #expect(WindowPlacementFallback.screenIndex(for: CGRect(x: 100, y: 100, width: 800, height: 600), in: []) == nil)
     }
 
+    @Test func constrainScreenIndexPrefersTitleBarOnVerticallyStackedDisplays() {
+        let lower = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let upper = CGRect(x: 0, y: 1117, width: 2560, height: 1440)
+        // Title bar sits on upper display (maxY = 1300), while 70% of body sits on lower display.
+        let spanning = CGRect(x: 200, y: 500, width: 1000, height: 800)
+        #expect(WindowPlacementFallback.constrainScreenIndex(for: spanning, in: [lower, upper]) == 1)
+    }
+
     @Test func updateRelaunchDoesNotForceDevBuildToBuiltInDisplay() {
         #expect(LaunchDisplay.parse(nil, isDevBuild: true, isUpdateRelaunch: false) == .builtIn)
         #expect(LaunchDisplay.parse(nil, isDevBuild: true, isUpdateRelaunch: true) == nil)

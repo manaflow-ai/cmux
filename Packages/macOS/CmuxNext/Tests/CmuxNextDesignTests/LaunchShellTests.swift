@@ -152,6 +152,40 @@ struct LaunchShellTests {
         #expect(!real.isVisible, "willPresent sets the saved frame before the window opens")
         #expect(real.frame.integral == saved.integral)
     }
+
+    @Test func fullscreenCachedWindowDoesNotPinFullscreenBounds() throws {
+        guard let screen = NSScreen.screens.first else { return }
+        let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-fs-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let displayID = LayoutCacheDisplay.id(of: screen)
+        let cache = LayoutCacheDocument(
+            buildKey: "build+1",
+            displays: [LayoutCacheDisplay(id: displayID, frame: LayoutCacheRect(screen.frame), backingScale: screen.backingScaleFactor)],
+            windows: [LayoutCacheWindow(
+                id: "w-fs",
+                frame: LayoutCacheRect(screen.frame),
+                displayId: displayID,
+                backingScale: screen.backingScaleFactor,
+                fullscreen: true,
+                alpha: 1,
+                appearance: .dark,
+                theme: LayoutCacheTheme(backgroundRgba: [20, 20, 20, 255], barRgba: [20, 20, 20, 255]),
+                sidebar: LayoutCacheSidebar(width: 240, collapsed: false),
+                workspaceId: "ws-1",
+                tabId: "",
+                tabStrip: [],
+                panes: nil
+            )]
+        )
+        let cachePath = try #require(LayoutCacheFFI.path(support: support))
+        let cacheURL = URL(fileURLWithPath: cachePath)
+        try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(try #require(LayoutCacheFFI.json(cache)).utf8).write(to: cacheURL)
+        let shell = LaunchShell.prepare(support: support, build: "build+2", showsWindow: false, mark: { _ in })
+        #expect(shell.layoutCache?.restoredFrame(for: "w-fs") == nil)
+        #expect(shell.launchFrame == nil)
+    }
 }
 
 private nonisolated final class LaunchShellMarks: @unchecked Sendable {

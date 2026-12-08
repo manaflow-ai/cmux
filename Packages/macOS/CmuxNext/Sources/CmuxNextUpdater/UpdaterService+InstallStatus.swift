@@ -53,6 +53,7 @@ extension UpdaterService {
     func abandonInstall() {
         UpdateInstallCheck.write(nil, defaults: defaults)
         UpdateRelaunchFront.write(nil, defaults: defaults)
+        installingBuild = nil
         relaunchingForUpdate = false
         installAbandoned?()
     }

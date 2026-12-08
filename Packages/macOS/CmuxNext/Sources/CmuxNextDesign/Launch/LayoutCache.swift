@@ -446,6 +446,7 @@ public struct LayoutCacheLaunch: Sendable {
     /// back to `frame(for:)` when the display is gone or changed.
     @MainActor public func restoredFrame(for id: String) -> CGRect? {
         guard let cached = window(id) else { return frame(for: id) }
+        guard !cached.fullscreen else { return nil }
         let raw = cached.frame.cgRect
         let displayConnected = cached.displayId != 0 && NSScreen.screens.contains { LayoutCacheDisplay.id(of: $0) == cached.displayId }
         if displayConnected, NSScreen.screens.contains(where: { WindowPlacement.canGrabTitleBar(of: raw, on: $0.visibleFrame) }) {

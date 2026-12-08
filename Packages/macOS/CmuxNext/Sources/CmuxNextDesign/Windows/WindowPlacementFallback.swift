@@ -26,12 +26,30 @@ public import AppKit
         return screens[index]
     }
 
-    /// The screen to constrain `frame` against: the screen with the largest overlap with `frame`
-    /// (else nearest center), falling back to `fallback` only when no screens are reported. Prevents
-    /// an offscreen or edge-overhanging window on a secondary display from being constrained against
-    /// Display 0 or an adjacent display.
+    /// The screen to constrain `frame` against: prefers the screen with the largest overlap with
+    /// the window's title bar (preserving windows spanning vertically stacked displays), falling
+    /// back to full-frame largest overlap / nearest center, and `fallback` only when no screens
+    /// are reported.
     public static func screenContaining(_ frame: CGRect, fallback: NSScreen?) -> NSScreen? {
-        screen(for: frame, preferred: nil) ?? fallback
+        let screens = NSScreen.screens
+        guard let index = constrainScreenIndex(for: frame, in: screens.map(\.frame)) else { return fallback }
+        return screens[index]
+    }
+
+    /// Pure screen selection for `constrainFrameRect`: prefers the display holding the window's
+    /// top 28 pt title bar, else full-frame largest overlap / nearest center.
+    public nonisolated static func constrainScreenIndex(for frame: CGRect, in displayFrames: [CGRect]) -> Int? {
+        guard !displayFrames.isEmpty else { return nil }
+        let titleBar = CGRect(x: frame.minX, y: frame.maxY - 28, width: frame.width, height: 28)
+        let titleArea = { (rect: CGRect) -> CGFloat in
+            let hit = rect.intersection(titleBar)
+            return hit.isNull ? 0 : hit.width * hit.height
+        }
+        if let best = displayFrames.indices.max(by: { titleArea(displayFrames[$0]) < titleArea(displayFrames[$1]) }),
+           titleArea(displayFrames[best]) > 0 {
+            return best
+        }
+        return screenIndex(for: frame, in: displayFrames)
     }
 
     /// Pure screen selection for `frame` across display frames: largest overlap, else nearest center.
