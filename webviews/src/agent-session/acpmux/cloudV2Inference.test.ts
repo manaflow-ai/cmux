@@ -1,7 +1,6 @@
 // l10n-allow-file: test fixtures, not shipped UI.
 // Included inference as the page knows it (cloudV2Inference.ts): the bridge's answer read asked and unasked, the
-// picker's included row placed first under the backend's own name, preselected only for a person with no model
-// login, and the consent, revoke and checkout asks, each on the person's press.
+// picker's included row placed first under the backend's own name, a new Cloud chat's default for everyone, and the consent, revoke and checkout asks, each on the person's press.
 import { expect, test } from "bun:test";
 import {
   CloudInferenceStore,
@@ -16,10 +15,10 @@ import {
   includedOffers,
   includedPick,
   includedRowName,
-  includedPreselected,
-  ownCloudLogin,
   withIncludedEntries,
   type InferenceBridge,
+  includedAsk,
+  includedIsDefault,
 } from "./cloudV2Inference";
 import type { InferenceTiers } from "./inferenceConsent";
 import { cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
@@ -140,8 +139,9 @@ test("the picker lists the included models under their provider's own entry, fir
   expect(listed.map((entry) => entry.id)).toEqual(["particle", "codex", "claude"]);
   expect(listed[0] as unknown).toEqual({
     id: "particle",
-    name: "Particle",
-    mark: "particle",
+    name: "cmux",
+    // The provider's brand under an id no harness can have (shared/harnessIcons.ts providerMarkId).
+    mark: "provider:cmux",
     pickable: true,
     models: [
       // The row carries the offer's reasoning levels and default: the picker's Reasoning column lists them, since the
@@ -208,19 +208,44 @@ test("an included entry is a view: its pick starts the agent that runs it, and t
   expect(includedRowName({ name: "(Particle)", provider: "Particle" })).toBe("(Particle)");
 });
 
-test("the included model is preselected only for a person with no model login and no pick of their own", () => {
+test("the included model is a new Cloud chat's default for everyone, whatever login they have", () => {
   const offer = includedOffer(tiers("zdr"))!;
-  expect(includedPreselected(offer, false, undefined)).toBe(true);
-  expect(includedPreselected(offer, true, undefined)).toBe(false);
-  // Not known yet: never a guess in either direction.
-  expect(includedPreselected(offer, undefined, undefined)).toBe(false);
-  expect(includedPreselected(offer, false, { harness: "codex" })).toBe(false);
-  expect(includedPreselected({ ...offer, preselect: false }, false, undefined)).toBe(false);
-  expect(includedPreselected(undefined, false, undefined)).toBe(false);
-  expect(ownCloudLogin({ families: { claude: false, codex: false } })).toBe(false);
-  expect(ownCloudLogin({ families: { claude: false, codex: true } })).toBe(true);
-  expect(ownCloudLogin({ families: {} })).toBeUndefined();
-  expect(ownCloudLogin(null)).toBeUndefined();
+  // Nothing about the person's own Claude or ChatGPT login is asked: with one, without one or not known yet, the
+  // first included model is the default.
+  expect(includedIsDefault(offer, undefined)).toBe(true);
+  expect(includedIsDefault({ ...offer, preselect: false }, undefined)).toBe(false);
+  expect(includedIsDefault(undefined, undefined)).toBe(false);
+});
+
+test("a person's own Cloud pick is kept over the included default", () => {
+  const offer = includedOffer(tiers("zdr"))!;
+  // Picked on this page, or Cloud's remembered pick from an earlier one.
+  expect(includedIsDefault(offer, { harness: "codex" })).toBe(false);
+  expect(includedIsDefault(offer, { harness: "claude", model: "opus" })).toBe(false);
+});
+
+test("a new page starts from the answer the last page heard, so its default shows as it opens", () => {
+  const kept = new Map<string, string>();
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+    },
+  });
+  const first = new CloudInferenceStore().keepAcrossPages();
+  expect(first.get()).toBeUndefined();
+  first.hear({ _meta: { "cmux.cloud": { inference: tiers("zdr") } } });
+  const next = new CloudInferenceStore().keepAcrossPages();
+  expect(includedOffer(next.get())?.name).toBe(includedOffer(first.get())!.name);
+  // A store that does not keep answers starts with none.
+  expect(new CloudInferenceStore().get()).toBeUndefined();
+  next.resetForTests();
+  expect(new CloudInferenceStore().keepAcrossPages().get()).toBeUndefined();
+  if (before) Object.defineProperty(globalThis, "localStorage", before);
+  else delete (globalThis as { localStorage?: unknown }).localStorage;
 });
 
 test("only a shared-data model the person has not agreed to asks before it is used", () => {
@@ -428,4 +453,298 @@ test("in shared-data mode the models it serves say shared-data and how much more
   const bare = { ...on, retention: { ...on.retention!, retained_multiplier: null } } as InferenceTiers;
   expect(includedOffers(bare)[0]).toMatchObject({ tier: "retained" });
   expect(includedOffers(bare)[0]!.more).toBeUndefined();
+});
+
+test("a New Tab's Ask row names an included model's provider and its mark; any other pick is the agent's own", () => {
+  const said = four();
+  expect(includedAsk(said, true, "claude", "particle-ai/particle-1")).toEqual({
+    agent: "cmux",
+    mark: "provider:cmux",
+    model: "Particle-1",
+  });
+  // The row's own name inside its provider's entry, without the provider again.
+  expect(includedAsk(said, true, "claude", "particle-ai/glm-5.3-flash")?.model).toBe("GLM 5.3 Flash");
+  // Claude Code's own model, another agent, this Mac, or no offer heard: the row stays the agent's.
+  expect(includedAsk(said, true, "claude", "opus")).toBeUndefined();
+  expect(includedAsk(said, true, "codex", "particle-ai/particle-1")).toBeUndefined();
+  expect(includedAsk(said, false, "claude", "particle-ai/particle-1")).toBeUndefined();
+  expect(includedAsk(undefined, true, "claude", "particle-ai/particle-1")).toBeUndefined();
+});
+
+test("the included entry carries what its account corner names in place of a harness login", () => {
+  const entries = [{ id: "claude", name: "Claude Code", models: [{ id: "opus", name: "Opus" }] }];
+  const listed = withIncludedEntries(entries, includedOffers(four()), () => "note", "Included with your plan");
+  expect(listed[0]).toMatchObject({ id: "particle", accountName: "Included with your plan" });
+  expect(listed[1]).not.toHaveProperty("accountName");
+});
+
+// Austin 2026-12-06, on the composer hint's "See how": "i have to click it a few times and wait for the modal to
+// appear". The sheet waited on a status read (a round trip of the bridge's) before it drew anything.
+test("with a known status the sheet shows on the press, before the bridge answers; the read behind it still decides", async () => {
+  const gate: { open: (said: unknown) => void } = { open: () => undefined };
+  let reads = 0;
+  const slow: InferenceBridge = {
+    ask: (value) => {
+      if (value === "status") reads++;
+      return new Promise((resolve) => (gate.open = resolve));
+    },
+    ticket: async (value) => `t:${value}`,
+  };
+  const store = new CloudInferenceStore();
+  store.hear({ "cmux.cloud": { inference: tiers("retained") } });
+  store.connect(slow);
+  let agreed = 0;
+  let closed = 0;
+  const first = store.askConsent({ onAgreed: () => agreed++, onClosed: () => closed++ });
+  // Shown synchronously: nothing was awaited.
+  expect(store.consent()?.tiers.tier).toBe("retained");
+  const shown = store.consent();
+  // More presses while the read runs: the same sheet, one read.
+  void store.askConsent();
+  void store.askConsent();
+  expect(store.consent()).toBe(shown);
+  expect(reads).toBe(1);
+  expect(await first).toBe("shown");
+  // The read answers that the team's switch changed: the sheet redraws from it and stays open.
+  gate.open(answer(tiers("retained", { retention: retention({ team_required: true, team_enabled: false }) })));
+  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.consent()?.tiers.retention?.team_required).toBe(true);
+  expect([agreed, closed]).toEqual([0, 0]);
+  // A later read says the person agreed elsewhere: the sheet closes as agreed.
+  void store.askConsent();
+  gate.open(answer(tiers("retained", { retention: retention({ active: true, consented_at: 9 }) })));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.consent()).toBeUndefined();
+  expect([agreed, closed]).toEqual([1, 0]);
+});
+
+test("with nothing known, presses during the read share it and open one sheet", async () => {
+  const gate: { open: (said: unknown) => void } = { open: () => undefined };
+  let reads = 0;
+  const store = new CloudInferenceStore();
+  store.connect({
+    ask: () => {
+      reads++;
+      return new Promise((resolve) => (gate.open = resolve));
+    },
+    ticket: async (value) => `t:${value}`,
+  });
+  const a = store.askConsent();
+  const b = store.askConsent();
+  expect(store.consent()).toBeUndefined();
+  expect(reads).toBe(1);
+  gate.open(answer(tiers("retained")));
+  expect([await a, await b]).toEqual(["shown", "shown"]);
+  expect(store.consent()?.tiers.tier).toBe("retained");
+  // A read the person answered before it returned changes nothing after.
+  store.closeConsent();
+  expect(store.consent()).toBeUndefined();
+});
+
+test("a started chat's own entry: every included model on an included chat, none of them on a login chat", async () => {
+  const { withCloudSwitchEntries } = await import("./cloudV2Inference");
+  const offer = (model: string, name: string) => ({
+    id: `included:${model}`,
+    agent: "claude",
+    model,
+    name,
+    provider: "Particle",
+    tier: "zdr" as const,
+    preselect: false,
+  });
+  const offers = [offer("particle-ai/particle-1", "Lil Cmux"), offer("moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro")];
+  // The bridge's one list, as the chat's own entry draws it: the agent's models, then the plan's.
+  const own = [
+    {
+      id: CLOUD_V2_HARNESS,
+      name: "Claude Code",
+      models: [
+        { id: "claude/opus", name: "Opus 5.5", shortName: "Opus 5.5" },
+        { id: "claude/particle-ai/particle-1", name: "Lil Cmux", shortName: "Lil Cmux" },
+        { id: "claude/moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", shortName: "Kimi K3.1 Pro" },
+      ],
+    },
+  ];
+  const ids = (entries: readonly { id: string; models: readonly { id: string }[] }[]) =>
+    entries.map((entry) => [entry.id, entry.models.map((row) => row.id)]);
+  const included = withCloudSwitchEntries(own, [], offers, "claude", "particle-ai/particle-1");
+  expect(ids(included)).toEqual([
+    [CLOUD_V2_HARNESS, ["claude/particle-ai/particle-1", "claude/moonshotai/kimi-k3.1-pro"]],
+  ]);
+  expect(included[0]!.name).toBe("cmux");
+  const login = withCloudSwitchEntries(own, [], offers, "claude", "opus");
+  expect(ids(login)).toEqual([[CLOUD_V2_HARNESS, ["claude/opus"]]]);
+  expect(login[0]!.name).toBe("Claude Code");
+});
+
+test("a started chat's included rows take the offer's name and data tier, whatever the thread's list named them", async () => {
+  const { withCloudSwitchEntries } = await import("./cloudV2Inference");
+  const offers = [
+    {
+      id: "included:particle-ai/particle-1",
+      agent: "claude",
+      model: "particle-ai/particle-1",
+      name: "Particle-1 (Lil Cmux)",
+      provider: "Particle",
+      tier: "retained" as const,
+      more: 3,
+      preselect: false,
+    },
+  ];
+  const own = [
+    {
+      id: CLOUD_V2_HARNESS,
+      name: "Claude Code",
+      // The thread's list was read before the person turned shared-data mode on.
+      models: [{ id: "claude/particle-ai/particle-1", name: "Big Cmux", shortName: "Big Cmux" }],
+    },
+  ];
+  const [entry] = withCloudSwitchEntries(own, [], offers, "claude", "particle-ai/particle-1", (tier, more) =>
+    tier === "retained" ? `Included · Non-ZDR (${more}x)` : "Included · ZDR",
+  );
+  expect<unknown>(entry!.models).toEqual([
+    {
+      id: "claude/particle-ai/particle-1",
+      name: "Particle-1 (Lil Cmux)",
+      shortName: "Particle-1 (Lil Cmux)",
+      included: "Included · Non-ZDR (3x)",
+    },
+  ]);
+});
+
+test("a kept answer is a guess until the backend answers; an old answer is asked again on a press", async () => {
+  const kept = new Map<string, string>();
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+    },
+  });
+  try {
+    new CloudInferenceStore().keepAcrossPages().hear(answer(tiers("zdr")));
+    // The next page opens on the kept answer (zero data retention) after the person turned shared-data mode on.
+    const page = new CloudInferenceStore().keepAcrossPages();
+    expect(page.get()?.state).toBe("included");
+    expect(page.known()).toBe(false);
+    let asks = 0;
+    page.connect({
+      ask: async () => {
+        asks += 1;
+        return answer(tiers("retained"));
+      },
+      ticket: async () => undefined,
+    });
+    // A guess is always asked again, however lately it was kept.
+    const fresh = await page.refreshIfOlder(15_000);
+    expect(asks).toBe(1);
+    expect(page.known()).toBe(true);
+    expect(fresh && fresh.state !== "unavailable" ? fresh.tier : undefined).toBe("retained");
+    // A fresh answer is not asked again.
+    await page.refreshIfOlder(15_000);
+    expect(asks).toBe(1);
+    await page.refreshIfOlder(0);
+    expect(asks).toBe(2);
+    // An answer kept too long ago is no guess at all: the next page opens with none and asks.
+    kept.set("cmux.acpmux.cloudIncluded.last.at", String(Date.now() - 31 * 60_000));
+    expect(new CloudInferenceStore().keepAcrossPages().get()).toBeUndefined();
+    page.resetForTests();
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});
+
+test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its id; other endpoints stay as named", async () => {
+  const { withLocalCmuxEntry } = await import("./cloudV2Inference");
+  const entries: { id: string; name: string; endpoint?: true; models?: { id: string; name?: string }[] }[] = [
+    { id: "claude", name: "Claude Code" },
+    { id: "cmux-models", name: "cmux Models", endpoint: true as const },
+    { id: "my-proxy", name: "My Proxy", endpoint: true as const },
+    // Not an endpoint: an agent that happens to be called cmux is not re-named.
+    { id: "cmux", name: "Other" },
+  ];
+  expect<unknown>(withLocalCmuxEntry(entries, "Included with your plan")).toEqual([
+    { id: "claude", name: "Claude Code" },
+    { id: "cmux-models", name: "cmux", endpoint: true, mark: "provider:cmux", accountName: "Included with your plan" },
+    { id: "my-proxy", name: "My Proxy", endpoint: true },
+    { id: "cmux", name: "Other" },
+  ]);
+  const offers = [
+    {
+      id: "included:particle-ai/particle-1",
+      agent: "claude",
+      model: "particle-ai/particle-1",
+      name: "Particle-1 (Lil Cmux)",
+      provider: "Particle",
+      tier: "zdr" as const,
+      preselect: true,
+      efforts: ["none", "low", "medium", "high"],
+      defaultEffort: "medium",
+    },
+  ];
+  // Empty built-in cmux-models with no offers is omitted (inert on deployments without included models).
+  expect(
+    withLocalCmuxEntry([{ id: "cmux-models", name: "cmux Models", endpoint: true, models: [] }], "Included", []),
+  ).toEqual([]);
+  // The built-in one (id `cmux`, acpmux add_cmux_models) declares Particle-1 and shows only while the backend offers
+  // models to this person: signed out or with nothing offered, a pick could only be refused.
+  const builtIn = [{ id: "cmux", name: "cmux", endpoint: true as const, models: [{ id: "particle-ai/particle-1" }] }];
+  expect(withLocalCmuxEntry(builtIn, "Free with your cmux account")).toEqual([]);
+  expect(withLocalCmuxEntry(builtIn, "Free with your cmux account", [])).toEqual([]);
+  expect<unknown>(
+    withLocalCmuxEntry(builtIn, "Free with your cmux account", [{ ...offers[0]!, tier: "retained" as const }], () => ({
+      text: "Free · Non-ZDR",
+      title: "Free while signed in · shared-data mode",
+    })),
+  ).toEqual([
+    {
+      id: "cmux",
+      name: "cmux",
+      endpoint: true,
+      mark: "provider:cmux",
+      accountName: "Free with your cmux account",
+      models: [
+        {
+          id: "particle-ai/particle-1",
+          name: "Particle-1 (Lil Cmux)",
+          shortName: "Particle-1 (Lil Cmux)",
+          included: "Free · Non-ZDR",
+          includedTitle: "Free while signed in · shared-data mode",
+          efforts: ["none", "low", "medium", "high"],
+          defaultEffort: "medium",
+        },
+      ],
+    },
+  ]);
+  // Empty built-in cmux-models with offers is filled with the backend's models, names and efforts.
+  const filled = withLocalCmuxEntry(
+    [{ id: "cmux-models", name: "cmux Models", endpoint: true, models: [] }],
+    "Included",
+    offers,
+    () => ({ text: "Included · ZDR", title: "Included with your plan · zero data retention" }),
+  );
+  expect<unknown>(filled).toEqual([
+    {
+      id: "cmux-models",
+      name: "cmux",
+      endpoint: true,
+      mark: "provider:cmux",
+      accountName: "Included",
+      models: [
+        {
+          id: "particle-ai/particle-1",
+          name: "Particle-1 (Lil Cmux)",
+          shortName: "Particle-1 (Lil Cmux)",
+          included: "Included · ZDR",
+          includedTitle: "Included with your plan · zero data retention",
+          efforts: ["none", "low", "medium", "high"],
+          defaultEffort: "medium",
+        },
+      ],
+    },
+  ]);
 });

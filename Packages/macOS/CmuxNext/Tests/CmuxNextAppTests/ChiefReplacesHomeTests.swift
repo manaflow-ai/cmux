@@ -115,6 +115,7 @@ struct ChiefReplacesHomeTests {
             let list = HomeSidebarView(frame: NSRect(x: 0, y: 0, width: 320, height: 600))
             list.update(HomeLoneChiefRailTests.model(chiefs: 3))
             let split = HomeSidebarSplitView(sidebar: list, content: NSView(), widths: HomeSidebarWidth(defaults: defaults))
+            split.tunables = HomeMessagingTogglesTests.tunables(topLeftButtons: true)
             split.windowKey = { "chats" }
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 600), styleMask: [.borderless],
                                   backing: .buffered, defer: false)

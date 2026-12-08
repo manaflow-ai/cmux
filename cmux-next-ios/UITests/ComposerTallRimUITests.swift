@@ -17,23 +17,49 @@ import XCTest
 /// one-line field's. Frames, numbers and the edge probe's report (`-cmux-scroll-edge-probe`: the
 /// bottom edge's containers and UIKit's edge views) are attachments for the PR's crops. On iOS 27 the
 /// material does not change with size, so the test passes there with or without the fix.
+///
+/// Aziz, 2026-12-06, TestFlight on iOS 26.4: "I still [see the] glass border change after 7 lines".
+/// Out of the scroll edge, iOS 26's glass still draws a shape by its own height (a 40-64 pt field
+/// 26 fill and 56-57 rim over a 27 gray, 84 pt 34 and 63-70, from about 200 pt 68 on every edge),
+/// and the first test read only 2, 3, 6, 10 and 16 lines against a rim tolerance of 17. The terminal
+/// field now draws the one-line look itself on iOS 26 (`ComposerFieldSurface`), and its test reads
+/// every line, each edge within `steadyDrift` of the one-line field.
 final class ComposerTallRimUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
     }
 
     /// How far a taller field's fill and rim may drift from the one-line field's (luma, 0-255).
-    /// The regular glass's own size adaptivity moves them by up to 8 and 11; the bug moved them
-    /// by 21 and 28.
+    /// The regular glass's own size adaptivity moves them by up to 9 and 14 (iOS 26.5, 17 Pro Max and
+    /// 16e); the bug moved them by 21 and 23 to 39.
     static let fillDrift: Double = 13
     static let rimDrift: Double = 17
     static let circleDrift: Double = 14
+    /// The terminal field's drift at any height, edge by edge (`judgeSteady`). Its glass moved the
+    /// rim by 7 to 14 over the demo's black backing (68 against 56 over a 27 gray, Aziz's).
+    static let steadyDrift: Double = 4
+    /// Over a light theme the field keeps the system's glass, which there reads fill 251 and rim 254
+    /// at one line and moves by up to 6 as it grows (fill 248, rims 245-249 at four to six lines,
+    /// iOS 26.5): a change of 2% on a near-white field, the glass's own.
+    static let lightGlassDrift: Double = 8
 
     @MainActor func testTerminalComposerDark() throws { try terminal(look: "dark", appearance: .dark) }
     @MainActor func testTerminalComposerLight() throws { try terminal(look: "light", appearance: .light) }
     @MainActor func testTerminalComposerLargeText() throws {
         try terminal(look: "dark-ax3", appearance: .dark,
                      extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+    }
+    /// A light Mac terminal theme (Solarized Light's cream behind the dock, from the in-process
+    /// Mac): the field stays the system's glass, which on iOS 26 turns light there and keeps one
+    /// look at every height. Drawing the dark one-line look there made a dark slab between light
+    /// circles. Judged on iOS 26, where the field paints; iOS 27 always keeps the system's glass,
+    /// which over this cream with the phone in dark mode is a gray that darkens as the field grows
+    /// (fill 180 at one line, 122 from four on, iOS 27.2, the circles and key bar with it, the same
+    /// before the field painted anything): its readings are attached, not judged.
+    @MainActor func testTerminalComposerLightTheme() throws {
+        try terminal(look: "light-theme", appearance: .dark,
+                     extra: ["-cmux-mobile-mock-mac-terminals", "pane", "-cmux-mobile-mock-mac-pane", "36x14",
+                             "-cmux-mobile-mock-mac-theme", "light"])
     }
     @MainActor func testChiefComposerDark() throws { try chief(look: "dark", appearance: .dark) }
     @MainActor func testChiefComposerLight() throws { try chief(look: "light", appearance: .light) }
@@ -67,11 +93,19 @@ final class ComposerTallRimUITests: XCTestCase {
             send.tap()
             Thread.sleep(forTimeInterval: 1.5)
         }
+        // The page's top bar: a field grown under it (the largest text size reaches it at 8 lines)
+        // has its top edge under the bar's own edge, so that edge is not read.
+        let back = app.buttons["Back"].firstMatch
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(!back.exists || back.frame.maxY < window.minY + window.height / 4,
+                      "\(look): the page's Back button is in its top bar, \(back.frame)")
+        let pageTop = back.exists ? back.frame.maxY + 24 : 0
         var readings: [Reading] = []
         func read(_ state: String) {
             let glass = Self.terminalGlass(field: field.frame, send: send.frame)
-            readings.append(measure(app, surface: "terminal", look: look, state: state, glass: glass,
-                                    circle: attach.exists ? attach.frame : nil))
+            let reading = measure(app, surface: "terminal", look: look, state: state, glass: glass,
+                                  circle: attach.exists ? attach.frame : nil)
+            readings.append(glass.minY >= pageTop ? reading : reading.withoutTopRim())
         }
         read("0-empty-kbd-down")
         field.tap()
@@ -79,12 +113,12 @@ final class ComposerTallRimUITests: XCTestCase {
         field.typeText("line 1")
         Thread.sleep(forTimeInterval: 1.2)
         read("1-line")
+        // Every line: the glass changed at 3 lines (84 pt) and again from 8 (196 pt on), and the
+        // first test read only 2, 3, 6, 10 and 16 (Aziz, 2026-12-06: "after 7 lines").
         for count in 2...16 {
             field.typeText("\nline \(count)")
-            if [2, 3, 6, 10, 16].contains(count) {
-                Thread.sleep(forTimeInterval: 1.2)
-                read(count == 16 ? "16-lines-max" : "\(count)-lines")
-            }
+            Thread.sleep(forTimeInterval: 1.0)
+            read(count == 16 ? "16-lines-max" : String(format: "%02d-lines", count))
         }
         // Scrolled inside the full field.
         field.swipeDown(velocity: .slow)
@@ -96,10 +130,29 @@ final class ComposerTallRimUITests: XCTestCase {
         }
         Thread.sleep(forTimeInterval: 1.5)
         read("18-max-kbd-down")
-        judge(readings, surface: "terminal", look: look)
         // Leave no draft for the next launch.
         send.tap()
         Thread.sleep(forTimeInterval: 1)
+        // iOS 26: the field draws one look at every height. iOS 27 keeps the system's glass: its
+        // fill, sides and bottom stay put, while its top highlight follows the shape (114 at one
+        // line, 132 at four, 88 from eight on, iOS 27.2, the same with or without the bottom
+        // edge's shelf). So on 27 the field is judged as Chief's is, without its top edge.
+        if #available(iOS 27.0, *) {
+            if look == "light-theme" {
+                throw XCTSkip("iOS 27 keeps the system's glass over a light theme; its readings are attached (testTerminalComposerLightTheme)")
+            }
+            judge(readings.map { $0.withoutTopRim() }, surface: "terminal", look: look)
+        } else {
+            judgeSteady(readings, surface: "terminal", look: look,
+                        drift: look == "light-theme" ? Self.lightGlassDrift : Self.steadyDrift)
+            // Over a light theme the field is the light glass at every height, never the dark look
+            // drawn for dark themes (a dark slab between light circles).
+            if look == "light-theme" {
+                for reading in readings {
+                    XCTAssertGreaterThanOrEqual(reading.fill, 200, "\(look) \(reading.state): over the light theme the field is the light glass, fill \(Int(reading.fill))")
+                }
+            }
+        }
     }
 
     /// The field's glass: from 14 pt left of the text view to 6 pt right of the send circle
@@ -184,6 +237,35 @@ final class ComposerTallRimUITests: XCTestCase {
         let rims: [String: Double]
         let circleFill: Double?
         let circleRim: Double?
+
+        /// This reading without its top edge (under the page's top bar).
+        func withoutTopRim() -> Reading {
+            Reading(state: state, height: height, fill: fill, rims: rims.filter { $0.key != "top" },
+                    circleFill: circleFill, circleRim: circleRim)
+        }
+    }
+
+    /// The terminal field's every state against the one-line field, edge by edge, within
+    /// `steadyDrift`: it draws one look at every height (`ComposerFieldSurface`).
+    private func judgeSteady(_ readings: [Reading], surface: String, look: String, drift: Double = ComposerTallRimUITests.steadyDrift) {
+        guard let one = readings.first(where: { $0.state == "1-line" }) else {
+            XCTFail("\(surface) \(look): no one-line reading")
+            return
+        }
+        for reading in readings where reading.state != one.state {
+            let place = "\(surface) \(look) \(reading.state) (\(Int(reading.height)) pt)"
+            XCTAssertLessThanOrEqual(abs(reading.fill - one.fill), drift,
+                                     "\(place): the field's fill \(Int(reading.fill)) against \(Int(one.fill)) at one line")
+            for (edge, rim) in reading.rims {
+                let base = one.rims[edge] ?? 0
+                XCTAssertLessThanOrEqual(abs(rim - base), drift,
+                                         "\(place): the \(edge) rim \(Int(rim)) against \(Int(base)) at one line")
+            }
+            if let rim = reading.circleRim, let base = one.circleRim {
+                XCTAssertLessThanOrEqual(abs(rim - base), drift,
+                                         "\(place): the circle beside the field, rim \(Int(rim)) against \(Int(base)) at one line")
+            }
+        }
     }
 
     /// The tallest states against the one-line field: fill and every rim within their drift.
@@ -195,8 +277,11 @@ final class ComposerTallRimUITests: XCTestCase {
         for reading in readings where reading.height > one.height + 10 {
             XCTAssertLessThanOrEqual(abs(reading.fill - one.fill), Self.fillDrift,
                                      "\(surface) \(look) \(reading.state) (\(Int(reading.height)) pt): the field's fill \(Int(reading.fill)) against \(Int(one.fill)) at one line")
+            // Against the one-line field's brightest rim, the glass's rim level: its top edge reads a
+            // few levels dimmer than its sides at one line (41 against 47 on Chief's field), so each
+            // edge against its own one-line value would flag the regular glass's own size adaptivity.
+            let base = one.rims.values.max() ?? 0
             for (edge, rim) in reading.rims {
-                guard let base = one.rims[edge] else { continue }
                 XCTAssertLessThanOrEqual(rim - base, Self.rimDrift,
                                          "\(surface) \(look) \(reading.state) (\(Int(reading.height)) pt): the \(edge) rim \(Int(rim)) against \(Int(base)) at one line")
             }
@@ -223,9 +308,12 @@ final class ComposerTallRimUITests: XCTestCase {
         let scale = Double(pixels.width) / window.width
         func luma(_ x: CGFloat, _ y: CGFloat) -> Double { pixels.luma(Int(Double(x) * scale), Int(Double(y) * scale)) }
         // The rim: the brightest point from 2 pt outside the edge to 3 pt inside it, a pixel at a time.
+        // Over a light theme the backing outside the edge (Solarized Light's cream, 246) is about as
+        // bright as the light glass's rim, so there it is read from the edge inward.
+        let outside: CGFloat = look == "light-theme" ? 0 : -2
         func rim(from x: CGFloat, _ y: CGFloat, dx: CGFloat, dy: CGFloat) -> Double {
             let step = 1 / CGFloat(scale)
-            return stride(from: CGFloat(-2), through: 3, by: step).map { luma(x + dx * $0, y + dy * $0) }.max() ?? 0
+            return stride(from: outside, through: 3, by: step).map { luma(x + dx * $0, y + dy * $0) }.max() ?? 0
         }
         let midY = glass.midY
         // Right of the short draft lines and left of the send circle.

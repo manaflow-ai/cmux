@@ -173,8 +173,13 @@ function safeDecode(text: string): string {
   }
 }
 
-/// Folders under a home folder that hold credentials, and secret file names (D4).
-const DENIED_FOLDER = /\/(?:\.ssh|\.gnupg|Library\/Keychains|\.aws|\.config\/gh)(?:\/|$)/;
+/// Folders under a home folder that hold credentials, and secret file names (D4). The folders are
+/// written down once for every chat pane in schemas/web-media/policy.json `local` (the hosts'
+/// CmuxEgress WebMedia.deniedFolders); web-media-policy.test.ts fails when this list differs.
+export const DENIED_FOLDERS: readonly string[] = [".ssh", ".gnupg", "Library/Keychains", ".aws", ".config/gh"];
+const DENIED_FOLDER = new RegExp(
+  `/(?:${DENIED_FOLDERS.map((folder) => folder.replaceAll(".", "\\.")).join("|")})(?:/|$)`,
+);
 
 /// Whether `path` is on the deny list: plain text, no action.
 export function isDeniedPath(path: string): boolean {

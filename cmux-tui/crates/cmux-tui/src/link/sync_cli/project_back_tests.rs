@@ -348,3 +348,34 @@ fn a_stream_that_ends_early_is_named_never_taken_as_a_shorter_copy() {
         .unwrap_err();
     assert!(format!("{error:#}").contains("the stream ended inside a"), "{error:#}");
 }
+
+#[test]
+fn a_silent_machine_ends_a_pull_at_its_deadline_not_at_answer_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("link.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    // Takes the request and never answers (a hung-up machine link).
+    let holder = std::thread::spawn(move || {
+        let kept: Vec<_> = listener.incoming().take(3).flatten().collect();
+        std::thread::sleep(Duration::from_secs(3));
+        drop(kept);
+    });
+    PULL_DEADLINE.with(|d| d.set(Some(Instant::now() + Duration::from_millis(600))));
+    let began = Instant::now();
+    let error = dial_raw(&socket, &json!({"cmd": "projection.layer"}), &[], ANSWER_WAIT, &BRING_BACK_READ)
+        .unwrap_err()
+        .to_string();
+    PULL_DEADLINE.with(|d| d.set(None));
+    assert!(began.elapsed() < Duration::from_secs(5), "took {:?}", began.elapsed());
+    assert!(error.contains("Bring Back stopped") || error.contains("did not answer"), "{error}");
+    drop(holder);
+}
+
+#[test]
+fn no_deadline_means_no_cap() {
+    PULL_DEADLINE.with(|d| d.set(None));
+    assert!(left_of_pull().unwrap().is_none());
+    PULL_DEADLINE.with(|d| d.set(Some(Instant::now() - Duration::from_secs(1))));
+    assert!(left_of_pull().unwrap_err().to_string().contains("nothing changed here"));
+    PULL_DEADLINE.with(|d| d.set(None));
+}

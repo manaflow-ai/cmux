@@ -10,7 +10,7 @@ import { t, text } from "../strings";
 import { CHIEF_PET_ROWS } from "../cardRows";
 import { AskCmuxRow } from "./AskCmuxRow";
 import { GroupList, SearchCategory } from "./GroupList";
-import { SearchMarks } from "./Highlight";
+import { SearchMarks } from "./searchMarks";
 import { Button } from "../../../ui/Button";
 
 /** Each category's page title (the sidebar section that holds it), for a result's crumb. */

@@ -14,7 +14,7 @@ import os
 extension PageWebView {
     var chromiumZoomScript: String {
         PageChromiumDocumentScripts.pageZoomScript(
-            backingScale: Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1))
+            backingScale: Double(window?.backingScaleFactor ?? WindowlessScale.current ?? 1))
     }
 
     /// Re-syncs every Chromium page in a view subtree with its AppKit state.
@@ -247,7 +247,7 @@ extension PageWebView {
         if descriptor.isAgentPage {
             let descriptor = descriptor
             let channel = ChromiumQuestionKeyChannel(page: page, owns: descriptor.owns)
-            channel.onInvalidated = { [weak self] in self?.onQuestionKeyChannelInvalidated?() }
+            channel.onInvalidated = { [weak self] in self?.onQuestionKeyChannelChanged?() }
             documentGuard = channel.startDocumentGuard()
             questionKeys = channel
         }
@@ -303,7 +303,13 @@ extension PageWebView {
             return
         }
         guard chromiumStart?.isCancelled == false, chromiumSession === session else { return }
-        if let questionKeys { session.questionKeys = questionKeys }
+        if let questionKeys {
+            session.questionKeys = questionKeys
+            // The owner may have tried to bind while the setup ran (a page built again with a question
+            // already waiting) and found no channel; no later question change tells it to try again,
+            // so Return in the typed answer reached the page as a plain key and was refused.
+            onQuestionKeyChannelChanged?()
+        }
         chatLaunchMark("setup_done")
         #if DEBUG || CMUX_BENCH_HOOKS
         traceMark(.setupDone)
@@ -580,6 +586,9 @@ extension PageWebView {
     /// `bundledOnly` keeps imports beside a document served directly by the shim, outside the live loop.
     public static func liveChromiumResource(_ url: URL, range: String?, page: PageDescriptor, root: URL,
                                            bundledOnly: Bool = false) async -> PageChromiumResponse {
+        if PageArtifactFrame.parentIDs.contains(page.id.lowercased()), PageArtifactFrame.isFrame(url) {
+            return PageSchemeHandler.chromiumResponse(PageSchemeHandler.artifactReply(url: url))
+        }
         guard PageSchemeHandler.dynamicRequest(for: url, page: page) == nil else { return .notFound }
         if bundledOnly {
             guard let file = PageSchemeHandler.fileURL(for: url, page: page, root: root),

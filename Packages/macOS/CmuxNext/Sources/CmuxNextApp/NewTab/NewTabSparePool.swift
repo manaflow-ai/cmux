@@ -125,21 +125,21 @@ final class NewTabSparePool {
             if refill != .idle { self.record(.init(spare: spare != nil, crossWindow: spare?.crossWindow == true, milliseconds: Self.milliseconds(since: start))) } // idle work opens nothing
             return spare?.view
         }
-        // A tab opening an existing chat of this Mac adopts it only once its client is connected
-        // (AgentPaneSpareAdoption): it switches to the chat in place. One still connecting stays here,
-        // and the tab opens cold as before: adopted, it would hold the open behind its chat list.
+        // A tab opening an existing chat of this Mac, or a new chat whose seed a loaded page can take (AgentPaneSeedAdopter),
+        // adopts a page only once its client is connected (AgentPaneSpareAdoption): it switches to the chat in place. The oldest
+        // connected one: a younger page that still connects stays here, and with none connected the tab opens cold as before
+        // (adopted, such a page would hold the open behind its chat list).
         services.agentTabs.takeConnectedSpare = { [weak self] in
             guard let self else { return nil }
-            guard let spare = slot.peek,
-                  let window = self.services.keyWindowSource().flatMap(self.mainWindow) ?? self.target else {
-                AgentPaneSpareOutcome.empty.trace(into: services.agentTabs.retirer.sources)
+            guard !slot.all.isEmpty, let window = self.services.keyWindowSource().flatMap(self.mainWindow) ?? self.target else {
+                AgentPaneSpareOutcome.empty.trace(gap: .empty(pressured: pressured, held: held, webKitReady: webKit.state == .ready), into: services.agentTabs.retirer.sources)
                 return nil
             }
-            guard spare.model.servesExistingChat else {
-                AgentPaneSpareOutcome.unready.trace(into: services.agentTabs.retirer.sources)
+            guard slot.all.contains(where: { $0.model.servesExistingChat }) else {
+                AgentPaneSpareOutcome.unready.trace(gap: slot.peek?.model.spareReadiness.gap, into: services.agentTabs.retirer.sources)
                 return nil
             }
-            return take(for: window, size: services.agentTabs.pendingSpareTargetSize, refill: .afterPaint)?.view
+            return take(for: window, size: services.agentTabs.pendingSpareTargetSize, refill: .afterPaint, serving: { $0.model.servesExistingChat })?.view
         }
         observeWindows()
         if let window = services.keyWindowSource().flatMap(mainWindow) ?? services.windows.controllers.compactMap(\.window).first(where: \.isVisible) {
@@ -232,14 +232,13 @@ final class NewTabSparePool {
     /// A spare parked in another window is adopted all the same (a reparent).
     /// The caller adopts it at once; the next spare follows as `refill` says.
     /// `refit` is true when the spare waited at another size than `size`, the one it shows at
-    /// (nil: not known yet, Cmd-N): its adoption resizes it.
-    func take(for window: NSWindow?, size: NSSize?, refill: AgentPaneSpareRefill = .now, still: AgentPaneSpareRefiller.Still? = nil) -> (view: AgentPaneView, crossWindow: Bool, refit: Bool)? {
+    /// (nil: not known yet, Cmd-N): its adoption resizes it. `serving`: only the oldest spare it holds for is taken (a chat's open: a connected one).
+    func take(for window: NSWindow?, size: NSSize?, refill: AgentPaneSpareRefill = .now, still: AgentPaneSpareRefiller.Still? = nil, serving: ((AgentPaneView) -> Bool)? = nil) -> (view: AgentPaneView, crossWindow: Bool, refit: Bool)? {
         if refill != .idle { usedThisSession = true } // idle work (Cmd-N's reservation) served no open: a launch keeps one page
         observeWindows()
         if target == nil, let window { retarget(window) }
-        guard let view = size.flatMap({ target in
-            slot.take(preferring: { abs($0.frame.width - target.width) <= 1 && abs($0.frame.height - target.height) <= 1 })
-        }) ?? slot.take() else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
+        let fits: (AgentPaneView) -> Bool = { view in size.map { abs(view.frame.width - $0.width) <= 1 && abs(view.frame.height - $0.height) <= 1 } ?? false }
+        guard let view = (serving.map { serves in slot.take(serving: serves, preferring: fits) } ?? slot.take(preferring: fits)) as AgentPaneView? else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
         spareFrames.cancel()
         // Hand the parked page out now; its replacement comes once this open settled (`still`), the quiet-input warm
         // as the backstop. The next spare already has its own cover: the key's turn captures nothing.
