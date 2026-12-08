@@ -114,6 +114,12 @@ final class WorkspaceRowView: SidebarRowView {
     /// under the button. Shows on hover only, over the end of the title
     /// behind a fade (Lawrence 2026-10-11: no layout shift).
     let moreSlot = RowControlSlot { (row: WorkspaceRowView) in row.makeMoreButton() }
+    /// The corner cut out of the row's fill while the close or menu shows there.
+    var closeNotch: SidebarCloseNotch?
+    /// The configured look of the corner cut. A tunable change re-lays the row even when its content is unchanged.
+    var closeNotchLook = SidebarCloseNotch.tunable.defaultValue {
+        didSet { if closeNotchLook != oldValue { needsLayout = true } }
+    }
     /// An expanded pinned row's Unpin (cx-13w3), on hover beside the menu button.
     let pinSlot = RowControlSlot { (row: WorkspaceRowView) in row.makePinButton() }
     /// `sidebar.workspaceRow.tabCount`: the workspace's tab count, in a fixed-width slot.
@@ -244,7 +250,7 @@ final class WorkspaceRowView: SidebarRowView {
     }
 
     override var interactiveSubviews: [NSView] {
-        ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator] as [NSView?]).compactMap(\.self)
+        ([pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator, closeSlot.made, moreSlot.made] as [NSView?]).compactMap(\.self)
     }
     override var hoverPaintedControls: [NSView] {
         ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made] as [NSView?]).compactMap(\.self)
@@ -284,6 +290,7 @@ final class WorkspaceRowView: SidebarRowView {
         isDropTarget = false
         isKeyboardFocused = false
         standingGroup = nil
+        closeNotch = nil
         onClose = nil
         onMore = nil
         showsMenu = false
@@ -332,6 +339,7 @@ final class WorkspaceRowView: SidebarRowView {
     func configure(_ ws: SidebarWorkspace, row: SidebarRow, badgeStyle: SidebarRowBadgeStyle? = nil) {
         lastConfiguration = (ws, row, badgeStyle)
         let tunables = observedTunables()
+        closeNotchLook = tunables.closeNotch
         // Off: no lookup, no request (`SidebarAgentSignatures` returns nil before touching anything).
         let signatureGlyph = agentSignatures?.glyph(for: ws.agentSessionID, enabled: tunables.agentSignature, row: self)
         let content = Content(

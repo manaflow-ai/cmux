@@ -9,15 +9,15 @@ extension WorkspaceRowView {
     /// Where the row's last layout put the menu button, made or not: the menu anchors there (`SidebarRowMenu`).
     var moreFrame: NSRect { moreSlot.frame }
 
-    func makeCloseButton() -> SidebarIconButton {
-        let button = SidebarIconButton.rowClose(label: Strings.closeButton)
+    func makeCloseButton() -> SidebarDogEarButton {
+        let button = SidebarDogEarButton(icon: .actionClose, label: Strings.closeButton)
         button.onPress = { [weak self] in self?.onClose?() }
         identify(button, as: "close")
         return button
     }
 
-    func makeMoreButton() -> OverflowButton {
-        let button = OverflowButton.rowControl(label: Strings.workspaceMenu)
+    func makeMoreButton() -> SidebarDogEarButton {
+        let button = SidebarDogEarButton(icon: OverflowButton.glyph, label: Strings.workspaceMenu)
         button.onPress = { [weak self] in self?.onMore?() }
         button.showsMenu = showsMenu
         identify(button, as: "more")

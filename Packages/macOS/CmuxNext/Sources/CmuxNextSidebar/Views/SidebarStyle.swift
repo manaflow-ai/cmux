@@ -12,6 +12,8 @@ enum SidebarStyle {
     static var contentInset: CGFloat { SidebarDensityTokens.contentInset }
     /// Every row highlight ends on the same outer inset.
     static var rowTrailingTrim: CGFloat { rowEdgeGap - horizontalInset }
+    /// The square on a workspace row's top-right corner that holds its hover dog-ear glyph.
+    static var dogEarSide: CGFloat { controlSize + Metrics.space1 }
     /// The gap between a row's fill and the sidebar's trailing edge: the same as its leading inset, so a
     /// highlight sits inside the sidebar with an even gap on both sides, as ChatGPT's does (8 pt beside its
     /// 30 pt row; ours is 6 compact, 8 comfortable). Leo 2026-11-02: "CHATGPT HAS A SLIGHT GAP" / "WE DON'T".

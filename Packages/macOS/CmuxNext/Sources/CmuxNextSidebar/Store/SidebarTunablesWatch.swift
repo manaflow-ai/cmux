@@ -3,7 +3,7 @@ import CmuxNextDesign
 import Observation
 
 /// The sidebar tunables workspace rows draw from (agent mark, presence dots,
-/// row badge, stack size, the row name),
+/// row badge, stack size, the row name, the close's corner cut),
 /// observed once for every row. Each `WorkspaceRowView.configure` used to arm
 /// its own observation, so every status tick left one more registration
 /// behind; now a change redraws the live rows from one registration.
@@ -12,7 +12,8 @@ final class SidebarTunablesWatch {
     static let shared = SidebarTunablesWatch()
 
     typealias Values = (agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant, rowBadge: SidebarRowBadgeStyle, stackCap: SidebarRowBadgeStackCap, workspaceTitleMotion: SidebarWorkspaceTitleMotionVariant,
-                         rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool, agentSignature: Bool, agentBadges: AgentBadgesExperiment)
+                         rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool, agentSignature: Bool, agentBadges: AgentBadgesExperiment,
+                         closeNotch: SidebarCloseNotch)
 
     /// Every tunable a listed row draws or lays out from, read together so one pass can tell whether any changed.
     private struct Snapshot: Equatable {
@@ -25,6 +26,7 @@ final class SidebarTunablesWatch {
         var rowCloseSpot: SidebarRowCloseSpot
         /// `experiments.agentBadges` (Settings > Advanced > Experiments): a row's status pill and running beam.
         var agentBadges: AgentBadgesExperiment
+        var closeNotch: SidebarCloseNotch
 
         static func read() -> Snapshot {
             Snapshot(agentMark: SidebarTunables.agentMark.value, presenceDots: SidebarTunables.presenceDots.value,
@@ -34,11 +36,12 @@ final class SidebarTunablesWatch {
                      rowTitle: SidebarTunables.rowTitle.value, rowTitleSingleChat: SidebarTunables.rowTitleSingleChat.value,
                      agentSignature: DesignSettings.shared.agentSignature,
                      rowCloseSpot: SidebarTunables.rowCloseSpot.value,
-                     agentBadges: DesignSettings.shared.agentBadges)
+                     agentBadges: DesignSettings.shared.agentBadges,
+                     closeNotch: SidebarCloseNotch.tunable.value)
         }
 
         var values: Values {
-            (agentMark, presenceDots, driveIndicator, rowBadge, stackCap, workspaceTitleMotion, rowTitle, rowTitleSingleChat, agentSignature, agentBadges)
+            (agentMark, presenceDots, driveIndicator, rowBadge, stackCap, workspaceTitleMotion, rowTitle, rowTitleSingleChat, agentSignature, agentBadges, closeNotch)
         }
     }
 
