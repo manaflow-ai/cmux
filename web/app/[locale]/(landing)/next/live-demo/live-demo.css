@@ -552,6 +552,132 @@
   color: #9da3a8;
   border-radius: 6px;
 }
+
+/* ---------- tab groups ---------- */
+/* feat-cmux-next TabGroupChipCell + TabGroupBandCell + TabStripMetrics:
+   22 px glass chip (6 px horizontal padding, 2 px outer inset, 5 px concentric radius)
+   with specular rim, 30 px tinted member wash (9 px radius), and 2 px group underline
+   from chip pill leading edge to last member trailing edge. */
+.cmux-demo .tabbar.has-groups {
+  gap: 0;
+  padding: 0 4px;
+}
+.cmux-demo .tabbar.has-groups .tab {
+  position: relative;
+  flex: 1 1 0;
+  width: 0;
+  max-width: 198px;
+  height: 30px;
+  margin-top: 1px;
+  border-radius: 9px;
+  padding: 0 10px;
+  gap: 10px;
+  font-size: 14px;
+  letter-spacing: -0.15px;
+  color: #9ba0a6;
+}
+.cmux-demo .tabbar.has-groups .tab-title {
+  position: relative;
+  top: -0.5px;
+}
+.cmux-demo .tabbar.has-groups .tab-ic {
+  position: relative;
+  top: -0.5px;
+}
+.cmux-demo .tabbar.has-groups .tab.on {
+  background: #161a20;
+  box-shadow: none;
+  color: #f1f5fb;
+  font-weight: 550;
+}
+.cmux-demo .tabbar.has-groups .tab.on .tab-ic {
+  color: #a6aab3;
+}
+.cmux-demo .tabbar.has-groups .tab:not(.on) .tab-ic {
+  color: #72767c;
+}
+.cmux-demo .tabbar.has-groups .tab.sep::after {
+  content: "";
+  position: absolute;
+  right: 1px;
+  top: 7px;
+  width: 1px;
+  height: 17px;
+  background: rgba(255, 255, 255, 0.2);
+  pointer-events: none;
+}
+.cmux-demo .tab-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  margin-top: 1px;
+  flex: var(--tg-count, 1) 1 auto;
+  min-width: 0;
+}
+.cmux-demo .tab-group.collapsed {
+  flex: none;
+}
+.cmux-demo .tab-group-chip {
+  position: relative;
+  flex: none;
+  height: 22px;
+  margin: 0 2px;
+  padding: 0 6.5px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--tg-fill);
+  color: var(--tg-ink);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  box-shadow:
+    inset 0 1px 0 var(--tg-rim-top),
+    inset 0 -1px 0 var(--tg-rim-bot),
+    inset 1px 0 0 rgba(255, 255, 255, 0.16),
+    inset -1px 0 0 rgba(255, 255, 255, 0.16);
+}
+.cmux-demo[data-ui="inter"] .tab-group-chip {
+  padding: 0 6px;
+  letter-spacing: 0.25px;
+}
+.cmux-demo .tab-group-name {
+  white-space: nowrap;
+}
+.cmux-demo .tab-group-count {
+  opacity: 0.7;
+}
+.cmux-demo .tab-group-members {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+  background: var(--tg-wash);
+}
+.cmux-demo .tab-group-members .tab {
+  margin-top: 0;
+}
+.cmux-demo .tab-group-line {
+  position: absolute;
+  left: 2px;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--tg-line);
+  z-index: 2;
+  pointer-events: none;
+}
+.cmux-demo .tabbar.has-groups .tab-plus {
+  margin: 1px 0 0 5px;
+}
+.cmux-demo .tabbar.has-groups .tab-actions {
+  padding-right: 8px;
+}
 .cmux-demo .surface {
   position: relative;
   flex: 1;
