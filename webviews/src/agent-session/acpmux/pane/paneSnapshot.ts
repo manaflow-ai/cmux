@@ -32,7 +32,6 @@ import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab
 import { markMockPage, publishSessions } from "../newtab/chatStore";
 import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import type { CloudStartPick, SeededLocalPick } from "../newtab/draftFolder";
-import { holdCloudAgentPick } from "../cloudAgentPick";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";

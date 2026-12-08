@@ -3,8 +3,8 @@ import Foundation
 /// Resolves the initial folder and settings for Start Agent from Any App using the same
 /// inheritance rules as Cmd-D / Cmd-Shift-D (active chat's `startAs` and pane folder) and
 /// Cmd-N (remembered `NewTabChoiceMemory` project, Cloud folder, and agent/model picks).
-public struct QuickComposerSeed {
-    public init() {}
+public nonisolated struct QuickComposerSeed: Sendable {
+    public nonisolated init() {}
     public static func resolve(
         startAs: AgentChatStartPick?,
         focusedFolder: String?,
