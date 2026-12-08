@@ -252,7 +252,8 @@ export function NewTabPage({
       : (firstProject(started, home, knownProjects) ?? newestProject ?? cwd));
   // Where the chips' picks start the chat: an explicit pick (including confirmed `/` or `~`)
   // always wins; otherwise never the tab's inherited `~` or agent-home folder by itself (cmux#40938).
-  const chatCwd = picked !== undefined ? picked : projectCwd === cwd && !isStartableProject(cwd) ? undefined : projectCwd;
+  const chatCwd =
+    picked !== undefined ? picked : projectCwd === cwd && !isStartableProject(cwd) ? undefined : projectCwd;
   // Agent's harness and model before a pick, as the New Tab screen reads them (newTabStart): the
   // chips pick on this snapshot, and Return starts the chat on the same harness and model.
   const remembered = useLastPick(projectCwd);
