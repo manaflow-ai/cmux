@@ -54,6 +54,8 @@ function defineCmuxThemes(monaco: typeof Monaco): void {
       "editor.lineHighlightBackground": "#ffffff0c", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.background1": "#ffffff18", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.activeBackground1": "#ffffff33", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScroll.border": "#ffffff14", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScroll.shadow": "#00000044", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "minimap.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
     },
   });
@@ -69,6 +71,8 @@ function defineCmuxThemes(monaco: typeof Monaco): void {
       "editor.lineHighlightBackground": "#00000009", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.background1": "#00000018", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.activeBackground1": "#00000033", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScroll.border": "#00000014", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScroll.shadow": "#00000022", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "minimap.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
     },
   });
@@ -189,6 +193,7 @@ export function MonacoFilePane({
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, "SF Mono", monospace',
           wordWrap: snapshot.wordWrap ? "on" : "off",
           minimap: { enabled: snapshot.minimap },
+          stickyScroll: { enabled: true, maxLineCount: 4 },
           scrollBeyondLastLine: false,
           renderLineHighlight: "line",
           guides: { indentation: true, highlightActiveIndentation: true },

@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.ui.haptics.dragReorder.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُشغّل نقرة لمسية خفيفة على لوحة التتبع عند تحرّك العناصر أثناء السحب لإعادة الترتيب. يتبع إعدادات النظام > لوحة التتبع."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daje blagi taktilni klik na trackpadu dok se stavke pomjeraju prilikom prevlačenja za promjenu redoslijeda. Prati Postavke sistema > Trackpad."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afspiller et let klik på pegefeltet, når elementer flytter sig under træk for at omarrangere. Følger Systemindstillinger > Pegefelt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gibt beim Verschieben von Einträgen während des Neuordnens ein leichtes Trackpad-Feedback. Folgt den Systemeinstellungen > Trackpad."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emite un ligero toque táctil en el trackpad a medida que se mueven los elementos al arrastrar para reordenar. Sigue Ajustes del Sistema > Trackpad."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Produit un léger clic haptique sur le trackpad lorsque les éléments se déplacent pendant un glisser-déposer. Suit Réglages Système > Trackpad."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emette un leggero tocco sul trackpad mentre gli elementi si spostano durante il riordino tramite trascinamento. Segue Impostazioni di Sistema > Trackpad."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ドラッグで並び替えるときに項目が動くたび、トラックパッドで軽い触覚フィードバックを返します。システム設定 > トラックパッドに従います。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្តល់រំញ័រស្រាលលើបន្ទះប៉ះពេលធាតុរំកិលកំឡុងពេលអូសដើម្បីរៀបចំឡើងវិញ។ អនុវត្តតាមការកំណត់ប្រព័ន្ធ > បន្ទះប៉ះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "드래그하여 순서를 바꿀 때 항목이 이동할 때마다 트랙패드에서 가벼운 햅틱 진동을 울립니다. 시스템 설정 > 트랙패드 설정을 따릅니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gir et lett klikk på styreflaten når elementer flytter seg mens du drar for å endre rekkefølge. Følger Systeminnstillinger > Styreflate."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odtwarza lekkie kliknięcie gładzika przy przesuwaniu elementów podczas zmiany kolejności. Działa zgodnie z Ustawieniami systemowymi > Gładzik."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emite um toque leve no trackpad à medida que os itens mudam de lugar ao arrastar para reordenar. Segue Ajustes do Sistema > Trackpad."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Воспроизводит лёгкий тактильный отклик трекпада при смещении элементов во время перетаскивания. Следует Системным настройкам > Трекпад."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สั่นเบาๆ ที่แทร็กแพดทุกครั้งที่รายการขยับขณะลากเพื่อจัดลำดับใหม่ โดยอิงตามการตั้งค่าระบบ > แทร็กแพด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sürükleyerek yeniden sıralarken öğeler kaydıkça izleme dörtgeninde hafif bir dokunsal tık verir. Sistem Ayarları > İzleme Dörtgeni ayarını izler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відтворює легкий тактильний відгук трекпада під час зсуву елементів при перетягуванні. Враховує Системні параметри > Трекпад."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tạo nhịp rung nhẹ trên bàn di chuột mỗi khi các mục dịch chuyển lúc kéo để sắp xếp lại. Tuân theo Cài đặt hệ thống > Bàn di chuột."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖拽排序时每当项目移位，触控板会给出轻微触感反馈。遵循“系统设置”>“触控板”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖曳排序時每當項目移位，觸控板會發出輕微觸覺回饋。遵循「系統設定」>「觸控式軌跡板」。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

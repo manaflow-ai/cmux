@@ -34,8 +34,11 @@ extension AppActionContext {
 
     /// By id, else by name folded for case and diacritics (the folding is Foundation's; the lookup
     /// is cmux-window-rules `targets::named`).
+    /// A name two instances share (each separate window's first space is Space 1) finds the acting window's own first
+    /// (`SpaceInstances`); an id finds its space in any instance.
     private func room(named text: String) throws -> ProfileModel {
-        let rooms = roomStore.profiles
+        let listed = Set(services.windows.listedSpaces().map(\.rawValue)), all = roomStore.profiles
+        let rooms = listed.count == all.count ? all : all.filter { listed.contains($0.id.rawValue) } + all.filter { !listed.contains($0.id.rawValue) }
         let fold = { (name: String) in name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
         let candidates = rooms.map { WindowRules.Named(id: $0.id.rawValue, folded: fold($0.name)) }
         guard let index = WindowRules().named(text, folded: fold(text), among: candidates), rooms.indices.contains(index) else {

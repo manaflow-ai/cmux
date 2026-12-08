@@ -309,7 +309,6 @@
     "method:_acpmux/request_state",
     "method:_acpmux/resolve",
     "method:_acpmux/retention",
-    "method:_acpmux/review_brief",
     "method:_acpmux/review_queue",
     "method:_acpmux/review_verdict",
     "method:_acpmux/role",

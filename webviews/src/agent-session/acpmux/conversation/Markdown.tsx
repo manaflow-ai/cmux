@@ -123,7 +123,7 @@ function Block({
         );
       // Only images (a before/after pair, a screenshot alone on its line): a row of thumbnails, once
       // the paragraph has finished arriving (a half-written line may still turn into prose).
-      const images = tail || opts.thumbnails === false ? undefined : imageOnlyItems(block.text);
+      const images = tail ? undefined : shownMedia(imageOnlyItems(block.text), opts, true);
       if (images)
         return (
           <p className={`cv-p cv-p--images${motion}`}>
@@ -134,7 +134,7 @@ function Block({
         );
       // An image path in a sentence stays its chip there; its thumbnail draws under the paragraph,
       // once the paragraph has finished arriving.
-      const named = tail || opts.thumbnails === false ? [] : proseImages(block.text);
+      const named = tail ? [] : (shownMedia(proseImages(block.text), opts) ?? []);
       return (
         <>
           <p className={`cv-p${motion}`}>{inline(block.text)}</p>
@@ -298,9 +298,20 @@ function Block({
   }
 }
 
+/// The images and videos a block draws. A sent prompt (`thumbnails: false`) draws no image thumbnails, as
+/// the images it sent show above its bubble (UserBubble.tsx), but a web video it links has no other place
+/// to play, so it plays as a reply's does (Lawrence, 2026-12-04: every place a chat names a video). `whole`
+/// (a paragraph of only media) keeps the row only when every item is such a video, else it reads as prose.
+function shownMedia(items: ThumbItem[] | undefined, opts: InlineOptions, whole = false): ThumbItem[] | undefined {
+  if (!items || opts.thumbnails !== false) return items;
+  const videos = items.filter((item) => isRemoteMedia(item.src));
+  if (whole) return videos.length && videos.length === items.length ? videos : undefined;
+  return videos;
+}
+
 /// A list item's image paths, as thumbnails under its text (a last item still arriving has none yet).
 function ItemThumbs({ text, opts, streaming }: { text: string; opts: InlineOptions; streaming: boolean }) {
-  const named = streaming || opts.thumbnails === false ? [] : proseImages(text);
+  const named = streaming ? [] : (shownMedia(proseImages(text), opts) ?? []);
   return named.length ? (
     <span className="cv-li__images">
       <Thumbs items={named} opts={opts} />
