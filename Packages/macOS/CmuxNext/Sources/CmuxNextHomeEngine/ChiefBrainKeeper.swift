@@ -62,6 +62,20 @@ public final class ChiefBrainKeeper {
         return reply.map(run) ?? false
     }
 
+    /// The Chief owner connected (at launch, or back after a stop): `ensure` when Home opened, and
+    /// also without Home when a host runs or ran on this home, so a relaunched app adopts and
+    /// watches it. A host whose binary an update replaced hands off and exits once idle, and only
+    /// this app restarts it (`chief_brain.keeper_owner_connected`).
+    @discardableResult
+    public func ownerConnected(homeOpened: Bool) -> Bool {
+        // concurrency-allow: one small stat per owner connect
+        let ranBefore = FileManager.default.fileExists(atPath: home.hostMemory.path)
+        let reply: HomeRules.KeeperEnsureReply? = try? HomeRules.chiefBrain(
+            "keeper_owner_connected",
+            HomeRules.KeeperOwnerConnectedRequest(homeOpened: homeOpened, hostRanBefore: ranBefore, keeper: view()))
+        return reply.map(run) ?? false
+    }
+
     /// What the rules read of this keeper. The marker's stat and the lock read are made each time,
     /// where Swift made them only on the branch that needed them; both are small local reads.
     /// `needsCanStart`: false for an answer that does not read it (`keeper_is_running`), which skips
