@@ -8,12 +8,10 @@
 // nothing growing to fill it the blank grew in steps. A shrink still moves nothing at once (66758), and the
 // room it left goes once the view is still for HELD_ROOM_QUIET_MS (VirtualTranscript `giveHeldRoomBack`).
 // Before the release, the first test read 84 px of room over a 24 px rest gap after each message taken.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { teardownDom } from "./support/domTeardown";
-import { installTranscriptScrollHeight } from "./support/transcriptScrollHeight";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -56,6 +54,9 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+// Loaded after the DOM install, so a module that checks for a document when it loads sees one (import-order-lint).
+const { TRANSCRIPT_ROW } = await import("../src/agent-session/acpmux/transcriptSelectors");
+const { installTranscriptScrollHeight } = await import("./support/transcriptScrollHeight");
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => VIEWPORT });
 installTranscriptScrollHeight(dom.window);
@@ -95,13 +96,17 @@ const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRo
   ...extra,
 });
 
+/// A row's place in the thread: a whole px in `top`, and the rest of the px in `marginTop` (RowFrame.tsx).
+const placedTop = (node: HTMLElement) =>
+  Number.parseFloat(node.style.top) + (Number.parseFloat(node.style.marginTop) || 0);
+
 /// The blank between the last row's foot and the content's end: the room under the last row.
 function roomUnderLast(): number {
   const spacer = dom.window.document.querySelector<HTMLElement>(".acpmux-spacer")!;
   const thread = dom.window.document.querySelector<HTMLElement>(".acpmux-thread")!;
   let end = 0;
   for (const node of dom.window.document.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW))
-    end = Math.max(end, Number.parseFloat(node.style.top) + drawnHeight(node.dataset.rowId!));
+    end = Math.max(end, placedTop(node) + drawnHeight(node.dataset.rowId!));
   return Math.round(Number.parseFloat(spacer.style.height) - (Number.parseFloat(thread.style.top) || 0) - end);
 }
 
@@ -112,7 +117,7 @@ function drawnTops(): Map<string, number> {
   const threadTop = Number.parseFloat(thread.style.top) || 0;
   const tops = new Map<string, number>();
   for (const node of dom.window.document.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW))
-    tops.set(node.dataset.rowId!, threadTop + Number.parseFloat(node.style.top) - scroller.scrollTop);
+    tops.set(node.dataset.rowId!, threadTop + placedTop(node) - scroller.scrollTop);
   return tops;
 }
 
@@ -152,6 +157,8 @@ const history = Array.from({ length: 30 }, (_, index) =>
 /// The view is still past the quiet window.
 // fixed-wait: the quiet window itself (HELD_ROOM_QUIET_MS) is the input under test.
 const quiet = () => act(async () => new Promise((resolve) => setTimeout(resolve, HELD_ROOM_QUIET_MS + 150)));
+// Each test waits the quiet window once for the open and once for each message: more than a test's default limit.
+setDefaultTimeout(20_000);
 
 test("messages that come and are taken while the turn waits leave no room under the last row", async () => {
   await waitingTurn("waits-for-model", async (set) => {
@@ -162,6 +169,9 @@ test("messages that come and are taken while the turn waits leave no room under 
     drawnHeights.set(head.id, 32);
     drawnHeights.set(live.id, 32);
     await set([...history, prompt, head, live]);
+    // fixed-wait: the open is over (the history over the view is measured after the first frames, and a
+    // pass that places rows starts the quiet window anew): the waits below time a view that is still.
+    await quiet();
     const rest = roomUnderLast();
     const rooms: number[] = [];
     for (let n = 0; n < 6; n += 1) {
@@ -190,6 +200,8 @@ test("rows measured shorter than estimated leave no room under the last row once
     drawnHeights.set(prompt.id, 60);
     drawnHeights.set(live.id, 32);
     await set([...history, prompt, live]);
+    // fixed-wait: the open is over, as in the test above.
+    await quiet();
     const rest = roomUnderLast();
     const tail: AcpmuxRow[] = [];
     const rooms: number[] = [];

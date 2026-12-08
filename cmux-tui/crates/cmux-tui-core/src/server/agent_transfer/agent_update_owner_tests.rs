@@ -3,6 +3,7 @@
 
 use crate::mux::Mux;
 use crate::server::agent_inventory_tests::Owner;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach_tests::{Client, assert_code, run};
 use crate::server::*;
 use serde_json::{Value, json};

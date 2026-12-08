@@ -60,6 +60,13 @@ struct WorkspacePicker: View {
                 }
                 .accessibilityIdentifier("move-to.\(workspace.id)")
             }
+            .overlay {
+                // The last other workspace closed while the sheet was open.
+                if workspaces.isEmpty {
+                    ContentUnavailableView("No Other Workspaces", systemImage: "rectangle.stack",
+                                           description: Text("Open another workspace on this Mac to move tabs to it."))
+                }
+            }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -115,7 +122,7 @@ struct SavedTabGroupPicker: View {
                     HStack {
                         Circle().fill(TabGroupChip.color(group.color)).frame(width: 10, height: 10)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(group.displayName).foregroundStyle(chooser.action == .delete ? CmuxMobileTheme.standard.colors.dangerText.color : CmuxMobileTheme.standard.colors.label.color)
+                            Text(group.displayName).foregroundStyle(chooser.action == .delete ? Color.red : .primary)
                             Text(group.isOpen ? "Open · \(group.summary)" : group.summary)
                                 .font(.footnote).foregroundStyle(.secondary)
                         }

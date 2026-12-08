@@ -130,12 +130,15 @@ extension FeedWebEngineBoundTests {
     /// its drawing from the first frame, in the same web view: no text stand-in and no new web view.
     @Test func aFeedThatLeavesItsWindowShowsItsDrawingsAtOnceWhenItComesBack() async {
         await Self.withRig(rows: 30, "return") { rig in
-            let rested = await Self.restingWithRowsShown(rig)
-            #expect(rested, "before the Feed left its window, a row on screen showed no painted web view at rest within 8 s")
+            let rest = await Self.restingWithRowsShown(rig)
+            #expect(rest.rested, "before the Feed left its window, the Feed was not at rest within 8 s: \(rest.why)")
             let table = rig.table
             let shown = Self.onScreenCells(table).compactMap { cell in Self.webHost(in: cell).map { (cell, $0) } }
             let views = shown.map { Self.heldView($0.1) }
             let before = Self.renderer.census
+            // This Feed's hosts while it left, kept to the end: the web views made for them are counted, not the
+            // census's, which other suites' Feeds and warm-ups add to in the same process (T43).
+            let hostsBefore = Self.webHosts(in: table)
             let feed = rig.window.rootViewController
             rig.window.rootViewController = UIViewController()
             await Self.frames(rig.window, 10)
@@ -152,14 +155,15 @@ extension FeedWebEngineBoundTests {
             }
             let same = zip(shown, views).filter { pair in pair.1 != nil && Self.heldView(pair.0.1) === pair.1 }.count
             let after = Self.renderer.census
+            let made = Self.made(for: hostsBefore + Self.webHosts(in: table), since: before.created)
             Attachment.record(lines.joined(separator: "\n"), named: "webbound-return-frames.txt")
-            Self.report("return", "rows=\(shown.count) keptAway=\(keptAway) sameView=\(same) made=\(after.created - before.created) standIn=\(standIn.prefix(6))")
+            Self.report("return", "rest=\(rest.line) rows=\(shown.count) keptAway=\(keptAway) sameView=\(same) made=\(made) madeInProcess=\(after.created - before.created) standIn=\(standIn.prefix(6))")
             let heldBefore = views.filter { $0 != nil }.count
             #expect(!shown.isEmpty && heldBefore == shown.count, "\(shown.count - heldBefore) of \(shown.count) rows on screen held no web view before leaving")
             #expect(keptAway == shown.count, "\(shown.count - keptAway) rows gave their web views up when the Feed left the window")
             #expect(standIn.isEmpty, "frames after coming back with a row not showing its drawing: \(standIn.prefix(8))")
             #expect(same == shown.count, "\(shown.count - same) rows came back in another web view")
-            #expect(after.created == before.created, "coming back made \(after.created - before.created) web views")
+            #expect(made == 0, "coming back made \(made) web views for the Feed's rows")
         }
     }
 

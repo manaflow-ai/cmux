@@ -120,7 +120,6 @@ REGENERATE: dict[str, Regen] = {
     "motion-scale": here((PY, "scripts/cmux-next/gen-motion-scale.py")),
     "type-scale": here((PY, "scripts/cmux-next/gen-type-scale.py")),
     "status-glyphs": here((PY, "scripts/cmux-next/gen-status-glyphs.py")),
-    "phone-lane-fields": here((PY, "scripts/cmux-next/gen-phone-lane-fields.py")),
     "protected-folders": here((PY, "scripts/cmux-next/gen-protected-folders.py")),
     "chrome-styles": here((PY, "scripts/cmux-next/gen-chrome-styles.py")),
     "agent-icons": here((PY, "scripts/agent-icons/generate.py")),

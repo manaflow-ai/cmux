@@ -81,8 +81,8 @@ final class SidebarListView: NSView {
     var settling: SidebarSettlingDrop?
     /// The drag whose look the list shows: the running one, else the settling one.
     var shownDrag: Drag? { drag ?? settling?.drag }
-    /// The drag whose card is flying to its slot (the motion probe's card after the settle ended).
-    var landing: Drag?
+    var landing: Drag? // the drag whose card is flying to its slot (the motion probe's card after the settle ended)
+    let pinFlights = SidebarPinFlights() // a Pin's wait for its other half, and its card's deadline (SidebarListView+PinFlight)
     /// The apply running now adopts a drag's look (a drop, a refusal, a settle's end, a model change
     /// under a held drag): rows spring from where they are on the drag's one additive spring, new rows
     /// appear in their slot with no opening, so frames the drag already shows move nothing.
@@ -100,7 +100,7 @@ final class SidebarListView: NSView {
     /// The drag gap CALayer, under the rows.
     let decorations = SidebarDecorationView()
     /// Open groups' members' lines, under the rows, moving with them.
-    let groupLineViews = SidebarGroupLineViews()
+    lazy var groupLineViews = SidebarGroupLineViews(ceiling: stuckVeil)
     /// The session tree's chat history (Pinned and Earlier), in the gaps the layout leaves for them.
     let chatHistory = SidebarChatHistoryViews()
     /// Recycled row views by class; only rows near the viewport have views.
@@ -246,7 +246,7 @@ final class SidebarListView: NSView {
     /// (`onHoverTab`, `onHoverWorkspace`). A scroll moves the hover to a new row almost every frame,
     /// and each forward is cross-process work (a `chat.prefetch` script into the chat page on screen,
     /// a hibernation hover intent), so forwarding every row the scroll passed cost every scroll frame
-    /// (Leo 2026-11-10, ask-7778f8202e: "our fucking thing is too slow to scroll through the side bar").
+    /// (Leo 2026-11-10, ask-7778f8202e: "our thing is too slow to scroll through the side bar").
     /// Chromium holds hover during a scroll and sends one fake mouse move after it settles; so does this.
     /// The hover pill still follows the rows at once; only the forward waits.
     var scrollHoverSettle: Duration = .milliseconds(100)

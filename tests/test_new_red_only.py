@@ -7,6 +7,7 @@ holds and exits red when it holds a line, and runs the wrapper in it.
 import fnmatch
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,13 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parent.parent
 WRAPPER = ROOT / "scripts/ci/new_red_only.sh"
@@ -90,6 +98,40 @@ class WrapperTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("output has random order", out)
 
+    def test_base_run_receives_head_output_path_and_head_run_clears_inherited_value(self):
+        d = Path(tempfile.mkdtemp(prefix="nro-head-out."))
+        self.addCleanup(shutil.rmtree, d, True)
+        git(d, "init", "-q")
+        head_marker = d / "head-saw-env.txt"
+        base_marker = d / "seen-head-out.txt"
+        script = (
+            "#!/usr/bin/env bash\n"
+            "if [[ -n \"${CMUX_NEW_RED_ONLY_HEAD_OUT:-}\" ]]; then\n"
+            f"  cat \"$CMUX_NEW_RED_ONLY_HEAD_OUT\" > {shlex.quote(str(base_marker))}\n"
+            "  echo 'FAIL: test_a (m.C)'\n"
+            "  exit 1\n"
+            "fi\n"
+            f"echo clear > {shlex.quote(str(head_marker))}\n"
+            "echo 'FAIL: test_a (m.C)'\n"
+            "echo 'FAILED: tests/test_a.py (exit 1)'\n"
+            "exit 1\n"
+        )
+        (d / "check.sh").write_text(script)
+        git(d, "add", "-A")
+        git(d, "commit", "-q", "-m", "base")
+        git(d, "commit", "-q", "--allow-empty", "-m", "head")
+        p = subprocess.run(
+            ["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"],
+            cwd=d,
+            capture_output=True,
+            text=True,
+            env={**ENV, "CMUX_NEW_RED_ONLY_HEAD_OUT": "/stale/outer/head.out"},
+        )
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue(head_marker.is_file(), "head pass must unset inherited CMUX_NEW_RED_ONLY_HEAD_OUT")
+        self.assertTrue(base_marker.is_file(), "expected CMUX_NEW_RED_ONLY_HEAD_OUT to be passed to the base run")
+        self.assertIn("FAILED: tests/test_a.py (exit 1)", base_marker.read_text())
+
 
 class OptOutsTest(unittest.TestCase):
     def test_every_opt_out_in_the_step_table_and_scripts_names_its_reason(self):
@@ -109,13 +151,33 @@ class OptOutsTest(unittest.TestCase):
         self.assertNotIn("NEW_RED_ONLY_LINES", (ROOT / "ci/steps.toml").read_text())
 
     def test_every_new_red_only_step_runs_the_wrapper_by_its_table_name(self):
-        t = tomllib.loads((ROOT / "ci/steps.toml").read_text())["step"]
+        t = all_steps()
         users = [k for k, v in t.items() if "new_red_only.sh" in v["run"]]
         self.assertGreaterEqual(len(users), 14)
         for k in users:
             # a step's inputs cover the wrapper by its path, a glob, or its generated inputs_from list
             listed = t[k]["inputs"] + ((ROOT / t[k]["inputs_from"]).read_text().split() if t[k].get("inputs_from") else [])
             self.assertTrue(any(fnmatch.fnmatchcase("scripts/ci/new_red_only.sh", g) for g in listed), k)
+
+    def test_a_land_gate_that_runs_one_test_file_compares_with_the_base(self):
+        # The land gates check runs at every landing head. A lone test file run bare there goes red on a red the base
+        # already has: next-acpmux-test-shards failed every acpmux pull request on five ungated modules none of them
+        # added. Through new_red_only.sh it fails only on a line the base lacks.
+        exempt = {
+            "ci-step-table-land": "the step table itself: a base red there is the pipeline's own break, fixed first",
+        }
+        lone = re.compile(r"\s*python3( -I)? tests/test_\w+\.py\s*")
+        bare = [k for k, v in all_steps().items()
+                if v.get("land_gate") and k not in exempt and lone.fullmatch(v["run"])]
+        self.assertEqual(bare, [], "run these land gates through scripts/ci/new_red_only.sh NAME -- CMD")
+
+
+def all_steps() -> dict:
+    """ci/steps.toml with each ci/steps.d/NAME.toml beside it (ci_steps.ENTRIES)."""
+    steps = dict(tomllib.loads((ROOT / "ci/steps.toml").read_text())["step"])
+    for p in sorted((ROOT / "ci/steps.d").glob("*.toml")):
+        steps.update(tomllib.loads(p.read_text()).get("step", {}))
+    return steps
 
 
 if __name__ == "__main__":

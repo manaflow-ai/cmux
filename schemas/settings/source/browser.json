@@ -206,6 +206,32 @@
           ]
         },
         {
+          "key": "browser.learnedWebKitSites",
+          "name": "learned",
+          "note": "Hosts whose protected (DRM) media failed in a Chromium tab: the licence was refused or never came (no VMP signing), so the tab moved to WebKit in place and the host was added here (CmuxNextBrowserTabs BrowserDRMFallback). They open in WebKit like a browser.siteEngines webkit rule, under it: a site the person sent to Chromium stays there. Written by the app only; the person removes one to try Chromium again. Incognito tabs never add one.",
+          "title": {
+            "key": "settings.browser.learnedWebKitSites",
+            "text": "Sites Moved to WebKit"
+          },
+          "help": {
+            "key": "settings.browser.learnedWebKitSites.help",
+            "text": "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again."
+          },
+          "kind": "host_list",
+          "swift_owner": {
+            "type": "BrowserSiteEngines",
+            "prefixed": true
+          },
+          "default": [],
+          "keywords": [
+            "drm",
+            "widevine",
+            "protected media",
+            "learned",
+            "webkit"
+          ]
+        },
+        {
           "key": "browser.newTabPage",
           "title": {
             "key": "settings.browser.newTabPage",
@@ -1237,7 +1263,7 @@
         "key": "settings.group.links",
         "text": "Links"
       },
-      "note": "What each modified link click does (Chrome's defaults, except Command-click: layout.linkPlacement).",
+      "note": "What each modified link click does (Chrome's defaults).",
       "rows": [
         {
           "key": "browser.links.cmdClick",
@@ -1298,7 +1324,7 @@
               }
             }
           ],
-          "default": "linkPlacement",
+          "default": "backgroundTab",
           "keywords": [
             "link",
             "cmd",

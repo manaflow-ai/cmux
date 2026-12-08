@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 /// The works Shuffle turns through, in catalog order, listed by hand
 /// (`BackdropArt.dailyRotation`, BackdropArt+DailyRotation.swift:5).
-pub const ROTATION: [&str; 151] = [
+pub const ROTATION: [&str; 178] = [
     "david-death-of-marat",
     "velde-small-ship-storm",
     "bosch-ascent-blessed",
@@ -162,6 +162,33 @@ pub const ROTATION: [&str; 151] = [
     "dore-moses-tables",
     "dore-empyrean",
     "dore-raven",
+    "hokusai-red-fuji",
+    "hokusai-storm-below-fuji",
+    "hokusai-kajikazawa",
+    "hiroshige-sudden-shower",
+    "hiroshige-kanbara-snow",
+    "hiroshige-plum-garden",
+    "hiroshige-moon-pine",
+    "korin-irises",
+    "tohaku-pine-trees",
+    "jakuchu-mandarin-ducks",
+    "fan-kuan-travelers",
+    "guo-xi-early-spring",
+    "ma-yuan-clouds-green-sea",
+    "zhang-zeduan-qingming",
+    "wang-ximeng-thousand-li",
+    "jeong-seon-inwang",
+    "jeong-seon-geumgang",
+    "kim-hong-do-samgong",
+    "kuniyoshi-takiyasha",
+    "kuniyoshi-horyukaku",
+    "hiroshige-gotenyama",
+    "hiroshige-asukayama",
+    "hokusai-yoshino",
+    "sesshu-winter-landscape",
+    "ma-yuan-spring-path",
+    "kim-hong-do-chuseongbu",
+    "sin-yun-bok-moonlit-lovers",
 ];
 
 /// The rotation's works (every listed id is a catalog work).

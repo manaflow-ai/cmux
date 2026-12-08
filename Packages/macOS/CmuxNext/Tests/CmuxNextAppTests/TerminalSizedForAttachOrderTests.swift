@@ -66,6 +66,33 @@ import Testing
         try await deliver([.sizedFor(nil)], to: io, session)
         #expect(session.view.sizedForText == nil)
     }
+
+    /// Connected Devices reads the link's whole size state by the notice's rule: kept from before the
+    /// link connects, shown once it is, forgotten when it drops; an open popover hears each change.
+    @Test func theSizeStateFollowsTheLinkLikeTheNotice() async throws {
+        let (session, io, window) = try session()
+        defer { io.finish(); window.close() }
+        let phone = TerminalSizeSharing.Device(id: "v2", name: "Maya's iPhone", kind: "iphone", symbol: "iphone",
+                                               viewport: TerminalGridSize(columns: 54, rows: 44), setsSize: true,
+                                               isThisView: false, isThisMac: false)
+        let mac = TerminalSizeSharing.Device(id: "v1", name: "Studio", kind: "mac", symbol: "macwindow",
+                                             viewport: TerminalGridSize(columns: 120, rows: 44), setsSize: true,
+                                             isThisView: true, isThisMac: true)
+        let shared = TerminalSizeSharing(grid: TerminalGridSize(columns: 54, rows: 44), reason: "smallest", mode: "smallest",
+                                         devices: [mac, phone])
+        var heard: [TerminalSizeSharing?] = []
+        session.sizing.onSharingChange = { heard.append($0) }
+        try await deliver([.status(.restoring), .sizeSharing(shared)], to: io, session)
+        #expect(session.sizing.sharing == nil, "not shown before the link connects")
+        try await deliver([.status(.connected)], to: io, session)
+        #expect(session.sizing.sharing == shared)
+        #expect(session.sizing.sharing?.isSharedElsewhere == true)
+        try await deliver([.status(.disconnected(.connectionLost, reconnecting: true))], to: io, session)
+        #expect(session.sizing.sharing == nil)
+        try await deliver([.status(.connected)], to: io, session)
+        #expect(session.sizing.sharing == nil, "the new link said nothing yet: no stale devices")
+        #expect(heard == [shared, nil])
+    }
 }
 
 /// A scripted ``TerminalIO``: the test sends its events and learns when the session handled them

@@ -4,7 +4,7 @@
 //! receiving chat's inbox, verified by the host token. A wrong token leaves it declared.
 //! Leo, 2026-11-11: "generally the "unverified sender" things should be more verified".
 //! A send that presents none presents its daemon home's own: no sender has to remember to (Leo,
-//! 2026-11-20: "sometimes you guys litearlly dont announce your permissions apparently which fucks
+//! 2026-11-20: "sometimes you guys litearlly dont announce your permissions apparently which breaks
 //! it up"). Each way a named send leaves a host is a case: `--from`, `ACPMUX_FROM` (what `reach`
 //! sets across an ssh hop, and what fleet timers set), and a tool's `--notice`.
 #![cfg(unix)]

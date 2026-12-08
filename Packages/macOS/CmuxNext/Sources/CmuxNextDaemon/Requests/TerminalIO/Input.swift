@@ -16,14 +16,17 @@ public struct SendInputRequest: DaemonRequest {
     /// The key press this input carries (`CMUX_NEXT_TRACE_FLOWS`, `TypingLatencyProbe.openFlow(for:)`): the daemon
     /// only records it in its flow marks. Nil (left out of the line) otherwise; an older daemon ignores it.
     public var flow: UInt64?
+    /// One-way input: `cmux-remote` encodes compact binary `CMXI` (`mux_input_v1`) and suppresses the daemon ack.
+    public var noReply: Bool?
     public init(surface: SurfaceID, text: String? = nil, bytes: Data? = nil, paste: Bool? = nil,
-                expectForeground: String? = nil, flow: UInt64? = nil) {
+                expectForeground: String? = nil, flow: UInt64? = nil, noReply: Bool? = nil) {
         self.surface = surface
         self.text = text
         self.bytes = bytes
         self.paste = paste
         self.expectForeground = expectForeground
         self.flow = flow
+        self.noReply = noReply
     }
 }
 

@@ -67,13 +67,25 @@ import { answerPreview } from "./conversation/nextStepAsk";
 import { withSkillWords } from "./conversation/withSkillWords";
 import { claimedReply } from "./conversation/waitingAskStore";
 import { type QueuedEntry, shownText, heldReason, uniqueById } from "./composerQueueModel";
+import { withRequest, withoutAnnotationsBlock } from "./annotations/annotationModel";
 import { acpmuxPerf } from "./perf";
 import { rovingTabStopProps } from "../../ui/listRowKeyboard";
+import { isEditableTarget } from "../../ui/keyStyle";
 import { watchPress } from "../../ui/pressRelease";
 import { revealControls } from "../../ui/revealCover";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
+import { Tooltip } from "../../ui/Tooltip";
 import { noteUnpopOrigin } from "./conversation/unpopMorph";
+/** Asks and modals that own keyboard shortcuts while open (Stop & send ⌘↩ yields to them). */
+const OPEN_ASK_SELECTOR =
+  ".acpmux-permission-ask, .acpmux-permission-panel, .acpmux-question, .acpmux-trust-ask, .acpmux-secret-card, .acpmux-elevation-card, .acpmux-pending-ask";
+
+function hasOpenAsk(node: Element | null | undefined, doc?: Document): boolean {
+  const scope = node?.closest(".acpmux-main") ?? node?.ownerDocument ?? doc;
+  return Boolean(scope?.querySelector(OPEN_ASK_SELECTOR));
+}
+
 /** A queue longer than this folds; folded, it shows `FOLD_SHOWS` prompts. */
 const FOLD_AT = 3;
 const FOLD_SHOWS = 2;
@@ -223,6 +235,16 @@ const mayHaveReachedAcpmux = (error: unknown) => {
   return typeof code === "string" && UNCERTAIN_CODES.has(code);
 };
 
+/// Imperative actions the composer drives on the queue without breaking React.memo on keystrokes.
+export type ComposerQueueHandle = {
+  /// Stops the running turn and sends the next sendable queued prompt (⌘↩ while Stop & send is active).
+  stopAndSend(): boolean;
+  /// Pulls all editable own queued prompts into the composer in queue order (↑ at the upmost line of the composer).
+  pullAllToComposer(
+    restoreAll?: (items: readonly { text: string; attachments: ComposerAttachment[] }[]) => void,
+  ): boolean;
+};
+
 /// Memoised: the composer renders on every key; unchanged props draw and lay out nothing.
 export const ComposerQueue = React.memo(function ComposerQueue({
   queue,
@@ -231,9 +253,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   pauseReason,
   pauseSaid = false,
   heldUntil,
+  running = true,
+  canSteer = true,
+  hasRunningSubagents = false,
   t,
   onRemove,
   onCancelEdit,
+  onPullAll,
   onChange,
   onLost,
   onLeave,
@@ -241,6 +267,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   readImage,
   onSideChat,
   commands,
+  handle,
   wakeNoteDelayMs = RESUME_NOTE_DELAY_MS,
 }: {
   /// How long a prompt held for a waking Cloud machine waits before its note says so (afterDelay.ts); gallery settled variants pass 0.
@@ -252,16 +279,31 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   paused?: boolean;
   /// That turn's error (queuePause.ts), named by the paused note.
   pauseReason?: string;
-  /// The composer status dot says the pause with reason and Resume (ComposerStatusDot.tsx `dotSaysQueuePaused`; RFD 0128): the paused note stays out, prompts stay listed.
+  /// Another surface already says the pause with reason and Resume: the paused note stays out, prompts stay listed. The composer passes none since its status dot was removed (Leo, 2026-11-30).
   pauseSaid?: boolean;
   /// The account's rate limit holds every turn until this time (Unix ms, `rateLimitedUntil`): what
   /// was sent meanwhile waits here, and the note says until when instead of leaving it unsaid.
   heldUntil?: number;
+  /// Whether a turn is currently running in this chat. While idle (e.g. queue paused after an
+  /// error or stop), the row action sends immediately with no running turn to interrupt or steer,
+  /// so it labels itself "Send now" with no stop-turn tooltip.
+  running?: boolean;
+  /// Whether the running harness takes a mid-turn steer (`summary.steering !== false`). When false
+  /// (Antigravity, Gemini) while a turn runs, clicking the row action cancels the running turn and
+  /// sends next, so the button labels itself "Stop & send" instead of "Steer".
+  canSteer?: boolean;
+  /// Whether subagents are actively running in this chat: on a non-steering harness, stopping the
+  /// turn cancels them too, so the Stop & send tooltip warns about running subagents.
+  hasRunningSubagents?: boolean;
   t: Translate;
   /// Withdraws a waiting prompt; false when it already started.
   onRemove?(id: string): Promise<boolean>;
   /// Pulls a queued prompt into the composer with its text and images.
   onCancelEdit?(id: string, text: string, attachments: ComposerAttachment[]): Promise<boolean>;
+  /// Withdraws and restores multiple queued prompts at once in queue order; returns per-item removal success.
+  onPullAll?(
+    items: readonly { id: string; text: string; attachments: ComposerAttachment[] }[],
+  ): Promise<readonly boolean[]>;
   /// Changes a waiting prompt (`_acpmux/queue_edit`); false when it already started.
   onChange?(id: string, edit: QueueEdit): Promise<boolean>;
   /// An edit of a prompt that started meanwhile: its text goes back to the prompt. `id` is the row.
@@ -276,6 +318,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   onSideChat?(id: string, prompt: string): Promise<boolean>;
   /// The chat's commands: queued prompts read Codex skills `/name`; an edit saves them as `/$name` (slashCommands.ts), including skills added in the edit.
   commands?: readonly SlashCommand[];
+  /// Stable ref from the composer for keyboard shortcuts (⌘↩ Stop & send, ↑ edit latest follow-up).
+  handle?: React.RefObject<ComposerQueueHandle | null>;
 }) {
   acpmuxPerf.render("composer:queue");
   const skills = useSkillWords(commands);
@@ -290,6 +334,16 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // The open edit as the latest render saw it, for calls settling later.
   const editingNow = useRef<string | undefined>(undefined);
   editingNow.current = editing;
+  // Prevents a second ArrowUp from double-pulling rows while an earlier pull is awaiting removal.
+  const pullingAll = useRef(false);
+  // Guards async pull-all continuations if this chat's queue unmounts on a chat switch.
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
   // Each row's latest Save: an older one settling after a newer began must not reopen superseded text.
   const saveGeneration = useRef(new Map<string, number>());
   // Unanswered Saves per row. Cancel and edit waits for them: a Save in flight changes the text it hands the composer, and one failing after the row was taken back would restore its text beside it.
@@ -714,6 +768,43 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const lang = usePaneLanguage();
   const note = paused && !pauseSaid;
   const holdsUntil = heldUntil !== undefined && heldUntil > Date.now() && shown.length > 0;
+  const willStopTurn = running && !canSteer;
+  const firstSendable = onChange
+    ? shown.find((entry) => entry.author === undefined && !entry.next && !entry.held && !sentNow.has(entry.id))
+    : undefined;
+  const queueActions = useRef<ComposerQueueHandle>({
+    stopAndSend: () => false,
+    pullAllToComposer: () => false,
+  });
+  queueActions.current = { stopAndSend: () => false, pullAllToComposer: () => false };
+  useEffect(() => {
+    if (!handle) return;
+    handle.current = {
+      stopAndSend: () => queueActions.current.stopAndSend(),
+      pullAllToComposer: (restoreAll) => queueActions.current.pullAllToComposer(restoreAll),
+    };
+    return () => {
+      handle.current = null;
+    };
+  }, [handle]);
+  const canShortcutStopAndSend = willStopTurn && firstSendable !== undefined;
+  useEffect(() => {
+    if (!canShortcutStopAndSend) return;
+    const view = list.current?.ownerDocument.defaultView ?? window;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
+      if (event.key !== "Enter" || !event.metaKey || event.shiftKey || event.altKey || event.ctrlKey) return;
+      const target = event.target as Element | null;
+      if (isEditableTarget(target)) return;
+      if (target?.closest(`[role="dialog"], [role="menu"], [role="listbox"], ${OPEN_ASK_SELECTOR}`)) return;
+      const doc = target?.ownerDocument ?? view.document;
+      if (hasOpenAsk(list.current, doc)) return;
+      if (queueActions.current.stopAndSend()) event.preventDefault();
+    };
+    // ui-allow: ⌘↩ triggers Stop & send on the next queued prompt while focus is outside an editor; no src/ui widget watches pane-level keys.
+    view.addEventListener("keydown", onKey);
+    return () => view.removeEventListener("keydown", onKey);
+  }, [canShortcutStopAndSend]);
   if (shown.length === 0 && !(note && queue.length > 0)) return null;
   // Prompts sent now come first; queued prompts count after them.
   const steering = shown.filter((entry) => entry.next).length;
@@ -796,6 +887,115 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         .catch(() => undefined);
     });
   const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !sentNow.has(entry.id));
+  queueActions.current = {
+    stopAndSend: () => {
+      if (!willStopTurn || !firstSendable || !canSendNow(firstSendable) || hasOpenAsk(list.current)) return false;
+      sendNow?.(firstSendable);
+      return true;
+    },
+    pullAllToComposer: (restoreAll) => {
+      if (!(onPullAll || (onRemove && restoreAll) || onCancelEdit) || pullingAll.current) return false;
+      const targets = shown.filter(
+        (entry) => !theirs(entry) && !leavingNow.current.has(entry.id) && !savesPending.current.has(entry.id),
+      );
+      if (targets.length === 0) return false;
+      pullingAll.current = true;
+      void (async () => {
+        try {
+          const began = new Map(targets.map((entry) => [entry.id, saveGeneration.current.get(entry.id)]));
+          const loaded = await Promise.all(
+            targets.map(async (entry) => {
+              try {
+                return { entry, attachments: await queuedAttachments(entry.images, readImage) };
+              } catch {
+                return undefined;
+              }
+            }),
+          );
+          if (!mounted.current) return;
+          const ready = loaded.filter((item): item is { entry: QueuedEntry; attachments: ComposerAttachment[] } => {
+            if (!item || lacksImageBytes(item.attachments)) return false;
+            const { entry } = item;
+            const now = drawnRows.current.find((row) => row.id === entry.id);
+            return Boolean(
+              now &&
+              !theirs(now) &&
+              !leavingNow.current.has(entry.id) &&
+              saveGeneration.current.get(entry.id) === began.get(entry.id),
+            );
+          });
+          if (ready.length === 0) return;
+          // Pick the last visible row in the DOM as the unpop origin (folded queues hide tail rows).
+          let origin: HTMLElement | undefined;
+          for (let index = ready.length - 1; index >= 0; index -= 1) {
+            origin = rowOf(list.current, ready[index]!.entry.id);
+            if (origin) break;
+          }
+          noteUnpopOrigin(origin);
+          setLeaving((current) => {
+            const next = new Set(current);
+            for (const { entry } of ready) next.add(entry.id);
+            return next;
+          });
+          const restoreIds = (ids: readonly string[]) => {
+            if (!ids.length || !mounted.current) return;
+            setLeaving((current) => {
+              const next = new Set(current);
+              for (const id of ids) next.delete(id);
+              return next;
+            });
+          };
+          if (onPullAll) {
+            try {
+              const removed = await onPullAll(
+                ready.map(({ entry, attachments }) => ({ id: entry.id, text: entry.prompt, attachments })),
+              );
+              restoreIds(ready.filter((_, index) => !removed[index]).map(({ entry }) => entry.id));
+            } catch {
+              restoreIds(ready.map(({ entry }) => entry.id));
+            }
+            return;
+          }
+          if (onRemove && restoreAll) {
+            const outcomes = await Promise.all(
+              ready.map(async ({ entry, attachments }) => {
+                try {
+                  return (await onRemove(entry.id)) ? { entry, attachments } : undefined;
+                } catch {
+                  return undefined;
+                }
+              }),
+            );
+            const failed: string[] = [];
+            const pulled: Array<{ text: string; attachments: ComposerAttachment[] }> = [];
+            outcomes.forEach((outcome, index) => {
+              if (outcome) pulled.push({ text: outcome.entry.prompt, attachments: outcome.attachments });
+              else failed.push(ready[index]!.entry.id);
+            });
+            restoreIds(failed);
+            if (mounted.current && pulled.length > 0) restoreAll(pulled);
+            return;
+          }
+          if (onCancelEdit) {
+            for (const { entry, attachments } of [...ready].reverse()) {
+              if (!mounted.current) return;
+              try {
+                const done = await onCancelEdit(entry.id, entry.prompt, attachments);
+                if (!done) restoreIds([entry.id]);
+              } catch {
+                restoreIds([entry.id]);
+              }
+            }
+          }
+        } catch {
+          // Handled per-step above; keep pullAllToComposer from rejecting unhandled.
+        } finally {
+          pullingAll.current = false;
+        }
+      })();
+      return true;
+    },
+  };
   // Move to the place of the row shown at `index` (acpmux counts leaving rows too); the moved row
   // keeps focus once the new order draws. Past the first or last shown row, an agent's waiting
   // message (in the transcript) may be the queue neighbour: it moves one place in the whole queue.
@@ -848,7 +1048,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     focusRow(shown.indexOf(entry));
     // The editor shows a Codex skill as `/name` (withoutSkillDollars): each returns as `/$name`, a
     // skill the prompt named keeping its name where a command shares it.
-    const next = withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills));
+    // Its response annotations block (annotationModel.ts) is kept: the editor showed the words alone.
+    const next = withRequest(entry.prompt, withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills)));
     // Text alone keeps every image; a removed image sends the rest.
     const removed = kept.length < images.length;
     if (!next || (next === entry.prompt && !removed) || !onChange) return;
@@ -886,14 +1087,32 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     );
   };
   const rowKeyDown = (event: React.KeyboardEvent<HTMLElement>, entry: QueuedEntry, index: number) => {
-    if (event.target !== event.currentTarget) return;
-    const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
     // A teammate's prompt is theirs to change (acpmux `queue.not_author`): its row only walks.
     const mine = !theirs(entry);
     const done = () => {
       event.preventDefault();
       event.stopPropagation();
     };
+    if (event.key === "Enter" && event.metaKey && !isEditableTarget(event.target as Element | null)) {
+      // ⌘↩ anywhere on a non-editable row (row or its child buttons) runs Stop & send for this row
+      // when the harness cannot steer mid-turn; stopping propagation keeps the window listener from
+      // firing on row 1 instead.
+      done();
+      if (
+        willStopTurn &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.repeat &&
+        mine &&
+        canSendNow(entry) &&
+        !hasOpenAsk(list.current)
+      )
+        sendNow?.(entry);
+      return;
+    }
+    if (event.target !== event.currentTarget) return;
+    const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
     if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mine) {
       // A row reached by arrows opens its menu from the keyboard like its text button: ContextMenu.tsx
       // opens on a contextmenu inside its host, at the text's corner.
@@ -911,9 +1130,6 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           clientY: rect.bottom,
         }),
       );
-    } else if (event.key === "Enter" && event.metaKey) {
-      // ⌘↩ on a row does nothing (Send now is a click); it would send the composer's prompt.
-      done();
     } else if (event.key === "Enter" && plain && onChange && mine) {
       done();
       setEditing(entry.id);
@@ -943,14 +1159,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     else onLeave?.();
   };
   // The row's menu names each action's key on the row.
-  const item = (id: string, label: string, key: string, onSelect: () => void): ContextMenuItem => ({
+  const item = (id: string, label: string, key: string, onSelect: () => void, symbols = false): ContextMenuItem => ({
     id,
     ariaLabel: label,
     label: (
       <>
         {label}
         <span className="ui-menu-shortcut">
-          <KeyHint keys={key} />
+          <KeyHint keys={key} symbols={symbols} />
         </span>
       </>
     ),
@@ -972,18 +1188,24 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           },
         ]
       : [];
+  const sendNowLabel = t(!running ? "steer.sendNow" : canSteer ? "composer.queueSteer" : "composer.queueStopAndSend");
+  const sendNowTitle = willStopTurn
+    ? t(hasRunningSubagents ? "composer.queueStopAndSendSubagentsTooltip" : "composer.queueStopAndSendTooltip")
+    : undefined;
   const menu = (entry: QueuedEntry, index: number): ContextMenuItem[] =>
     theirs(entry)
       ? []
       : whileOwnersHold([
           ...(canSendNow(entry)
             ? [
-                {
-                  id: "steer",
-                  ariaLabel: t("composer.queueSteer"),
-                  label: t("composer.queueSteer"),
-                  onSelect: () => sendNow?.(entry),
-                },
+                willStopTurn
+                  ? item("steer", sendNowLabel, "⌘↩", () => sendNow?.(entry), true)
+                  : {
+                      id: "steer",
+                      ariaLabel: sendNowLabel,
+                      label: sendNowLabel,
+                      onSelect: () => sendNow?.(entry),
+                    },
               ]
             : []),
           ...(onChange ? [item("edit", t("composer.queueEditMessage"), "↩", () => setEditing(entry.id))] : []),
@@ -1017,24 +1239,32 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               ]
             : []),
         ]);
-  // Row actions: Steer (glyph and word), the pencil (take back into the composer), and the trash,
-  // each icon named by tooltip. Plain glyphs, soft pill on hover. The rest (Edit in place, side chat,
-  // Turn off queueing, moves) is in the right-click menu.
+  // Row actions: Steer (or Stop & send when the harness cannot steer mid-turn), the pencil (take
+  // back into the composer), and the trash, each icon named by tooltip. Plain glyphs, soft pill on
+  // hover. The rest (Edit in place, side chat, Turn off queueing, moves) is in the right-click menu.
   const actions = (entry: QueuedEntry) => {
     if (theirs(entry)) return null;
     return (
       <span className="acpmux-queued-actions" ref={revealControls}>
         {canSendNow(entry) && (
-          <button
-            type="button"
-            className="acpmux-queued-action acpmux-queued-steer"
-            data-action="steer"
-            aria-label={t("composer.queueSteer")}
-            onClick={() => sendNow?.(entry)}
-          >
-            <Icon name="composer.steer" size={14} />
-            <span>{t("composer.queueSteer")}</span>
-          </button>
+          // Stop & send says what it stops (ui/Tooltip); Steer and Send now need no tooltip. Disabled, not
+          // dropped, so the button stays mounted as a turn starts or ends under the pointer.
+          // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
+          <Tooltip label={sendNowTitle} disabled={sendNowTitle === undefined}>
+            <button
+              type="button"
+              className="acpmux-queued-action acpmux-queued-steer"
+              data-action="steer"
+              data-interrupt={willStopTurn || undefined}
+              aria-label={sendNowLabel}
+              aria-keyshortcuts={willStopTurn ? "Meta+Enter" : undefined}
+              onClick={() => sendNow?.(entry)}
+            >
+              <Icon name="composer.steer" size={14} />
+              <span>{sendNowLabel}</span>
+              {willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
+            </button>
+          </Tooltip>
         )}
         {cancelEdit && (
           <button
@@ -1080,7 +1310,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         <QueuedEdit
           entry={entry}
           label={t("composer.queueEdit")}
-          initial={draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(entry.prompt, skills)}
+          initial={
+            draft.current?.id === entry.id
+              ? draft.current.text
+              : withoutSkillDollars(withoutAnnotationsBlock(entry.prompt), skills)
+          }
           onInput={(text) => (draft.current = { id: entry.id, original: entry.prompt, text })}
           onDone={(text) => (text === undefined ? cancel(index) : save(entry, text))}
         />
@@ -1113,7 +1347,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 )}
               </>
             ) : (
-              <QueuedPromptWords prompt={entry.prompt} skills={skills} />
+              <QueuedPromptWords prompt={withoutAnnotationsBlock(entry.prompt)} skills={skills} />
             )}
           </span>
         </button>
@@ -1230,7 +1464,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             data-reveal-host=""
             key={entry.id}
             data-prompt-id={entry.id}
-            aria-keyshortcuts={theirs(entry) ? undefined : "Enter Alt+ArrowUp Alt+ArrowDown Delete"}
+            aria-keyshortcuts={
+              theirs(entry)
+                ? undefined
+                : willStopTurn && canSendNow(entry)
+                  ? "Meta+Enter Enter Alt+ArrowUp Alt+ArrowDown Delete"
+                  : "Enter Alt+ArrowUp Alt+ArrowDown Delete"
+            }
             {...rovingTabStopProps(false, (event) => rowKeyDown(event, entry, index))}
           >
             {editing === entry.id ? (

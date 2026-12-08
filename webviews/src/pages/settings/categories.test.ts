@@ -48,9 +48,11 @@ test("the categories are the approved ones, in order", () => {
     "chief",
     // Settings > Models: which subscription or key each Cloud thread runs on (model-connections.md).
     "models",
-    // Settings > Cloud: what Cloud chats run on, Cloud Environments and Cloud Workspaces; under AI,
-    // next to Models (#69330).
+    // Settings > Cloud: what Cloud chats run on and Cloud Workspaces; under AI, next to Models (#69330).
     "cloud",
+    // Settings > Projects & Setup: how new Cloud machines start (environments, setup script, variables,
+    // secrets, network), its own page (2026-12-04).
+    "projects",
     // Settings > Automations: cloud automations, what sets an agent off and what it does (Leo
     // 2026-11-24: "having people be able to set up their own conditions for when autocloud will go off").
     "automations",
@@ -113,6 +115,14 @@ test("the Development category shows only in DEV builds", () => {
   expect(ids(false)).not.toContain("development");
   expect(ids(true)).toContain("development");
   expect(categories.filter((category) => category.devOnly).map((category) => category.id)).toEqual(["development"]);
+});
+
+test("the Customize category is hidden from Settings navigation and redirects to General", () => {
+  const ids = (devBuild: boolean) => shownCategories(devBuild).map((category) => category.id);
+  expect(ids(false)).not.toContain("customize");
+  expect(ids(true)).not.toContain("customize");
+  expect(shownSection("customize", false)).toBe(defaultCategory);
+  expect(shownSection("customize", true)).toBe(defaultCategory);
 });
 
 test("Devices shows in every build: NIGHTLY and Release use the built-in device hub", () => {

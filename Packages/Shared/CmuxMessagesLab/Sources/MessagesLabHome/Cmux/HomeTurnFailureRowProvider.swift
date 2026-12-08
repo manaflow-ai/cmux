@@ -29,9 +29,12 @@ final class HomeTurnFailureRowProvider: TranscriptCustomRowProvider {
         /// The failure is a sign-in one (``HomeTurnFailure/signedOut``): what decides Sign in, never
         /// the localized `title`. Cards stored before it decode as false.
         var signedOut: Bool = false
+        /// The sign-in expired (``HomeTurnFailure/expired``): uses "Sign in again" on the button.
+        /// Cards stored before it decode as false.
+        var expired: Bool = false
 
-        init(title: String, detail: String, local: Local, signedOut: Bool = false) {
-            self.title = title; self.detail = detail; self.local = local; self.signedOut = signedOut
+        init(title: String, detail: String, local: Local, signedOut: Bool = false, expired: Bool = false) {
+            self.title = title; self.detail = detail; self.local = local; self.signedOut = signedOut; self.expired = expired
         }
 
         init(from decoder: Decoder) throws {
@@ -40,6 +43,7 @@ final class HomeTurnFailureRowProvider: TranscriptCustomRowProvider {
             detail = try c.decode(String.self, forKey: .detail)
             local = try c.decode(Local.self, forKey: .local)
             signedOut = try c.decodeIfPresent(Bool.self, forKey: .signedOut) ?? false
+            expired = try c.decodeIfPresent(Bool.self, forKey: .expired) ?? false
         }
     }
 
@@ -48,7 +52,7 @@ final class HomeTurnFailureRowProvider: TranscriptCustomRowProvider {
     }
 
     static func part(_ failure: HomeTurnFailure, local: Local = .init()) -> Part? {
-        custom(Payload(title: failure.title, detail: failure.detail, local: local, signedOut: failure.signedOut)).map { .custom($0) }
+        custom(Payload(title: failure.title, detail: failure.detail, local: local, signedOut: failure.signedOut, expired: failure.expired)).map { .custom($0) }
     }
 
     static func custom(_ payload: Payload) -> CustomPart? {
@@ -76,7 +80,7 @@ final class HomeTurnFailureRowProvider: TranscriptCustomRowProvider {
 
     static func titles(_ p: Payload) -> [(Action, String)] {
         var titles: [(Action, String)] = []
-        if p.local.signIn { titles.append((.signIn, CmuxStrings.turnFailureSignIn)) }
+        if p.local.signIn { titles.append((.signIn, p.expired ? CmuxStrings.turnFailureSignInAgain : CmuxStrings.turnFailureSignIn)) }
         // retry-prompt-ok: re-runs a failed model turn (a paid request)
         if p.local.retry { titles.append((.retry, CmuxStrings.turnFailureRetry)) }
         titles.append((.copy, p.local.copied ? CmuxStrings.turnFailureCopied : CmuxStrings.turnFailureCopy))
@@ -86,26 +90,34 @@ final class HomeTurnFailureRowProvider: TranscriptCustomRowProvider {
 
     static func layout(_ p: Payload, width: CGFloat) -> Layout {
         let pad = Fixture.bubblePadX
-        let titleLayout = TextLayout.make(p.title, runs: [], maxWidth: max(1, min(420, width) - 2 * pad))
+        let maxBubble = max(1, min(420, width))
+        let maxText = max(1, maxBubble - 2 * pad)
+        let titleLayout = TextLayout.make(p.title, runs: [], maxWidth: maxText)
         var buttons: [(Action, String, CGRect)] = []
         var x = pad
-        let buttonTop = Fixture.bubblePadY + titleLayout.textHeight(hard: Fixture.lineHeight) + rowGap
+        var y = Fixture.bubblePadY + titleLayout.textHeight(hard: Fixture.lineHeight) + rowGap
+        var maxButtonRight = pad
         for (action, title) in titles(p) {
             let w = ceil(TextDraw.width(title, font: Fixture.bodyFont))
-            buttons.append((action, title, CGRect(x: x, y: buttonTop, width: w, height: Fixture.lineHeight)))
+            if x > pad, x + w > maxBubble - pad {
+                x = pad
+                y += Fixture.lineHeight + rowGap
+            }
+            buttons.append((action, title, CGRect(x: x, y: y, width: w, height: Fixture.lineHeight)))
+            maxButtonRight = max(maxButtonRight, x + w)
             x += w + buttonGap
         }
-        var height = buttonTop + Fixture.lineHeight
+        var height = y + Fixture.lineHeight
         var detail: TextLayout?
         let detailTop = height + rowGap
         if p.local.open {
-            let d = TextLayout.make(p.detail, runs: [], maxWidth: max(1, min(420, width) - 2 * pad), font: detailFont)
+            let d = TextLayout.make(p.detail, runs: [], maxWidth: maxText, font: detailFont)
             detail = d
             height = detailTop + CGFloat(d.lines.count) * 14
         }
-        let contentWidth = max(titleLayout.width + 2 * pad, x - buttonGap + pad, detail.map { $0.width + 2 * pad } ?? 0)
+        let contentWidth = max(titleLayout.width + 2 * pad, maxButtonRight + pad, detail.map { $0.width + 2 * pad } ?? 0)
         return Layout(title: titleLayout, detail: detail, buttons: buttons, detailTop: detailTop,
-                      size: CGSize(width: min(max(80, min(420, width)), ceil(contentWidth)), height: ceil(height + Fixture.bubblePadY)))
+                      size: CGSize(width: min(max(80, maxBubble), ceil(contentWidth)), height: ceil(height + Fixture.bubblePadY)))
     }
 
     /// The button at `point` (the row body's top-left origin), if any.

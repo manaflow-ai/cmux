@@ -41,6 +41,13 @@ pub const ALLOWED_KEYS: &[&str] = &[
     // CLI on the same socket whatever it names. Validated as `agent_` and
     // `[A-Za-z0-9_-]`.
     "CMUX_CHIEF_PARTICIPANT",
+    // The hosted MCP servers a Cloud chat gets (`hosted_mcp_select.rs`; the
+    // composer's Cloud options, sent by cmux-tui's `agent-session-start` on
+    // the caller's own Cloud VM). It only narrows `cmux-hosted`'s tools: the
+    // bridge still lists what the platform answers for this machine's own
+    // sign-in, so no value reaches a server the account lacks. Validated as a
+    // comma list of ids.
+    crate::hosted_mcp_select::SESSION_SERVERS_ENV,
 ];
 
 /// The key the daemon itself sets on an ephemeral session (`server/ephemeral.rs`,
@@ -57,6 +64,18 @@ pub fn ephemeral(env: &BTreeMap<String, String>) -> bool {
 pub const MAX_KEYS: usize = 8;
 /// Longest value, in bytes.
 pub const MAX_VALUE_BYTES: usize = 256;
+/// Longest [`crate::hosted_mcp_select::SESSION_SERVERS_ENV`] value: 64 ids of at most 128 bytes, comma-joined.
+pub const MAX_HOSTED_MCP_BYTES: usize = 64 * 129;
+
+/// A hosted MCP server list: empty (none), or up to 64 comma-separated ids of 1 to 128 of `[A-Za-z0-9_.-]`.
+pub(crate) fn is_hosted_mcp_list(value: &str) -> bool {
+    value.is_empty()
+        || (value.split(',').count() <= 64
+            && value.split(',').all(|id| {
+                (1..=128).contains(&id.len())
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+            }))
+}
 
 fn refusal(reason: &str, message: String, key: Option<&str>) -> RpcError {
     let mut data = json!({"reason": reason});
@@ -134,10 +153,19 @@ pub fn parse(meta: Option<&Value>) -> Result<BTreeMap<String, String>, RpcError>
                 Some(key),
             ));
         };
-        if value.len() > MAX_VALUE_BYTES || value.contains(['\0', '\n', '\r']) {
+        let hosted_mcp = key == crate::hosted_mcp_select::SESSION_SERVERS_ENV;
+        let max = if hosted_mcp { MAX_HOSTED_MCP_BYTES } else { MAX_VALUE_BYTES };
+        if value.len() > max || value.contains(['\0', '\n', '\r']) {
             return Err(refusal(
                 "env.value_refused",
-                format!("env.{key} must be at most {MAX_VALUE_BYTES} bytes with no NUL or newline"),
+                format!("env.{key} must be at most {max} bytes with no NUL or newline"),
+                Some(key),
+            ));
+        }
+        if hosted_mcp && !is_hosted_mcp_list(value) {
+            return Err(refusal(
+                "env.value_refused",
+                format!("env.{key} must be a comma list of MCP server ids"),
                 Some(key),
             ));
         }
@@ -209,6 +237,30 @@ pub fn workspace_id(
         )),
         (typed, from_env) => Ok(typed.or(from_env)),
     }
+}
+
+/// The env keys a session pool key never weighs (`hub/pool` `key_env`): the sr2 person mark says
+/// who made the chat, and the workspace (`CMUX_WORKSPACE_ID`) where it shows, not what its agent
+/// runs. A pooled agent starts before any chat names a workspace, and `cmux agents chat new` names
+/// it where New Agent Chat sends `workspaceId`: counted, every Chief-started chat started cold
+/// (cmux#74099).
+pub const POOL_KEY_IGNORES: [&str; 2] = [crate::sr2_priority::PERSON_ENV, "CMUX_WORKSPACE_ID"];
+
+/// `env` with no key the pool weighs but the workspace's ([`POOL_KEY_IGNORES`]).
+fn weighed(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let ignored = |k: &str| k == "CMUX_WORKSPACE_ID";
+    env.iter().filter(|(k, _)| !ignored(k)).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+/// Whether a chat's session env leaves it a plain pool shape: none but its workspace.
+pub fn bare(env: &BTreeMap<String, String>) -> bool {
+    weighed(env).is_empty()
+}
+
+/// Whether a chat's session env still fits a pooled agent: its workspace and a Claude auth choice
+/// at most (`claude_cloud_auth::only_auth_choice`, which keys its own entry).
+pub fn pool_shape_ok(env: &BTreeMap<String, String>) -> bool {
+    crate::claude_cloud_auth::only_auth_choice(&weighed(env))
 }
 
 /// Keys whose value is a secret: never shown back (`_acpmux/info`).

@@ -37,7 +37,7 @@ notary_submit() {
     { [[ "$rc" -ne 0 ]] && grep -q '"RATE_LIMIT"' "$out"; } || break
     hms="$(grep -oE 'Try again in [0-9]+:[0-9]{2}:[0-9]{2}' "$out" | head -n 1 | grep -oE '[0-9]+:[0-9]{2}:[0-9]{2}' || true)"
     if [[ -n "$hms" ]]; then
-      IFS=: read -r h m s <<<"$hms"
+      IFS=: read -r h m s < <(printf '%s\n' "$hms")
       delay=$((10#$h * 3600 + 10#$m * 60 + 10#$s + 15))
     else
       delay=60

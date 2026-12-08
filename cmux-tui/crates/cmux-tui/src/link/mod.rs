@@ -2,6 +2,7 @@
 //! endpoint (plans/cmux-next/transport.md 3 and 12a). Slice 1: direct paths
 //! to paired peers only, no relay.
 
+use cmux_tui_core::server::agent_transfer::MuxAgentTransferExt;
 mod access_cli;
 mod acpmux;
 mod agent_cli;
@@ -28,7 +29,6 @@ mod machine_pin;
 pub(crate) mod machine_update;
 mod mesh;
 mod paired_streams;
-mod phone_chat;
 mod process_exit;
 // `cmux link seed plan`; `cmux link seed push|clone|pull|move` is [`seed_cli`].
 #[cfg_attr(not(test), allow(dead_code))]

@@ -10,6 +10,7 @@ through NX_APP_STOP).
   ext-mv2-live.py store              # Web Store "Add to Chrome" of an MV3 extension
   ext-mv2-live.py ublock --ubo DIR   # unpacked uBlock Origin (MV2) from DIR
   ext-mv2-live.py baseline           # the ad pages without uBlock Origin
+  ext-mv2-live.py first-run          # the built-in copy through its first run, then a relaunch
 
 Every phase writes results.json and 2x screenshots to
 $NX_ARTIFACTS/<phase>/. Exit 0 when every check of the phase passed.
@@ -21,6 +22,14 @@ popup opens; the element picker launches and starts; a website cannot drive
 the picker (GHSA-cmqw-9r2w-6wv2 probe); the dashboard loads; a dynamic rule (`* * 3p-script block`)
 blocks a third-party script that loads without it. The public score pages
 (d3ward, turtlecute) are recorded as information, not checks.
+
+Checks (first-run, on a profile that never ran the built-in copy): uBlock Origin
+reloads itself the first time it runs (chrome.runtime.reload); through that
+reload and a relaunch it stays enabled at Chromium's command-line location with
+no disable reason, the profile's preference files record it so, and it blocks a
+known ad server request each time. Chromium 157 used to reload it as an unpacked
+extension and disable it for the rest of the session
+(DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION, 1 << 24).
 """
 import argparse
 import base64
@@ -36,6 +45,7 @@ import threading
 import time
 import traceback
 import urllib.request
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_cli_storm import Client  # noqa: E402
@@ -136,6 +146,7 @@ class Job:
         self.extensions = list(extensions)
         self.results = []
         self.client = None
+        self.process = None
         self.pid = None
 
     # -- app --------------------------------------------------------------
@@ -169,6 +180,7 @@ class Job:
         log_file = open(os.path.join(self.out, "app.log"), "w")
         process = subprocess.Popen([binary], env=env, stdout=log_file, stderr=subprocess.STDOUT,
                                    stdin=subprocess.DEVNULL)
+        self.process = process
         self.pid = process.pid
         deadline = time.monotonic() + 180
         while time.monotonic() < deadline:
@@ -203,6 +215,13 @@ class Job:
         stop = os.environ.get("NX_APP_STOP")
         if stop:
             subprocess.run([stop], check=False)
+        elif self.process and self.process.poll() is None:
+            # Outside nx-remote (a leased capture host): the app this job started, and only it.
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
 
     def call(self, method, params=None):
         try:
@@ -968,6 +987,168 @@ def phase_ublock(args):
                      cleanup=[server.shutdown])
 
 
+DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION = 1 << 24  # extensions::disable_reason (extensions/browser/disable_reason.h)
+COMMAND_LINE = 8  # extensions::mojom::ManifestLocation::kCommandLine; 4 is kUnpacked
+
+
+def profile_entries(chromium):
+    """uBlock Origin's `extensions.settings` entry in each profile's preference files under the app's
+    Chromium folder: {profile: {location, disable_reasons, first_install_time, last_update_time, file}}."""
+    found = {}
+    if not os.path.isdir(chromium):
+        return found
+    for name in sorted(os.listdir(chromium)):
+        for file in ("Secure Preferences", "Preferences"):
+            path = os.path.join(chromium, name, file)
+            try:
+                with open(path) as handle:
+                    entry = ((json.load(handle).get("extensions") or {}).get("settings") or {}).get(UBO_ID)
+            except (OSError, ValueError):
+                continue
+            if entry and name not in found:
+                found[name] = {"location": entry.get("location"), "disable_reasons": entry.get("disable_reasons"),
+                               "first_install_time": entry.get("first_install_time"),
+                               "last_update_time": entry.get("last_update_time"), "file": file}
+    return found
+
+
+def phase_first_run(args):
+    """The built-in uBlock Origin on a new profile: its own first-run reload, then a relaunch."""
+    server, url = serve()
+    job = Job(args.label or "first-run")
+    with open(os.path.join(job.app, "Contents/Info.plist"), "rb") as plist:
+        bundle_id = plistlib.load(plist)["CFBundleIdentifier"]
+    chromium = os.path.join(os.environ["HOME"], "Library/Application Support", bundle_id, "Chromium")
+    prefix = f"chrome-extension://{UBO_ID}/"
+
+    def state():
+        ubo = next((e for e in job.extensions_report() if e.get("id") == UBO_ID), None)
+        try:
+            targets = cdp.targets(job.port)
+        except OSError:  # DevTools did not answer: no reading (an empty list would look like an unload)
+            return ubo, None
+        pages = sorted(t.get("id") for t in targets
+                       if t.get("type") == "background_page" and t.get("url", "").startswith(prefix))
+        return ubo, pages
+
+    def healthy(ubo):
+        return bool(ubo) and ubo.get("enabled") and ubo.get("location") == "command_line" and not ubo.get("disable_reasons")
+
+    def watch(label, seconds, until_reload):
+        """Reads the app's extension list and uBlock Origin's background page every 0.25 s and logs each
+        change. Returns the timeline, whether the extension reloaded (its background page went away, or a
+        second one came), whether 1 << 24 showed, and the last state. With `until_reload`, ends 5 s after
+        the reloaded extension stayed healthy, or 2 s after 1 << 24 showed."""
+        timeline, pages_seen, start, last, dev_disabled, settled_at = [], [], time.monotonic(), None, False, None
+        ubo, unloaded, had_page = None, False, False
+        while time.monotonic() - start < seconds:
+            ubo, pages = state()
+            if pages is None:
+                time.sleep(0.25)
+                continue
+            unloaded = unloaded or (had_page and not pages)
+            had_page = had_page or bool(pages)
+            for page in pages:
+                if page not in pages_seen:
+                    pages_seen.append(page)
+            reloaded = unloaded or len(pages_seen) > 1
+            now = {"ubo": {k: (ubo or {}).get(k) for k in ("location", "enabled", "disable_reasons")} if ubo else None,
+                   "background_pages": len(pages)}
+            if now != last:
+                timeline.append({"t": round(time.monotonic() - start, 2), **now})
+                log(f"{label} {timeline[-1]}")
+                last = now
+            reasons = (ubo or {}).get("disable_reasons") or []
+            if DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION in reasons:
+                dev_disabled = True
+                settled_at = settled_at or time.monotonic()
+                if time.monotonic() - settled_at > 2:
+                    break
+            elif until_reload and reloaded and healthy(ubo) and pages:
+                settled_at = settled_at or time.monotonic()
+                if time.monotonic() - settled_at > 5:
+                    break
+            else:
+                settled_at = None
+            time.sleep(0.25)
+        return timeline, {"reloaded": unloaded or len(pages_seen) > 1, "background_pages": pages_seen}, dev_disabled, ubo
+
+    def blocked(label):
+        """A known ad server request on the local ad page, once uBlock Origin's lists are compiled."""
+        target = cdp.wait_target(job.port, lambda t: t.get("type") == "background_page"
+                                 and t.get("url", "").startswith(prefix), 10)
+        ready = None
+        if target:
+            bg = cdp.Session(target["webSocketDebuggerUrl"])
+            try:
+                ready = poll(bg, "self.µBlock && self.µBlock.readyToFilter === true", 90, interval=0.5)
+            finally:
+                bg.close()
+        job.row(f"control: the host reaches the ad server ({label})", host_reaches(AD_BEACON) in (200, 204),
+                {"url": AD_BEACON})
+        page, outcomes = observed_load(job, f"{url}?{label}=1", f"{label}-network",
+                                       {"ad server request": AD_BEACON, "ad script": AD_SCRIPT})
+        job.row(f"{label}: uBlock Origin blocks a known ad server request", enforced(outcomes["ad server request"]),
+                {"outcomes": outcomes, "filters_ready": bool(ready), "page": page})
+
+    def quit_app(label):
+        """The person's Quit (end sessions, keep the layout); Chromium writes the profile as it stops."""
+        job.call("action.run", {"action": "quitEndSessions", "origin": "script"})
+        try:
+            job.process.wait(timeout=60)
+            code = job.process.returncode
+        except subprocess.TimeoutExpired:
+            job.stop()
+            code = "still running 60 s after quitEndSessions"
+        job.client = None
+        log(f"{label}: app quit ({code})")
+        return code
+
+    def first_launch():
+        before = profile_entries(chromium)
+        job.row("first launch: no profile of this app holds uBlock Origin yet", not before, before or "none")
+        if before:
+            return "stop"
+
+    def first_run():
+        mode = (job.call("debug.cef").get("result") or {}).get("in_tree")
+        job.row("app: in-tree pages mode (debug.cef in_tree)", True, mode, gating=False)
+        timeline, pages, dev_disabled, ubo = watch("first run", 75, until_reload=True)
+        prefs = profile_entries(chromium)
+        job.row("first launch: uBlock Origin reloaded itself (its first run)", pages["reloaded"],
+                {**pages, "timeline": timeline})
+        job.row("first launch: through its own reload it stays enabled at the command-line location, no disable reason",
+                not dev_disabled and healthy(ubo), {"last": ubo, "timeline": timeline, "profile": prefs})
+        if dev_disabled:
+            return
+        blocked("first-run")
+
+    def relaunch():
+        quit_app("first launch")
+        prefs = profile_entries(chromium)
+        job.row("after the first launch: the profile records it at the command-line location, no disable reason",
+                bool(prefs) and all(p["location"] == COMMAND_LINE and not p["disable_reasons"] for p in prefs.values()),
+                prefs)
+        job.port = free_port()
+        job.launch()
+        timeline, pages, dev_disabled, ubo = watch("relaunch", 20, until_reload=False)
+        job.row("relaunch: it stays enabled at the command-line location, no disable reason",
+                not dev_disabled and healthy(ubo), {"last": ubo, "timeline": timeline})
+        blocked("relaunch")
+        quit_app("relaunch")
+        prefs = profile_entries(chromium)
+        job.row("after the relaunch: the profile records it at the command-line location, no disable reason",
+                bool(prefs) and all(p["location"] == COMMAND_LINE and not p["disable_reasons"] for p in prefs.values()),
+                prefs)
+
+    # The fresh-profile check runs before Chromium starts: launch() opens the first Chromium tab.
+    first_launch_ok = first_launch() != "stop"
+    if not first_launch_ok:
+        server.shutdown()
+        return job.finish()
+    return run_phase(job, [("first launch: first run", first_run), ("relaunch", relaunch)], cleanup=[server.shutdown])
+
+
 def ads_check_jq(job, url):
     session = job.open_tab(url + "?jq=" + str(time.monotonic_ns()), match="/ads.html?jq=")
     try:
@@ -980,7 +1161,7 @@ def ads_check_jq(job, url):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("phase", choices=["store", "baseline", "ublock", "builtin"])
+    parser.add_argument("phase", choices=["store", "baseline", "ublock", "builtin", "first-run"])
     parser.add_argument("--store-id", help="store: the Web Store item to install (default Dark Reader)")
     parser.add_argument("--ubo", help="ublock: unpacked uBlock Origin directory")
     parser.add_argument("--label", help="artifact folder name (default: the phase)")
@@ -999,7 +1180,8 @@ def main():
     if args.phase == "builtin":
         args.ubo = None
     args.person = args.person or bool(args.load_unpacked)
-    return {"store": phase_store, "baseline": phase_baseline, "ublock": phase_ublock, "builtin": phase_ublock}[args.phase](args)
+    return {"store": phase_store, "baseline": phase_baseline, "ublock": phase_ublock, "builtin": phase_ublock,
+            "first-run": phase_first_run}[args.phase](args)
 
 
 if __name__ == "__main__":

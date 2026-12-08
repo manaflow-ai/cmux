@@ -686,9 +686,17 @@ function PendingQuestion({
           data-bare={state.question.items.every((each) => each.options.length === 0) || undefined}
         >
           {other ||
-            // A page without a typed answer keeps its room when another question has one, so a narrow card wraps Skip and Send under it on every page or none.
+            // A page with no typed answer keeps its room when another question of the ask has one, so
+            // a narrow card wraps Skip and Send under it on every page or on none. The room is the
+            // answer row's own words, unseen: an empty box shrank under the row's least width and kept
+            // Skip and Send beside it where the row wrapped them (28 px of shift at 340 px).
             (others.some((each) => each.allowsOther) && (
-              <span className="acpmux-question-other-room" aria-hidden="true" />
+              <span className="acpmux-question-row acpmux-question-other-room" aria-hidden="true" inert>
+                <EditMark />
+                <span className="acpmux-question-text">
+                  <span className="acpmux-question-label">{t("question.otherPlaceholder")}</span>
+                </span>
+              </span>
             ))}
           <div className="acpmux-question-actions">
             <button
@@ -866,10 +874,10 @@ function OtherRow({
       <div
         className="acpmux-question-row acpmux-question-other"
         data-row-editing="true"
-        data-highlighted
+        data-highlighted={highlighted || undefined}
         onMouseEnter={onHover}
       >
-        <EditMark />
+        <EditMark chosen={chosen} />
         <textarea
           ref={field}
           rows={1}
@@ -897,7 +905,7 @@ function OtherRow({
       onClick={onChoose}
       onMouseEnter={onHover}
     >
-      <EditMark />
+      <EditMark chosen={chosen} />
       <span className="acpmux-question-text">
         <span className="acpmux-question-label">{t("question.otherPlaceholder")}</span>
         {chosen && <span className="acpmux-question-detail">{draft.trim()}</span>}
@@ -907,9 +915,9 @@ function OtherRow({
 }
 
 /// The custom answer's mark: a pencil in the number square, aligned with the rows above.
-function EditMark() {
+function EditMark({ chosen }: { chosen?: boolean }) {
   return (
-    <span className="acpmux-question-number" data-edit="" aria-hidden="true">
+    <span className="acpmux-question-number" data-edit="" data-chosen={chosen || undefined} aria-hidden="true">
       <Icon name="action.edit" size={12} />
     </span>
   );

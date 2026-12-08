@@ -29,6 +29,8 @@ A `remote_view` tab is the store browser record `cmux://remote-view?host=<host>&
 | `remoteDesktop.interactiveMaxRttMs` | `80` | above this RTT the pane is view only until "Control Anyway" |
 | `remoteDesktop.showPathBadge` | `true` | the path and RTT badge in the toolbar |
 
+Scaling: a Cloud machine's desktop is fitted to the pane (aspect kept, centered, following resizes; `RemoteViewGeometry.Scaling.fit`): its `cmux-rd` host streams the VM's fixed virtual display and does not yet resize it to the pane (plans/cmux-next/remote-desktop.md section 7), so one stream pixel per device pixel (`.native`) would show it as a small box. Other `cmux.rd/1` sources stay `.native`.
+
 Presenter: the desktop pane draws with Metal (B, `MetalFramePresenter`); where Metal is missing it uses layer contents (A, `LayerContentsPresenter`), which the remote browser pane uses too.
 
 Mouse buttons on the wire (`RemoteMouseButton`): 1 left, 2 middle, 3 right, 4 to 7 reserved for scroll, 8 back, 9 forward. Hosts map from these numbers.

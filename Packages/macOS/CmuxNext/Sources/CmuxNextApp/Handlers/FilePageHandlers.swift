@@ -19,9 +19,9 @@ enum FilePageHandlers {
         services.pages.register(services.viewers.editorPages)
         services.pages.register(services.viewers.fileTrees)
         // The chat header's Files (cx-p4rt): a chat of this Mac's folder here; a Cloud or SSH chat's folder on its
-        // machine, read through that machine's daemon (CloudFrontedChats.filesPlace, cmux#55413).
+        // machine, read through that machine's daemon (CloudChatFocus.filesPlace, cmux#55413).
         services.agentTabs.openFiles = { [weak services] chat, folder, target in
-            guard let services, let place = CloudFrontedChats.filesPlace(chat, services: services) else { return }
+            guard let services, let place = CloudChatFocus.filesPlace(chat, services: services) else { return }
             services.viewers.fileTrees.openBeside(folder: URL(fileURLWithPath: folder, isDirectory: true), chat: place.beside, target: target,
                                                   link: place.link, machine: place.machine)
         }

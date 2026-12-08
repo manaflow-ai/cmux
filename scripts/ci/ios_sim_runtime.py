@@ -27,13 +27,16 @@ Xcode 26.6 runs it, so "the newest" there moved a run to iOS 27.
 Neither set: the newest available iOS runtime, as before.
 
 The iPhone is the first of PHONES the runtime supports, unless the step names one:
-`--device NAME` (the step's device= argument) picks that iPhone type and nothing else. The one
+`--device NAME` (the step's device= argument) picks that iPhone type and nothing else, on the newest
+candidate runtime that has it (2026-12-01: a host's newest iOS 27.2 runtime listed only iPhone Duo). The one
 other families it takes are the iPad mini: its window (744 x 1133 pt) stands in for an unfolded
 foldable iPhone's nearly square screen, which the app's Debug build lays out for (cmuxterm-hq
-docs/design/ios-foldable.md); and the 13-inch iPad App Review judges the app on (IPAD_13, the same
-list as ios-review-gate.yml's iPad leg, cmux-next-ios/scripts/app_review_pick_simulator.py), which
+docs/design/ios-foldable.md); and the iPads App Review judges the app on (IPAD_REVIEW: the iPad Air
+11-inch (M3) of the 2026-12-03 rejection and the 13-inch ones, IPAD_13, the same list as
+ios-review-gate.yml's iPad leg, cmux-next-ios/scripts/app_review_pick_simulator.py), which
 cmux-next-ios-sim.sh builds iPhone-only for, as that leg does. `--device ipad-13` takes the first of
-IPAD_13 the runtime has (fleet step arguments hold no parentheses). No other iPad. NAME
+IPAD_13 the runtime has, `--device ipad-air-11` the iPad Air 11-inch (M3) (fleet step arguments hold no
+parentheses). No other iPad. NAME
 is the device type's name ("iPhone 16e"), the same with commas for spaces ("iPhone,16e",
 since fleet step arguments hold no spaces), or its identifier's last part
 ("iPhone-SE-3rd-generation", for names with parentheses). A name the runtime does not
@@ -65,16 +68,27 @@ def version_key(runtime):
     return [int(x) if x.isdigit() else 0 for x in str(runtime.get("version", "0")).split(".")]
 
 
-# App Review's iPad: a 13-inch one (app_review_pick_simulator.py PREFERRED["ipad"], in its order).
+# App Review's iPads (app_review_pick_simulator.py PREFERRED["ipad"], in its order): the iPad Air
+# 11-inch (M3) App Review rejected 1.0.0 on (2026-12-03), and the 13-inch ones (2026-11-07).
+IPAD_AIR_11 = "iPad Air 11-inch (M3)"
+IPAD_AIR_11_ALIAS = "ipad-air-11"
 IPAD_13 = ("iPad Pro 13-inch (M5)", "iPad Pro 13-inch (M4)", "iPad Air 13-inch (M3)")
 IPAD_13_ALIAS = "ipad-13"
+IPAD_REVIEW = (IPAD_AIR_11,) + IPAD_13
 # Device families a step may name: every iPhone, the iPad mini (an unfolded foldable's stand-in) and
-# the 13-inch iPads App Review uses.
-FAMILIES = ("iPhone", "iPad mini") + IPAD_13
+# the iPads App Review uses.
+FAMILIES = ("iPhone", "iPad mini") + IPAD_REVIEW
 
 
 def find_device(types, want):
     """The device type identifier and name for want among types ({name: identifier}), or raise SystemExit."""
+    if want.lower() == IPAD_AIR_11_ALIAS:
+        if IPAD_AIR_11 in types:
+            return types[IPAD_AIR_11], IPAD_AIR_11
+        raise SystemExit(
+            f"cmux-next-ios-sim.sh: device={want}: this runtime has no {IPAD_AIR_11}; "
+            f"available iPad types: {', '.join(sorted(k for k in types if k.startswith('iPad'))) or 'none'}"
+        )
     if want.lower() == IPAD_13_ALIAS:
         for name in IPAD_13:
             if name in types:
@@ -90,13 +104,28 @@ def find_device(types, want):
             return ident, name
     phones = sorted(types)
     raise SystemExit(
-        f"cmux-next-ios-sim.sh: device={want}: this runtime has no such iPhone, iPad mini or 13-inch iPad device type; "
+        f"cmux-next-ios-sim.sh: device={want}: this runtime has no such iPhone, iPad mini or App Review iPad device type; "
         f"available iPhone types: {', '.join(phones) or 'none'}"
     )
 
 
-def pick_runtime(listing, declared, prefer=()):
-    """The runtime dict, or raise SystemExit with the reason."""
+def has_device(runtime, want):
+    """Whether runtime supports the device a step names (find_device's match), without failing."""
+    names = {t["name"]: t["identifier"] for t in runtime.get("supportedDeviceTypes", []) if "name" in t and "identifier" in t}
+    try:
+        find_device(names, want)
+    except SystemExit:
+        return False
+    return True
+
+
+def pick_runtime(listing, declared, prefer=(), device=None):
+    """The runtime dict, or raise SystemExit with the reason.
+
+    device: the newest of the candidates that has that device type, when one has it (a host's newest
+    runtime is not always one with the phone: iOS 27.2's iPhone19,4 runtime lists only the two-display
+    iPhone Duo, PagedList stress runs 46535783801 and 46535461726). With a declaration, only declared
+    builds; without one, a preferred build first, then any."""
     runtimes = [r for r in listing.get("runtimes", []) if r.get("isAvailable") and r.get("platform") == "iOS"]
     if declared:
         candidates = [r for r in runtimes if r.get("buildversion") in declared]
@@ -110,6 +139,10 @@ def pick_runtime(listing, declared, prefer=()):
         candidates = [r for r in runtimes if r.get("buildversion") in prefer] or runtimes
     if not candidates:
         raise SystemExit("cmux-next-ios-sim.sh: no available iOS simulator runtime on this host")
+    if device:
+        pool = candidates if declared else candidates + [r for r in runtimes if r not in candidates]
+        with_device = [r for r in candidates if has_device(r, device)] or [r for r in pool if has_device(r, device)]
+        candidates = with_device or candidates
     return max(candidates, key=version_key)
 
 
@@ -117,7 +150,7 @@ def select(listing, declared, device=None, prefer=(), phones=PHONES, exact=False
     """(runtime identifier, device type identifier, device type name), or raise SystemExit with the reason.
 
     exact: only a phone in `phones`, no fallback to another iPhone."""
-    runtime = pick_runtime(listing, declared, prefer)
+    runtime = pick_runtime(listing, declared, prefer, device)
     names = {t["name"]: t["identifier"] for t in runtime.get("supportedDeviceTypes", []) if "name" in t and "identifier" in t}
     if device:
         ident, name = find_device(names, device)

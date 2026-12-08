@@ -106,11 +106,12 @@ await requireBrowserLane("transcript-fling.test.ts", async () => {
       await page.addStyleTag({ content: ".acpmux-row.acpmux-batch-measure{min-height:0;padding-bottom:0}" });
       for (const version of [1, 2]) {
         const result = await page.evaluate(async (revision) => {
-          const w = window as unknown as { __batchMeasure: (version: number) => string[] };
-          let trace: string[] = [];
-          await window.cmuxPaintFrame(() => {
-            trace = w.__batchMeasure(revision);
-          });
+          const w = window as unknown as { __batchMeasure(version: number): void; __batchMeasured(): string[] };
+          // The trace ends with the frame that painted the commit: a list may read a changed row in
+          // the commit (the shipped list) or when the row's observer reports in that frame (the
+          // anchored list). Either way after every sibling's write, and before the paint.
+          await window.cmuxPaintFrame(() => w.__batchMeasure(revision));
+          const trace = w.__batchMeasured();
           const rows = [...document.querySelectorAll<HTMLElement>(".acpmux-row")].map((row) => {
             const rect = row.getBoundingClientRect();
             const content = row.querySelector<HTMLElement>("[data-batch-height]")!;

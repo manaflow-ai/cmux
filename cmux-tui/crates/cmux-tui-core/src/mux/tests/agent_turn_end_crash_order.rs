@@ -349,8 +349,7 @@ fn a_daemon_stop_before_the_commit_of_both_keeps_the_report_and_posts_nothing_la
     let stopped = (kinds(turn.rows()), turn.pending(), turn.receipt());
     turn.sql("DROP TRIGGER stop_before_the_outcome");
     let OpenTurn { root, mux, head, .. } = turn;
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     // The file as the next start's open leaves it, before a daemon retries.
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
@@ -363,8 +362,7 @@ fn a_daemon_stop_before_the_commit_of_both_keeps_the_report_and_posts_nothing_la
     // The next daemon: its start retries the hooks that wait.
     let restarted = open_persistent_test_mux(session, &root);
     let posted = restarted.resource_notifications(16).len();
-    restarted.shutdown();
-    drop(restarted);
+    stop_test_daemon(restarted);
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     let rows = kinds(turn_end_rows(&registry, head));
     let pending = registry.pending_agent_hook_projections().unwrap().len();

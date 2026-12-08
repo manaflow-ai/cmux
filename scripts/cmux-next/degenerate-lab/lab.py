@@ -224,7 +224,15 @@ def failure_lines(code: int, text: str) -> list[str]:
     if code == 0:
         return []
     lines = text.splitlines()
-    picked = [line for line in lines if PANIC.search(line)][:40]
+    picked = []
+    for i, line in enumerate(lines):
+        if PANIC.search(line) and line not in picked:
+            picked.append(line)
+        # A panic's message is the line after "panicked at": it holds the numbers (restart_ms,
+        # split) the other patterns never match (run 47244232091, daemon-x1-idle).
+        if "panicked at" in line and i + 1 < len(lines) and lines[i + 1] not in picked:
+            picked.append(lines[i + 1])
+    picked = picked[:40]
     tail = [line for line in lines[-FAIL_TAIL:] if line not in picked]
     # cargo's "process didn't exit successfully: `rustc ...` (signal: 9, SIGKILL: kill)" is a
     # several-KiB line whose cause sits at its end, past LOG_LINE (runs 46145570589, 46148652685).

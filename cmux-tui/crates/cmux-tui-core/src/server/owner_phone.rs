@@ -16,6 +16,7 @@
 use serde_json::Map;
 
 use super::*;
+use crate::server::phone_carrier::MuxPhoneCarrierExt;
 
 /// The stamp's reply, or `None` for any other line.
 pub(super) fn try_handle(
@@ -51,12 +52,18 @@ fn stamp(mux: &Mux, client: u64, fields: &Map<String, Value>) -> Result<(), &'st
         return Err("owner_phone.already_stamped");
     }
     record.owner_phone = Some(device);
+    record.capabilities.remove(ATTACH_FRAMES_CAPABILITY);
     Ok(())
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxOwnerPhoneExt {
     /// The owner-checked phone stamped on `client`, while it is a phone carrier.
-    pub(super) fn owner_phone(&self, client: u64) -> Option<String> {
+    fn owner_phone(&self, client: u64) -> Option<String>;
+}
+
+impl MuxOwnerPhoneExt for Mux {
+    fn owner_phone(&self, client: u64) -> Option<String> {
         if !self.phone_carrier_client(client) {
             return None;
         }

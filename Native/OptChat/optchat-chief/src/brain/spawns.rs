@@ -926,8 +926,11 @@ impl Brain {
         made: Option<crate::action_lifetime::Made>,
         goal: bool,
     ) {
+        let daemon = self.agents.daemon();
         if let Some(sub) = self.state.sub_mut(id) {
             sub.session_id = Some(session_id);
+            // A peer's session lives on that peer, never on this daemon.
+            sub.daemon = daemon.filter(|_| sub.peer.is_none());
             sub.policy = policy;
             sub.goal = goal;
             if made.is_some() {
@@ -3153,15 +3156,15 @@ impl Brain {
             self.sub_prompted(&id);
             self.stop_if_cancelled(&id);
         }
-        let open: Vec<(String, Option<String>)> = self
+        let open: Vec<(String, Option<String>, Option<String>)> = self
             .state
             .spawns
             .values()
             .flat_map(|r| r.subs.iter())
             .filter(|s| matches!(s.status, SubStatus::Starting | SubStatus::Running))
-            .map(|s| (s.id.clone(), s.session_id.clone()))
+            .map(|s| (s.id.clone(), s.session_id.clone(), s.daemon.clone()))
             .collect();
-        for (id, session) in open {
+        for (id, session, daemon) in open {
             match session {
                 None => self.sub_done(
                     &id,
@@ -3176,6 +3179,19 @@ impl Brain {
                     }
                     // A handed-over session: its own link reports it.
                     None if self.reported_elsewhere.contains(&session) => {}
+                    // Made on another daemon of this Chief home: absent here
+                    // is not gone (2026-12-01: a `cmux chief` host on the
+                    // home's own acpmux called six live subagents of the
+                    // app's `~/.acpmux` gone, and the app's next host called
+                    // the seven it had started gone; a1390 found the same).
+                    // That daemon is asked: busy there, it stays at work; ended
+                    // there, it reports from there; gone there, it is gone.
+                    None if daemon.as_deref().is_some_and(|d| !self.is_this_daemon(d))
+                        && self.reconcile_on_other_daemon(
+                            &id,
+                            &session,
+                            daemon.as_deref().unwrap_or_default(),
+                        ) => {}
                     None => self.sub_done(
                         &id,
                         "(gone: its session no longer exists, so no report will come)".into(),
@@ -3196,12 +3212,97 @@ impl Brain {
             .values()
             .flat_map(|r| r.subs.iter())
             .filter(|s| s.status == SubStatus::Running && s.session_id.is_some())
+            // Its session is on another daemon: a flush here would fail.
+            .filter(|s| s.daemon.as_deref().is_none_or(|d| self.is_this_daemon(d)))
             .map(|s| s.id.clone())
             .collect();
         for id in running {
             self.flush_queued_tells(&id);
         }
         self.start_queued();
+    }
+
+    /// Whether socket `daemon` (a subagent's record) is this host's daemon,
+    /// or this port cannot say which daemon it talks to.
+    pub(super) fn is_this_daemon(&self, daemon: &str) -> bool {
+        self.agents
+            .daemon()
+            .is_none_or(|here| here == daemon || here == crate::acpmux::same_daemon_key(daemon))
+    }
+
+    /// Subagent `id`, whose `session` was made on acpmux `daemon` (not this
+    /// host's), read there. True when settled here (kept at work, or done
+    /// with what that daemon holds); false: that daemon has no such session,
+    /// and it is gone.
+    fn reconcile_on_other_daemon(&mut self, id: &str, session: &str, daemon: &str) -> bool {
+        let here = self.agents.daemon().unwrap_or_default();
+        match self.agents.session_on(daemon, session) {
+            Ok(None) => false,
+            Ok(Some(s)) if matches!(s.status, SessionStatus::Running | SessionStatus::Waiting) => {
+                self.sub_on_other_daemon(id, daemon);
+                true
+            }
+            Ok(Some(s)) if matches!(s.status, SessionStatus::Ready | SessionStatus::Idle) => {
+                let floor = self.state.sub(id).map_or(0, |(_, sub)| sub.floor);
+                let report = match self.agents.events_on(daemon, session, floor) {
+                    Ok(events) => {
+                        let (replies, _, _) = super::children::ended_replies(&events);
+                        replies
+                            .last()
+                            .cloned()
+                            .unwrap_or_else(|| super::children::NO_REPLY_TEXT.to_owned())
+                    }
+                    Err(e) => format!("(its report could not be read: {e})"),
+                };
+                (self.log)(&format!(
+                    "subagent {id} finished on acpmux {daemon} while this host ran on {here}"
+                ));
+                self.sub_done(id, report, false, None, None);
+                true
+            }
+            Ok(Some(s)) => {
+                self.sub_done(
+                    id,
+                    format!(
+                        "(stopped without a report: its session is {:?} on acpmux {daemon})",
+                        s.status
+                    ),
+                    false,
+                    None,
+                    None,
+                );
+                true
+            }
+            Err(e) => {
+                // Unreadable now: kept, and read again at the next connect.
+                (self.log)(&format!(
+                    "subagent {id} on acpmux {daemon}: {e}; kept at work"
+                ));
+                true
+            }
+        }
+    }
+
+    /// Subagent `id` runs on acpmux `daemon`, not this host's: kept at work,
+    /// and the Chief hears it once per host run (never "gone"), so it neither
+    /// tells the person the work was lost nor starts it again.
+    fn sub_on_other_daemon(&mut self, id: &str, daemon: &str) {
+        let here = self.agents.daemon().unwrap_or_default();
+        if self.on_other_daemon.insert(id.to_owned()) {
+            (self.log)(&format!(
+                "subagent {id} runs on acpmux {daemon}, not this host's {here}: still at work, not gone"
+            ));
+            self.trace.emit(
+                "subagent.other_daemon",
+                json!({"id": id, "daemon": daemon, "here": here}),
+            );
+            self.queue(
+                format!(
+                    "[{id}] runs on another acpmux daemon ({daemon}) than this Chief host's ({here}): it is not gone and still at work; its report comes once the Chief host runs on that daemon again. Do not start its task again."
+                ),
+                Source::Note,
+            );
+        }
     }
 
     /// The live cap: `control cap` (0: none) over the env's.

@@ -67,6 +67,15 @@ first=$(sed -n 1p "$TMP/paths"); second=$(sed -n 2p "$TMP/paths")
 [[ ! -e "$TMP/existed" ]] || fail "a run started on a DerivedData that held earlier build state"
 [[ ! -e "$first" && ! -e "$second" ]] || fail "a run left its DerivedData behind"
 
+# 1b. In a fleet step (CI_JOB_DIR set) the fresh DerivedData goes in the step's job directory on the work
+#     volume, not in its TMPDIR, a small disk image per step (lib/build-scratch.sh; four Release compile steps
+#     ran out of space there on 2026-12-02), and is still removed.
+reset; mkdir -p "$TMP/work/jobs/j1"
+run CMUX_CI_WORK_ROOT="$TMP/work" CI_JOB_DIR="$TMP/work/jobs/j1" || fail "fleet run exited $?"
+fleet=$(sed -n 1p "$TMP/paths")
+[[ "$fleet" == "$TMP/work/jobs/j1/cmux-scheme-compile."* ]] || fail "fleet DerivedData $fleet is not in the job directory"
+[[ ! -e "$fleet" ]] || fail "a fleet run left its DerivedData behind"
+
 # 2. A failed fresh build keeps its status, removes its DerivedData and does
 #    not retry: a fresh directory has no stale modules to clear.
 reset

@@ -8,7 +8,7 @@
 // The two per-chat maps the ladder replaced still read: a chat the old Presentation menu put in
 // Messages is at Messages, else its old Transcript View carries over, else a chat set to Transcript
 // is at Normal. A new pick writes only the new map, which wins over both.
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { DETAIL_KEY, isChatDetail, isTranscriptView, type ChatDetail } from "../chatDetail";
 import { changeChatDisplay, defaultChatDetail, useDefaultChatDetail } from "../chatDisplay";
 
@@ -191,6 +191,42 @@ export function setChatDetail(sessionId: string, level: ChatDetail): void {
   notify();
 }
 
+/// Each chat's level before Show Verbose Transcript put it at Verbose: its own level, or undefined when
+/// it followed the default. Memory only: a reload returns a Verbose chat to the default.
+const beforeVerbose = new Map<string, ChatDetail | undefined>();
+
+/// Show Verbose Transcript (palette, `agentPane.toggleVerboseTranscript`; Claude Code's Ctrl-O): puts
+/// the chat at Verbose, or, already there, back where it was before (else on the default, Normal when
+/// the default is Verbose). Returns the chat's level after.
+/// Leo, 2026-12-03: "why dont we have verbose mode for claude code/the transcript".
+export function toggleVerbose(sessionId: string): ChatDetail {
+  if (chatDetailOf(sessionId) !== "verbose") {
+    beforeVerbose.set(sessionId, load().get(sessionId));
+    setChatDetail(sessionId, "verbose");
+    return "verbose";
+  }
+  const before = beforeVerbose.get(sessionId);
+  beforeVerbose.delete(sessionId);
+  if (before && before !== "verbose") setChatDetail(sessionId, before);
+  else if (defaultChatDetail() === "verbose") setChatDetail(sessionId, "normal");
+  else {
+    write(sessionId, undefined);
+    notify();
+  }
+  return chatDetailOf(sessionId);
+}
+
+/// The page command `toggleVerboseTranscript` (pane/paneSnapshot.ts dispatches it as a window event)
+/// toggles the chat on screen.
+export function useVerboseToggleCommand(sessionId: string | undefined): void {
+  useEffect(() => {
+    if (!sessionId) return;
+    const toggle = () => void toggleVerbose(sessionId);
+    window.addEventListener("cmux-acpmux-toggleVerboseTranscript", toggle);
+    return () => window.removeEventListener("cmux-acpmux-toggleVerboseTranscript", toggle);
+  }, [sessionId]);
+}
+
 /// "Make … the default": every chat without a level of its own shows `level`, this one included (it
 /// follows the default from now on). Normal is the setting's default, so it removes the key.
 export function makeChatDetailDefault(sessionId: string | undefined, level: ChatDetail): void {
@@ -203,6 +239,7 @@ export function makeChatDetailDefault(sessionId: string | undefined, level: Chat
 /// Test and gallery reset: every chat follows the default again.
 export function resetChatDetails(): void {
   own = new Map();
+  beforeVerbose.clear();
   ownEntries = new Map();
   unsaved.clear();
   try {

@@ -249,6 +249,8 @@ final class SendLaterHeaderCell: UICollectionViewCell {
     static let reuseID = "sendLaterHeader"
     static let height: CGFloat = 32
     let button = UIButton(type: .custom)
+    /// The transcript's horizontal safe-area insets: the button stays inside the safe band.
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -269,7 +271,7 @@ final class SendLaterHeaderCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        button.frame = contentView.bounds.inset(by: UIEdgeInsets(top: 10, left: 16, bottom: 4, right: 16))
+        button.frame = contentView.bounds.inset(by: UIEdgeInsets(top: 10, left: 16 + safeSides.left, bottom: 4, right: 16 + safeSides.right))
     }
 }
 
@@ -300,7 +302,8 @@ final class SendLaterTimePickerController: UIViewController {
         picker.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(picker)
         NSLayoutConstraint.activate([
-            picker.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            // The sheet's safe band (a Duo's vertical system bar is on one side).
+            picker.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             picker.topAnchor.constraint(equalTo: view.topAnchor, constant: 24),
         ])
         if let sheet = sheetPresentationController {
@@ -376,7 +379,6 @@ extension ConversationViewController {
         let failed = store.message(rowID: rowID)?.delivery?.isFailed == true
         var actions: [UIMenuElement] = []
         if failed {
-            // retry-prompt-ok: re-sends a scheduled message
             actions.append(UIAction(title: String(localized: "conversation.retry.tryAgain", defaultValue: "Try Again", bundle: .module), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
                 self?.store.retryScheduled(rowID: rowID)
             })

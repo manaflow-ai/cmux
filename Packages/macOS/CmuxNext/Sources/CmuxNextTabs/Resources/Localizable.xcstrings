@@ -27,6 +27,32 @@
         "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "分頁最大寬度 %@ pt"}}
       }
     },
+    "tabs.playground.section.tabColors": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Tab Colors"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "タブの色"}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "ألوان العلامات"}},
+        "bs": {"stringUnit": {"state": "needs_review", "value": "Boje kartica"}},
+        "da": {"stringUnit": {"state": "needs_review", "value": "Fanefarver"}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "Tabfarben"}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "Colores de pestañas"}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "Couleurs des onglets"}},
+        "it": {"stringUnit": {"state": "needs_review", "value": "Colori delle schede"}},
+        "km": {"stringUnit": {"state": "needs_review", "value": "ពណ៌ផ្ទាំង"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "탭 색상"}},
+        "nb": {"stringUnit": {"state": "needs_review", "value": "Fanefarger"}},
+        "pl": {"stringUnit": {"state": "needs_review", "value": "Kolory kart"}},
+        "pt-BR": {"stringUnit": {"state": "needs_review", "value": "Cores das abas"}},
+        "ru": {"stringUnit": {"state": "needs_review", "value": "Цвета вкладок"}},
+        "th": {"stringUnit": {"state": "needs_review", "value": "สีแท็บ"}},
+        "tr": {"stringUnit": {"state": "needs_review", "value": "Sekme renkleri"}},
+        "uk": {"stringUnit": {"state": "needs_review", "value": "Кольори вкладок"}},
+        "vi": {"stringUnit": {"state": "needs_review", "value": "Màu tab"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "标签页颜色"}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "分頁顏色"}}
+      }
+    },
     "tabs.playground.section.tabMaxWidth": {
       "extractionState": "manual",
       "localizations": {

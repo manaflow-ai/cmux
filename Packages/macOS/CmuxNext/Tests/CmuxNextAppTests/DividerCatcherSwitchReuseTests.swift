@@ -8,7 +8,7 @@ import Testing
 /// workspace's overlay plane (its divider areas leave) and adopts the new one's (other divider ids) in the same turn,
 /// so every switch closed the old divider's catcher panel and made a new window for the new divider. The panels are
 /// reused across divider ids: a switch moves a panel, it makes no window.
-@Suite(.serialized, .closesItsWindows)
+@Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 @MainActor struct DividerCatcherSwitchReuseTests {
     /// A page window over the whole window, as the Chromium fork adds one: only an area a page covers gets a panel.
     static func page(over window: NSWindow) -> NSWindow {

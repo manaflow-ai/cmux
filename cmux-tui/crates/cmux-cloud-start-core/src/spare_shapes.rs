@@ -106,6 +106,17 @@ pub fn warm_home_command(shapes: &[Shape]) -> String {
 /// [`warm_home_command`], first writing the person's `setup` files
 /// ([`crate::spare_setup::read`]) as the same user, so the agents it warms start with them.
 pub fn warm_home_command_with(shapes: &[Shape], setup: &[crate::spare_setup::SetupFile]) -> String {
+    warm_home_command_for(shapes, setup, None)
+}
+
+/// [`warm_home_command_with`], also naming the explicit Claude auth choice (`"team"` or `"own"`)
+/// a home chat will send on `session/new`, so the warmed Claude matches its `PoolKey.auth`. Falls
+/// back to the plain command when an older machine's `cmux-tui` predates the flag.
+pub fn warm_home_command_for(
+    shapes: &[Shape],
+    setup: &[crate::spare_setup::SetupFile],
+    claude_auth: Option<&str>,
+) -> String {
     let lines = crate::spare_setup::write_lines(setup);
     let write = if lines.is_empty() {
         String::new()
@@ -121,11 +132,23 @@ pub fn warm_home_command_with(shapes: &[Shape], setup: &[crate::spare_setup::Set
             None => format!(" --shape {}", quote(&s.harness)),
         })
         .collect();
+    let auth_flag = match claude_auth {
+        Some("team") => Some("--claude-team-route"),
+        Some("own") => Some("--claude-machine-login"),
+        _ => None,
+    };
+    let warm = match auth_flag {
+        Some(flag) => format!(
+            "\"$@\" \"$c\" acp --json warm-home --wait{args} {flag} 2>/dev/null; \
+             rc=$?; [ \"$rc\" = 2 ] && \"$@\" \"$c\" acp --json warm-home --wait{args} 2>/dev/null"
+        ),
+        None => format!("\"$@\" \"$c\" acp --json warm-home --wait{args} 2>/dev/null"),
+    };
     format!(
         "c=/home/cmux/.cmux/bin/cmux-tui; [ -x \"$c\" ] || c=cmux-tui; \
 if [ \"$(id -u)\" = 0 ] && id cmux >/dev/null 2>&1; then \
 set -- setpriv --reuid=cmux --regid=cmux --init-groups env HOME=/home/cmux USER=cmux LOGNAME=cmux; \
-else set --; fi; {write}\"$@\" \"$c\" acp --json warm-home --wait{args} 2>/dev/null; true"
+else set --; fi; {write}{warm}; true"
     )
 }
 
@@ -221,5 +244,30 @@ mod tests {
         assert!(cmd.contains("--shape 'codex:it'\\''s' 2>/dev/null"), "{cmd}");
         assert!(!cmd.contains("bad id") && !cmd.contains("'x"), "{cmd}");
         assert!(enabled(None) && enabled(Some("1")) && !enabled(Some(" Off ")));
+    }
+
+    #[test]
+    fn warm_home_claude_auth_emits_flag_with_old_vm_fallback() {
+        let shape = [Shape { harness: "claude".into(), preset: None, model: None }];
+        let team = warm_home_command_for(&shape, &[], Some("team"));
+        assert!(
+            team.contains(
+                "\"$@\" \"$c\" acp --json warm-home --wait --shape 'claude' --claude-team-route \
+                 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] && \"$@\" \"$c\" acp --json warm-home --wait \
+                 --shape 'claude' 2>/dev/null; true"
+            ),
+            "{team}"
+        );
+        let own = warm_home_command_for(&[], &[], Some("own"));
+        assert!(
+            own.contains(
+                "\"$@\" \"$c\" acp --json warm-home --wait --claude-machine-login 2>/dev/null; \
+                 rc=$?; [ \"$rc\" = 2 ] && \"$@\" \"$c\" acp --json warm-home --wait \
+                 2>/dev/null; true"
+            ),
+            "{own}"
+        );
+        assert_eq!(warm_home_command_for(&shape, &[], None), warm_home_command(&shape));
+        assert_eq!(warm_home_command_for(&shape, &[], Some("other")), warm_home_command(&shape));
     }
 }

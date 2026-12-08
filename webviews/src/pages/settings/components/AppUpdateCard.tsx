@@ -11,10 +11,51 @@ import type { AppUpdateAction, AppUpdateState, PreviousBuild } from "../ops";
 import { ActionRow } from "./ActionRow";
 import { PreviousBuildRow } from "./PreviousBuildRow";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
+import { useColorScheme } from "../colorScheme";
+import iconDebug from "../assets/app-icon-debug.png";
+import iconNightly from "../assets/app-icon-nightly.png";
+import iconRC from "../assets/app-icon-rc.png";
+import iconStableDark from "../assets/app-icon-stable-dark.png";
+import iconStableLight from "../assets/app-icon-stable.png";
 
-export function AppUpdateCard() {
+type AppIconChannel = "nightly" | "rc" | "dev" | "stable";
+
+function detectChannel(status: string, channelSetting: unknown, devBuild: boolean | undefined): AppIconChannel {
+  const s = status.toLowerCase();
+  const c = typeof channelSetting === "string" ? channelSetting.toLowerCase() : "";
+  if (devBuild || /\bdev\b/.test(s)) return "dev";
+  if (/\brc\b/.test(s) || s.includes("release candidate")) return "rc";
+  if (s.includes("nightly")) return "nightly";
+  if (c === "nightly" || c === "canary") return "nightly";
+  if (c === "rc") return "rc";
+  if (c === "dev") return "dev";
+  return "stable";
+}
+
+function appIconFor(channel: AppIconChannel, colorScheme: "light" | "dark"): string {
+  if (channel === "nightly") return iconNightly;
+  if (channel === "rc") return iconRC;
+  if (channel === "dev") return iconDebug;
+  return colorScheme === "dark" ? iconStableDark : iconStableLight;
+}
+
+function parseHeroHeading(
+  status: string,
+  channel: AppIconChannel,
+): { title: string; version: string | null; upToDate: boolean } {
+  const match = /^You have\s+(.+)$/i.exec(status.trim());
+  if (!match) return { title: status, version: null, upToDate: false };
+  const version = match[1]!.replace(/\.$/, "");
+  const title =
+    channel === "nightly" ? "cmux Nightly" : channel === "rc" ? "cmux RC" : channel === "dev" ? "cmux Dev" : "cmux";
+  return { title, version, upToDate: true };
+}
+
+export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
   const store = useStore();
   const { host } = useSettingsState();
+  const colorScheme = useColorScheme();
+  const channelSetting = useRowState("updates.channel").value;
   const [running, setRunning] = useState<AppUpdateAction | null>(null);
   const state = host?.app_update;
   const [previous, setPrevious] = useState<PreviousBuild | null>(null);
@@ -41,6 +82,85 @@ export function AppUpdateCard() {
     setRunning(null);
   };
   const progress = state.progress;
+  const lastUpdated = state.schedule?.find((line) => !/next/i.test(line.id) && !/next check/i.test(line.label));
+
+  if (embedded) {
+    const channel = detectChannel(state.status, channelSetting, host?.dev_build);
+    const hero = parseHeroHeading(state.status, channel);
+    const statusDetail = state.detail || (hero.upToDate ? "Up to date" : null);
+    const appIconSrc = appIconFor(channel, colorScheme);
+    return (
+      <div
+        className={fade ? `update-hero-block ${LOAD_FADE_CLASS}` : "update-hero-block"}
+        data-card="app-update"
+        data-phase={state.phase}
+      >
+        <div className="update-hero">
+          <div className="update-meta">
+            <div className="app-badge" data-channel={channel} aria-hidden="true">
+              <img className="app-badge-icon" src={appIconSrc} alt="" width={40} height={40} draggable={false} />
+            </div>
+            <div className="update-meta-text">
+              <div className="row-title update-hero-title">
+                <span>{hero.title}</span>
+                {hero.version && <span className="ver-pill">{hero.version}</span>}
+              </div>
+              {(statusDetail || lastUpdated) && (
+                <div className="row-help update-hero-sub">
+                  {statusDetail && <span>{statusDetail}</span>}
+                  {statusDetail && lastUpdated && <span aria-hidden="true"> · </span>}
+                  {lastUpdated && (
+                    <span>
+                      {`${lastUpdated.label} `}
+                      <span data-app-update-schedule={lastUpdated.id}>{lastUpdated.value}</span>
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="row-control update-hero-actions">
+            {state.actions.map((action, index) => {
+              const primary = action.prominent || (index === 0 && action.id !== "cancel_download");
+              return (
+                <Button
+                  variant={primary ? "solid" : "subtle"}
+                  key={action.id}
+                  type="button"
+                  className={primary ? "button app-update-primary" : "button"}
+                  data-app-update={action.id}
+                  disabled={running !== null}
+                  onClick={() => void run(action.id)}
+                >
+                  {action.title}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
+        {progress !== undefined && (
+          <div className="app-update-progress-row">
+            <progress
+              className="app-update-progress"
+              data-app-update-progress=""
+              max={100}
+              {...(progress === null ? {} : { value: Math.round(progress * 100) })}
+              aria-label={state.status}
+            />
+          </div>
+        )}
+        {state.prs && state.prs.groups.length > 0 && <AppUpdatePullRequests prs={state.prs} />}
+        {previousOn && previous && (
+          <PreviousBuildRow
+            previous={previous}
+            busy={running !== null}
+            onGoBack={(build) => store.goBackToPreviousBuild(build)}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <section className={fade ? `group ${LOAD_FADE_CLASS}` : "group"} data-card="app-update" data-phase={state.phase}>
       <h3 className="group-title">{state.title}</h3>
@@ -79,13 +199,13 @@ export function AppUpdateCard() {
             onGoBack={(build) => store.goBackToPreviousBuild(build)}
           />
         )}
-        {state.schedule?.map((line) => (
-          <ActionRow key={line.id} title={line.label} help="">
-            <span className="text-detail text-muted" data-app-update-schedule={line.id}>
-              {line.value}
+        {lastUpdated && (
+          <ActionRow key={lastUpdated.id} title={lastUpdated.label} help="">
+            <span className="text-detail text-muted" data-app-update-schedule={lastUpdated.id}>
+              {lastUpdated.value}
             </span>
           </ActionRow>
-        ))}
+        )}
       </div>
     </section>
   );

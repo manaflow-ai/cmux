@@ -190,8 +190,15 @@ pub fn settle(home: &Path, to: &str, rows: &[Row]) -> Option<Value> {
     let lost = last.get("turnsLost").and_then(Value::as_u64).unwrap_or(0);
     let handed = last.get("turnsHandedOver").and_then(Value::as_u64).unwrap_or(0);
     let names = last.get("lost").map(Value::to_string).unwrap_or_default();
+    // Past the named sessions nothing was checked: "kept every turn" is said only of a restart
+    // whose every turn was checked (tools reading this line count such a restart as cutting none).
+    let unchecked = last.get("turnsUnchecked").and_then(Value::as_u64).unwrap_or(0);
     if lost > 0 {
         tracing::warn!("the restart before this start cut {lost} turn(s): {names}");
+    } else if unchecked > 0 {
+        tracing::warn!(
+            "the restart before this start kept the {handed} turn(s) it checked; {unchecked} more were not checked"
+        );
     } else {
         tracing::info!("the restart before this start kept every turn ({handed} handed over)");
     }

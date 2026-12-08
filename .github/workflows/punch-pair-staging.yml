@@ -36,7 +36,7 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || fromJSON(vars.RUNNER_POOLS).macos_26) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 75
     steps:
       # A reused self-hosted workspace can hold an earlier job's read-only Go module cache, and actions/checkout
@@ -148,3 +148,4 @@ jobs:
           path: |
             ${{ runner.temp }}/punch-pair/punch-pair.json
             ${{ runner.temp }}/punch-pair/punch-lines.txt
+          retention-days: 3  # retention-class: report

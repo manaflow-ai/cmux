@@ -9,7 +9,7 @@ name: Tailnet stable node move (real staging VMs)
 # Both VMs are logged out and deleted in the script's cleanup and again in the always() step below; leftovers
 # older than 3 h are swept by the next run.
 #
-# Secrets: the staging agent test account in cmux-next-vm-image-dev (as cloud-chief-start.yml). Same-repo pull
+# Secrets: the staging agent test account in cmux-next-vm-image-dev (as cloud-journey-pr.yml). Same-repo pull
 # requests only; without the pair the job fails, never skips.
 
 on:

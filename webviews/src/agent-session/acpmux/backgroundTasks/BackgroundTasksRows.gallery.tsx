@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures (agents, commands, their output), not shipped UI.
 // The Background tasks panel as a tab of its own, redesigned (Leo, 2026-11-24: "this bugged? or had an
-// ultra slow load. and looked like ass ... there is no delineation between subagents and tool calls").
+// ultra slow load. and looked bad ... there is no delineation between subagents and tool calls").
 // No title (the tab says it), one list of rows on one grid (Lucas, 2026-11-28): agents and commands
 // told apart by a leading glyph, a command opening in place to its command and output, Copy output and
 // Clear finished only on hover, and a drill-in on the same grid with no empty spinner row.

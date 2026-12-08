@@ -57,12 +57,14 @@ def make_holder(prefix: str, repo: Path | str | None = None) -> Path:
 
 
 def term_runs_cleanup() -> None:
-    """SIGTERM (a timeout, `wt push`'s group kill, a closed session) raises SystemExit so finally blocks remove the
-    worktrees. Only from the main thread; a no-op elsewhere."""
-    try:
-        signal.signal(signal.SIGTERM, lambda _signo, _frame: (_ for _ in ()).throw(SystemExit(143)))
-    except ValueError:
-        pass
+    """SIGTERM (a timeout, `wt push`'s group kill, a cancelled job) and SIGHUP (a closed session or terminal) raise
+    SystemExit so finally blocks remove the worktrees; Python's default for both dies with no cleanup. Only from the
+    main thread; a no-op elsewhere. SIGKILL still leaks: sweep() below."""
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            signal.signal(number, lambda signo, _frame: (_ for _ in ()).throw(SystemExit(128 + signo)))
+        except ValueError:
+            return
 
 
 def sweep(prefix: str, repo: Path | str | None = None, grace_seconds: float = 600.0,

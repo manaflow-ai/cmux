@@ -51,6 +51,8 @@ extension TabContentCache {
         }
     }
 
+    func forgetPagePicture(_ key: String, kept: Bool = false) { pageThumbnails.remove(key); pageThumbnailVersions[key] = nil; pageThumbnailURLs[key] = nil; if kept { pageFrames?.remove(key) } } // kept: the tab stays (its page navigated past the picture), so its copy on disk (the next launch's card) goes too
+
     /// The page's picture is of its version now (`BrowserTabState.pictureVersion`) and still cached.
     func pagePictureIsCurrent(_ entry: BrowserEntry, key: String) -> Bool {
         pageThumbnails.image(for: key) != nil && pageThumbnailVersions[key] == entry.tab.state.pictureVersion
@@ -63,14 +65,14 @@ extension TabContentCache {
         return await finishPageCapture(request, key: key, accepts: accepts)
     }
 
-    /// Asks the engine for `entry`'s picture in this turn, at most one per page at a time (`version`, `url`: the page's then).
-    private func beginPageCapture(_ entry: BrowserEntry, key: String) -> (request: BrowserPictureRequest, version: Int, url: String?)? {
+    /// Asks the engine for `entry`'s picture in this turn, at most one per page at a time (`version`, `url`, `commits`: the page's then; no `url` while a navigation is provisional, whose address is not the pictured page's; `commits` only for a page pictured while shown, `onNewDocument`).
+    private func beginPageCapture(_ entry: BrowserEntry, key: String) -> (request: BrowserPictureRequest, version: Int, url: String?, commits: Int?)? {
         guard pageCapturesInFlight.insert(key).inserted else { return nil }
-        return (entry.tab.beginThumbnail(), entry.tab.state.pictureVersion, entry.tab.state.url?.absoluteString)
+        let state = entry.tab.state; return (entry.tab.beginThumbnail(), state.pictureVersion, state.isWaiting ? nil : state.url?.absoluteString, entry.tab.picturesAtHide ? nil : state.commits)
     }
 
     /// Awaits a capture ``beginPageCapture(_:key:)`` started, under the capture deadline, and keeps it when `accepts`.
-    private func finishPageCapture(_ capture: (request: BrowserPictureRequest, version: Int, url: String?), key: String, accepts: @escaping () -> Bool) async -> CGImage? {
+    private func finishPageCapture(_ capture: (request: BrowserPictureRequest, version: Int, url: String?, commits: Int?), key: String, accepts: @escaping () -> Bool) async -> CGImage? {
         defer { pageCapturesInFlight.remove(key) }
         let version = capture.version, budget = pageCaptureDeadline
         guard let image = try? await ControlDeadline.shared.run(method: "preview.capture", deadline: .now + budget, { @MainActor in
@@ -78,14 +80,13 @@ extension TabContentCache {
         }) else { return nil }
         let fitted = await PreviewImageCache.fit(image, PreviewImageCache.pagePixelSize)
         let blank = await ThumbnailStats.measure(fitted)?.isBlank == true
-        guard accepts() else { return nil }
+        guard accepts(), capture.commits == nil || browsers[key]?.tab.state.commits == capture.commits else { return nil } // no new document since it was asked: one may have dropped the picture (`onNewDocument`), and this one, maybe of the page it left, never comes back
         // Kept compressed, once per tab, for the tab's life: a hibernated Chromium tab wakes to it (fork API 24 pictures
         // no hidden page); decoded 640 px pictures in the 16 MB budget kept only about 14 pages' (fleet e2fb152d, 05f0ba3c).
         pageThumbnails.insertCompressingLater(fitted, for: key)  // nobody who waits for this picture waits for its encode
         pageThumbnailVersions[key] = blank ? nil : version; pageThumbnailURLs[key] = blank ? nil : capture.url
         if !blank {
             keepFrameOnDisk(image, for: key) // also the picture the next launch shows first
-            phonePictures?.offerThumbnail(image, tab: key)
         }
         return image
     }
@@ -126,7 +127,8 @@ extension TabContentCache {
     func restoringStandIn(_ tab: TabModel, url: URL?) -> DeferredBrowserTab? {
         guard !browserTabs.wasOpenedHere(tab), browsers[tab.id] == nil else { return nil }
         let page = DeferredBrowserTab(id: BrowserTabID(rawValue: tab.id), engine: .cef, profile: browserProfile?(tab.id) ?? .default, url: url,
-                                      title: tab.titleText.isEmpty ? nil : tab.titleText, restoresPage: true, siteZoom: cef.stores.siteZoom)
+                                      title: tab.titleText.isEmpty ? nil : tab.titleText, restoresPage: true,
+                                      siteZoom: cef.stores.siteZoom, siteChrome: cef.stores.siteChrome)
         install(page, for: tab.id)
         return page
     }

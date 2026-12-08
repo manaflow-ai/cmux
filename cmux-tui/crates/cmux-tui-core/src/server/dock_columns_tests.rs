@@ -5,6 +5,7 @@
 //! persists with the screen, and is restored by `undo-layout`.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 struct Wire {
     mux: Arc<Mux>,

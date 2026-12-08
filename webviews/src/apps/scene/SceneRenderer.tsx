@@ -4,11 +4,12 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type ReactNode,
+  useMemo,
   type RefObject,
   useLayoutEffect,
 } from "react";
@@ -22,7 +23,7 @@ import { SceneSymbol } from "./SceneSymbol";
 import { nodeChoreography } from "./nodeChoreography";
 import { SceneChoreography } from "./SceneChoreography";
 import { SceneParticles } from "./SceneParticles";
-import { loopStyle, trimRange, sceneTransitionKind, sceneTransitionVars } from "./motionProps";
+import { loopStyle, sceneTransitionKind, sceneTransitionVars, trimRange } from "./motionProps";
 import {
   SceneAppeared,
   SceneLeavingContext,
@@ -34,19 +35,20 @@ import {
 import { formatSceneDate, sceneDateStyle, useSceneNow, type SceneDateStyle } from "./sceneDate";
 import {
   sceneColor,
+  sceneGradient,
   sceneNumber,
-  sceneRecord,
   sceneStyle,
   sceneText,
   textStyle,
-  sceneGradient,
-  type SceneStyle,
   sceneGlass,
+  sceneRecord,
+  type SceneStyle,
 } from "./sceneStyle";
 import type { SceneNode, SceneStore } from "./store";
 import { currentMotionEnv, useSceneMotion, type MotionPart } from "./useSceneMotion";
 import "./scene.css";
 import { rangeDrag } from "../../ui/rangeRelease";
+import { SceneHostContext, sceneOpenTarget } from "./sceneHost";
 
 export type SceneDispatch = (node: string, event: string, payload?: unknown) => void;
 /** The embedding host resolves an app-relative bundle path to a trusted local resource URL.
@@ -185,6 +187,8 @@ function SceneTextField({
     <input
       ref={input}
       className="cmux-app-scene-field"
+      // `.font()`, `.weight()` and `.monospaced()` as a Text's (a console look's monospace field).
+      style={fieldStyle(node.props)}
       value={text}
       placeholder={sceneText(node.props.placeholder)}
       aria-label={sceneText(node.props.help) || sceneText(node.props.placeholder) || undefined}
@@ -314,6 +318,17 @@ function SceneSlider({ node, dispatch, disabled }: { node: SceneNode; dispatch: 
       }}
     />
   );
+}
+
+/** A TextField's own type: the font, weight and monospace a Text takes, never its line limit. */
+function fieldStyle(props: SceneNode["props"]): CSSProperties | undefined {
+  const { fontSize, fontWeight, fontStyle, fontFamily } = textStyle(props);
+  const style: CSSProperties = {};
+  if (fontSize !== undefined) style.fontSize = fontSize;
+  if (fontWeight !== undefined) style.fontWeight = fontWeight;
+  if (fontStyle !== undefined) style.fontStyle = fontStyle;
+  if (fontFamily !== undefined) style.fontFamily = fontFamily;
+  return Object.keys(style).length ? style : undefined;
 }
 
 /** A Text with `date` and `dateStyle`: formatted here and ticked by the shared clock (sceneDate.ts),
@@ -990,6 +1005,7 @@ const SceneNodeView = memo(function SceneNodeView({
   // A leaving node (and its subtree) draws from its last props, which the store keeps, until
   // its transition ends.
   const inLeaving = useContext(SceneLeavingContext);
+  const host = useContext(SceneHostContext);
   const leaving = own === true || inLeaving;
   const node = live ?? (leaving ? store.getDeparted(id) : undefined);
   const entering = useSceneEntering(store, node, scrolledIn?.(id) !== true);
@@ -1089,9 +1105,14 @@ const SceneNodeView = memo(function SceneNodeView({
       style.borderWidth = Math.max(0, sceneNumber(props.strokeWidth) ?? 1);
     }
   }
-  const tappable = props.onTap === true || node.type === "Button";
+  // `.opens(...)`: the host opens the chat or closed item through cmux's own path, as the person's
+  // click; with no host that opens, the node's own onTap runs.
+  const opens = sceneOpenTarget(props.opens);
+  const tappable = props.onTap === true || node.type === "Button" || (!!opens && !!host?.open);
   const tap = () => {
-    if (!disabled) dispatch(node.id, "tap");
+    if (disabled) return;
+    if (opens && host?.open) return host.open(opens);
+    dispatch(node.id, "tap");
   };
   const shared = {
     ref,

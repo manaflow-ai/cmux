@@ -1,7 +1,7 @@
 //! A peer chat no client here ever opened opens on its copy at once while its peer is down: the
 //! daemon read it ahead once a client here opened a peer chat (`hub/peer_snapshot/warm.rs`).
 //! Leo, 2026-10-30, on a remote machine's chat that opened on "peer_unreachable: ...
-//! (reconnecting, ...)": "AND IT DID IN FACT LOAD BUT TOOK 30+ FUCKING SECONDS".
+//! (reconnecting, ...)": "And it did in fact load but took 30+ SECONDS".
 //!
 //! Two hubs: B serves WebSocket and runs the chats, A mirrors B through a relay the test cuts.
 

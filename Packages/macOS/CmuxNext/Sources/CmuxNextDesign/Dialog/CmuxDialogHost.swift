@@ -208,6 +208,10 @@ public final class CmuxDialogOverlayHost: CmuxDialogHosting {
             options.anchor = place.region
             options.modalRegion = place.tab
             options.mouseRect = place.card
+        } else if case .window = scope {
+            // The card, not the dimmed region, is the overlay's own: a window image paints a page over
+            // the rest (WindowOverlayHost.inWindowOverlayRects). Clicks stay blocked window-wide (dims).
+            options.mouseRect = entry.dialog.cardRect
         }
         view.frame = NSRect(origin: .zero, size: options.anchor?.size ?? Self.appRegion(holding: entry.dialog.cardRect))
         entry.dialog.view = view
@@ -252,6 +256,10 @@ public final class CmuxDialogOverlayHost: CmuxDialogHosting {
                 guard let handle, let view, let region = Self.windowRegion(scope) else { return }
                 view.setFrameSize(region.size)
                 handle.update(anchor: region)
+            }
+            entry.dialog.onCardRect = { [weak handle, weak dialog = entry.dialog] in
+                guard let handle, let region = Self.windowRegion(scope) else { return }
+                handle.update(anchor: region, modalRegion: nil, mouseRect: dialog?.cardRect)
             }
         }
         entry.handle = handle

@@ -21,6 +21,13 @@
 //! (the routed operations) cannot vouch for that answer, so it reaches no
 //! Cloud VM's trust. The tab may already have a session.
 //!
+//! The Mac app's own tab (`app_host`, `agent-session-trust-app-tab-v1`): with
+//! `app_host` the tab is one of that app's (`install:<id>`), exactly the tabs
+//! an `agent-session-start` with that `app_host` reaches, bound or not. A
+//! phone's Trust Folder then lands in the acpmux that start reads trust from
+//! (this daemon's), on the same line as the start, so the start that follows
+//! the person's answer finds it.
+//!
 //! Folder rule, as for a chat on the Mac (`workspace.agent_start.get`): a
 //! trust answer for `/` or a folder above this user's home folder is refused
 //! (`agent_session.above_home`), and the home folder itself is trusted only
@@ -35,14 +42,19 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::agent_session_start::app_tab::{app_host_valid, app_tab_startable};
 use super::agent_session_start::{connect, store_host, vm_word};
 use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
 use crate::mux::Mux;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 
 pub const AGENT_SESSION_TRUST_CAPABILITY: &str = "agent-session-trust-v1";
 /// `vm_kind` on `agent-session-trust`, as on `agent-session-start`.
 pub const AGENT_SESSION_TRUST_VM_KIND_CAPABILITY: &str = "agent-session-trust-vm-kind-v1";
+/// `app_host` on `agent-session-trust`: the Mac app's own tab, as on `agent-session-start`.
+pub const AGENT_SESSION_TRUST_APP_TAB_CAPABILITY: &str = "agent-session-trust-app-tab-v1";
 
 const MAX_CWD_BYTES: usize = 4096;
 const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -83,6 +95,10 @@ pub(super) struct TrustParams {
     /// explicit `null` is a word, and refuses).
     #[serde(default, deserialize_with = "crate::server::command_args::present_nullable")]
     vm_kind: Option<Option<String>>,
+    /// The Mac app whose own tab this is (`install:<id>`), as on
+    /// `agent-session-start` (`agent-session-trust-app-tab-v1`).
+    #[serde(default)]
+    app_host: Option<String>,
 }
 
 impl TrustParams {
@@ -95,6 +111,7 @@ impl TrustParams {
                 .level
                 .as_deref()
                 .is_none_or(|level| matches!(level, "trusted" | "untrusted" | "unknown"))
+            && self.app_host.as_deref().is_none_or(app_host_valid)
     }
 }
 
@@ -114,7 +131,7 @@ pub(super) fn trust(
     if let Err(refusal) = mux.agent_host_gate(client, vm_word(&params.vm_kind)) {
         return refuse(writer, id, refusal);
     }
-    if !own_agent_tab(mux, params.surface) {
+    if !trust_tab(mux, params.surface, params.app_host.as_deref()) {
         return refuse(writer, id, Refusal::UnknownTab);
     }
     let Some(slot) = CallSlot::take() else {
@@ -138,6 +155,18 @@ pub(super) fn trust(
         return refuse(writer, id, Refusal::Limit);
     }
     true
+}
+
+/// The tab a trust call answers for: with `app_host`, an agent tab of that
+/// app's, bound or not (the tabs an app tab start reaches, whose bound refusal
+/// names the session to attach to); else an agent tab of this store.
+fn trust_tab(mux: &Mux, surface: SurfaceId, app_host: Option<&str>) -> bool {
+    match app_host {
+        Some(app_host) => {
+            matches!(app_tab_startable(mux, surface, app_host), Ok(_) | Err((Refusal::Bound, _)))
+        }
+        None => own_agent_tab(mux, surface),
+    }
 }
 
 /// True when `surface` is an agent tab whose record names this store.
@@ -294,8 +323,9 @@ pub(super) fn routed(
     // A page cannot prove the person chose the home folder first (Use Home
     // Folder), and one confirmed click must never trust a whole home folder:
     // a page never trusts it (home_rule refuses it without home_confirmed).
-    // Nor can it vouch for the Cloud API's answer: no `vm_kind` from a page.
-    if params.home_confirmed || params.vm_kind.is_some() {
+    // Nor can it vouch for the Cloud API's answer: no `vm_kind` from a page;
+    // nor name an app's tab: `app_host` is the app tab start's carrier's.
+    if params.home_confirmed || params.vm_kind.is_some() || params.app_host.is_some() {
         return Err(fail(Refusal::BadRequest));
     }
     if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
@@ -332,3 +362,7 @@ fn run(mux: &Mux, socket: &std::path::Path, params: &TrustParams) -> Result<Valu
 #[cfg(test)]
 #[path = "agent_session_trust_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "agent_session_trust_app_tab_tests.rs"]
+mod app_tab_tests;

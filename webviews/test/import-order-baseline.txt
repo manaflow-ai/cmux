@@ -94,11 +94,9 @@ src/agent-session/acpmux/conversation/NoticeRow.test.tsx
 src/agent-session/acpmux/conversation/PendingAsks.test.tsx
 src/agent-session/acpmux/conversation/PendingSteer.test.tsx
 src/agent-session/acpmux/conversation/PreviewChip.test.tsx
-src/agent-session/acpmux/conversation/PromptCoachCard.test.tsx
 src/agent-session/acpmux/conversation/PromptDelivery.test.tsx
 src/agent-session/acpmux/conversation/RepoRecoveryCardFlow.test.tsx
 src/agent-session/acpmux/conversation/RevealedMarkdown.test.tsx
-src/agent-session/acpmux/conversation/RewindButton.test.tsx
 src/agent-session/acpmux/conversation/RowGrammar.test.tsx
 src/agent-session/acpmux/conversation/RunElsewhere.test.tsx
 src/agent-session/acpmux/conversation/RunScroll.test.tsx
@@ -218,12 +216,10 @@ src/agent-session/acpmux/unsentPrompts.test.ts
 src/agent-session/acpmux/worktreeSetup.test.tsx
 src/apps/scene/SceneRenderer.test.tsx
 src/apps/scene/panels.test.tsx
-src/browser-chrome/cookie-import/CookieImportCard.test.tsx
 src/devkit/firstUserJourney/rules.test.ts
 src/diff-viewer/PlainEnglishView.test.tsx
 src/find/FindBar.test.tsx
 src/glass-host/glassHost.test.ts
-src/pages/cloud-progress/cloudProgress.test.tsx
 src/pages/cloud/CloudPage.archives.test.tsx
 src/pages/cloud/CloudPage.atLimit.test.tsx
 src/pages/cloud/CloudPage.loading.test.tsx
@@ -449,7 +445,6 @@ test/user-message-actions.test.tsx
 test/waiting-on-you-row-renders.test.tsx
 test/woken-turn-gap.test.ts
 src/agent-session/acpmux/AutoWhere.test.tsx
-src/agent-session/acpmux/ComposerStatusDot.test.tsx
 src/agent-session/acpmux/PaletteMenu.keyStyle.test.tsx
 src/agent-session/acpmux/PerfPanel.test.tsx
 src/agent-session/acpmux/SlashMenu.test.tsx

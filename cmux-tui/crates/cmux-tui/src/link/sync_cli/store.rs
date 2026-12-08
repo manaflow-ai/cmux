@@ -666,28 +666,52 @@ pub(super) fn take_handoff(stdin: &mut dyn std::io::BufRead) -> anyhow::Result<(
     Ok(())
 }
 
-/// Splits `manifest` into pieces, uploads the ones the store lacks and registers the revision's
-/// tree as the root of `pair`, so a resume or a second session reads the listing from the store.
-pub(super) fn publish(
-    manifest: &cmux_projection::manifest::Manifest,
+/// Streaming variant of [`publish_catalog`] over a disk-backed
+/// [`super::project::catalog::Catalog`]: splits one piece at a time and flushes missing uploads in
+/// bounded batches so publishing a multi-million-entry listing keeps memory bounded instead of
+/// cloning every entry and piece.
+pub(super) fn publish_catalog(
+    catalog: &super::project::catalog::Catalog,
     pair: &str,
 ) -> anyhow::Result<Published> {
+    const PUBLISH_BATCH: usize = 64;
     let config = configured().ok_or_else(|| anyhow!("no store is configured"))?;
     let client = Client::new(config)?;
-    let split = cmux_projection::revision::split(manifest)?;
-    let tree = split.tree();
+    let mut batch: Vec<(String, Vec<u8>)> = Vec::with_capacity(PUBLISH_BATCH);
+    let mut sent = 0u64;
+
+    let flush_batch = |client: &Client,
+                       batch: &mut Vec<(String, Vec<u8>)>,
+                       sent: &mut u64|
+     -> anyhow::Result<()> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let hashes: Vec<String> = batch.iter().map(|(sha, _)| sha.clone()).collect();
+        let missing = client.missing(&hashes)?;
+        let pending: Vec<(String, Vec<u8>)> =
+            batch.drain(..).filter(|(sha, _)| missing.contains(sha)).collect();
+        if !pending.is_empty() {
+            *sent = sent.saturating_add(client.put_blobs(pending)?);
+        }
+        Ok(())
+    };
+
+    let summary = cmux_projection::revision::split_streaming(catalog, &mut |piece| {
+        batch.push((piece.sha256, piece.bytes));
+        if batch.len() >= PUBLISH_BATCH {
+            flush_batch(&client, &mut batch, &mut sent)?;
+        }
+        Ok(())
+    })?;
+    let tree = summary.tree();
     let tree_sha = cmux_projection::revision::sha256_hex(&tree);
-    let mut blobs: Vec<(String, Vec<u8>)> =
-        split.pieces.iter().map(|piece| (piece.sha256.clone(), piece.bytes.clone())).collect();
-    blobs.push((tree_sha.clone(), tree));
-    let hashes: Vec<String> = blobs.iter().map(|(sha, _)| sha.clone()).collect();
-    let missing = client.missing(&hashes)?;
-    blobs.retain(|(sha, _)| missing.contains(sha));
-    let sent = client.put_blobs(blobs)?;
+    batch.push((tree_sha.clone(), tree));
+    flush_batch(&client, &mut batch, &mut sent)?;
     client
         .runtime
         .block_on(client.json("/v1/sync/roots", json!({ "pair": pair, "tree": tree_sha })))?;
-    Ok(Published { root: split.root, sent, pieces: split.pieces.len() })
+    Ok(Published { root: summary.root, sent, pieces: summary.piece_hashes.len() })
 }
 
 /// What the machine fetches revision `root` with: the store's origin and a fresh read grant.

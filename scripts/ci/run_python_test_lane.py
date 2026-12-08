@@ -168,6 +168,11 @@ def recorded_seconds() -> dict[str, float]:
         return {}
 
 
+def concurrent_submit_order(paths: list[str], seconds: dict[str, float]) -> list[int]:
+    """Indices into `paths` ordered longest recorded runtime first, ties kept in registry order."""
+    return sorted(range(len(paths)), key=lambda i: (-seconds.get(paths[i], UNKNOWN_SECONDS), i))
+
+
 def report(result: Result) -> None:
     status = "ok" if result.returncode == 0 else f"FAILED (exit {result.returncode})"
     sys.stdout.write(f"==> {result.path} {status} in {result.seconds:.1f}s\n")
@@ -263,15 +268,20 @@ def main(argv: list[str]) -> int:
             report(result)
             results.append(result)
 
+        seconds = recorded_seconds()
+        order = concurrent_submit_order([path for path, _, _ in concurrent], seconds)
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            futures = [(path, pool.submit(bounded_run, path, env, slot(), args.timeout, deadline))
-                       for path, env, _ in concurrent]
+            submitted = {}
+            for i in order:
+                path, env, _ = concurrent[i]
+                submitted[i] = pool.submit(bounded_run, path, env, slot(), args.timeout, deadline)
             # Print in registry order so logs stay comparable between runs;
-            # a slow early test only delays printing, not the others' work.
-            for path, future in futures:
-                result = future.result()
+            # submitting longest recorded tests first prevents a late straggler
+            # from holding one thread open after the rest of the pool finishes.
+            for i in range(len(concurrent)):
+                result = submitted[i].result()
                 if result is None:
-                    not_run.append(path)
+                    not_run.append(concurrent[i][0])
                     continue
                 report(result)
                 results.append(result)

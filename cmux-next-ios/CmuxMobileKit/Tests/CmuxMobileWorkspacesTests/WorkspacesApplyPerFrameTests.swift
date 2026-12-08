@@ -114,6 +114,42 @@ import UIKit
         #expect(host.list.lastReconfigured == ["ws.w8"])
     }
 
+    /// T42: the list's first items, over a list that draws nothing, apply in the update that brought
+    /// them and without the insert fade. The page's placeholder rows (SwiftUI, over the list) go in
+    /// that same update, so a turn's wait, or a fade from transparent, left the rows' band empty.
+    /// Later changes still wait for the turn's one apply, and rows coming still animate.
+    @Test func theFirstItemsApplyAtOnceWithoutTheFade() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        // The page's placeholders up: the list has nothing to show yet.
+        host.list.update(model: WorkspacesListModel(), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        #expect(host.view.numberOfSections == 0)
+        let animated = host.list.animatedApplyCount, applied = host.list.applyCount
+        // The first items, as a membership change in an animated update (rows came).
+        host.list.update(model: Self.model(3, version: 1), actions: host.actions, animated: true, membershipKey: 1)
+        #expect(host.list.shownItemIDs(inSection: "recent") == ["ws.w0", "ws.w1", "ws.w2"], "the first items waited for a turn")
+        #expect(host.list.applyCount == applied + 1)
+        #expect(host.list.animatedApplyCount == animated, "the first items faded in")
+        turn()
+        host.view.layoutIfNeeded()
+        // A row coming after them: one apply at the end of the turn, animated.
+        host.list.update(model: Self.model(4, version: 2), actions: host.actions, animated: false, membershipKey: 2)
+        #expect(host.list.shownItemIDs(inSection: "recent").count == 3, "a later change applied before its turn")
+        turn()
+        #expect(host.list.shownItemIDs(inSection: "recent").count == 4)
+        #expect(host.list.animatedApplyCount == animated + 1, "a row coming stopped animating")
+        // Emptied, then items again: they are first items again.
+        host.list.update(model: WorkspacesListModel(), actions: host.actions, animated: false, membershipKey: 3)
+        turn()
+        #expect(host.view.numberOfSections == 0)
+        let again = host.list.animatedApplyCount
+        host.list.update(model: Self.model(2, version: 4), actions: host.actions, animated: true, membershipKey: 4)
+        #expect(host.list.shownItemIDs(inSection: "recent").count == 2, "items after an empty list waited for a turn")
+        #expect(host.list.animatedApplyCount == again, "items after an empty list faded in")
+    }
+
     /// An active workspace jumps to the top on every tick (the normal live case): a model patched
     /// with that one move applies one move, not a new snapshot of every row.
     @Test func aRowMovedToTheTopIsOneMove() {
@@ -443,6 +479,79 @@ import UIKit
         host.view.layoutIfNeeded()
         let after = try #require(host.list.readingAnchor()?.ids.first { $0.id == anchor.id })
         #expect(abs(after.delta - anchor.delta) <= 0.5, "the row being read moved \(after.delta - anchor.delta) pt")
+    }
+
+    /// At rest below the top, rows arrive above the one being read (gap audit A, SH-11): a new
+    /// workspace from the Mac at the top of Recent, or a row from below the screen into a Needs You
+    /// section over Recent. The row being read stays where it was on screen.
+    @Test(arguments: [Arrival.newWorkspace, .needsYou])
+    func rowsArrivingAboveTheRowBeingReadAtRestLeaveItInPlace(_ arrival: Arrival) throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let base = Self.model(200, version: 1)
+        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        measureRows(host, through: 2600)
+        host.view.contentOffset.y = 2000
+        host.view.layoutIfNeeded()
+        #expect(!host.list.isScrolling(now: CACurrentMediaTime()), "the list is not at rest")
+        let anchor = try #require(host.list.readingAnchor()?.ids.first)
+        host.list.update(model: arrival.model(from: base), actions: host.actions, animated: false, membershipKey: 1)
+        turn()
+        host.view.layoutIfNeeded()
+        let after = try #require(host.list.readingAnchor()?.ids.first { $0.id == anchor.id })
+        #expect(abs(after.delta - anchor.delta) <= 0.5, "the row being read moved \(after.delta - anchor.delta) pt (\(arrival))")
+    }
+
+    /// At rest below the top, a row arriving below the one being read changes nothing above it:
+    /// the change still animates in, and the row being read stays where it was.
+    @Test func aRowArrivingBelowTheRowBeingReadAtRestStillAnimates() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let base = Self.model(200, version: 1)
+        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        measureRows(host, through: 2600)
+        host.view.contentOffset.y = 2000
+        host.view.layoutIfNeeded()
+        let anchor = try #require(host.list.readingAnchor()?.ids.first)
+        let animated = host.list.animatedApplyCount
+        var next = base
+        let key = WorkspacesListModel.rowID("w999")
+        next.items[key] = Self.row(999, title: "new")
+        next.sections[0].items.append(key)
+        next.version = 2
+        host.list.update(model: next, actions: host.actions, animated: false, membershipKey: 1)
+        turn()
+        host.view.layoutIfNeeded()
+        #expect(host.list.animatedApplyCount == animated + 1, "a change below the reader stopped animating")
+        let after = try #require(host.list.readingAnchor()?.ids.first { $0.id == anchor.id })
+        #expect(abs(after.delta - anchor.delta) <= 0.5, "the row being read moved \(after.delta - anchor.delta) pt")
+    }
+
+    enum Arrival: String, CustomStringConvertible, CaseIterable {
+        case newWorkspace, needsYou
+        var description: String { rawValue }
+
+        /// `base` with the arrival: a new workspace at the top of Recent, or row 190 (below the
+        /// screen) into a Needs You section over Recent.
+        @MainActor func model(from base: WorkspacesListModel) -> WorkspacesListModel {
+            var next = base
+            switch self {
+            case .newWorkspace:
+                let key = WorkspacesListModel.rowID("w999")
+                next.items[key] = WorkspacesApplyPerFrameTests.row(999, title: "new")
+                next.sections[0].items.insert(key, at: 0)
+            case .needsYou:
+                let key = WorkspacesListModel.rowID("w190")
+                next.sections[0].items.removeAll { $0 == key }
+                next.sections.insert(ListSectionIDs(id: "needs", items: [key]), at: 0)
+            }
+            next.version = base.version + 1
+            return next
+        }
     }
 }
 #endif

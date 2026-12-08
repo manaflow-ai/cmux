@@ -26,10 +26,10 @@ stand_down() {
 var() {
   local out delay
   local -a backoff
-  read -r -a backoff <<< "${WRITER_READ_BACKOFF_SECONDS:-5 15 30}"
+  read -r -a backoff < <(printf '%s\n' "${WRITER_READ_BACKOFF_SECONDS:-5 15 30}")
   for delay in "${backoff[@]}" ""; do
     if out="$(GH_TOKEN="$WRITER_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/variables/$1" --jq .value 2>"$RUNNER_TEMP/var.err")"; then
-      tr -d '[:space:]' <<<"$out"; return 0
+      tr -d '[:space:]' < <(printf '%s\n' "$out"); return 0
     fi
     if grep -q "HTTP 404" "$RUNNER_TEMP/var.err"; then return 3; fi
     # A transient network error (a TLS handshake timeout on run 46222275131, 2026-11-29, refused a good build and
@@ -41,16 +41,39 @@ var() {
   tr '\n' ' ' < "$RUNNER_TEMP/var.err"; return 1
 }
 if [ "$TRACK" = nightly-next ]; then
-  [ -n "$WRITER_TOKEN" ] || refuse "the release App token could not be minted, so NIGHTLY_NEXT_WRITER is unreadable"
-  # A missing variable means the Mac (the default since the transition-week
-  # NIGHTLY_NEXT_HOLD was retired); a present but empty value still refuses.
-  status=0
-  writer="$(var NIGHTLY_NEXT_WRITER)" || status=$?
-  case "$status" in
-    0) ;;
-    3) writer=mac; echo "NIGHTLY_NEXT_WRITER is unset, which means mac" ;;
-    *) refuse "NIGHTLY_NEXT_WRITER read live is unreadable: $writer" ;;
-  esac
+  status=3
+  writer=""
+  hook_err=""
+  if [ -n "${NIGHTLY_NEXT_SWITCH_READER:-}" ] && [ -x "$NIGHTLY_NEXT_SWITCH_READER" ]; then
+    hook_err_file="$(mktemp)"
+    status=0
+    writer="$("$NIGHTLY_NEXT_SWITCH_READER" read writer 2>"$hook_err_file")" || status=$?
+    if [ "$status" = 0 ]; then
+      writer="$(tr -d '[:space:]' < <(printf '%s\n' "$writer"))"
+      echo "NIGHTLY_NEXT_WRITER read live from switch reader: ${writer:-<empty>}"
+    elif [ "$status" != 3 ]; then
+      hook_err="$(tr '\n' ' ' < "$hook_err_file")"
+      echo "::warning::switch reader writer check failed (${hook_err:-unknown error}); falling back to repository variable"
+    fi
+    rm -f "$hook_err_file"
+  fi
+  if [ "$status" != 0 ]; then
+    if [ -z "${WRITER_TOKEN:-}" ]; then
+      if [ -n "$hook_err" ]; then
+        refuse "NIGHTLY_NEXT_WRITER read live is unreadable (switch reader: $hook_err; no release App token)"
+      fi
+      refuse "the release App token could not be minted, so NIGHTLY_NEXT_WRITER is unreadable"
+    fi
+    # A missing variable means the Mac (the default since the transition-week
+    # NIGHTLY_NEXT_HOLD was retired); a present but empty value still refuses.
+    status=0
+    writer="$(var NIGHTLY_NEXT_WRITER)" || status=$?
+    case "$status" in
+      0) ;;
+      3) writer=mac; echo "NIGHTLY_NEXT_WRITER is unset, which means mac" ;;
+      *) refuse "NIGHTLY_NEXT_WRITER read live is unreadable: $writer" ;;
+    esac
+  fi
   case "$writer" in
     mac) ;;
     linux|none) stand_down "NIGHTLY_NEXT_WRITER read live is '$writer', not mac" ;;

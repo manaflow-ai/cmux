@@ -47,15 +47,19 @@ fn app(value: Option<&Value>) -> Option<Value> {
 
 impl ActivityTable {
     /// Takes one `activity` line at `now_ms`; whether what the status shows changed.
+    #[cfg(test)]
     pub(crate) fn take(&mut self, line: &Value, now_ms: i64) -> bool {
+        self.take_with(line, now_ms, FORGET_AFTER_MS)
+    }
+
+    /// Takes one `activity` line at `now_ms`, dropping rows older than `forget_after_ms`.
+    pub(crate) fn take_with(&mut self, line: &Value, now_ms: i64, forget_after_ms: i64) -> bool {
         let Some(session) =
             line.get("session").and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= 256)
         else {
             return false;
         };
-        let before = self.rows.len();
-        self.rows.retain(|_, row| row.last_action_ms >= now_ms - FORGET_AFTER_MS);
-        let mut changed = self.rows.len() != before;
+        let mut changed = self.prune_with(now_ms, forget_after_ms);
         if line.get("ended").and_then(Value::as_bool) == Some(true) {
             return self.rows.remove(session).is_some() || changed;
         }
@@ -77,6 +81,26 @@ impl ActivityTable {
         }
         changed = true;
         changed
+    }
+
+    /// Drops rows that have not acted for `forget_after_ms` at `now_ms`; whether any went.
+    pub(crate) fn prune_with(&mut self, now_ms: i64, forget_after_ms: i64) -> bool {
+        let before = self.rows.len();
+        let horizon = now_ms.saturating_sub(forget_after_ms);
+        self.rows.retain(|_, row| row.last_action_ms >= horizon);
+        self.rows.len() != before
+    }
+
+    /// Milliseconds until the oldest row expires at `now_ms`, or `None` when empty.
+    pub(crate) fn next_expiry_ms(&self, now_ms: i64, forget_after_ms: i64) -> Option<u64> {
+        let oldest = self.rows.values().map(|row| row.last_action_ms).min()?;
+        let expires_at = oldest.saturating_add(forget_after_ms);
+        let remaining = expires_at.saturating_sub(now_ms).max(0);
+        Some(u64::try_from(remaining).unwrap_or(0))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
     }
 
     /// Every session goes (the worker stopped); whether any was listed.
@@ -114,3 +138,88 @@ impl ActivityTable {
 #[cfg(test)]
 #[path = "activity_tests.rs"]
 mod tests;
+
+impl super::Inner {
+    pub(super) fn forget_after_ms(&self) -> i64 {
+        let configured = self.activity_forget_after_ms.load(std::sync::atomic::Ordering::Relaxed);
+        if configured > 0 { configured } else { FORGET_AFTER_MS }
+    }
+
+    /// One `activity` line of the running worker.
+    pub(super) fn activity_line(this: &std::sync::Arc<Self>, message: &Value) {
+        let forget_after_ms = this.forget_after_ms();
+        let (rows, non_empty) = {
+            let mut table = super::lock(&this.activity);
+            if !table.take_with(message, super::now_ms(), forget_after_ms) {
+                return;
+            }
+            this.activity_expiry.notify_all();
+            (table.rows(), !table.is_empty())
+        };
+        if non_empty {
+            Self::ensure_activity_expiry(this);
+        }
+        Self::send_activity(this, rows);
+    }
+
+    /// Clears all tracked activity rows and notifies the app and expiry waiter.
+    pub(super) fn clear_activity(this: &std::sync::Arc<Self>) {
+        let cleared = {
+            let mut table = super::lock(&this.activity);
+            let cleared = table.clear();
+            this.activity_expiry.notify_all();
+            cleared
+        };
+        if cleared {
+            Self::send_activity(this, json!([]));
+        }
+    }
+
+    /// Runs a single demand-driven waiter while `activity` is non-empty so sessions whose
+    /// `ended: true` never arrived still expire after [`FORGET_AFTER_MS`] without polling.
+    fn ensure_activity_expiry(this: &std::sync::Arc<Self>) {
+        use std::sync::atomic::Ordering;
+        if this.activity_expiry_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let weak = std::sync::Arc::downgrade(this);
+        let spawned =
+            std::thread::Builder::new().name("cmux-cu-activity-expiry".into()).spawn(move || {
+                loop {
+                    let Some(inner) = weak.upgrade() else { return };
+                    let forget_after_ms = inner.forget_after_ms();
+                    let mut table = super::lock(&inner.activity);
+                    let now = super::now_ms();
+                    if table.prune_with(now, forget_after_ms) {
+                        let rows = table.rows();
+                        let empty = table.is_empty();
+                        if empty {
+                            inner.activity_expiry_started.store(false, Ordering::SeqCst);
+                        }
+                        drop(table);
+                        Self::send_activity(&inner, rows);
+                        if empty {
+                            return;
+                        }
+                        continue;
+                    }
+                    let Some(wait_ms) = table.next_expiry_ms(now, forget_after_ms) else {
+                        inner.activity_expiry_started.store(false, Ordering::SeqCst);
+                        return;
+                    };
+                    let (table, _) = inner
+                        .activity_expiry
+                        .wait_timeout(table, std::time::Duration::from_millis(wait_ms.max(1)))
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if table.is_empty() {
+                        inner.activity_expiry_started.store(false, Ordering::SeqCst);
+                        return;
+                    }
+                    drop(table);
+                }
+            });
+        if spawned.is_err() {
+            this.activity_expiry_started.store(false, Ordering::SeqCst);
+        }
+    }
+}

@@ -23,6 +23,13 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "ci", "cmux-tui-point-channel.sh")
@@ -151,6 +158,8 @@ def run(current=None, race=None, channel="feat-cmux-next", **env):
             os.makedirs(d)
         script = os.path.join(ci, "cmux-tui-point-channel.sh")
         shutil.copy(SCRIPT, script)
+        # Its git fetches run through its sibling scripts/ci/timeout.sh (#69444); without it the git fallback never answers.
+        shutil.copy(os.path.join(ROOT, "scripts", "ci", "timeout.sh"), os.path.join(ci, "timeout.sh"))
         for path, text in ((os.path.join(bin_dir, "curl"), FAKE_CURL), (os.path.join(ci, "upload-r2-object.py"), FAKE_UPLOAD)):
             with open(path, "w") as handle:
                 handle.write(text)

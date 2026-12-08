@@ -140,7 +140,10 @@ Cmd-A runs terminalCopy). The OWNER lines match the cmux-next column. The script
 first-terminal Cmd-K rows fail in both runs because that terminal is not first responder
 (child bead of cx-442); the Cmd-K rows in the focused split pass.
 
-4. Cmd-[ / Cmd-] (chief decision 2026-10-11): `KeyBindingDefaults.focusHistoryAliases` bind
+4. Superseded 2026-12-02 (Lawrence: "get rid of cmd[] shortcuts for navigating history, only
+   allow cmd opt <>"): Cmd-[ / Cmd-] no longer run Go Back / Go Forward anywhere; outside a web
+   page and the Markdown viewer they do nothing. Go Back / Go Forward are Opt-Cmd-, / Opt-Cmd-..
+   Before: Cmd-[ / Cmd-] (chief decision 2026-10-11): `KeyBindingDefaults.focusHistoryAliases` bind
    them to `focusHistoryBack` / `focusHistoryForward` with `when: surfaceKind != page && !codeEditorFocused`
    (the code editor keeps outdent / indent). They
    sit first in the default layer, so the browser's and the Markdown viewer's own Back /

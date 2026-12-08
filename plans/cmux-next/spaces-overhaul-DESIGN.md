@@ -29,10 +29,18 @@ sidebar-owner.md. The reorder-to-first bug belongs to another agent and is not t
    window switching to it shows the incognito window instead; the incognito window never switches
    to a normal space, so incognito and normal content never mix. Not yet: Home history in an
    incognito space (the Home chat is shared, rule 5).
-3. **New Window is a new space** (Cmd-Shift-N, `newWindow`, also palette, CLI `app new-window`,
-   MCP). The window opens on a new space with the next free color and its own first workspace (the
-   same path as New Space, `RoomHandlers.create`). Default picked: a new space every time; the old
-   behavior (a window on the current space) stays as "New Window in Space…" (`space.newWindow`).
+3. **New Window is a separate window** (Cmd-Shift-N, `newWindow`, also palette, CLI `app new-window`,
+   MCP; Lucas 2026-12-06: "a fresh instance of cmux without having the same workspaces and spaces").
+   The window starts an instance (`SpaceInstances`) with its own first space (Space 1) and workspace
+   (the same path as New Space, `RoomHandlers.create`). A window lists only the spaces of its own
+   instance (the first window's: every space no instance holds), and a space made in a window joins
+   that window's instance; the space keys, Switch to Space and Move to Space lists follow. Windows of
+   two instances never share a workspace (rule 6 applies inside an instance). A switch to a space of
+   another instance (CLI, script) shows it in a window of that instance. When an instance has no
+   window left (its last workspace closed), its empty spaces are deleted and the others join the
+   first window's list, so nothing is lost. The instance of each space is saved in the window-state
+   document (`space_instances`). A window on the current space stays "New Window in Space…"
+   (`space.newWindow`).
 4. **Open Space in New Window** (`space.openInNewWindow`): the space's right-click menu, palette,
    CLI `space open-in-new-window`, MCP. The new window shows the space; the original keeps it. A
    drag of a space dot out of the switcher and released outside every window runs the same action;

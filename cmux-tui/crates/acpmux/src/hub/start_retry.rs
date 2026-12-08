@@ -6,7 +6,8 @@
 //! prompt dropped until someone noticed.
 //!
 //! - Only a missed deadline is retried (`data.reason` `deadline_exceeded`, `data.wait`
-//!   `agent_start`). A start that failed (its harness exited, a refused key, no login) or whose
+//!   `agent_start`), and an agent that came up without its models (`agent_unready`, an `agy`
+//!   whose account had not loaded: `held_mode.rs`). A start that failed (its harness exited, a refused key, no login) or whose
 //!   harness did no work (`harness_hung`) fails at once, as before.
 //! - A Stop of the turn while a retry's start runs ends that start, as a stop of the chat ends
 //!   any start (`stopped_during_retry`, raced by the cold start in `lifecycle.rs`): its agent is
@@ -38,10 +39,13 @@ fn first_wait(budget: Duration) -> Duration {
     (budget / 9).clamp(Duration::from_millis(100), Duration::from_secs(30))
 }
 
-/// Whether `e` is `agent_start`'s missed deadline (`RpcError::deadline_exceeded`).
+/// Whether `e` is `agent_start`'s missed deadline (`RpcError::deadline_exceeded`), or a start
+/// whose agent came up without its models (`held_mode::agent_unready`): both are pending, not
+/// failed.
 pub(super) fn is_start_deadline(e: &RpcError) -> bool {
     let field = |k: &str| e.data.as_ref().and_then(|d| d.get(k)).and_then(Value::as_str);
-    field("reason") == Some("deadline_exceeded") && field("wait") == Some("agent_start")
+    matches!(field("reason"), Some("deadline_exceeded" | super::held_mode::AGENT_UNREADY))
+        && field("wait") == Some("agent_start")
 }
 
 /// The row reads `starting` while the wait lasts, however it ends.

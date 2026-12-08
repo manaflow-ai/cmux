@@ -106,7 +106,14 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
     /// Gives the keyboard to the first text field, else to the card itself: never to a button or check box
     /// the person did not choose, so a key typed on as the dialog opens presses nothing (QA
     /// chrome-parity-v2-1, the paste confirm's Deny). Tab moves onto the first control.
+    ///
+    /// With in-tree pages the card lays out first: until the window's next layout pass its Auto Layout frame is zero, so
+    /// a field inside it has no visible rect, and a window whose gate refuses the keyboard to an unseen view (G1,
+    /// `UnseenKeyboardGuard`: a dialog on the cmux window itself with in-tree pages) kept it where the person was, so a
+    /// prompt's typed keys missed its field until a click on it. With the mode off the dialog is on its own panel,
+    /// which has no gate, and no layout is forced.
     public func focusInitial() {
+        if InTreePages.shared.isActive { (superview ?? self).layoutSubtreeIfNeeded() }
         window?.makeFirstResponder(focusables.first { $0 is NSTextField } ?? self)
     }
 
@@ -123,15 +130,21 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
 
     public override var acceptsFirstResponder: Bool { true }
 
+    /// Runs the person's key-down `event` against the dialog (a typed-ahead Return presses nothing); true when used.
+    private func handle(_ event: NSEvent) -> Bool {
+        noteEdit()
+        return dialog.handle(event)
+    }
+
     public override func keyDown(with event: NSEvent) {
-        if let key = CmuxDialogPresentation.key(event), handle(key, modifiers: CmuxDialogPresentation.modifiers(event)) { return }
+        if handle(event) { return }
         super.keyDown(with: event)
     }
 
     /// Command keys and Return reach the dialog before the window's menus while the keyboard is inside it.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard containsKeyboard, let key = CmuxDialogPresentation.key(event) else { return super.performKeyEquivalent(with: event) }
-        return handle(key, modifiers: CmuxDialogPresentation.modifiers(event)) || super.performKeyEquivalent(with: event)
+        guard containsKeyboard, CmuxDialogPresentation.key(event) != nil else { return super.performKeyEquivalent(with: event) }
+        return handle(event) || super.performKeyEquivalent(with: event)
     }
 
     public override func cancelOperation(_ sender: Any?) {
@@ -530,7 +543,9 @@ extension CmuxDialogView: NSTextFieldDelegate {
 
     /// Return, Escape and Tab inside a text field follow the dialog keys.
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        switch selector {
+        // A Return typed before the dialog showed presses nothing (#74398).
+        if selector == #selector(NSResponder.insertNewline(_:)), let event = NSApp.currentEvent, dialog.isTypedAheadReturn(event) { return true }
+        return switch selector {
         case #selector(NSResponder.insertNewline(_:)): handle(.return, modifiers: [])
         case #selector(NSResponder.cancelOperation(_:)): handle(.escape, modifiers: [])
         case #selector(NSResponder.insertTab(_:)): handle(.tab, modifiers: [])

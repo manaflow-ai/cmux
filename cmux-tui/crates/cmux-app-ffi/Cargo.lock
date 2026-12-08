@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "acpmux-client"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux-list-types",
  "serde",
@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-list-types"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -313,6 +313,7 @@ dependencies = [
  "cmux-wallpaper",
  "libc",
  "plist",
+ "quick-xml",
  "serde",
  "serde_json",
  "sha2",
@@ -439,14 +440,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-cloud-tasks"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "cmux-config"
 version = "0.1.0"
 dependencies = [
@@ -519,7 +512,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-egress"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "reqwest",
  "rustls",
@@ -682,7 +675,6 @@ dependencies = [
  "cmux-cloud-handlers",
  "cmux-cloud-machine",
  "cmux-cloud-start-core",
- "cmux-cloud-tasks",
  "cmux-error-journal",
  "cmux-feed-push-core",
  "cmux-focus-core",

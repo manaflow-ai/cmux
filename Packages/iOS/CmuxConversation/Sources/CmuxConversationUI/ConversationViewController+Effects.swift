@@ -85,7 +85,7 @@ extension ConversationViewController: ConversationEffectReplayHandling {
             }
         }
         picker.onCancel = { close {} }
-        ConversationHaptics.impact(.medium)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         host.present(picker, animated: true)
     }
 
@@ -143,7 +143,7 @@ extension ConversationViewController: ConversationEffectReplayHandling {
         effects.screenView = overlay
         collectionView.layoutIfNeeded()
         let cell = indexPath(for: rowID).flatMap { collectionView.cellForItem(at: $0) as? MessageCell }
-        let fallback = CGRect(x: view.bounds.width - layoutMargin - 200, y: composerContainer.frame.minY - 60, width: 200, height: 44)
+        let fallback = CGRect(x: view.bounds.width - transcriptMargins.right - 200, y: composerContainer.frame.minY - 60, width: 200, height: 44)
         let anchor = cell?.effectAnchor(in: overlay) ?? fallback
         overlay.play(effect, anchor: anchor, bubble: { [weak cell] in cell?.makeBubbleCopy() }) { [weak self, weak overlay] in
             guard let self, let overlay, self.effects.screenView === overlay else { return }
@@ -170,7 +170,7 @@ extension ConversationViewController: ConversationEffectReplayHandling {
             shake.isAdditive = true
             cell.layer.add(shake, forKey: "effect.slamShake")
         }
-        ConversationHaptics.impact(.heavy)
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
     }
 }
 

@@ -117,6 +117,9 @@ SWIFT_TEST = (
     "scripts/ci/cargo-mem-env.sh", "scripts/ci/cargo-mem-jobs.sh", "scripts/ci/cargo-giant-lock.sh",
     # Select Xcode sets the job's deadline (#68281) that the main-thread-heavy suites stop before.
     "scripts/ci/job_deadline.sh",
+    # The CloudBringBack step bounds its `swift test list` and its tree fetch, and counts what each case's process
+    # ran and skipped; run_with_timeout.py ends a timed-out command's whole tree through ci_process_tree.py.
+    "scripts/ci/run_with_timeout.py", "scripts/ci/require_swift_test_execution.py", "scripts/ci/ci_process_tree.py",
 ) + route.SWIFT_JOB_INPUTS + route.BUNDLE_INPUTS
 # generated-files-linux.sh: the generated-files steps' bodies, moved out of the workflow. toolchain-r2.sh
 # restores the bun and node both jobs build the web bundles with.
@@ -147,6 +150,9 @@ PRODUCT_EXCLUDES = (
     # The classic iOS app. Not cmux-next-ios, web or backend: the app bundles files from each
     # (build-mobile-host.sh, the model catalog, bundle-cli-resources.sh's cloud catalogs).
     "ios",
+    # The repository's front pages (README.md and its translations): no build phase, script or
+    # crate reads one (THIRD_PARTY_LICENSES.md, which the app bundles, stays an input).
+    "README.md", "README.*.md",
 )
 
 
@@ -329,6 +335,16 @@ def project_files(root: str, rev: str) -> set[str]:
     return {normalize(path) for path in re.findall(r'path = "?([^";]+)"?; sourceTree = SOURCE_ROOT;', text)}
 
 
+def product_keeps(root: str, rev: str) -> set[str]:
+    """The paths another input list names, kept as nightly product inputs even inside an excluded tree:
+    the Release compile's list, the web bundles' inputs, the bundled release notes, the bundled
+    cmux-tui tree's inputs and the files the Xcode project names. app_input_digest.py keeps the same
+    set, so the two keys cannot disagree on a listed path."""
+    keeps = set(input_paths(root, rev, "release-compile")) | {normalize(path) for path in web_bundle_inputs()}
+    keeps |= {normalize(path) for path in route.BUNDLE_INPUTS} | tui_tree_inputs(root, rev) | project_files(root, rev)
+    return {path for path in keeps if path}
+
+
 def product_inputs(root: str, rev: str) -> dict[str, str]:
     """`mode type oid` of every top-most tree entry outside PRODUCT_EXCLUDES.
 
@@ -340,9 +356,7 @@ def product_inputs(root: str, rev: str) -> dict[str, str]:
                              capture_output=True, text=True, timeout=120)
     if listing.returncode != 0:
         raise Unresolved(listing.stderr.strip() or f"git ls-tree {rev} failed")
-    keeps = set(input_paths(root, rev, "release-compile")) | {normalize(path) for path in web_bundle_inputs()}
-    keeps |= {normalize(path) for path in route.BUNDLE_INPUTS} | tui_tree_inputs(root, rev) | project_files(root, rev)
-    keeps = {path for path in keeps if path}
+    keeps = product_keeps(root, rev)
     found: dict[str, str] = {}
     done = None  # a directory recorded or dropped whole: skip what the listing shows under it
     for line in listing.stdout.splitlines():

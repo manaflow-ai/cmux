@@ -214,6 +214,52 @@ pub(crate) fn replace_if_backend_changed(
     stop(spec, key)
 }
 
+/// Replaces an owner whose durable registry was removed or replaced while a
+/// client kept it alive. Only the NEXT app launcher asks after its normal
+/// ensure encounters `server.different_state`. The listener must also name
+/// the state it was serving, and that state must be gone before we stop it.
+pub(crate) fn replace_if_state_changed(spec: &OwnerSpec) -> Result<Option<Replaced>, ReplaceError> {
+    let Ok(probe) =
+        cmux_tui_core::server::connect_session_socket(&spec.socket, spec.socket_is_derived)
+    else {
+        return Ok(None);
+    };
+    let key = probe.peer_process_key();
+    let mut connection = BufReader::new(probe);
+    let deadline = Instant::now() + PROBE_DEADLINE;
+    let Some(identity) = request(&mut connection, "identify", deadline) else {
+        return Ok(None);
+    };
+    if identity.get("session").and_then(|value| value.as_str()) != Some(spec.session.as_str())
+        || identity.get("lifecycle_ready").and_then(|value| value.as_bool()) != Some(true)
+        || super::serves_requested_state(spec, &spec.session, &identity)
+        || !owner_registry_is_gone(&identity)
+    {
+        return Ok(None);
+    }
+    stop(spec, key)
+}
+
+/// The launch snapshot lives beside the owner's registry, including on older
+/// builds. Read the registry at that path: the caller's different registry
+/// says nothing about whether this owner's state is still intact.
+fn owner_registry_is_gone(identity: &serde_json::Value) -> bool {
+    use std::path::Path;
+
+    let Some(running) =
+        identity.get("registry_id").and_then(|value| value.as_str()).filter(|id| !id.is_empty())
+    else {
+        return false;
+    };
+    let Some(snapshot) =
+        identity.get("launch_snapshot_path").and_then(|value| value.as_str()).map(Path::new)
+    else {
+        return false;
+    };
+    cmux_tui_core::WorkspaceRegistry::stored_registry_id_for_launch_snapshot(snapshot)
+        .is_ok_and(|stored| stored.as_deref() != Some(running))
+}
+
 /// Whether the owner on `stream` is wedged: its `server-stats` name one
 /// holder of the workspace registry lock for `WEDGED_HOLD`. With `session`,
 /// only an owner of that session counts (an owner of another session is

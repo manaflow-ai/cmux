@@ -523,6 +523,56 @@ fn writable_nonlocal_filesystems_are_refused() {
     }
 }
 
+/// A chat moved to Cloud works in a cmux projection (RFD 0007), our own FUSE folder: its first
+/// turn was refused as "non-local filesystem fuse.cmux" (2026-12-05, move-latency-38752).
+#[test]
+fn a_cmux_projection_is_a_writable_tree() {
+    for source in
+        ["cmux-projection", "cmux-projection:/Users/p/code/rt1", r"cmux-projection:/Users/p/a\040b"]
+    {
+        for point in ["/work", "/work/mnt"] {
+            let info = format!(
+                "{ROOT}2 1 0:42 / {point} rw,nosuid,nodev - fuse.cmux {source} rw,user_id=1000\n"
+            );
+            let id = if point == "/work/mnt" { 1 } else { 2 };
+            assert_eq!(
+                guarded_aliases(&[(Path::new("/work"), id, true)], &info),
+                Vec::<String>::new(),
+                "{info}"
+            );
+        }
+    }
+}
+
+/// Only our projection's own fstype and source pass: another FUSE filesystem, a look-alike
+/// fsname, the projection fsname on another type, or a mount nested in the projection are
+/// refused, and a second view of the projection elsewhere is still an alias.
+#[test]
+fn only_a_cmux_projection_passes_the_non_local_check() {
+    for (fs_type, source) in [
+        ("fuse.sshfs", "cmux-projection"),
+        ("fuse", "cmux-projection"),
+        ("nfs4", "cmux-projection:/x"),
+        ("fuse.cmux", "cmux-projectionX"),
+        ("fuse.cmux", "host:/export"),
+        ("fuse.cmux", "other"),
+    ] {
+        let info = format!("{ROOT}2 1 0:42 / /work rw - {fs_type} {source} rw\n");
+        let reasons = guarded_aliases(&[(Path::new("/work"), 2, true)], &info);
+        assert!(reasons.iter().any(|r| r.contains("non-local")), "{info}: {reasons:?}");
+    }
+    let nested = format!(
+        "{ROOT}2 1 0:42 / /work rw - fuse.cmux cmux-projection rw\n3 2 0:43 / /work/net rw - fuse.sshfs host:/x rw\n"
+    );
+    let reasons = guarded_aliases(&[(Path::new("/work"), 2, true)], &nested);
+    assert!(reasons.iter().any(|r| r.contains("non-local filesystem fuse.sshfs")), "{reasons:?}");
+    let twice = format!(
+        "{ROOT}2 1 0:42 / /work rw - fuse.cmux cmux-projection rw\n3 1 0:42 / /mnt/again rw - fuse.cmux cmux-projection rw\n"
+    );
+    let reasons = guarded_aliases(&[(Path::new("/work"), 2, true)], &twice);
+    assert!(reasons.iter().any(|r| r.contains("/mnt/again")), "{reasons:?}");
+}
+
 #[test]
 fn overlay_layers_decode_data_only_and_escaped_paths() {
     assert_eq!(

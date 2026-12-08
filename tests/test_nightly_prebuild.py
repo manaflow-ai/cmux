@@ -105,6 +105,16 @@ class StoreSigning(unittest.TestCase):
         self.assertIn("store-package-sign.py", script)
         self.assertIn("AppPlatform/store", script)
 
+    def test_malformed_store_key_falls_back_to_keyless_publish(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "scripts/ci/store-signing-key.sh").read_text()
+        self.assertIn("not an approved Ed25519 private key", script)
+        self.assertIn("ship unsigned (Unverified)", script)
+        self.assertIn("store-keys.json", script)
+        self.assertIn("hashlib.sha256(raw).hexdigest()[:16]", script)
+        self.assertIn("base64.b64decode", script)
+        self.assertIn("rm -rf \"$dir\"", script)
+
 
 if __name__ == "__main__":
     unittest.main()

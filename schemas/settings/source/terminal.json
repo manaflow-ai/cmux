@@ -25,7 +25,7 @@
           "default": null,
           "default_label": {
             "key": "settings.source.ghostty",
-            "text": "Ghostty"
+            "text": "Ghostty config"
           },
           "keywords": [
             "font",
@@ -59,7 +59,7 @@
           "default": null,
           "default_label": {
             "key": "settings.source.ghostty",
-            "text": "Ghostty"
+            "text": "Ghostty config"
           },
           "keywords": [
             "font",
@@ -129,7 +129,7 @@
           "default": null,
           "default_label": {
             "key": "settings.default.ghosttyConfig",
-            "text": "Ghostty Config"
+            "text": "Ghostty config"
           },
           "keywords": [
             "cursor",
@@ -171,7 +171,7 @@
           "default": null,
           "default_label": {
             "key": "settings.default.ghosttyConfig",
-            "text": "Ghostty Config"
+            "text": "Ghostty config"
           },
           "keywords": [
             "cursor",

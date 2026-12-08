@@ -5,7 +5,7 @@ import Testing
 @testable import CmuxMobileWorkspaces
 
 /// Meta test for Leo's 2026-11-21 report ("i lost connection with cosmic gray ... and my drafted
-/// message on ios in the f***ing round composer got lost"): a disconnect, a resync without the
+/// message on ios in the round composer got lost"): a disconnect, a resync without the
 /// tab, a reconnect and a rebuilt screen leave a chat tab's draft as it was.
 @MainActor
 @Suite struct ComposerDraftReconnectTests {

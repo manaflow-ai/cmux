@@ -117,6 +117,64 @@ fn cold_segments_page_back_as_before() {
     assert_eq!(all(&reopened), expected(1501));
 }
 
+/// Segment `000000`, a fork's or moved chat's history, goes cold with the other sealed ones
+/// and reads back as it was; written again afterwards, the new one is the log and the next
+/// settle sets the old archive aside.
+#[test]
+fn a_history_segment_goes_cold_and_a_rewrite_of_it_wins() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    let history = |store: &LocalStore, tag: &str| {
+        let mut writer = store.history_writer(ID).unwrap().unwrap();
+        for seq in 1..=300 {
+            let mut rec = record(seq);
+            rec.msg["tag"] = serde_json::json!(tag);
+            writer.write(&rec).unwrap();
+        }
+        writer.commit().unwrap();
+    };
+    history(&store, "first");
+    for seq in 301..=900 {
+        store.append(ID, &record(seq)).unwrap();
+    }
+    store.close_log(ID);
+    let before = all(&store);
+    let segs = store.segment_files(ID).unwrap();
+    assert_eq!(segs[0].0, 0);
+    assert!(segs.len() > 3, "{} segments", segs.len());
+    assert_eq!(move_all(&store), segs.len() as u64 - 1);
+    let listed = store.segment_files(ID).unwrap();
+    assert!(is_cold(&listed[0].1), "000000 went cold");
+    assert!(!sessions.join(ID).join("events").join("000000.ndjson").exists());
+    assert_eq!(all(&store), before);
+    assert_eq!(pages(&store).concat().len(), before.len());
+
+    history(&store, "second");
+    let tag = |recs: &[EventRecord]| recs[0].msg["tag"].as_str().unwrap().to_owned();
+    assert_eq!(tag(&all(&store)), "second");
+    assert!(!sessions.join(ID).join("events").join("000000.cold.idx").exists());
+    store.settle_cold_segments(ID).unwrap();
+    let after = all(&store);
+    assert_eq!(tag(&after), "second");
+    assert_eq!(after.len(), before.len());
+    assert!(!is_cold(&store.segment_files(ID).unwrap()[0].1));
+    assert!(!sessions.join(ID).join(COLD_DIR).join("000000.zst").exists());
+
+    // A crash between the rename and the index going aside: the settle keeps the rewrite.
+    move_all(&store);
+    assert!(is_cold(&store.segment_files(ID).unwrap()[0].1));
+    let events = sessions.join(ID).join("events");
+    let idx = events.join("000000.cold.idx");
+    let kept = std::fs::read(&idx).unwrap();
+    history(&store, "third");
+    std::fs::write(&idx, kept).unwrap();
+    store.settle_cold_segments(ID).unwrap();
+    assert_eq!(tag(&all(&store)), "third");
+    assert!(!idx.exists());
+    assert!(!names(&events).iter().any(|n| n.contains(".ndjson.orphan")));
+}
+
 /// A chat of `total` records with a `turn_result` every 50th, the rest agent output.
 fn chat_with_turns(total: u64) -> (tempfile::TempDir, PathBuf, LocalStore) {
     let home = tempfile::tempdir().unwrap();

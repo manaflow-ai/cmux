@@ -9,7 +9,7 @@ import Testing
 /// The user, 2026-10-29: "need easier way to invite people to my team from the chief UI". Invite to
 /// Team is one step from Home (its menu, the palette, and an email typed into New Message's To:),
 /// and its dialog shows what a join costs the team before Send can go.
-@MainActor @Suite(.serialized, .closesItsWindows) struct HomeTeamInviteTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct HomeTeamInviteTests {
     @Test func aTypedEmailOffersInviteToTheActiveTeamUnderIt() throws {
         let field = HomeRecipientField(frame: NSRect(x: 0, y: 0, width: 480, height: 44))
         field.contacts = { [] }

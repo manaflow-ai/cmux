@@ -7,7 +7,8 @@
 //! purpose releases its size itself (`release-surface-size`); this is the
 //! Mac's backstop for the ends it can tell apart from a drop:
 //!
-//! - the phone closed the channel (a `close` frame, any code but `link_closed`);
+//! - the phone closed the channel (a `close` frame, any code but `link_closed`,
+//!   [`REATTACH_CLOSE`] or `timeout`);
 //! - the owner removed this phone (the link closed `removed`);
 //! - hostd is stopping (iPhone connections turned off, the app quitting).
 //!
@@ -15,7 +16,12 @@
 //! channel attached to or sized, and waits (at most [`RELEASE_WAIT`]) for the
 //! daemon's answers before it closes the socket: an end of file the daemon
 //! reads first is a dropped view, which holds. Any other end (the link timed
-//! out, the transport failed) keeps the daemon's hold.
+//! out, the transport failed) keeps the daemon's hold, and so does a channel
+//! the phone closes to attach again ([`REATTACH_CLOSE`]) or because a request
+//! on it timed out (`timeout`): the phone is still on the terminal, and its
+//! next attach carries the same size into the hold, so the Mac pane never
+//! flips to its own grid and back (two SIGWINCHes, two full redraws of an
+//! inline agent CLI) for a reconnect.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -36,6 +42,10 @@ pub const EXIT_WAIT: Duration = Duration::from_millis(700);
 /// the phone's and are not forwarded).
 const RELEASE_ID_PREFIX: &str = "cmux-mobile-host-release-";
 
+/// The close code of a daemon channel the phone gives up to attach again (its
+/// liveness check failed, an attach timed out, a resync): not a leave.
+pub const REATTACH_CLOSE: &str = "reattach";
+
 /// Why a channel's claims are released, or `None` to keep the daemon's hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleaseReason {
@@ -53,6 +63,9 @@ impl ReleaseReason {
         match info.code.as_str() {
             "link_closed" if info.reason == "removed" => Some(Self::Removed),
             "link_closed" => None,
+            // The phone attaches again at once (or its channel broke mid-request):
+            // the daemon's departed-view hold bridges the gap.
+            REATTACH_CLOSE | "timeout" => None,
             _ => Some(Self::PhoneClosed),
         }
     }
@@ -187,13 +200,11 @@ impl Drop for ActiveSplice {
     }
 }
 
-/// hostd is stopping: every daemon splice releases its phone's sizes, and
-/// every NAT port mapping is deleted at the router (`portmap`). Returns once
-/// they all ended, or after `limit`.
+/// hostd is stopping: every daemon splice releases its phone's sizes. Returns
+/// once they all ended, or after `limit`.
 pub async fn stop_and_release(limit: Duration) {
     STOPPING.send_replace(true);
-    let mappings = crate::portmap::release_all(limit);
-    let sizes = tokio::time::timeout(limit, async {
+    let _ = tokio::time::timeout(limit, async {
         loop {
             let ended = ENDED.notified();
             if ACTIVE.load(Ordering::Acquire) == 0 {
@@ -201,8 +212,8 @@ pub async fn stop_and_release(limit: Duration) {
             }
             ended.await;
         }
-    });
-    let _ = tokio::join!(sizes, mappings);
+    })
+    .await;
 }
 
 /// SIGTERM (the app stopping hostd: iPhone connections off, the app
@@ -239,6 +250,9 @@ mod tests {
         );
         assert_eq!(ReleaseReason::for_close(&CloseInfo::new("link_closed", "keepalive timed out")), None);
         assert_eq!(ReleaseReason::for_close(&CloseInfo::new("link_closed", "")), None);
+        // A reattach is not a leave (T12: each one flipped the Mac pane to its own grid and back).
+        assert_eq!(ReleaseReason::for_close(&CloseInfo::new(REATTACH_CLOSE, "liveness")), None);
+        assert_eq!(ReleaseReason::for_close(&CloseInfo::new("timeout", "write interrupted")), None);
     }
 
     #[test]
