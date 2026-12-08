@@ -1,7 +1,7 @@
 import { useSearch } from "@tanstack/react-router";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Skeleton } from "../../../ui/Skeleton";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsState, useStore, useSettingsRouter } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import { agentBrandSpec } from "../../../agent-session/shared/agentBrands.generated";
 import { CLOUD_CHATGPT_SIGN_IN_READY } from "../../../agent-session/shared/cloudModelConnections";
@@ -14,7 +14,13 @@ import {
 } from "../providerCatalog";
 import type { ModelConnection } from "../ops";
 import { revealRow } from "../keyboard";
-import { CLOUD_MODELS_ADD_FOCUS, CLOUD_MODELS_FOCUS, MODELS_ADD_FOCUS, type SettingsSearch } from "../router";
+import {
+  CLOUD_MODELS_ADD_FOCUS,
+  CLOUD_MODELS_FOCUS,
+  MODELS_ADD_FOCUS,
+  type SettingsSearch,
+  sectionHref,
+} from "../router";
 import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
 import { IncludedModelsSection } from "./IncludedModelsSection";
@@ -24,9 +30,9 @@ import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionR
 import { ModelProviderPicker } from "./ModelProviderPicker";
 import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
+import { allModelConnections, cloudMachineLogins, modelPlace } from "./modelPlaces";
 import {
   isCloudSubscription,
-  isLocalOnlyPlan,
   moveId,
   providerFamily,
   tokenTimeRemaining,
@@ -71,6 +77,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const available = models?.personal.available === true;
   const loading = !available && !modelsSettled;
   const store = useStore();
+  const router = useSettingsRouter();
   const { busy, error, run, clearError } = useModelsRun();
   const [saving, setSaving] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -110,47 +117,9 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       : undefined
     : models?.claudeLogin;
   const claudeConnected = cloud && claudeLogin?.phase === "connected" && !!claudeLogin.machine;
-  const nativeCloud: ModelConnection | undefined =
-    claudeConnected || (cloud && claudeLogin?.phase === "failed" && claudeLogin.signedIn && claudeLogin.machine)
-      ? {
-          id: "claude-cloud-login",
-          kind: "claude-login",
-          provider: "anthropic",
-          families: ["claude"],
-          label: "Claude Code",
-          signedIn: true,
-          servesCloud: true,
-          enabled: true,
-          email: null,
-          plan: null,
-          defaultFor: [],
-        }
-      : undefined;
-  const nativeGoogleRows: ModelConnection[] = cloud
-    ? (
-        [
-          ["antigravity", "Antigravity", models?.cloudAntigravityLogin],
-          ["gemini", "Gemini", models?.cloudGeminiLogin],
-        ] as const
-      )
-        .filter(([, , login]) => login?.phase === "connected" && !!login.machine)
-        .map(([agent, label]) => ({
-          id: `${agent}-cloud-login`,
-          kind: "subscription",
-          provider: "google",
-          families: [agent],
-          label,
-          signedIn: true,
-          servesCloud: true,
-          enabled: true,
-          email: null,
-          plan: null,
-          defaultFor: [],
-        }))
-    : [];
-  const displayed = cloud
-    ? [...(nativeCloud ? [nativeCloud] : []), ...nativeGoogleRows, ...routeRows]
-    : [...routeRows, ...connections.filter((c) => c.kind === "native-login")];
+  // One list from one source (modelPlaces.ts): Cloud shows the rows that serve Cloud chats, Models every row.
+  const displayed = cloud ? [...cloudMachineLogins(models, claudeLogin), ...routeRows] : allModelConnections(models);
+  const cloudLoginMachine = (cloud ? claudeLogin : models?.cloudClaudeLogin)?.machine;
   const claudeAvailable = models?.claudeCodeAvailable;
   const cloudClaudeMachine = cloud && !namedVisit && claudeLogin?.machineName;
   useEffect(() => {
@@ -186,7 +155,9 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     store,
   ]);
   useEffect(() => {
-    if (available && cloud) {
+    if (available) {
+      // Models lists the Cloud machine's sign-ins too; the Cloud card checks its Claude one above, for its visit.
+      if (!cloud) void store.runModels({ action: "checkClaudeLogin", cloud: true });
       void store.runModels({ action: "checkGoogleLogin", agent: "antigravity" });
       void store.runModels({ action: "checkGoogleLogin", agent: "gemini" });
     }
@@ -370,10 +341,11 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   };
   const rowRun: Run = (gesture) => {
     setFormError(false);
-    if (gesture.action === "signOutClaude" && cloud && claudeLogin?.machine) {
-      return run({ ...gesture, machine: claudeLogin.machine });
+    // A Cloud machine's sign-in signs out there, from either card.
+    if (gesture.action === "signOutClaude" && gesture.cloud && cloudLoginMachine) {
+      return run({ ...gesture, machine: cloudLoginMachine });
     }
-    if (gesture.action === "signOutGoogleLogin" && cloud) {
+    if (gesture.action === "signOutGoogleLogin") {
       const login = gesture.agent === "antigravity" ? models?.cloudAntigravityLogin : models?.cloudGeminiLogin;
       if (login?.machine) return run({ ...gesture, machine: login.machine });
     }
@@ -415,6 +387,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     });
   };
 
+  const openCloudModels = () => router.history.push(sectionHref("cloud", CLOUD_MODELS_FOCUS));
   const localConnectionFocus = focus?.startsWith("models.connection.")
     ? focus.slice("models.connection.".length)
     : focus;
@@ -464,14 +437,18 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
             displayed.map((connection, index) => {
               const key = menuKey(connection);
               const { credentialInstance: instance, keyRevision } = connection;
+              const place = modelPlace(connection);
+              // A Cloud machine's sign-in listed on Models acts as it does on Cloud; setting it up again happens there.
+              const cloudRow = cloud || place === "cloud";
               return (
                 <ModelConnectionRow
                   key={key}
                   connection={connection}
+                  place={place}
                   index={ids.indexOf(connection.id) >= 0 ? ids.indexOf(connection.id) : index}
                   count={ids.length}
                   tools={models.connectionTools === true}
-                  cloud={cloud}
+                  cloud={cloudRow}
                   busy={locked}
                   now={now}
                   cloudRunnerStatus={cloud ? cloudRunnerStatus(connection) : undefined}
@@ -488,7 +465,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                   run={rowRun}
                   connecting={activeRow === connection && (awaitingSignIn || (!!setup?.edit && locked))}
                   onMove={(to) => order(moveId(ids, connection.id, to))}
-                  onSetup={pick}
+                  onSetup={cloudRow && !cloud ? openCloudModels : pick}
                   onAction={pick}
                   onCloudChange={
                     cloud && instance && keyRevision && canToggleCloud(connection)
