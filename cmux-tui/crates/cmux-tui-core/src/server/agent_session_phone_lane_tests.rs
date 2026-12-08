@@ -7,9 +7,13 @@
 use crate::server::AgentStartHost;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach_tests::{
-    Client, FakeAcpmux, Fixture, SESSION, agent_tab, assert_code, run, terminal_pane,
+    Client, FakeAcpmux, Fixture, SESSION, agent_tab, assert_code, mux_with, run, terminal_pane,
 };
 use crate::server::*;
+use crate::server::{
+    BoundedOutbound, ClientTransport, ConnectionSurfaceScheduler, QueuedSink,
+    handle_connection_frame,
+};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::Shutdown;
@@ -562,6 +566,38 @@ fn a_phones_drive_invite_needs_its_full_access() {
         let lanes = lanes(&mac.sent());
         assert!(!lanes.is_empty() && lanes.iter().all(|d| d == PHONE), "{lanes:?}");
     }
+}
+
+/// A Drive grant (an invite, an approved request as `drive`) from a connection that is not the
+/// owner's own (the Web's and the dashboard's WebSocket) is refused with `share.not_trusted`, the
+/// shares' owner check's one refusal: the same answer, from the same check, a paired phone's lane
+/// gets for one while its Full access is off or it was removed
+/// (`a_phones_drive_invite_needs_its_full_access`). Neither has an approval path to a Drive grant.
+#[test]
+fn a_drive_grant_from_a_connection_not_the_owners_own_is_not_trusted() {
+    let fake = FakeAcpmux::start("share-drive-web");
+    let mux = mux_with(&fake, "share-drive-web");
+    let transport = ClientTransport::WebSocket;
+    let outbound = Arc::new(BoundedOutbound::default());
+    let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
+    let client = mux.control_clients().register(transport, writer.clone());
+    let scheduler =
+        Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
+    for frame in [
+        json!({"id":1, "cmd":"agent-session-share-invite", "share_id":"share-1",
+            "account":"ann@example.com", "role":"drive"}),
+        json!({"id":2, "cmd":"agent-session-share-request-approve", "share_id":"share-1",
+            "request_id":"r1", "role":"drive"}),
+    ] {
+        handle_connection_frame(&mux, client, transport, &frame.to_string(), &writer, &scheduler);
+    }
+    let mut replies = 0;
+    while let Some(line) = outbound.try_pop() {
+        let reply: Value = serde_json::from_str(&line).unwrap_or_default();
+        assert_code(&reply, "share.not_trusted");
+        replies += 1;
+    }
+    assert_eq!(replies, 2, "one refusal per grant");
 }
 
 /// An acpmux older than the daemon serves no phone lane (method-not-found on its first line): a

@@ -65,6 +65,9 @@ pub(crate) use transfer::{
 };
 #[path = "agent_session_share_open.rs"]
 mod open;
+#[path = "agent_session_share_fail.rs"]
+mod refusal;
+use refusal::fail;
 #[path = "agent_session_share_room.rs"]
 pub(in crate::server) mod room;
 
@@ -1874,46 +1877,6 @@ pub(super) fn handle(
 
 fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, &'static str> {
     serde_json::from_value(params).map_err(|_| "share.bad_request")
-}
-
-fn fail(writer: &MessageWriter, id: Option<Value>, code: &str) -> bool {
-    let message = match code {
-        "share.unknown" => "no such share or guest",
-        "share.secret" => "the link's secret does not match",
-        "share.revoked" => "the owner ended this share",
-        "share.expired" => "the share expired",
-        "share.provisioning" | "share.closed" => "the share is not open",
-        "share.used" => "the link was already used",
-        "share.not_invited" => "this account is not invited to the share",
-        "share.invited" => "the account is already invited with another role; uninvite it first",
-        "share.kicked" => "the owner removed this guest",
-        "share.left" => "this guest left the share",
-        "share.name" => "a name is 1 to 64 characters on one line",
-        "share.limit" => "too many shares on this machine",
-        "share.not_a_chat" => "not an agent chat with a session",
-        "share.chat_moved" => "the surface shows another chat now; name the chat again",
-        "share.not_trusted" => "only the owner's own local connection manages shares",
-        "share.moving" => {
-            "the chat is moving; sharing changes wait for the move to finish or be cancelled"
-        }
-        "share.unsaved" => "the share could not be saved",
-        "share.needs_sign_in" => "sharing a link needs the owner's cmux sign-in (owner_token)",
-        "share.room_unreachable" => "the share room did not answer; the share was not opened",
-        "share.room_refused" => "the share room refused this share (or sharing is off there)",
-        "share.not_a_link" => "not a chat share link of a known share room",
-        _ => "bad request",
-    };
-    send_response(
-        writer,
-        Response {
-            id,
-            ok: false,
-            data: None,
-            error: Some(message.to_owned()),
-            error_code: Some(code.to_owned()),
-            error_delivery: None,
-        },
-    )
 }
 
 /// `agent-session-proxy-bind {link_guest: {share_id, guest_id}}`: the author of a live guest.

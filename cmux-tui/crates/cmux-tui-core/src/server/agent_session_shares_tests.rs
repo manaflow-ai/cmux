@@ -475,38 +475,6 @@ fn share_verbs_and_guest_binds_need_the_owners_local_connection() {
     assert_eq!(list(&mut owner)[0]["uses_left"], 1, "nothing else was redeemed");
 }
 
-/// A Drive grant (an invite, an approved request as `drive`) from a connection that is not the
-/// owner's own (the Web's and the dashboard's WebSocket) is refused with `share.not_trusted`, the
-/// owner check's one refusal: the same answer, from the same check, a paired phone's lane gets for
-/// one while its Full access is off or it was removed (agent_session_phone_lane_tests.rs
-/// `a_phones_drive_invite_needs_its_full_access`). Neither has an approval path to a Drive grant.
-#[test]
-fn a_drive_grant_from_a_connection_not_the_owners_own_is_not_trusted() {
-    let fake = FakeAcpmux::start("share-drive-web");
-    let mux = mux_with(&fake, "share-drive-web");
-    let transport = ClientTransport::WebSocket;
-    let outbound = Arc::new(BoundedOutbound::default());
-    let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients().register(transport, writer.clone());
-    let scheduler =
-        Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
-    for frame in [
-        json!({"id":1, "cmd":"agent-session-share-invite", "share_id":"share-1",
-            "account":"ann@example.com", "role":"drive"}),
-        json!({"id":2, "cmd":"agent-session-share-request-approve", "share_id":"share-1",
-            "request_id":"r1", "role":"drive"}),
-    ] {
-        handle_connection_frame(&mux, client, transport, &frame.to_string(), &writer, &scheduler);
-    }
-    let mut replies = 0;
-    while let Some(line) = outbound.try_pop() {
-        let reply: Value = serde_json::from_str(&line).unwrap_or_default();
-        assert_code(&reply, "share.not_trusted");
-        replies += 1;
-    }
-    assert_eq!(replies, 2, "one refusal per grant");
-}
-
 /// An expiry a verb notices before the timer runs (here a list) closes the guest's connection in
 /// the same step, and a guest's live stream stops at its first record after the expiry.
 #[test]
