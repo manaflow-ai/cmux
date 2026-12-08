@@ -147,16 +147,24 @@ export function formatDuration(ms: number, language: PaneLanguage = currentLangu
       ? undefined
       : intl.DurationFormat(language, { style: "narrow", secondsDisplay: total === 0 ? "always" : "auto" });
   if (local) return local.format({ hours: h, minutes: m, seconds: s });
-  if (total === 0) return "0s";
-  return [h && `${h}h`, m && `${m}m`, s && `${s}s`].filter(Boolean).join(" ");
+  if (language === "en") {
+    if (total === 0) return "0s";
+    return [h && `${h}h`, m && `${m}m`, s && `${s}s`].filter(Boolean).join(" ");
+  }
+  // An engine without Intl.DurationFormat (WebKit before Safari 18.4, so macOS 14): each unit in the
+  // language's own short form ("42秒", "1 мин 5 с"), joined as DurationFormat joins them.
+  const unit = (n: number, name: "hour" | "minute" | "second") =>
+    intl.NumberFormat(language, { style: "unit", unit: name, unitDisplay: "narrow" }).format(n);
+  const parts = [h ? unit(h, "hour") : "", m ? unit(m, "minute") : "", s || total === 0 ? unit(s, "second") : ""];
+  return parts.filter(Boolean).join(/^(ja|zh)/.test(language) ? "" : " ");
 }
 
 /// A turn's time on its "Worked for" / "Working for" line: `formatDuration`, so a turn under a second
 /// reads "0s" (Leo, 2026-11-27: "let's do not <1 but 0s and revert that situatoin", reverting
 /// #56185's "<1s"). The running line still reads "Working for 0s" from its first frame, so its words
 /// keep one shape from the prompt to "Worked for", and a quick turn keeps its fold.
-export function turnSpan(ms: number): string {
-  return formatDuration(ms);
+export function turnSpan(ms: number, language: PaneLanguage = currentLanguage()): string {
+  return formatDuration(ms, language);
 }
 
 /// A finished span's time: "856ms" under a second, else `formatDuration`; undefined when start and end were stamped together (measured nothing), so no row reads a floored "0s" (Leo, 2026-11-05: "it always only shows 0s?").
