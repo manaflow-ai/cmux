@@ -402,13 +402,20 @@ export function LiveDemo({ label }: { label: string }) {
       });
       await wait(1300);
 
-      // 8. Back to the web app, then loop.
+      // 8. Back to the web app, group the dev tabs, then loop.
       await move("ws-web", 0.35, 0.5);
       await click();
       set((d) => {
         d.ws = "web";
       });
-      await wait(1800);
+      await wait(700);
+      set((d) => {
+        const p = d.workspaces.web.panes[1];
+        if (!p) return;
+        p.groups = [{ id: "dev", name: "Dev", color: "green" }];
+        for (const t of p.tabs) t.group = "dev";
+      });
+      await wait(1400);
       set((d) => {
         d.leaving = true;
         d.cursor.shown = false;

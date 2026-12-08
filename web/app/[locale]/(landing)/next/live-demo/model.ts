@@ -10,6 +10,7 @@ export type TerminalTab = {
   kind: "terminal";
   id: string;
   title: string;
+  group?: string;
   lines: Line[];
   /** What the user is typing at the prompt (shown after `prompt`). */
   input: string;
@@ -24,6 +25,7 @@ export type BrowserTab = {
   kind: "browser";
   id: string;
   title: string;
+  group?: string;
   url: string;
   /** Text typed into the address bar while it has focus. */
   typing: string | null;
@@ -35,6 +37,7 @@ export type NewTab = {
   kind: "newtab";
   id: string;
   title: string;
+  group?: string;
   /** Text typed into the box. */
   typing: string;
   /** What is typed is a question: the agent chat it starts loads behind the box while it is typed. */
@@ -49,6 +52,7 @@ export type AgentTab = {
   kind: "agent";
   id: string;
   title: string;
+  group?: string;
 };
 
 export type Tab = TerminalTab | BrowserTab | NewTab | AgentTab;
@@ -65,9 +69,19 @@ export type ListRow = {
 /** The window's logical size when it is not the stage's 1100x720 (it is scaled to fit). */
 export type Frame = { w: number; h: number; sidebarW: number };
 
+export type TabGroupColor = "green" | "blue" | "orange" | "purple" | "red" | "yellow" | "cyan" | "pink" | "grey";
+
+export type TabGroup = {
+  id: string;
+  name: string;
+  color: TabGroupColor;
+  collapsed?: boolean;
+};
+
 export type Pane = {
   id: string;
   tabs: Tab[];
+  groups?: TabGroup[];
   active: number;
   /** Column width in stage px. */
   width: number;
@@ -493,10 +507,10 @@ export function initialState(run = 0): State {
  * green) and slides its chip to the shown one.
  */
 export const SPACES = [
-  { id: "work", color: "#5ba3fc", rows: SIDEBAR_ORDER, home: "web" },
+  { id: "work", color: "#61a8fe", rows: SIDEBAR_ORDER, home: "web" },
   {
     id: "home",
-    color: "#1bbf5c",
+    color: "#1fc461",
     rows: [{ id: "dotfiles" }, { id: "blog" }] as typeof SIDEBAR_ORDER,
     home: "blog",
   },
