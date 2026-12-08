@@ -134,6 +134,18 @@ jobs:
             fi
           done
           echo "::warning title=golden status not written early::the compile job could not write nightly-golden/compile; the verdict job still writes it"
+      # The promote (request-nightly-next.sh) reads only this status, so a green compile sets it here, at once. The
+      # verdict job below runs on the shared cmux-need-secret-nightly pool: on 12-08 b1db0e50c compiled green at
+      # 03:32Z, its verdict job then waited over 30 min for a runner of that pool, the status stayed pending, and no
+      # NIGHTLY published from 00:26Z until the status was set by hand at 04:03Z (cmuxterm-hq#50823). The verdict job
+      # still moves refs/golden/compile, records failures and alerts; posting success twice is harmless.
+      - name: Green status as soon as the compile passes
+        if: steps.compile.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          [ "$(git rev-parse HEAD)" = "$BUILD_SHA" ] || { echo "::warning::checkout is not $BUILD_SHA; the verdict job records it"; exit 0; }
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$BUILD_SHA" -f state=success -f context=nightly-golden/compile -f description="Release compile passed" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
       - name: Collect the first compiler diagnostic
         id: diagnostic
         if: failure() && !cancelled() && steps.compile.outcome == 'failure'
