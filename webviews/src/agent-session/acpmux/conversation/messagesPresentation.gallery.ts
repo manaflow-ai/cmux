@@ -22,6 +22,7 @@ const snapshot = chat([
 
 async function selectMessages(ctx: PlayContext) {
   await ctx.click({ role: "button", name: "Chat actions" });
+  await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
   await ctx.click({ role: "menuitem", name: "Transcript View" });
   await ctx.click({ role: "menuitemradio", name: "Messages" });
   await ctx.waitFor(() => ctx.document.querySelector(".cv-assistant-bubble"));
