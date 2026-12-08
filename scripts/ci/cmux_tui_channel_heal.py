@@ -35,8 +35,8 @@ CLOUD_MACHINE (cmux_tui_channel_heal.py --cloud-machine; the workflow's second s
 (files.cmux.com/cmux-tui/channels/cloud-machine.json) is moved only by cmux-machine-channel.yml's point jobs, on push
 or a healer dispatch, and nothing reran a failed build: 2026-11-28 the kernel OOM-killed the acpmux rustc on both legs of runs 46151055654
 and 46154021183 and the channel held f3ac175f for about 3 h (cmuxterm-hq goals/fix-running-cloud-channel.md, bound
-60 min; cmux#64759, cmux#64901). That workflow pushes on nearly every merge and has no workflow_dispatch, so this
-mode never dispatches and never waits for runs in flight (some always are). When the oldest missing cmux-tui/ change
+60 min; cmux#64759, cmux#64901). That workflow pushes on nearly every merge and now also accepts a healer
+workflow_dispatch, so this mode waits for its own dispatch while push runs continue in flight. When the oldest missing cmux-tui/ change
 on the branch is over CLOUD_LAG_MIN (25) minutes old, it takes the newest completed run that ran long enough to have
 built (CLOUD_MIN_RUN_MIN, 8 minutes: a run whose plan a newer push replaced ends in seconds, and those are routine),
 reads its jobs once, and reruns its failed jobs when a build-machine-channel job failed and it has attempts left.
