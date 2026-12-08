@@ -158,7 +158,7 @@ const handleEvaluate = async (env: Env, request: Request): Promise<Response> => 
     vary: "Authorization, X-Cmux-Client-Version",
     "x-cmux-flags-env": flagEnv,
     "x-content-type-options": "nosniff",
-    "cache-control": hasBearer ? "private, no-store" : "private, max-age=60"
+    "cache-control": request.method === "POST" || hasBearer ? "private, no-store" : "private, max-age=5"
   }
   if (request.method === "GET" && !hasBearer && matchesEtag(request.headers.get("if-none-match"), result.etag)) {
     return new Response(null, { status: 304, headers })
