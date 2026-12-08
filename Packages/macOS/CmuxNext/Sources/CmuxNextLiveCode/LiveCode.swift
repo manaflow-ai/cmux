@@ -104,7 +104,7 @@ public final class LiveCode {
         LiveCodeTick.shared.advance()
         afterRedraw?()
         for window in NSApp.windows where window.isVisible {
-            if let content = window.contentView { invalidate(content) }
+            if let content = window.contentView { Self.invalidate(content) }
             window.displayIfNeeded()
         }
         let line = "live code: redrawn generation=\(generation) at=\(Date().timeIntervalSince1970)"
