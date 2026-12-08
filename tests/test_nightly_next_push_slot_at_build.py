@@ -152,7 +152,10 @@ for values in itertools.product(*choices.values()):
             failures.append(f"{name} with {vars_ctx}: decide's one_job is {str(one_job).lower()}, so the workflow-level "
                             f"group must be {want!r}, got {group!r}")
 
-one_concurrency = ONE.get("concurrency") or {}
+# The push slot is per signer Mac, so the first signer visit holds it since the signer split
+# (docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-sign-notary-off-signer.md); nightly-next-one runs off it.
+SLOT_JOB = JOBS.get("nightly-next-sign-app") or ONE
+one_concurrency = SLOT_JOB.get("concurrency") or {}
 one_group = str(one_concurrency.get("group", ""))
 if one_concurrency.get("cancel-in-progress") is not False:
     failures.append("nightly-next-one's group must never cancel a started build (cancel-in-progress: false)")
@@ -178,7 +181,7 @@ for name, ctx in (("a push run", context()), ("the loop's retry", context("workf
             if group != "nightly-next-one-push":
                 failures.append(f"{name} with slots={count!r} mini={mini!r} must keep the shared group, got {group!r}")
 PICK_JOB = JOBS.get("pick-nightly-next-signer") or {}
-if "pick-nightly-next-signer" not in (ONE.get("needs") or []):
+if "pick-nightly-next-signer" not in (SLOT_JOB.get("needs") or []):
     failures.append("nightly-next-one must need pick-nightly-next-signer (its group and pin)")
 pick_if = str(PICK_JOB.get("if", ""))
 for clause in ("github.ref == 'refs/heads/nightly-next'", "github.event_name == 'push'",

@@ -19,7 +19,7 @@ hdiutil convert "$created" -quiet -format ULMO -ov -o "signer-out/$NIGHTLY_DMG_R
 format="$(hdiutil imageinfo "signer-out/$NIGHTLY_DMG_RELEASE" | awk -F': *' '/^Format:/ {print $2; exit}')"
 [[ "$format" == ULMO ]] || { echo "expected an ULMO (LZMA) DMG, got ${format:-unknown}" >&2; exit 1; }
 sha="$(shasum -a 256 "signer-out/$NIGHTLY_DMG_RELEASE" | cut -d' ' -f1)"
-floor="$(python3 scripts/ci/appcast_minimum_system_version.py floor "$app")"
+floor="$(python3 "$(dirname "${BASH_SOURCE[0]}")/../appcast_minimum_system_version.py" floor "$app")"
 [[ "$floor" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "no macOS floor for $app" >&2; exit 1; }
 { echo "sha256=$sha"; echo "floor=$floor"; } >> "$GITHUB_OUTPUT"
 echo "Unsigned DMG $NIGHTLY_DMG_RELEASE sha256 $sha, macOS floor $floor" >> "$GITHUB_STEP_SUMMARY"

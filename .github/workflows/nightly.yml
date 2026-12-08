@@ -6903,7 +6903,10 @@ jobs:
             ${{ runner.temp }}/webview-lint.json
         run: bash scripts/ci/nightly-steps/split-handoff.sh pack
       - name: Upload the signer hand-off
+        id: upload-handoff
         if: ${{ !env.LEFT_SLOT }}
+        continue-on-error: true
+        timeout-minutes: 10
         uses: *a-upload
         with:
           name: nightly-next-handoff-${{ github.run_id }}-${{ github.run_attempt }}
@@ -6911,6 +6914,17 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1  # retention-class: handoff
+      - name: Upload the signer hand-off (retry)
+        if: "!cancelled() && steps.upload-handoff.outcome == 'failure' && (!env.LEFT_SLOT)"
+        timeout-minutes: 10
+        uses: *a-upload
+        with:
+          name: nightly-next-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: nightly-handoff/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
       - name: Release the Nightly build source reservation when this visit fails
         if: failure() && steps.adopt-source.outcome == 'success'
         continue-on-error: true
@@ -6929,7 +6943,7 @@ jobs:
   nightly-next-notary-app:
     # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-sign-notary-off-signer.md
     # Off the signer, notary key only: notarize and staple the signed app, build the unsigned DMG around it.
-    needs: [decide, nightly-next-sign-app]
+    needs: [decide, resolve-nightly-cmux-tui-client, nightly-next-sign-app]
     if: needs.nightly-next-sign-app.result == 'success' && needs.nightly-next-sign-app.outputs.left != 'true'
     environment: ${{ needs.decide.outputs.environment }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
@@ -6950,6 +6964,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+          path: .publish-tooling
           sparse-checkout: scripts
       - *set-up-node
       - *x56
@@ -6975,7 +6990,7 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
-        run: bash scripts/ci/nightly-steps/notary-app-dmg.sh "signer-work/$CHANNEL_APP_NAME.app"
+        run: bash .publish-tooling/scripts/ci/nightly-steps/notary-app-dmg.sh "signer-work/$CHANNEL_APP_NAME.app"
       - name: Pack the stapled app
         id: stapled
         run: |
@@ -6984,6 +6999,9 @@ jobs:
           tar -C signer-work -cf - "$CHANNEL_APP_NAME.app" | gzip -1 > signer-out/stapled-app.tar.gz
           echo "sha256=$(shasum -a 256 signer-out/stapled-app.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Upload the stapled app and the unsigned DMG
+        id: upload-notarized
+        continue-on-error: true
+        timeout-minutes: 10
         uses: *a-upload
         with:
           name: nightly-next-notarized-${{ github.run_id }}-${{ github.run_attempt }}
@@ -6991,6 +7009,17 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1  # retention-class: handoff
+      - name: Upload the stapled app and the unsigned DMG (retry)
+        if: "!cancelled() && steps.upload-notarized.outcome == 'failure'"
+        timeout-minutes: 10
+        uses: *a-upload
+        with:
+          name: nightly-next-notarized-${{ github.run_id }}-${{ github.run_attempt }}
+          path: signer-out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
   nightly-next-sign-dmg:
     # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-sign-notary-off-signer.md
     # The second signer visit, signing identity only: sign the DMG around the stapled app. No notary wait here.
@@ -7035,6 +7064,9 @@ jobs:
         run: bash scripts/ci/nightly-steps/sign-dmg.sh "$GITHUB_WORKSPACE/notarized/$NIGHTLY_DMG_RELEASE"
       - *x66
       - name: Upload the signed DMG
+        id: upload-signed-dmg
+        continue-on-error: true
+        timeout-minutes: 10
         uses: *a-upload
         with:
           name: nightly-next-signed-dmg-${{ github.run_id }}-${{ github.run_attempt }}
@@ -7042,6 +7074,17 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1  # retention-class: handoff
+      - name: Upload the signed DMG (retry)
+        if: "!cancelled() && steps.upload-signed-dmg.outcome == 'failure'"
+        timeout-minutes: 10
+        uses: *a-upload
+        with:
+          name: nightly-next-signed-dmg-${{ github.run_id }}-${{ github.run_attempt }}
+          path: notarized/${{ env.NIGHTLY_DMG_RELEASE }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
       - name: Wipe this job's credentials and temp files
         if: always()
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe
