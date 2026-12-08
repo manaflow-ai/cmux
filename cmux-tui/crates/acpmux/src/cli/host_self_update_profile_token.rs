@@ -1,7 +1,7 @@
 //! This host's cmux-ci profile token, sent to the build controller.
 //!
 //! The controller names a tailnet caller by its node: a tagged node outside
-//! `CMUX_CI_TAILNET_CLIENT_TAGS` (huge-blue, `tag:huge-blue`, left out on
+//! `CMUX_CI_TAILNET_CLIENT_TAGS` (a shared host's tag, left out on
 //! purpose) gets 401 "carries no client tag" unless it sends a person's
 //! profile token (cmuxterm-hq `docs/handbook/controller-401-no-client-tag.md`).
 //! The rules are cmux-ci's own (hq `build-fleet/fleet_client.py`
