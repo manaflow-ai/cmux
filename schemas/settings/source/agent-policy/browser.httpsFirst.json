@@ -1,0 +1,4 @@
+{
+  "agent": "network",
+  "why": "Off, cmux loads plain HTTP sites without upgrading to HTTPS or warning."
+}

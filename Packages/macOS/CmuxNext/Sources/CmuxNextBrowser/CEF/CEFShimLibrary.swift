@@ -186,9 +186,8 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let foreignBrowserCount: @convention(c) () -> Int32
     /// Downloads (`CEFDownloads`): start one with a tab's context, answer
     /// DOWNLOAD_STARTED with a path ("" cancels), cancel/pause/resume.
-    let downloadURL: @convention(c) (Int32, UnsafePointer<CChar>?) -> Int32
-    let downloadContinue: @convention(c) (Int32, UnsafePointer<CChar>?) -> Int32
-    let downloadControl: @convention(c) (Int32, Int32) -> Int32
+    let downloadURL: @convention(c) (Int32, UnsafePointer<CChar>?) -> Int32; let downloadContinue: @convention(c) (Int32, UnsafePointer<CChar>?) -> Int32
+    let downloadControl: @convention(c) (Int32, Int32) -> Int32; let downloadSecurity: CEFShimDownloadSecurity
     /// Answers PERMISSION_PROMPT: 1 allow, 2 deny, else no answer.
     let permissionContinue: @convention(c) (Int32, Int32) -> Int32
     /// Answers AUTH_PROMPT: a user and password, or nil user to cancel.
@@ -464,9 +463,8 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         setWindowRequestHandler = try r("cmux_shim_set_window_request_handler")
         setFocusRequestHandler = try r("cmux_shim_set_focus_request_handler")
         foreignBrowserCount = try r("cmux_shim_foreign_browser_count")
-        downloadURL = try r("cmux_shim_download_url")
-        downloadContinue = try r("cmux_shim_download_continue")
-        downloadControl = try r("cmux_shim_download_control")
+        downloadURL = try r("cmux_shim_download_url"); downloadContinue = try r("cmux_shim_download_continue")
+        downloadControl = try r("cmux_shim_download_control"); downloadSecurity = try CEFShimDownloadSecurity(r)
         permissionContinue = try r("cmux_shim_permission_continue")
         authContinue = try r("cmux_shim_auth_continue")
         capture = CEFShimCapture(r)
