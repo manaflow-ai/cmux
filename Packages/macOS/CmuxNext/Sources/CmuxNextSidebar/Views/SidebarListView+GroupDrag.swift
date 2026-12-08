@@ -31,6 +31,7 @@ extension SidebarListViewComponents {
         let slot = group.plan.slot(cardCentre: groupCardCentre(drag, group))
         guard slot != group.slot else { return }
         setGroupSlot(drag, slot)
+        performReorderHaptic()
         showDragLayout()
     }
 

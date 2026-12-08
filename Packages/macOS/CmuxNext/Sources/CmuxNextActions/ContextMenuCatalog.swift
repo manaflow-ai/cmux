@@ -30,8 +30,8 @@ public nonisolated struct ContextMenuCatalog: Sendable {
     public init(descriptors: [ActionDescriptor]) {
         var rows: [ActionMenuContext: [Row]] = [:]
         var labels: [ActionMenuContext: [ActionID: String]] = [:]
-        // A palette-only action has no menu row, whatever placements the catalog gives it (``PaletteOnlyActions``).
-        for (index, descriptor) in descriptors.enumerated() where !PaletteOnlyActions.contains(descriptor.id) {
+        // A palette-only action has no menu row, whatever placements the catalog gives it (``ActionID/isPaletteOnly``).
+        for (index, descriptor) in descriptors.enumerated() where !descriptor.id.isPaletteOnly {
             for placement in descriptor.surfacePlan.contextMenus {
                 rows[placement.context, default: []].append(Row(id: descriptor.id, placement: placement, index: index))
                 if let label = placement.label { labels[placement.context, default: [:]][descriptor.id] = label }
