@@ -260,8 +260,11 @@ extension CMUXCLI {
     private func findProjectConfigPath() -> String? {
         let fileManager = FileManager.default
         let rawHomePath = ProcessInfo.processInfo.environment["HOME"] ?? fileManager.homeDirectoryForCurrentUser.path
-        let homePath = URL(fileURLWithPath: rawHomePath).standardizedFileURL.path
-        var current = URL(fileURLWithPath: fileManager.currentDirectoryPath).standardizedFileURL.path
+        // Resolve symlinks on both sides: getcwd() reports /private/tmp/... while
+        // HOME may say /tmp/..., and a missed match walks past HOME and picks up
+        // the home-level cmux.json as a project config.
+        let homePath = URL(fileURLWithPath: rawHomePath).standardizedFileURL.resolvingSymlinksInPath().path
+        var current = URL(fileURLWithPath: fileManager.currentDirectoryPath).standardizedFileURL.resolvingSymlinksInPath().path
         while true {
             if current == homePath {
                 return nil
