@@ -9,7 +9,7 @@
     {"title": "Shift rests over a link", "rpc": {"method": "debug.browser.page_status", "params": {"press": "shift_hover https://www.iana.org/help/example-domains"}}, "wait": 3, "clip": true},
     {"title": "Shift up: the card goes", "rpc": {"method": "debug.browser.page_status", "params": {"press": "shift_hover"}}, "wait": 0.8, "clip": true}
   ],
-  "crop": [0, 0, 1, 1],
+  "crop": [0.19, 0.05, 0.81, 0.85],
   "lead": 0.6,
   "hold": 1.2
 }
