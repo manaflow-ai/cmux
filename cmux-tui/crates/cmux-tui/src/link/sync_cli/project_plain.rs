@@ -320,7 +320,7 @@ impl PlainWalk<'_> {
                 } else {
                     format!("{}/{name}", job.relative)
                 };
-                if relative == ".DS_Store" {
+                if crate::link::sync_cli::names::local_only(&relative) {
                     return Ok(());
                 }
                 let path = job.path.join(name);
