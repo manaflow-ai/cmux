@@ -10,6 +10,7 @@
 // (billing.ts), the agents are `optchat-chief usage` (store.ts). The page formats and draws them.
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "../../ui/Button";
+import { useLasting } from "../../ui/lasting";
 import { intl } from "../../ui/intl";
 import type { Strings } from "../shared/i18n";
 import { ChiefUsagePage } from "./ChiefUsagePage";
@@ -119,6 +120,8 @@ function PlanSection({ billing, strings }: { billing: BillingStore; strings: Str
   const snapshot = useSyncExternalStore(billing.subscribe, billing.getSnapshot);
   const { summary } = snapshot;
   const title = strings.t("usage.plan.title");
+  // The store reads again on its own; a failure is said only once it lasts.
+  const failedLasting = useLasting(Boolean(snapshot.failed && !snapshot.failed.signedOut));
   if (!summary) {
     return (
       <Part id="plan" title={title}>
@@ -130,15 +133,10 @@ function PlanSection({ billing, strings }: { billing: BillingStore; strings: Str
                 {strings.t("usage.plan.signIn")}
               </Button>
             </div>
-          ) : snapshot.failed ? (
-            <div className="ub-row ub-row-split" data-usage-failed="">
-              <p className="ub-error" role="alert">
-                {strings.t("usage.plan.failed")}
-              </p>
-              <Button size="sm" disabled={snapshot.loading} onClick={() => void billing.load()}>
-                {strings.t("usage.plan.retry")}
-              </Button>
-            </div>
+          ) : failedLasting ? (
+            <p className="ub-help ub-row" role="status" data-usage-failed="">
+              {strings.t("usage.plan.failed")}
+            </p>
           ) : (
             <p className="ub-help ub-row">{strings.t("usage.plan.loading")}</p>
           )}

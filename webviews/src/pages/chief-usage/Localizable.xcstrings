@@ -9308,127 +9308,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That didn’t open. Try again."
+            "value": "That didn’t open."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لم يُفتح ذلك. حاول مرة أخرى."
+            "value": "لم يُفتح ذلك."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "To se nije otvorilo. Pokušajte ponovo."
+            "value": "To se nije otvorilo."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Det blev ikke åbnet. Prøv igen."
+            "value": "Det blev ikke åbnet."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Das hat sich nicht geöffnet. Versuche es erneut."
+            "value": "Das hat sich nicht geöffnet."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se abrió. Inténtalo de nuevo."
+            "value": "No se abrió."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "L’ouverture a échoué. Réessayez."
+            "value": "L’ouverture a échoué."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Non si è aperto. Riprova."
+            "value": "Non si è aperto."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "開けませんでした。もう一度お試しください。"
+            "value": "開けませんでした。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចបើកបានទេ។ សូមព្យាយាមម្ដងទៀត។"
+            "value": "មិនអាចបើកបានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "열리지 않았습니다. 다시 시도하세요."
+            "value": "열리지 않았습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Det ble ikke åpnet. Prøv igjen."
+            "value": "Det ble ikke åpnet."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się otworzyć. Spróbuj ponownie."
+            "value": "Nie udało się otworzyć."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não abriu. Tente novamente."
+            "value": "Não abriu."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не открылось. Попробуйте ещё раз."
+            "value": "Не открылось."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เปิดไม่ได้ ลองอีกครั้ง"
+            "value": "เปิดไม่ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Açılamadı. Yeniden deneyin."
+            "value": "Açılamadı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не відкрилося. Спробуйте ще раз."
+            "value": "Не відкрилося."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không mở được. Hãy thử lại."
+            "value": "Không mở được."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未能打开，请重试。"
+            "value": "未能打开。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "未能開啟，請再試一次。"
+            "value": "未能開啟。"
           }
         }
       }
@@ -10346,137 +10346,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "本期結束於 %@"
-          }
-        }
-      }
-    },
-    "usage.plan.retry": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retry"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "إعادة المحاولة"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pokušaj ponovo"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prøv igen"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erneut versuchen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reintentar"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Réessayer"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Riprova"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "再試行"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ព្យាយាមម្ដងទៀត"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "다시 시도"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prøv igjen"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ponów"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tentar novamente"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Повторить"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ลองอีกครั้ง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Yeniden Dene"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Повторити"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thử lại"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重试"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重試"
           }
         }
       }

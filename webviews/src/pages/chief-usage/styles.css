@@ -438,7 +438,8 @@ a.cu-top-row:focus-visible {
 
 .ub-card {
   border: 1px solid var(--page-separator);
-  border-radius: var(--ds-radius-lg);
+  /* Concentric with its rows' buttons: their corner plus the row's padding. */
+  border-radius: calc(var(--ds-radius-control) + var(--ds-space-3));
   overflow: hidden;
 }
 

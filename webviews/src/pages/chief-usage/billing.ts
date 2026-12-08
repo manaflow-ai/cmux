@@ -3,7 +3,8 @@
 // cmux-tui cli/billing_usage.rs, which works out every meter; the app's SettingsBillingUsage relays it,
 // as it does for Settings > Accounts > Billing). The page draws the numbers; it computes none.
 // It reads on start, on Refresh and when the page is shown again after checkout or the billing
-// portal in the browser; never on a timer.
+// portal in the browser. A failed read (not a signed-out one) reads again by itself with jittered
+// backoff while the page is shown; the page says so only once the failure lasts (useLasting).
 import { isPageError, type PageClient } from "../shared/pageClient";
 import type { AccountUsage, BillingMeter, BillingSummary } from "../settings/ops";
 
@@ -46,6 +47,8 @@ export class BillingStore {
   private snapshot: BillingSnapshot = { loading: true };
   private listeners = new Set<() => void>();
   private request = 0;
+  private attempt = 0;
+  private retry: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly client: PageClient | null) {}
 
@@ -60,15 +63,29 @@ export class BillingStore {
   async load(): Promise<void> {
     if (!this.client) return this.set({ loading: false, unavailable: true });
     const id = ++this.request;
+    clearTimeout(this.retry);
     this.set({ ...this.snapshot, loading: true });
     try {
       const summary = await this.client.call<BillingSummary>(UsageBillingOps.summary, {});
-      if (id === this.request) this.set({ summary, loading: false });
+      if (id !== this.request) return;
+      this.attempt = 0;
+      this.set({ summary, loading: false });
     } catch (error) {
       if (id !== this.request) return;
       const code = isPageError(error) ? `${error.code} ${error.message}` : "";
-      this.set({ ...this.snapshot, loading: false, failed: { signedOut: SIGNED_OUT.test(code) } });
+      const signedOut = SIGNED_OUT.test(code);
+      this.set({ ...this.snapshot, loading: false, failed: { signedOut } });
+      // Signing in is the person's to do; anything else reads again on its own while the page is shown.
+      if (!signedOut) this.retryLater();
     }
+  }
+
+  /** The next read after a failure: 1 s, 2 s, 4 s … up to a minute, each jittered by half. */
+  private retryLater() {
+    const delay = Math.min(60_000, 1_000 * 2 ** this.attempt++) * (0.5 + Math.random() * 0.5);
+    this.retry = setTimeout(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") void this.load();
+    }, delay);
   }
 
   /** Runs one of the page's actions (upgrade, the billing portal, Cloud, Accounts). */
