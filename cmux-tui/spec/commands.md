@@ -7068,6 +7068,15 @@ splits beside a pane without room moves the tab to a new column instead). A daem
 capability ignores the field and focuses the new pane, so clients check
 the capability first.
 
+With `tab-split-client-pane-v1`, a client that shows the new pane before the
+reply (Move Tab to New Split) mints its id and sends it as `pane_id`, so the
+daemon's `pane-added` replaces the client's provisional pane by id. A malformed
+`pane_id` is a bad request. One that a live or deleted resource has is refused
+with `pane_id_exists` before anything changes: no pane is made, the tab stays
+in its pane, and with `respawn` no fresh tab is created. A daemon without the
+capability ignores the field and mints the id itself, so clients check the
+capability first.
+
 When the source pane survives on the destination screen, the drag records one
 layout-undo entry: `undo-layout` on that screen moves the tab back to its
 original pane and index and removes the created pane, without confirmation
@@ -7087,6 +7096,7 @@ Params:
 | `ratio` | float | default 0.5 | The new pane's share, 0.05 through 0.95 |
 | `respawn` | `SplitRespawn` | optional; `tab-split-respawn-v1` | `{kind:"terminal", cwd?, env?, terminal_id?, shell_args?}` or `{kind:"browser", url, engine, profile_id?}`; only for the pane's only tab |
 | `keep_focus` | bool | default false; `tab-split-keep-focus-v1` | The focused pane stays focused; the new pane does not take focus |
+| `pane_id` | `string` | default null; `tab-split-client-pane-v1` | Caller-minted id of the new pane, `pane_` and 32 lowercase hex digits, refused with `pane_id_exists` when a live or deleted resource has it; see "Client-minted pane ids" |
 | `transaction` | string | optional | Client id echoed in `tab-changed`; 1-128 printable ASCII |
 
 Result:

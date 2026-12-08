@@ -27,11 +27,14 @@ unsafe extern "C" {
     fn SessionGetInfo(session: i32, session_id: *mut u32, attributes: *mut u32) -> i32;
 }
 
+// Only `checked` outside tests calls these (through `window_server_session_gone`).
+#[cfg(not(test))]
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGSessionCopyCurrentDictionary() -> *const std::ffi::c_void;
 }
 
+#[cfg(not(test))]
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(cf: *const std::ffi::c_void);
@@ -42,6 +45,7 @@ unsafe extern "C" {
 /// `launchctl print gui/<uid>` also failed, "141: Reentrancy avoided", so the login at the
 /// screen could not be read from there). The login at the screen, and a fast user switch's
 /// login in the background, get their session's dictionary.
+#[cfg(not(test))]
 fn window_server_session_gone() -> bool {
     // SAFETY: no arguments; the result is a +1 CFDictionary or NULL.
     let dict = unsafe { CGSessionCopyCurrentDictionary() };

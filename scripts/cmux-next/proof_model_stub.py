@@ -185,6 +185,20 @@ def start_check_stub(home: str, wait_s: float = 15.0) -> tuple[subprocess.Popen 
     return None, "", f"the check stub wrote no port in {wait_s:.0f} s{stderr_tail()}"
 
 
+# The machine's daemon sets the start's team route and delivered login aside while this file names a loopback stub
+# (acpmux key_check.rs CI_MODEL_STUB_FILE, under CLAUDE_CHOICE_DIR; a test pins the two): the app picks the team
+# route itself for a team account, so without it both agents' made-up logins went to the Cloud service and to
+# ChatGPT (401, the stub logged no request) however settings.json and the `own` choice pointed.
+CI_MODEL_STUB_FILE = "ci-model-stub"
+
+
+def ci_marker_command(port: str) -> str:
+    """Shell that writes the CI model stub marker for PORT (a number, or "$port" expanded by the shell)."""
+    path = shlex.quote(CLAUDE_CHOICE_DIR + "/" + CI_MODEL_STUB_FILE)
+    return (f"mkdir -p {shlex.quote(CLAUDE_CHOICE_DIR)} && "
+            f"printf 'http://127.0.0.1:%s\\n' \"{port}\" > {path}")
+
+
 def install_command(claude: bool, nonce: str, turn: dict, claude_key: str = "") -> str:
     """One shell command for `cmux cloud exec`: write the stub and its script, start it on a free loopback port, check
     it answers with NONCE, and point the agent at it (Claude Code's settings.json ANTHROPIC_BASE_URL, or the journey's
@@ -212,6 +226,7 @@ def install_command(claude: bool, nonce: str, turn: dict, claude_key: str = "") 
         f"echo stub-down; tail -5 {q(LOG_FILE + '.out')}; exit 1; fi; "
         f"python3 {q(GUEST_DIR + '/proof-model-stub-point.py')} \"$port\""
         f"{' ' + q(claude_key) if claude and claude_key else ''}; "
+        f"{ci_marker_command('$port')}; "
         f"echo \"stub-ready $port\""
     )
 
