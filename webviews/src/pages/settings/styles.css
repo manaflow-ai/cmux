@@ -1094,10 +1094,6 @@ mark {
   transition: background var(--motion-hover);
 }
 
-.host-toggle {
-  cursor: pointer;
-}
-
 /* Keyboard focus shows on the row's own button (Tab reaches it; Return or Space opens it). */
 .host-toggle:focus-visible {
   outline: 2px solid var(--polish-focus, var(--accent));
