@@ -302,8 +302,7 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
   return cmuxUnderAgents(geminiUnderCodex([...tabs.values()]));
 }
 
-/// cmux's own models (the plan's included ones, on this Mac the "cmux models" endpoint): their tab's key is the
-/// cmux mark's brand.
+/// cmux's own models (the Cloud plan's included ones): their tab's key is the cmux mark's brand.
 const CMUX_TAB = "cmux";
 const OPENCODE_TAB = "opencode";
 const CLAUDE_TAB = "claude";

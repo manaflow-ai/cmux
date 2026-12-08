@@ -1095,8 +1095,8 @@ test("familyTabs: one tab per model family, its routes in rail order", async () 
 
 test("familyTabs: the cmux tab sits directly under OpenCode, else Gemini, Codex, or Claude", async () => {
   const { familyTabs } = await import("./quickModelMenuModel");
-  // Its tab is the cmux mark's brand: the entry has no family of its own.
-  const cmux = route("cmux-models", "cmux", "", { mark: "provider:cmux" });
+  // Its tab is the cmux mark's brand: the Cloud included-models entry has no family of its own.
+  const cmux = route("particle", "cmux", "", { mark: "provider:cmux" });
   const keys = (list: QuickFamily[]) => familyTabs(list).map((tab) => tab.key);
   const gemini = route("gemini", "Gemini CLI", "gemini");
   const opencode = route("opencode", "OpenCode", "opencode");
