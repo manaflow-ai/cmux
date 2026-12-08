@@ -303,7 +303,6 @@ public actor AcpmuxConnection {
     /// as one JSON value: a transcript record carrying an image arrives whole.
     func route(_ data: Data) {
         guard cutOff == nil else { return }
-        inboundFrames &+= 1
         var joiner = frames
         // Before the check every message, plain or compressed, grows to at most what is left of
         // the budget while it arrives, unless its first bytes answer one of this phone's own
@@ -319,17 +318,22 @@ public actor AcpmuxConnection {
             return
         }
         guard let value = message else {
+            // A part of a message larger than one frame: a long reply on its way.
+            replyProgress &+= 1
             rpcLog.debug("frame of \(data.count) bytes is not a whole JSON message yet")
             return
         }
+        if value["id"] != nil, value["method"] == nil { replyProgress &+= 1 }
         dispatch(value, bytes: joiner.lastBytes)
     }
 
     private var frames = MessageJoiner()
-    /// Frames the Mac sent on this channel so far (a reply, a notice, or one 256 KiB part of a
-    /// large message). A read waiting while this moves is waiting behind other traffic on a live
+    /// Replies the Mac sent on this channel so far, counting each 256 KiB part of a large message
+    /// on its way. Notifications are not counted: the Mac's event fan-out keeps sending them while
+    /// its request handling for this channel is wedged, so they say nothing about whether a read
+    /// will be answered. A read waiting while this moves is queued behind other replies on a live
     /// channel, not on a dead one (`AcpmuxHub+Steady.swift`).
-    private(set) var inboundFrames: UInt64 = 0
+    private(set) var replyProgress: UInt64 = 0
     /// Requests whose answer already took its allowance before the check (one message each).
     private var claimedReplies: Set<Int> = []
 

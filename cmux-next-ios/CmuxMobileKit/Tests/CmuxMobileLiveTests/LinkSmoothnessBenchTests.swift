@@ -25,10 +25,22 @@ import Testing
     /// A Mac's acpmux channel. `healthy` answers everything; `quiet` answers the bind
     /// (`initialize`, the watch) and then nothing; `busy` is alive but slow (it answers the bind
     /// and the harness list, nothing else); `closing` closes when asked for the list; `loaded`
-    /// answers the list only after ``loadedAnswerDelay``, sending other frames every 100 ms until
-    /// then (a Mac draining list pages and records ahead of the answer, or a slow path).
+    /// sends the list as a large reply in parts, one every 100 ms over ``loadedAnswerDelay`` (a
+    /// long page on a slow path); `chatty` keeps sending notifications every 100 ms and answers
+    /// nothing (its request handling wedged while its event fan-out runs).
     final class BenchMac: LinkChannel, @unchecked Sendable {
-        enum Mode { case healthy, quiet, busy, closing, loaded }
+        enum Mode { case healthy, quiet, busy, closing, loaded, chatty }
+        /// A flag read from the Mac's own tasks: whether the channel closed, whether the chatty
+        /// stream started.
+        final class Flag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            var isSet: Bool { lock.withLock { value } }
+            /// Sets it; true when it was not set before.
+            @discardableResult func set() -> Bool { lock.withLock { defer { value = true }; return !value } }
+        }
+        private let closed = Flag()
+        private let streaming = Flag()
         static let loadedAnswerDelay: Duration = .milliseconds(1500)
         let id: UInt32 = 1
         let mode: Mode
@@ -58,23 +70,36 @@ import Testing
                 case .busy where method == "_acpmux/harnesses": reply(#"{"harnesses":[]}"#)
                 case .loaded where method == "_acpmux/sessions":
                     let continuation = continuation
+                    let filler = String(repeating: "x", count: 15_000)
+                    let whole = Data(#"{"jsonrpc":"2.0","id":\#(id),"result":{"sessions":[{"sessionId":"s1","harness":"fake","note":"\#(filler)"}],"nextCursor":null}}"#.utf8)
+                    let parts = 15
+                    let size = (whole.count + parts - 1) / parts
                     Task {
-                        let clock = ContinuousClock()
-                        let answerAt = clock.now.advanced(by: Self.loadedAnswerDelay)
-                        while clock.now < answerAt {
-                            continuation.yield(Data(#"{"jsonrpc":"2.0","method":"_acpmux/bench_tick","params":{}}"#.utf8))
+                        // A prefix of a JSON object never parses, so each part but the last is a
+                        // message on its way.
+                        for start in stride(from: 0, to: whole.count, by: size) {
+                            continuation.yield(whole.subdata(in: start..<min(start + size, whole.count)))
                             try? await Task.sleep(for: .milliseconds(100)) // test: the Mac's frame cadence, not a sync
                         }
-                        continuation.yield(Data(#"{"jsonrpc":"2.0","id":\#(id),"result":{"sessions":[{"sessionId":"s1","harness":"fake"}],"nextCursor":null}}"#.utf8))
                     }
-                case .quiet, .busy, .loaded: break
+                case .chatty where streaming.set():
+                    // The first request starts the stream; it runs until the channel closes.
+                    let continuation = continuation
+                    let closed = closed
+                    Task {
+                        while !closed.isSet {
+                            continuation.yield(Data(#"{"jsonrpc":"2.0","method":"session/update","params":{}}"#.utf8))
+                            try? await Task.sleep(for: .milliseconds(100)) // test: the Mac's event cadence, not a sync
+                        }
+                    }
+                case .quiet, .busy, .loaded, .chatty: break
                 case .closing: continuation.finish()
                 }
             }
         }
 
         func receive() async throws -> Data? { await iterator.next() }
-        func close(code: String, reason: String) async { continuation.finish() }
+        func close(code: String, reason: String) async { closed.set(); continuation.finish() }
     }
 
     struct Outcome {
@@ -270,6 +295,40 @@ import Testing
         #expect(stalls == 0, "a channel that answers the probe is alive")
         #expect(outcome.answered == 0)
         #expect(outcome.errors == ["timeout"])
+    }
+
+    /// A channel whose Mac keeps sending notifications but answers nothing (its request handling
+    /// wedged, its event fan-out still running) is dead for reads: notifications are not answers.
+    /// It is probed, the probe goes unanswered, and the read answers on a fresh channel.
+    @Test func aChannelSendingOnlyNotificationsIsStillRecovered() async {
+        let hub = hub(steady: true)
+        await hub.bind(BenchMac(.chatty))
+        var stalls = 0
+        hub.onStall = { stalls += 1; await hub.bind(BenchMac(.healthy)) }
+        var outcome = Outcome()
+        await read(hub, into: &outcome)
+        #expect(stalls == 1, "notifications are not replies")
+        #expect(outcome.answered == 1)
+    }
+
+    /// Two reads stalled on one dead channel share its probe and its recovery: the channel is
+    /// replaced once, and the second read's late probe never replaces the new, healthy channel
+    /// that carries the first read's retry.
+    @Test func twoReadsStalledOnOneChannelRecoverItOnce() async {
+        let hub = hub(steady: true)
+        await hub.bind(BenchMac(.quiet))
+        var stalls = 0
+        hub.onStall = { stalls += 1; await hub.bind(BenchMac(.healthy)) }
+        let first = Task { @MainActor in
+            try await hub.request("_acpmux/sessions", .object(["limit": .number(100)]), timeout: Self.readTimeout)
+        }
+        try? await Task.sleep(for: .milliseconds(200)) // test: the second read starts later, as in the field
+        let second = Task { @MainActor in
+            try await hub.request("_acpmux/sessions", .object(["limit": .number(100)]), timeout: Self.readTimeout)
+        }
+        let answers = [await first.result, await second.result]
+        #expect(stalls == 1, "one recovery for one dead channel")
+        #expect(answers.allSatisfy { (try? $0.get()) != nil })
     }
 
     /// A mutation is never sent twice: a quiet channel's `session/new` fails at its deadline,

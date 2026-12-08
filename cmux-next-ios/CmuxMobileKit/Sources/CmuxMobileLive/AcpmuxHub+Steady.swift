@@ -78,7 +78,6 @@ extension AcpmuxHub {
         }
         let first = try await liveConnection()
         guard Self.steadyMethods.contains(method) else { return try await body(first) }
-        let heardAtStart = await first.inboundFrames
         let watch: Task<Void, Never>? = stallWatch && onStall != nil ? Task { @MainActor [weak self] in
             guard let self else { return }
             guard await Self.goesQuiet(first, for: self.stallAfter, clock: self.steadyClock) else { return }
@@ -88,14 +87,8 @@ extension AcpmuxHub {
         do {
             return try await body(first)
         } catch where Self.isChannelFailure(error) && !Task.isCancelled {
-            // A read that ran out its own deadline while the Mac kept sending on the channel
-            // waited on a slow Mac or a slow path, not a dead channel: a fresh channel would only
-            // ask everything again on the same path.
-            if ["timeout", "reply_timeout"].contains((error as? LinkError)?.code ?? ""),
-               connection === first, await first.inboundFrames != heardAtStart {
-                log.info("acpmux read \(method, privacy: .public) timed out on a live channel: not recovering")
-                throw error
-            }
+            // A read that ran out its own deadline is probed like a stalled one (`recover`): a
+            // channel that still answers keeps it, and the read fails alone.
             await recover(from: first, why: (error as? LinkError)?.code ?? "other", method: method)
             // Not replaced (its link is down and comes back on its own, or nothing recovers this
             // hub): asking the same channel again would only wait again.
@@ -125,15 +118,19 @@ extension AcpmuxHub {
         // would cut off the prompts and pages it is still working on and ask for them again on the
         // same path. Unanswered and silent, it is dead, and it is recovered. A closed channel has
         // nothing left to lose.
-        if why == "stalled" || why == "timeout", await Self.answers(stale, within: stallAfter) {
+        if why == "stalled" || why == "timeout", await probe(stale) {
             log.info("acpmux read \(method, privacy: .public) slow on a live channel: not recovering")
             return
         }
-        // Asked again: another read may have started a recovery while this one waited above.
+        // Asked again after the probe: another read may have recovered (or be recovering) the
+        // channel while this one waited, and a channel already replaced must never be replaced
+        // again (its new channel carries the retried reads). A watch cancelled meanwhile (its read
+        // was answered) recovers nothing.
         if let recovering {
             await recovering.value
             return
         }
+        guard connection === stale || connection == nil, !Task.isCancelled else { return }
         log.info("acpmux channel \(why, privacy: .public) on \(method, privacy: .public): recovering")
         ConnectivityTelemetry.shared.record(.hub, "channel_recover", outcome: .failure,
                                             fields: ["why": .text(why), "method": .text(method)])
@@ -143,25 +140,35 @@ extension AcpmuxHub {
         if recovering == task { recovering = nil }
     }
 
-    /// Whether `channel` still answers: a cheap idempotent read (the harness list), bounded, or
-    /// anything else the Mac sent on it meanwhile (the probe's own answer may wait behind the
-    /// replies queued before it on a loaded Mac or a slow path).
-    static func answers(_ channel: AcpmuxConnection, within bound: Duration) async -> Bool {
-        let heard = await channel.inboundFrames
-        if (try? await channel.request("_acpmux/harnesses", .object([:]), timeout: bound)) != nil { return true }
-        return await channel.inboundFrames != heard
+    /// ``answers(_:within:)`` for `stale`, one probe shared by every read that stalled on it.
+    private func probe(_ stale: AcpmuxConnection) async -> Bool {
+        if let probing, probing.channel == ObjectIdentifier(stale) { return await probing.task.value }
+        let task = Task { @MainActor [stallAfter] in await Self.answers(stale, within: stallAfter) }
+        probing = (ObjectIdentifier(stale), task)
+        let alive = await task.value
+        if let probing, probing.task == task { self.probing = nil }
+        return alive
     }
 
-    /// Waits until `channel` sends nothing for a whole `quiet` (true: stalled), or the waiting
-    /// task is cancelled (false: the read was answered). Each window in which a frame came starts
-    /// the wait again, so a read queued behind long pages or the parts of a large reply is never
-    /// taken for a dead channel.
+    /// Whether `channel` still answers: a cheap idempotent read (the harness list), bounded, or
+    /// another reply the Mac sent on it meanwhile (the probe's own answer may wait behind the
+    /// replies queued before it on a loaded Mac or a slow path). Notifications do not count.
+    static func answers(_ channel: AcpmuxConnection, within bound: Duration) async -> Bool {
+        let heard = await channel.replyProgress
+        if (try? await channel.request("_acpmux/harnesses", .object([:]), timeout: bound)) != nil { return true }
+        return await channel.replyProgress != heard
+    }
+
+    /// Waits until `channel` answers nothing for a whole `quiet` (true: stalled), or the waiting
+    /// task is cancelled (false: the read was answered). Each window in which a reply or a part of
+    /// one came starts the wait again, so a read queued behind long pages or the parts of a large
+    /// reply is never taken for a dead channel; notifications alone do not keep it alive.
     static func goesQuiet(_ channel: AcpmuxConnection, for quiet: Duration, clock: any Clock<Duration>) async -> Bool {
-        var heard = await channel.inboundFrames
+        var heard = await channel.replyProgress
         while true {
             do { try await clock.sleep(for: quiet) } catch { return false }
             guard !Task.isCancelled else { return false }
-            let now = await channel.inboundFrames
+            let now = await channel.replyProgress
             if now == heard { return true }
             heard = now
         }
