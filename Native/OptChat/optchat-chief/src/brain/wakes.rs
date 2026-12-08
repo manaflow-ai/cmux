@@ -76,15 +76,20 @@ impl Brain {
         let untold: Vec<String> = self
             .turn_landed
             .iter()
-            .filter(|(id, _)| !super::outcome_ledger::names(&self.turn_posts, id))
-            .map(|(id, range)| format!("{id} ({range})"))
+            .filter(|(id, _)| {
+                self.state.sub(id).map_or_else(
+                    || !super::outcome_ledger::names(&self.turn_posts, id),
+                    |(_, sub)| !self.sub_mentioned_in(&self.turn_posts, sub),
+                )
+            })
+            .map(|(id, range)| format!("{} ({range})", self.sub_display_label(id)))
             .collect();
         if untold.is_empty() {
             return Ok(());
         }
         self.landed_refused = true;
         Err(format!(
-            "{tool}: refused once, this turn saw landed work it has not told: {}. Tell the person in one line each (send), with the range; then {tool}. A second {tool} goes through.",
+            "{tool}: refused once, this turn saw landed work it has not told: {}. Tell the person in one line each (send), naming each task by its workspace or tab title link (never an agent id like a12), with the range; then {tool}. A second {tool} goes through.",
             untold.join(", ")
         ))
     }

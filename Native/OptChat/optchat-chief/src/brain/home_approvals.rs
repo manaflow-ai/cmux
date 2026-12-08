@@ -22,15 +22,15 @@ fn home_key(session: &str, pending: &PendingPermission) -> String {
     )
 }
 
-/// The card's line: who asked (the subagent and its task) and what the call
-/// will do, in a few words ("a1 (Deploy the docs) asks to run `make
-/// deploy`"). The full request still follows it on the card.
-fn ask_line(id: &str, pending: &PendingPermission) -> String {
+/// The card's line: who asked (the workspace/task title) and what the call
+/// will do, in a few words ("Deploy the docs asks to run `make deploy`").
+/// The full request still follows it on the card.
+fn ask_line(pending: &PendingPermission) -> String {
     let tool = crate::approval::tool_name(&pending.request);
     let what = crate::approval::describe(&tool, pending.request.pointer("/toolCall/rawInput"));
-    match pending.asked_by.as_deref() {
-        Some(task) => format!("{id} ({task}) asks to {what}"),
-        None => format!("{id} asks to {what}"),
+    match pending.asked_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(task) => format!("{task} asks to {what}"),
+        None => format!("An agent asks to {what}"),
     }
 }
 
@@ -46,7 +46,7 @@ fn card(session: &str, id: &str, pending: &PendingPermission) -> Question {
         items: vec![QuestionItem {
             id: format!("approval:{}", digest(&pending.request)),
             header: None,
-            prompt: ask_line(id, pending),
+            prompt: ask_line(pending),
             options: vec![
                 QuestionOption {
                     id: "allow".into(),

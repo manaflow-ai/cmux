@@ -96,6 +96,7 @@ impl Brain {
         // A turn reply's key form (`turn:optchat:`): the transcript, the
         // reply ledger and the outbox know it as the Chief's own words.
         let key = format!("turn:optchat:background:{session}:{after}");
+        let text = self.link_subagents(&text);
         self.state
             .outbox
             .push(super::reply_entry(conversation, &key, &text));

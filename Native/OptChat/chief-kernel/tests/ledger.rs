@@ -218,6 +218,62 @@ fn a_finished_subagent_not_named_gets_one_untold_note_then_is_dropped() {
 }
 
 #[test]
+fn naming_a_subagent_by_workspace_title_or_link_tells_it_without_agent_id() {
+    let (state, _) = run(&[
+        json!({
+            "type": "outcome_reported",
+            "id": "a1544",
+            "title": "New Tab layout shift",
+            "ws_id": "ws_42",
+            "stopped": false
+        }),
+        json!({
+            "type": "reply_posted",
+            "chief": true,
+            "text": "Fixed [New Tab layout shift](cmux://workspace/ws_42)."
+        }),
+    ]);
+    assert!(
+        state["untold"].as_array().is_none_or(|a| a.is_empty()),
+        "{state}"
+    );
+    // And when untold, the retry note names the workspace link, not a1544.
+    let (state, _) = run(&[
+        json!({
+            "type": "outcome_reported",
+            "id": "a1544",
+            "title": "New Tab layout shift",
+            "ws_id": "ws_42",
+            "stopped": false
+        }),
+        json!({"type": "turn_started", "seen": [], "reports": ["a1544"]}),
+        json!({"type": "turn_ended", "at": 0, "said_no_reply": false}),
+    ]);
+    let ctx = json!({"now_ms": 5_000}).to_string();
+    let out: Value = serde_json::from_str(
+        &ledger_apply(
+            &state.to_string(),
+            &json!({"type": "check_due"}).to_string(),
+            &ctx,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let note = out["intents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["kind"] == "notice")
+        .expect("an untold note");
+    let text = note["text"].as_str().unwrap();
+    assert!(
+        text.contains("[New Tab layout shift](cmux://workspace/ws_42)"),
+        "{text}"
+    );
+    assert!(!text.contains("a1544"), "{text}");
+}
+
+#[test]
 fn naming_a_subagent_as_a_word_tells_it_and_a12_does_not_tell_a1() {
     let (state, _) = run(&[
         json!({"type": "outcome_reported", "id": "a1", "stopped": false}),

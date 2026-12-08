@@ -388,10 +388,20 @@ impl Brain {
                         workspaces.place()
                     );
                     let ws = workspaces.locate(&key).map(|r| r.id);
+                    let tab = workspaces.locate_tab(&key);
+                    let link_label = crate::workspaces::escape_link_text(&name);
                     if let Some(ws) = &ws {
-                        note.push_str(&format!(" (id {ws})"));
+                        note.push_str(&format!(" ([{link_label}](cmux://workspace/{ws}))"));
+                    } else if let Some(tab) = &tab {
+                        note.push_str(&format!(" ([{link_label}](cmux://tab/{tab}))"));
                     }
-                    let _ = tx.send(Input::SubagentWorkspaceShown { id, key, name, ws });
+                    let _ = tx.send(Input::SubagentWorkspaceShown {
+                        id,
+                        key,
+                        name,
+                        ws,
+                        tab,
+                    });
                     outcome("done", note)
                 }
                 Err(e) => {
@@ -741,11 +751,12 @@ impl Brain {
                     &crate::approval::tool_name(&p.request),
                     p.request.pointer("/toolCall/rawInput"),
                 );
+                let label = self.sub_display_label(id);
                 if shown {
                     self.tell_person_once(
                         &p.id,
                         &format!(
-                            "{id} waits for your approval to {what}: use the Allow button in Home or its workspace."
+                            "{label} waits for your approval to {what}: use the Allow button in Home or its workspace."
                         ),
                     );
                     return outcome(
@@ -780,7 +791,7 @@ impl Brain {
                     self.tell_person_once(
                         &p.id,
                         &format!(
-                            "{id} asked to {what}; I denied it, because only the cmux app can approve and it has no Allow button for {id}."
+                            "{label} asked to {what}; I denied it, because only the cmux app can approve and it has no Allow button for {label}."
                         ),
                     );
                 }

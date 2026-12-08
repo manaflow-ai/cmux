@@ -8,7 +8,7 @@ use serde_json::json;
 #[test]
 fn the_chiefs_own_tools_read_as_what_they_do() {
     let tell = json!({"title": "mcp__optchat__tell", "rawInput": {"id": "a31", "message": "hi"}});
-    assert_eq!(activity_line("mcp__optchat__tell", &tell), "Telling a31");
+    assert_eq!(activity_line("mcp__optchat__tell", &tell), "Telling an agent");
     let spawn = json!({"rawInput": {"tasks": ["a", "b"]}});
     assert_eq!(
         activity_line("mcp__optchat__spawn", &spawn),
@@ -30,7 +30,7 @@ fn the_chiefs_control_calls_say_what_they_do_to_which_agent() {
     let status = json!({"rawInput": {"action": "status", "id": "a31"}});
     assert_eq!(
         activity_line("mcp__optchat__control", &status),
-        "Checking on a31"
+        "Checking on an agent"
     );
     let all = json!({"rawInput": {"action": "status"}});
     assert_eq!(
@@ -40,12 +40,12 @@ fn the_chiefs_control_calls_say_what_they_do_to_which_agent() {
     let answer = json!({"rawInput": {"action": "answer", "id": "a7", "option": "allow"}});
     assert_eq!(
         activity_line("mcp__optchat__control", &answer),
-        "Answering a7's prompt"
+        "Answering an agent's prompt"
     );
     let interrupt = json!({"rawInput": {"action": "interrupt", "id": "a2", "message": "stop"}});
     assert_eq!(
         activity_line("mcp__optchat__control", &interrupt),
-        "Steering a2"
+        "Steering an agent"
     );
     // Input not streamed yet: still not the raw tool name.
     assert_eq!(
@@ -84,8 +84,8 @@ fn a_calls_input_sharpens_its_line_but_keeps_its_start() {
     let mut run = RunSteps::default();
     run.tool_call(
         "t1",
-        "mcp__optchat__tell",
-        &json!({"title": "mcp__optchat__tell"}),
+        "mcp__optchat__control",
+        &json!({"title": "mcp__optchat__control"}),
         None,
     );
     let first = run.take_live();
@@ -93,12 +93,12 @@ fn a_calls_input_sharpens_its_line_but_keeps_its_start() {
         .iter()
         .find(|f| f["type"] == "run.activity")
         .expect("an activity frame");
-    assert_eq!(first["line"], "Telling an agent");
+    assert_eq!(first["line"], "Managing the agents");
     std::thread::sleep(std::time::Duration::from_millis(5));
     run.tool_call(
         "t1",
-        "mcp__optchat__tell",
-        &json!({"rawInput": {"id": "a7"}}),
+        "mcp__optchat__control",
+        &json!({"rawInput": {"action": "status", "id": "a7"}}),
         None,
     );
     let second = run.take_live();
@@ -106,7 +106,7 @@ fn a_calls_input_sharpens_its_line_but_keeps_its_start() {
         .iter()
         .find(|f| f["type"] == "run.activity")
         .expect("an activity frame");
-    assert_eq!(second["line"], "Telling a7");
+    assert_eq!(second["line"], "Checking on an agent");
     assert_eq!(
         second["since"], first["since"],
         "the same call keeps its start"
@@ -238,7 +238,7 @@ fn a_denied_tell_gives_the_line_back_and_never_returns() {
             .find(|f| f["type"] == "run.activity")
             .map(|f| f["line"].as_str().unwrap().to_owned())
     };
-    assert_eq!(line(&mut fold).as_deref(), Some("Telling a31"));
+    assert_eq!(line(&mut fold).as_deref(), Some("Telling an agent"));
     fold.apply(&event(3, "mux", "permission_request", json!({"permissionId": "perm1",
         "request": {"toolCall": {"toolCallId": "tell-1"}, "options": [
             {"optionId": "allow", "kind": "allow_once"}, {"optionId": "reject", "kind": "reject_once"}]}})));
@@ -282,7 +282,7 @@ fn the_turns_end_ends_every_call_left_running() {
         &json!({"rawInput": {"id": "a31", "message": "hi"}}),
         None,
     );
-    assert_eq!(activity(&mut run).unwrap()["line"], "Telling a31");
+    assert_eq!(activity(&mut run).unwrap()["line"], "Telling an agent");
     let _ = run.take(std::time::Instant::now(), true);
     run.close_all();
     let steps = run.take(std::time::Instant::now(), true);
@@ -293,6 +293,6 @@ fn the_turns_end_ends_every_call_left_running() {
     assert_eq!(tell["status"], "failed");
     assert_ne!(
         activity(&mut run).map(|f| f["line"].clone()),
-        Some(json!("Telling a31"))
+        Some(json!("Telling an agent"))
     );
 }

@@ -264,7 +264,7 @@ fn untold_waits_while_the_guard_refuses_and_rides_on_the_person_s_next_message()
         .find(|t| t.contains("how is it going?"))
         .expect("the person's turn");
     assert!(
-        turn.contains("loop guard") && turn.contains("a1"),
+        turn.contains("loop guard") && turn.contains("fix it"),
         "the person's turn says what is owed: {turn}"
     );
 }
@@ -305,7 +305,7 @@ fn a_silent_spawn_turn_under_the_guard_gets_no_note_until_the_person_writes() {
         .find(|t| t.contains("anything new?"))
         .expect("the person's turn");
     assert!(
-        turn.contains("loop guard") && turn.contains("a1"),
+        turn.contains("loop guard") && turn.contains("Fix it"),
         "the person's turn names the unannounced start: {turn}"
     );
     settle_until(&mut h, |_| false);
@@ -407,7 +407,7 @@ fn a_no_text_note_already_queued_when_the_guard_refuses_is_held_too() {
         .find(|t| t.contains("anything new?"))
         .expect("the person's turn");
     assert!(
-        turn.contains("loop guard") && turn.contains("a1"),
+        turn.contains("loop guard") && turn.contains("Fix it"),
         "the person's turn names the unannounced start: {turn}"
     );
 }

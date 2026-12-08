@@ -703,6 +703,7 @@ fn subagent_asking_with_delivery(
             key: "workspace:7".into(),
             name: "deploy the docs".into(),
             ws: None,
+            tab: None,
         });
     }
     let mut event = permission_in(&session, "p1", "Bash", json!({"command": "make deploy"}));
@@ -883,6 +884,7 @@ fn hidden_local_owner_permission_has_one_home_card_and_workspace_keeps_its_answe
         key: "workspace:7".into(),
         name: "deploy the docs".into(),
         ws: None,
+        tab: None,
     });
     h.settle_posts();
     assert_eq!(questions(&h), 1);
@@ -906,7 +908,8 @@ fn a_relayed_allow_acpmux_refuses_tells_the_person_where_to_allow_once_and_keeps
     let lines = approval_lines(&h, "p1");
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
-        lines[0].contains("a1 waits for your approval to run `make deploy`: use the Allow button in Home or its workspace."),
+        lines[0].contains("deploy the docs")
+            && lines[0].contains("waits for your approval to run `make deploy`: use the Allow button in Home or its workspace."),
         "{lines:?}"
     );
     // The app shows the prompt with a working button: it stays for the person.
@@ -990,6 +993,7 @@ fn a_prompt_whose_workspace_opens_after_it_asked_waits_for_the_person() {
         key: "workspace:7".into(),
         name: "deploy the docs".into(),
         ws: None,
+        tab: None,
     });
     assert!(h.brain.unanswered_permissions().is_empty());
     h.brain.deny_overdue_permissions_at(T0 + 3_600_000);
@@ -1828,7 +1832,7 @@ fn a_home_card_says_who_asked_and_what_it_will_do() {
     assert_eq!(cards.len(), 1);
     let item = &cards[0].items[0];
     assert_eq!(
-        item.prompt, "a1 (Deploy the docs) asks to run `make deploy`",
+        item.prompt, "Deploy the docs asks to run `make deploy`",
         "who asked, and what it will do"
     );
     let labels: Vec<_> = item.options.iter().map(|o| o.label.as_str()).collect();

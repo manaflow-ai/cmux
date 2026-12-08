@@ -665,12 +665,12 @@ fn input_str(input: Option<&Value>, key: &str) -> Option<String> {
 }
 
 /// The "working on" line of an MCP tool call: the Chief's own tools by what they do
-/// ("Telling a31", "Starting 2 agents"), others as "Using <server>: <tool words>".
+/// ("Telling an agent", "Starting 2 agents"), others as "Using <server>: <tool words>".
+/// Never leaks internal `aN` subagent ids to the user.
 fn mcp_line(server: &str, tool: &str, input: Option<&Value>) -> String {
     if server == "optchat" {
         let line = match tool {
-            "tell" => input_str(input, "id")
-                .map_or("Telling an agent".to_owned(), |id| format!("Telling {id}")),
+            "tell" => "Telling an agent".to_owned(),
             "spawn" => match input
                 .and_then(|i| i.get("tasks"))
                 .and_then(Value::as_array)
@@ -711,28 +711,26 @@ fn mcp_line(server: &str, tool: &str, input: Option<&Value>) -> String {
     }
 }
 
-/// The "working on" line of the Chief's `control(action, id)` call: what it does to which subagent
-/// ("Checking on a31", "Answering a31's prompt"), not "Using optchat: control" (Leo 2026-10-20: that
-/// line sat over the typing dots for six minutes and said nothing).
+/// The "working on" line of the Chief's `control(action, id)` call: what it does
+/// without exposing internal `aN` subagent ids.
 fn control_line(input: Option<&Value>) -> String {
-    let id = input_str(input, "id");
-    let who = id.as_deref();
+    let has_target = input_str(input, "id").is_some();
     let action = input_str(input, "action").unwrap_or_default();
-    match (action.as_str(), who) {
-        ("status", Some(id)) => format!("Checking on {id}"),
-        ("status", None) => "Checking on the agents".to_owned(),
-        ("interrupt", Some(id)) => format!("Steering {id}"),
-        ("answer", Some(id)) => format!("Answering {id}'s prompt"),
-        ("pause", Some(id)) => format!("Pausing {id}"),
-        ("resume", Some(id)) => format!("Resuming {id}"),
-        ("cancel", Some(id)) => format!("Cancelling {id}"),
-        ("restart", Some(id)) => format!("Restarting {id}"),
-        ("priority", Some(id)) => format!("Putting {id} first"),
-        ("show", Some(id)) => format!("Showing {id}'s workspace"),
-        ("hide", Some(id)) => format!("Hiding {id}'s workspace"),
+    match (action.as_str(), has_target) {
+        ("status", true) => "Checking on an agent".to_owned(),
+        ("status", false) => "Checking on the agents".to_owned(),
+        ("interrupt", true) => "Steering an agent".to_owned(),
+        ("answer", true) => "Answering an agent's prompt".to_owned(),
+        ("pause", true) => "Pausing an agent".to_owned(),
+        ("resume", true) => "Resuming an agent".to_owned(),
+        ("cancel", true) => "Cancelling an agent".to_owned(),
+        ("restart", true) => "Restarting an agent".to_owned(),
+        ("priority", true) => "Prioritizing an agent".to_owned(),
+        ("show", true) => "Showing an agent's workspace".to_owned(),
+        ("hide", true) => "Hiding an agent's workspace".to_owned(),
         ("cap", _) => "Setting how many agents work at once".to_owned(),
         ("cloud", _) => "Choosing where new agents run".to_owned(),
-        (_, Some(id)) => format!("Managing {id}"),
+        (_, true) => "Managing an agent".to_owned(),
         _ => "Managing the agents".to_owned(),
     }
 }

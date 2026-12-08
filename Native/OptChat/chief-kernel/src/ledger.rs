@@ -202,6 +202,15 @@ pub struct Awaiting {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Untold {
     pub id: String,
+    /// Its workspace or tab title, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Its workspace public id (`ws_…`), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ws_id: Option<String>,
+    /// Its tab public id (`tab_…`), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
     /// A turn has seen its report.
     #[serde(default)]
     pub seen: bool,
@@ -247,6 +256,12 @@ enum Event {
         id: String,
         #[serde(default)]
         stopped: bool,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        ws_id: Option<String>,
+        #[serde(default)]
+        tab_id: Option<String>,
     },
     AsksTaken {
         message: String,
@@ -332,7 +347,7 @@ pub fn ledger_apply(state_json: &str, event_json: &str, ctx_json: &str) -> Resul
                 s.awaiting
                     .retain(|a| !(named.contains(&a.id) || (chief && a.seen)));
                 if chief {
-                    s.untold.retain(|u| !names(&text, &u.id));
+                    s.untold.retain(|u| !told_by_text(&text, u));
                 }
             }
         }
@@ -372,7 +387,13 @@ pub fn ledger_apply(state_json: &str, event_json: &str, ctx_json: &str) -> Resul
             s.asks.retain(|a| !a.done);
             schedule_next(&s, &mut intents);
         }
-        Event::OutcomeReported { id, stopped } => {
+        Event::OutcomeReported {
+            id,
+            stopped,
+            title,
+            ws_id,
+            tab_id,
+        } => {
             for a in s
                 .asks
                 .iter_mut()
@@ -384,6 +405,9 @@ pub fn ledger_apply(state_json: &str, event_json: &str, ctx_json: &str) -> Resul
             if !stopped && !s.untold.iter().any(|u| u.id == id) {
                 s.untold.push(Untold {
                     id,
+                    title,
+                    ws_id,
+                    tab_id,
                     ..Untold::default()
                 });
             }
@@ -553,7 +577,7 @@ fn fire(s: &mut Ledgers, now: u64, intents: &mut Vec<Value>) {
             "key": format!("no-reply-retry-{now}"),
         }));
     }
-    let mut told_again: Vec<String> = Vec::new();
+    let mut told_again: Vec<Untold> = Vec::new();
     let mut dropped: Vec<String> = Vec::new();
     for u in s.untold.iter_mut().filter(|u| due(u.due_ms)) {
         if u.tries >= MAX_UNTOLD_TRIES {
@@ -562,7 +586,7 @@ fn fire(s: &mut Ledgers, now: u64, intents: &mut Vec<Value>) {
         }
         u.tries += 1;
         u.due_ms = None;
-        told_again.push(u.id.clone());
+        told_again.push(u.clone());
     }
     s.untold.retain(|u| !dropped.contains(&u.id));
     if !told_again.is_empty() {
@@ -687,6 +711,32 @@ fn wait_of(tries: u32) -> u64 {
         .unwrap_or_default()
 }
 
+/// Whether `text` names subagent `u` by its workspace/tab link (with word
+/// boundaries), its title, or its internal id.
+fn told_by_text(text: &str, u: &Untold) -> bool {
+    if names(text, &u.id) {
+        return true;
+    }
+    if u.ws_id.as_deref().is_some_and(|w| !w.is_empty() && names(text, w)) {
+        return true;
+    }
+    if u.tab_id.as_deref().is_some_and(|t| !t.is_empty() && names(text, t)) {
+        return true;
+    }
+    if let Some(title) = u.title.as_deref().map(str::trim)
+        && title.chars().count() >= 3
+        && !title.eq_ignore_ascii_case("task")
+    {
+        let lower = text.to_lowercase();
+        if lower.contains(&title.to_lowercase())
+            || lower.contains(&escape_link_text(title).to_lowercase())
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether `text` names subagent `id` as a word (`a1` is not in `a12`).
 fn names(text: &str, id: &str) -> bool {
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
@@ -735,13 +785,55 @@ fn no_reply_note(due: &[Awaiting]) -> String {
     )
 }
 
-fn untold_note(ids: &[String]) -> String {
+fn escape_link_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '\n' | '\r') {
+            out.push(' ');
+            continue;
+        }
+        if matches!(c, '[' | ']' | '`' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn untold_label(u: &Untold) -> String {
+    let title = u
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty());
+    let link = u
+        .ws_id
+        .as_deref()
+        .filter(|w| !w.is_empty())
+        .map(|w| format!("cmux://workspace/{w}"))
+        .or_else(|| {
+            u.tab_id
+                .as_deref()
+                .filter(|t| !t.is_empty())
+                .map(|t| format!("cmux://tab/{t}"))
+        });
+    match (title, link) {
+        (Some(title), Some(link)) => format!("[{}]({link})", escape_link_text(title)),
+        (Some(title), None) => title.to_owned(),
+        (None, Some(link)) => format!("{} ({link})", u.id),
+        (None, None) => u.id.clone(),
+    }
+}
+
+fn untold_note(items: &[Untold]) -> String {
+    let names: Vec<String> = items.iter().map(untold_label).collect();
     format!(
-        "{UNTOLD_TAG} These subagents finished and the person has not been told their outcome: {}.\n\
-         Tell the person now, one line each, naming each id: what changed and its link, what is \
-         still open, and what you do about it (follow up, restart, or done). If one needs nothing \
-         from them, still say its result in that one line.",
-        ids.join(", ")
+        "{UNTOLD_TAG} These finished tasks have not been told to the person yet: {}.\n\
+         Tell the person now, one line each, naming each by its workspace or tab title linked as \
+         `[title](cmux://workspace/ws_…)` or `[title](cmux://tab/tab_…)` (never by an agent id): \
+         what changed and its link, what is still open, and what you do about it (follow up, \
+         restart, or done). If one needs nothing from them, still say its result in that one line.",
+        names.join(", ")
     )
 }
 

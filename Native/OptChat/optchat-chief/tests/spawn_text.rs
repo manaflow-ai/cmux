@@ -122,30 +122,24 @@ fn settle_until(h: &mut Harness, done: impl Fn(&Harness) -> bool) {
 }
 
 #[test]
-fn a_spawn_turn_with_no_text_gets_its_start_host_posted() {
-    let mut h = Harness::new(script("", "Started a1 on the fix."));
+fn a_spawn_turn_with_no_text_queues_a_no_text_note_and_never_host_posts() {
+    let mut h = Harness::new(script("", "Started Fix it on the fix."));
     spawn_turn(&mut h, None);
-    let posted = |h: &Harness| {
-        h.owner
-            .lock()
-            .unwrap()
-            .sends()
-            .iter()
-            .any(|(key, text)| key == "host-spawn:a1" && text == "[a1] started: Fix it")
-    };
-    settle_until(&mut h, posted);
-    assert!(
-        posted(&h),
-        "the host posted the start: {:?}",
-        h.owner.lock().unwrap().sends()
-    );
-    // No Chief turn was spent relaying it: no `[no text]` turn follows.
-    settle_until(&mut h, |_| false);
+    let got_note = |h: &Harness| chief_prompts(h).iter().any(|p| p.contains(NO_TEXT_TAG));
+    settle_until(&mut h, got_note);
     let prompts = chief_prompts(&h);
-    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    let note = prompts
+        .iter()
+        .find(|p| p.contains(NO_TEXT_TAG))
+        .expect("a [no text] note turn so Chief writes the words itself");
     assert!(
-        prompts.iter().all(|p| !p.contains(NO_TEXT_TAG)),
-        "{prompts:?}"
+        note.contains("Fix it"),
+        "the note names the task title, not only a1: {note}"
+    );
+    let sends = h.owner.lock().unwrap().sends();
+    assert!(
+        sends.iter().all(|(key, _)| !key.starts_with("host-spawn:")),
+        "never host-post a synthetic [a1] started pill: {sends:?}"
     );
 }
 
