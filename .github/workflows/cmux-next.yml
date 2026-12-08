@@ -4761,7 +4761,7 @@ jobs:
         # "Could not get lock /var/lib/dpkg/lock. It is held by process 184 (dpkg)" and base went red on
         # "cmux-next generated files". DPkg::Lock::Timeout makes the next try wait for that dpkg to finish.
         timeout-minutes: 12
-        run: for try in 1 2 3; do timeout 80 sudo -n apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 150 sudo -n apt-get install -y -qq --no-install-recommends -o DPkg::Lock::Timeout=60 -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync, or the 80 s bound cut dpkg mid-unpack?), finishing dpkg and updating again"; timeout 120 sudo -n dpkg --configure -a || true; sleep 15; done
+        run: dpkg -s git python3 curl ca-certificates >/dev/null 2>&1 || for try in 1 2 3; do timeout 80 sudo -n apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 150 sudo -n apt-get install -y -qq --no-install-recommends -o DPkg::Lock::Timeout=60 -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync, or the 80 s bound cut dpkg mid-unpack?), finishing dpkg and updating again"; timeout 120 sudo -n dpkg --configure -a || true; sleep 15; done
       - name: Checkout
         id: checkout
         continue-on-error: true

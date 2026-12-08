@@ -27,8 +27,14 @@ done
 
 missing=()
 for p in "${DEPS[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p"); done
+sudo=""; [ "$(id -u)" = 0 ] || sudo="sudo -n"
+if [ "${#missing[@]}" -gt 0 ] && [ -n "$sudo" ] && ! sudo -n true 2>/dev/null; then
+  # A host runner with no sudo (cmux-runner-pool "runner has no sudo"): try the toolchain without them; a build that
+  # needs one fails loudly on its own, and this names them.
+  echo "::warning::ensure-swift: no sudo here, so not installing ${missing[*]}" >&2
+  missing=()
+fi
 if [ "${#missing[@]}" -gt 0 ]; then
-  sudo=""; [ "$(id -u)" = 0 ] || sudo="sudo -n"
   for try in 1 2 3; do
     timeout 80 $sudo apt-get update -qq -o Acquire::Retries=3 && \
       timeout 300 $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" && break
