@@ -65,6 +65,9 @@ pub struct OwnerRecord {
 }
 
 /// The owners in the order given, and what is known of each.
+/// Round-trip slack (ms) added to twice the best owner's before a healthy owner counts as slower.
+const RTT_BAND_MS: u64 = 25;
+
 #[derive(Debug)]
 pub struct Owners {
     records: Mutex<Vec<OwnerRecord>>,
@@ -103,13 +106,24 @@ impl Owners {
     }
 
     /// The owners a connection tries, in turn: healthy, then unchecked, then down, each group
-    /// in the order given.
+    /// in the order given. Among the healthy, the fastest ones come first: an owner whose last
+    /// round trip is within twice the best's (plus [`RTT_BAND_MS`]) keeps the given order, a
+    /// slower one goes behind them. Leo: a carrier sent 99 of 100 calls to the first owner at
+    /// 643 ms while a healthy second owner answered in 76 ms.
     pub fn order(&self) -> Vec<String> {
         let records = self.lock();
+        let best = records
+            .iter()
+            .filter(|r| r.healthy == Some(true))
+            .filter_map(|r| r.rtt_ms)
+            .min();
         let rank = |r: &OwnerRecord| match r.healthy {
-            Some(true) => 0,
-            None => 1,
-            Some(false) => 2,
+            Some(true) => match (best, r.rtt_ms) {
+                (Some(best), Some(rtt)) if rtt > best.saturating_mul(2).saturating_add(RTT_BAND_MS) => 1,
+                _ => 0,
+            },
+            None => 2,
+            Some(false) => 3,
         };
         let mut ranked: Vec<(usize, &OwnerRecord)> = records.iter().map(|r| (rank(r), r)).collect();
         ranked.sort_by_key(|(rank, _)| *rank);
@@ -354,17 +368,23 @@ pub(crate) async fn carry_any(
     // Read once: a refused pipe never handed them to a broker, so the next owner gets the same.
     let early = first_bytes(&mut client).await;
     let mut refusals = Vec::new();
+    // Whether every owner said no before any byte of the call reached a broker: only then is
+    // "nothing was started" true. An open that timed out or lost its daemon mid-reply may have
+    // handed the call on, and lane-gh's resume by rid is the right answer to that.
+    let mut all_unsent = true;
     for owner in owners.order() {
         let opened = tokio::time::timeout(OPEN_BOUND, open_pipe(&owner, daemon, &early)).await;
         let mut pipe = match opened {
             Ok(Ok(pipe)) => pipe,
             Ok(Err(e)) => {
+                all_unsent &= e.downcast_ref::<Unsent>().is_some();
                 let why = format!("{e:#}");
                 owners.note(&owner, Err(why.clone()));
                 refusals.push(why);
                 continue;
             }
             Err(_) => {
+                all_unsent = false;
                 let why = format!("{owner}: no pipe within {} s", OPEN_BOUND.as_secs());
                 owners.note(&owner, Err(why.clone()));
                 refusals.push(why);
@@ -375,8 +395,65 @@ pub(crate) async fn carry_any(
         tokio::io::copy_bidirectional(&mut client, &mut pipe).await.ok();
         return Ok(());
     }
-    // Nothing was sent: lane-gh reads a closed socket as "nothing listening" and waits it out.
-    Err(anyhow!("no owner's broker reachable: {}", refusals.join("; ")))
+    let why = refusals.join("; ");
+    if all_unsent && !refusals.is_empty() {
+        // Nothing reached a broker: say so in the busy shape lane-gh asks again on, instead of a
+        // closed socket. Closed, lane-gh read it as a dropped answer, asked for it by rid six
+        // times and gave up with "[Errno 32] Broken pipe; it may have run" while the owners'
+        // daemon restarted (2026-12-06 16:27-16:41Z).
+        answer_unsent(&mut client, &why).await;
+    }
+    Err(anyhow!("no owner's broker reachable: {why}"))
+}
+
+/// The marker on an [`open_pipe`] error after which no byte of the call reached a broker: this
+/// machine's daemon was not listening, or it answered the open with a refusal.
+#[derive(Debug)]
+struct Unsent;
+
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("not sent")
+    }
+}
+
+/// The most of a refused client's request read after its answer, and for how long, so a client
+/// still writing a long request finishes its write and reads the answer instead of a broken pipe.
+const UNSENT_DRAIN_BYTES: usize = 16 << 20;
+// timeout: a client reads the answer as soon as its write ends; one that never stops writing
+// holds this task no longer than this.
+const UNSENT_DRAIN_WAIT: Duration = Duration::from_secs(2);
+
+/// Answer a call no owner took: one busy line (`busy: ...; nothing was started, retry after 2s`,
+/// what lane-gh's `busy_answer` retries), then the rest of its request read and dropped.
+async fn answer_unsent(client: &mut UnixStream, why: &str) {
+    use tokio::io::AsyncReadExt;
+    let why: String = why.chars().take(500).collect();
+    let mut line = json!({
+        "ok": false,
+        "error": format!(
+            "busy: no owner's lane-gh broker took the call from this machine ({why}); \
+             nothing was started, retry after 2s"
+        ),
+        "retry_after": 2,
+    })
+    .to_string();
+    line.push('\n');
+    if client.write_all(line.as_bytes()).await.is_err() {
+        return;
+    }
+    let _ = client.shutdown().await;
+    let drain = async {
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut read = 0usize;
+        while read < UNSENT_DRAIN_BYTES {
+            match client.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => read += n,
+            }
+        }
+    };
+    let _ = tokio::time::timeout(UNSENT_DRAIN_WAIT, drain).await;
 }
 
 /// What the client sent first, within [`FIRST_BYTES_WAIT`] (empty when it sent nothing yet or
@@ -398,7 +475,8 @@ async fn first_bytes(client: &mut UnixStream) -> Vec<u8> {
 pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Result<UnixStream> {
     let mut stream = UnixStream::connect(daemon)
         .await
-        .with_context(|| format!("this machine's daemon at {}", daemon.display()))?;
+        .with_context(|| format!("this machine's daemon at {}", daemon.display()))
+        .context(Unsent)?;
     // `hub_carrier::LANE_GH_BROKER_SERVICE`; the CLI builds without the `hub-carrier` feature.
     let mut params = json!({"machine": owner, "service": "lane-gh-broker"});
     if !early.is_empty() {
@@ -417,7 +495,7 @@ pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Resul
     if let Some(error) = reply.get("error") {
         let message = error.get("message").and_then(Value::as_str).unwrap_or("refused");
         let reason = error.pointer("/data/reason").and_then(Value::as_str).unwrap_or("");
-        return Err(anyhow!("{owner}'s lane-gh broker: {message} ({reason})"));
+        return Err(anyhow!("{owner}'s lane-gh broker: {message} ({reason})").context(Unsent));
     }
     Ok(stream)
 }

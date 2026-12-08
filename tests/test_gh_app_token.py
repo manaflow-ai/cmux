@@ -12,6 +12,7 @@ environment holds the App's credentials.
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import stat
 import subprocess
@@ -23,6 +24,7 @@ import unittest.mock
 import urllib.error
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "gh_app_token.sh"
@@ -39,6 +41,9 @@ echo "${GH_TOKEN:-none} $*" >> "$state/log"
 left="$(cat "$state/${GH_TOKEN:-none}" 2>/dev/null || echo 0)"
 if [ "$left" -gt 0 ]; then
   echo $((left - 1)) > "$state/${GH_TOKEN:-none}"
+  case " $* " in
+    *" --include "*) if [ -f "$state/${GH_TOKEN:-none}.headers" ]; then cat "$state/${GH_TOKEN:-none}.headers"; fi ;;
+  esac
   cat "$state/${GH_TOKEN:-none}.err" >&2
   exit 1
 fi
@@ -138,6 +143,30 @@ class WrapperTests(unittest.TestCase):
             self.assertEqual(result.stdout, "ok api repos/o/r/actions/runs\n")
             self.assertEqual(h.calls(), [f"{APP} api repos/o/r/actions/runs", f"{FALLBACK} api repos/o/r/actions/runs"])
             self.assertEqual(h.waited(), 0)
+
+    def test_golden_verdict_owns_retry_after_both_tokens_are_refused(self) -> None:
+        workflow = (ROOT / ".github/workflows/nightly-golden-compile.yml").read_text()
+        record_step = workflow.split("- name: Record the verdict and alert on a failure\n", 1)[1].split("- name:", 1)[0]
+        attempts = re.search(r'GH_APP_TOKEN_ATTEMPTS: "(\d+)"', record_step)
+        h = self.harness(**({"GH_APP_TOKEN_ATTEMPTS": attempts[1]} if attempts else {}))
+        h.refuse(APP, 1, SECONDARY)
+        h.refuse(FALLBACK, 1, "gh: You have exceeded a secondary rate limit. (HTTP 403)")
+        (h.state / f"{FALLBACK}.headers").write_text("HTTP/2.0 403 Forbidden\nRetry-After: 121\n\n{}\n")
+        env = {**h.env, "PATH": f"{h.shim.parent}:{h.env['PATH']}"}
+        spec = importlib.util.spec_from_file_location("nightly_golden", ROOT / "scripts/ci/nightly_golden.py")
+        golden = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(golden)
+        sha = "a" * 40
+        with unittest.mock.patch.dict(os.environ, env, clear=True), \
+                unittest.mock.patch.object(golden.time, "sleep") as nap, \
+                unittest.mock.patch.object(golden, "move_golden", return_value=True) as move:
+            self.assertEqual(golden.record("o/r", sha, "success", "", "https://example.com/run"), 0)
+        nap.assert_called_once_with(121)
+        move.assert_called_once_with("o/r", sha)
+        self.assertEqual(h.waited(), 0)
+        self.assertEqual([call.split(maxsplit=3)[:3] for call in h.calls()], [
+            [token, "api", f"repos/o/r/statuses/{sha}"] for token in (APP, FALLBACK, APP)
+        ])
 
     def test_an_area_the_app_cannot_reach_goes_to_github_token_for_the_job(self) -> None:
         h = self.harness()

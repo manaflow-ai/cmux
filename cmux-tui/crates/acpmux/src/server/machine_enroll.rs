@@ -297,6 +297,50 @@ pub(crate) fn stop_carrier(_hub: &Hub) -> bool {
     false
 }
 
+/// A take-over begins: the carrier serves on until the next daemon's replaces it
+/// (`hub_carrier_handover.rs`). True when a carrier serves.
+#[cfg(feature = "hub-carrier")]
+pub(crate) fn begin_carrier_handover(hub: &Hub) -> bool {
+    crate::hub_carrier::begin_handover(hub)
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+pub(crate) fn begin_carrier_handover(_hub: &Hub) -> bool {
+    false
+}
+
+/// The shutdown a take-over start asks for, once it was handed the listeners (`handed`): the
+/// carrier's hand-over ([`begin_carrier_handover`], RFD 0082 path 5) begins before the answer
+/// reaches that start. It frees the key lock for that start's carrier and from then never takes
+/// the relay slot back; it serves on until that carrier's registration replaces its own. Begun
+/// later, at this daemon's stop, the next carrier could find the key lock still held.
+pub(crate) fn begin_carrier_handover_if(hub: &Hub, handed: bool) {
+    if handed {
+        begin_carrier_handover(hub);
+    }
+}
+
+/// Whether the carrier hands over to the next daemon's ([`begin_carrier_handover`]).
+#[cfg(feature = "hub-carrier")]
+pub(crate) fn carrier_handing_over(hub: &Hub) -> bool {
+    crate::hub_carrier::handing_over(hub)
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+pub(crate) fn carrier_handing_over(_hub: &Hub) -> bool {
+    false
+}
+
+/// Ends a hand-over: the carrier stops once the next daemon's registration replaced it, or
+/// at its bound. Nothing when none runs.
+#[cfg(feature = "hub-carrier")]
+pub(crate) async fn end_carrier_handover(hub: &Hub) {
+    crate::hub_carrier::end_handover(hub).await;
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+pub(crate) async fn end_carrier_handover(_hub: &Hub) {}
+
 /// The loopback address the start gave the carrier, if it gave one.
 #[cfg(feature = "hub-carrier")]
 fn carrier_websocket(hub: &Hub) -> Option<std::net::SocketAddr> {
@@ -479,7 +523,11 @@ pub(crate) async fn stop_at_shutdown(hub: &Arc<Hub>) {
     .await;
     let relay = hub.mesh_relay.lock().await.take();
     hub.mesh.clear();
-    stop_carrier(hub);
+    // A take-over's hand-over (RFD 0082 path 5) keeps the carrier's relay slot until the next
+    // daemon's carrier replaces it: the stop's end stops it then (`end_carrier_handover`).
+    if !carrier_handing_over(hub) {
+        stop_carrier(hub);
+    }
     if let Some(relay) = relay {
         // timeout: shutdown does not wait on a relay that will not stop.
         let _ = tokio::time::timeout(std::time::Duration::from_secs(6), relay.stop()).await;

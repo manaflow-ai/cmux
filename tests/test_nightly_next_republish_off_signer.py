@@ -26,7 +26,7 @@ class RepublishOffSigner(unittest.TestCase):
         # #75070 folded NIGHTLY_NEXT_REPUBLISH_ON_SIGNER (set nowhere) out of the expression and #75351 moved
         # the GCP-jit label to the owned elastic one: the job now always takes the Linux publisher label.
         runs_on = re.search(r"^    runs-on: (.*)$", job_block("republish-nightly-deltas"), re.M).group(1)
-        self.assertIn("'cmux-gcp-nightly-x64'", runs_on)
+        self.assertIn("'cmux-need-xl'", runs_on)
         self.assertNotIn("glaeda-trusted-next-signing", runs_on)
 
     def test_generate_stays_on_signer(self) -> None:

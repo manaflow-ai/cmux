@@ -496,6 +496,93 @@ PLATFORM_MSGS = frozenset({
     "workspace machine: extra machine not deleted",
     "workspace machine: machine with internet for an offline chat not deleted",
     "workspace machine: platform scope not written",
+    # Added from cmux-platform main d5621a0b (2026-12-07): these 84 were dropped as `unlisted`, among them
+    # cloud.machine.inbound_repause_confirmed, so a read of a spare that never turned ready (production 2026-12-06
+    # 06:02Z) dropped 10 lines about that team's machines.
+    "breakglass",
+    "cloud exec direct grant failed",
+    "cloud machine credential",
+    "cloud ssh endpoint",
+    "cloud.abuse.hold",
+    "cloud.abuse.hold.refused",
+    "cloud.abuse.release",
+    "cloud.billing.classic_link_failed",
+    "cloud.census.capacity_fallback_failed",
+    "cloud.census.running_builds_failed",
+    "cloud.census.running_updaters_failed",
+    "cloud.census.transitional_failed",
+    "cloud.create.claim_threw",
+    "cloud.create.edge_rule_remake",
+    "cloud.create.rules_reused",
+    "cloud.create.threw",
+    "cloud.create.unanswered",
+    "cloud.create.unanswered_settled",
+    "cloud.egress.limit.over",
+    "cloud.egress.limit.refused",
+    "cloud.idle.alarm_failed",
+    "cloud.idle.pause_update_answered",
+    "cloud.idle.pause_update_check",
+    "cloud.idle_backstop.applied",
+    "cloud.image.follow.handed",
+    "cloud.lockdown.read_failed",
+    "cloud.machine.delete_retried",
+    "cloud.machine.edge_dns_gave_up",
+    "cloud.machine.inbound_repause_confirmed",
+    "cloud.machine.person_repause_held",
+    "cloud.machine.provider_reconciled",
+    "cloud.machine.rollout_ring",
+    "cloud.machine.running_seconds.failed",
+    "cloud.machine.ssh_carrier_no_wake",
+    "cloud.machine.vm_deleted",
+    "cloud.machine_resize",
+    "cloud.network.observe",
+    "cloud.paid_dry_run.set",
+    "cloud.pause.disk_clean",
+    "cloud.pause.stranded",
+    "cloud.pool.credit_minutes",
+    "cloud.prewarm_wake",
+    "cloud.prewarm_wake_failed",
+    "cloud.route_test.refused",
+    "cloud.snapshot.watchdog_hold",
+    "cloud.spare.prestart",
+    "cloud.spare.prestart_failed",
+    "cloud.spare.prestart_skip",
+    "cloud.start.waited_pausing",
+    "cloud.transitional.overdue",
+    "cloud.wake_echo.sockets",
+    "hub.stripe_oauth_refresh_failed",
+    "hub.vault_revoke_failed",
+    "hub.vault_revoke_skipped",
+    "inference.credits.checkout_failed",
+    "inference.credits.refund_failed",
+    "inference.credits.spend_failed",
+    "inference.gateway_busy",
+    "inference.gateway_token_lapsed",
+    "inference.provider.balance_empty",
+    "machine autosize note failed",
+    "machine.exec",
+    "machine.exec.other_token",
+    "machine.join_store_retried",
+    "machine.join_store_unavailable",
+    "machine.message.undelivered",
+    "machines.spare.fill_hedge_failed",
+    "machines.spare.kept_image",
+    "machines.spare.pending",
+    "machines.spare.resume_hedged",
+    "mesh device evicted",
+    "mesh.carrier.stale_answer",
+    "mesh.device.enroll_wait",
+    "mesh.device.intent_stuck_revoked",
+    "scim.roles_synced",
+    "team vm retire sync failed",
+    "team_scim.roles_set",
+    "tokens.leak_mail",
+    "triggers.email",
+    "turn rewind restore mismatch",
+    "vault.chat_value_kept",
+    "vault.launch_value_kept",
+    "web session",
+    "workspace_machine.ensure",
 })
 
 INT, TOKEN, ID = base.INT, base.TOKEN, base.ID
@@ -1456,6 +1543,10 @@ MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TO
 # company-grant account made: our fleet, lanes and tests) or `user` (a customer's). The interim coordinator,
 # 2026-11-29: split each 7-day delete count into our machines and customers', with no ids; another word reads `other`.
 OWNER_KINDS = frozenset({"ours", "user"})
+# Who asked a carrier delete, when a client named itself (cmux-platform Cloud.ts DELETE_REQUESTERS, sent as
+# /v1/machines/{id}?requested_by=): `cli_stuck_start` is the CLI deleting a machine whose start never came up. The
+# reader dropped the field, so a 7-day count could not tell that path from a person's delete; another word reads `other`.
+DELETE_REQUESTERS = frozenset({"cli_stuck_start"})
 
 
 # machine.reap_stranded (cmux-platform Reaper.ts strandedHold): the guest's stranded count and its split into git work
@@ -1576,6 +1667,8 @@ def public_log(j):
     # (no id); a word outside the two reads `other`, so nothing the line carries passes through unread.
     if msg in ("cloud.carrier.delete", "machine.reaped") and "owner_kind" in j:
         out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
+    if msg == "cloud.carrier.delete" and "requested_by" in j:
+        out["requested_by"] = j["requested_by"] if j["requested_by"] in DELETE_REQUESTERS else "other"
     if msg == "inference.gateway_token_stale" and "route" in j:
         out["route"] = j["route"] if j["route"] in STALE_TOKEN_ROUTES else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
