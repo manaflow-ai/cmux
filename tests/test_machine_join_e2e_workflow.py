@@ -32,8 +32,9 @@ WORKFLOW = ROOT / ".github/workflows/machine-vault-e2e.yml"
 JOB = "machine_join"
 SCRIPT = ROOT / "scripts/cmux-next/machine-join-e2e.ts"
 DEV = "https://cmux-platform-development.debussy.workers.dev"
-# A one-job VM with root: the owned secret label's runner has no sudo (tests/test_ci_owned_linux_secret_jobs_no_sudo.py).
-RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }}"
+# A one-job VM with root: the owned secret label's runner has no sudo (tests/test_ci_owned_linux_secret_jobs_no_sudo.py),
+# so a fresh Namespace VM, the next rung of the routing order (tests/test_ci_runs_on_routing_order.py).
+RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-16x32' }}"
 
 
 def load() -> dict:
