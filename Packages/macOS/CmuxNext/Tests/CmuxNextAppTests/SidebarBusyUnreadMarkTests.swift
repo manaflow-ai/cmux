@@ -63,6 +63,7 @@ import Testing
             ]),
         ])
         model.layout = SidebarLayoutDocument(sections: [pinnedSection])
+        model.docDrag = SidebarDocDrag(item: { _ in nil }, section: { _ in nil }, begin: { _ in [:] }, drop: { _, _ in }, adoptRef: { _ in nil })
         var pinInfo = SidebarItemInfo(title: "Pinned working + unread", symbol: "terminal")
         (pinInfo.unreadDot, pinInfo.activity) = SidebarMapping.bandMark(unread: true, activity: .working)
         model.itemInfo = [pinnedItem: pinInfo]
@@ -154,6 +155,7 @@ import Testing
             #expect(TunableStore.shared.set(key, SidebarBusyUnreadMark.blueDot.tunableValue) == SidebarBusyUnreadMark.blueDot.tunableValue)
             SidebarTunablesWatch.shared.changed()
             sidebar.renderNow()
+            sidebar.layoutSubtreeIfNeeded()
 
             #expect(try Self.badge(sidebar, Self.programBusyUnread).states == [.success])
             #expect(try Self.badge(sidebar, Self.programBusyUnread).unreadOverlay == .none)
