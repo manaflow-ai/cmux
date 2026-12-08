@@ -51,7 +51,7 @@ import Testing
         defer { window.close() }
 
         #expect(root.sidebar.paneReach == 0)
-        #expect(root.contentHost.frame.minX == root.sidebar.frame.maxX + CornerFlush.current.gap)
+        #expect(root.contentHost.frame.minX == root.sidebar.frame.maxX + (CornerFlush.current.sidebarGap ?? 0))
         #expect(root.sidebar.handleLineFrameInRoot().midX == root.sidebar.frame.maxX)
         #expect(root.sidebar.handleFrameForTesting().minY == 0)
     }
