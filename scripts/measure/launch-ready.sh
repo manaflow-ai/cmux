@@ -839,6 +839,7 @@ guest_copy() {
   id="$(plutil -extract CFBundleIdentifier raw -o - "$info")" || return 1
   [[ "$id" == *.launch-ready ]] || id="$id.launch-ready"
   plutil -replace CFBundleIdentifier -string "$id" "$info" || return 1
+  plutil -replace CrProductDirName -string "$id/Chromium" "$info" || return 1
   for key in CFBundleURLTypes CFBundleDocumentTypes UTExportedTypeDeclarations NSServices; do
     plutil -remove "$key" "$info" 2>/dev/null || true # absent is fine
   done

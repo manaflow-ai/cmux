@@ -55,9 +55,9 @@ public final class PanePaintHold {
         .nanoseconds(Int64(count) * 1_000_000_000 / Int64(max(1, framesPerSecond)))
     }
 
-    /// How often `view`'s screen draws: its window's screen, else the main one, else 60 Hz.
+    /// How often `view`'s screen draws: its window's screen, else the key window's, else the first screen's, else 60 Hz.
     public static func framesPerSecond(of view: NSView) -> Int {
-        let rate = view.window?.screen?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond ?? 60
+        let rate = view.window?.screen?.maximumFramesPerSecond ?? WindowlessScreen { $0.maximumFramesPerSecond }.value ?? 60
         return rate > 0 ? rate : 60
     }
 

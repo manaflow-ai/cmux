@@ -96,14 +96,20 @@ fn pooled_host_spec(
 ) -> agent_host::SpawnSpec {
     let dir = pool_dir();
     let claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
+    let codex_bridge = !claude && crate::codex_app_server::is_profile_launch(&profile.argv);
     agent_host::SpawnSpec {
         session_id: session_id.to_owned(),
         program: std_cmd.get_program().to_string_lossy().into_owned(),
         args: std_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect(),
         env,
         cwd: draft.cwd.clone(),
-        codex_bridge: !claude && crate::codex_app_server::is_profile_launch(&profile.argv),
+        codex_bridge,
         codex_prompt_suggestions,
+        codex_broker_cache: if codex_bridge {
+            crate::codex_app_server::broker_cache::local_root(draft.remote_origin)
+        } else {
+            None
+        },
         translator,
         socket: agent_host::socket_path(&dir, session_id),
         hosts_dir: dir,

@@ -255,6 +255,37 @@ def test_the_retired_feed_gets_a_signed_handover_card_and_no_build():
     assert not re.search(r"NIGHTLY_NEXT_RETIRED_R2_PREFIX[^\n]*appcast", WORKFLOW + upload)
 
 
+def test_chromium_default_user_data_dir_matches_bundle_id():
+    # Chromium 159 enables KeychainKeyProviderUserDataDirProtection by default on macOS:
+    # GetDefaultUserDataDirectory() reads CrProductDirName from Info.plist and compares it against
+    # DIR_USER_DATA (<Application Support>/<bundle id>/Chromium). Every bundle template and
+    # identity-rewriting script must keep CrProductDirName synced with CFBundleIdentifier.
+    source_plist = plistlib.loads((ROOT / "Resources/Info.plist").read_bytes())
+    assert source_plist.get("CrProductDirName") == "$(PRODUCT_BUNDLE_IDENTIFIER)/Chromium"
+    metadata = (ROOT / "scripts/verify-app-bundle-channel-metadata.sh").read_text()
+    assert 'expect_plist_value CrProductDirName "${EXPECTED_BUNDLE_ID}/Chromium"' in metadata
+    for rel in (
+        "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/app_build.rs",
+        "scripts/ci/nightly-steps/inject-nightly-identities.sh",
+        "scripts/ci/release-signer/nightly_next_identity.py",
+        "scripts/ci/nightly-next-legacy-identity.sh",
+        "scripts/ci/nightly-steps/legacy-identity-prepare-dmg.sh",
+        "scripts/ci/stable-next-identity.sh",
+        "scripts/reload.sh",
+        "scripts/reloads.sh",
+        "scripts/measure/launch-ready.sh",
+        "scripts/cmux-next/side-instance.sh",
+        "scripts/cmux-next/update-harness/layout/upd.py",
+        "scripts/cmux-next/rj_update.py",
+        "scripts/cmux-next/chief-per-build-live.py",
+        "scripts/cmux-next/legacy-session-adopt-live.py",
+        "scripts/cmux-next/readiness-soak.py",
+        "scripts/cmux-next/restore-journey.py",
+    ):
+        text = (ROOT / rel).read_text()
+        assert "CrProductDirName" in text, f"{rel} rewrites CFBundleIdentifier without updating CrProductDirName"
+
+
 def main() -> int:
     tests = [(name, fn) for name, fn in globals().items() if name.startswith("test_") and callable(fn)]
     failed = 0
