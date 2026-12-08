@@ -1373,9 +1373,6 @@ impl Hub {
 #[path = "person/provision_tests.rs"]
 mod provision_tests;
 
-#[path = "person/picked.rs"]
-mod picked;
-
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "person/new_chat_picks_tests.rs"]
 mod new_chat_picks_tests;

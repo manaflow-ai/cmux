@@ -6,7 +6,7 @@ use super::*;
 
 use super::adoption::{Adoption, adopted_in, start_folder};
 use super::new_request::{
-    claude_resume_refusal, starts_chats, suffixed_name_among, unique_name_among,
+    PersonStart, claude_resume_refusal, suffixed_name_among, unique_name_among,
 };
 // `turns.rs` names it here.
 pub(super) use super::new_request::profile_takes_model_at_spawn;
@@ -145,15 +145,10 @@ impl Hub {
             .map(|s| s.id.clone());
         // An adopted session's harness names the head unless one was given.
         let harness = harness.or_else(|| adopt.as_ref().and_then(|a| a.harness.clone()));
-        // A chat opened for the person (`cmux agents chat new`, an agent's or a script's) that
-        // names no agent or model starts where their New Tab would in that folder
-        // (`person/picked.rs`): the agent and model the app picked last, not the daemon's own
-        // default harness or the saved default of another harness.
+        // A chat opened for the person (`cmux agents chat new`) that names no agent or model starts
+        // on their New Tab's pick in that folder (`person_pick.rs`).
         let for_person = opened_for_person && !remote && adopt.is_none() && preset.is_none();
-        let pick_folder = cwd.as_deref().and_then(|p| p.to_str()).map(str::to_owned);
-        let picked_head = (for_person && harness.is_none())
-            .then(|| self.person.picked_harness(pick_folder.as_deref()))
-            .flatten();
+        let pick = PersonStart::new(for_person, cwd.as_deref());
         // A harness installed since the catalog loaded serves this start (`rediscover.rs`).
         self.rediscover_head(harness.as_deref(), preset.as_deref()).await;
         // Resolution is a lookup, never a guess: preset → head (family or
@@ -172,9 +167,7 @@ impl Hub {
             preset_plain,
         ) = {
             let cfg = self.config.read().await;
-            // The picked agent only while it is here and runs (as the New Tab's `newTabStart`);
-            // else the daemon's default harness, as before.
-            let harness = harness.or_else(|| picked_head.filter(|h| starts_chats(&cfg, h)));
+            let harness = pick.head(&self.person, &cfg, harness);
             let r =
                 self.resolve_new(&cfg, harness, &preset, model.as_deref(), remote, cwd.as_deref())?;
             // Held to asking: checked on this profile, under this read (`require_asking.rs`).
@@ -244,22 +237,9 @@ impl Hub {
         let effort_pinned = effort.is_some() || !eligible || profile.effort.is_some();
         let pinned_model =
             if model_pinned { model.or_else(|| defaults.model.clone()) } else { None };
-        // The person's last pick on this agent stands in for a saved default it lacks, as the
-        // New Tab's `defaultModel` reads it: a Settings row or saved default still wins.
-        let picked_model = (for_person && eligible && !model_pinned && defaults.model.is_none())
-            .then(|| self.person.picked_model(agent, pick_folder.as_deref()))
-            .flatten();
-        let with_pick;
-        let saved = match picked_model {
-            Some(model) => {
-                with_pick =
-                    crate::config::SessionDefaults { model: Some(model), ..defaults.clone() };
-                &with_pick
-            }
-            None => &defaults,
-        };
+        let saved = pick.saved(&self.person, agent, &defaults, eligible && !model_pinned);
         let (start_model, start_effort, unfit_effort) = if eligible {
-            self.start_defaults(agent, &profile, saved, pinned_model.as_deref())
+            self.start_defaults(agent, &profile, &saved, pinned_model.as_deref())
         } else {
             (None, None, None)
         };
@@ -1525,34 +1505,9 @@ mod probe_off_tests;
 #[path = "taken_name_tests.rs"]
 mod taken_name_tests;
 
-/// The agent messages of a `session/load` (or a Claude fork's prime) never reach the session's
-/// preview, so its `lastMessage` stays the chat's own newest reply, as `wait --print` reads it
-/// from the log. ACP answers a load once its history is sent, and every reader (direct, Codex
-/// bridge, agent host, a pooled agent's hold) queues an agent's notifications in order before
-/// it resolves the answer, so the `ReplayDone` that `end` queues lands behind the whole replay,
-/// and before the next prompt is even written. The hold names the agent's generation: another
-/// agent's updates and markers never touch it. A start abandoned mid-load never ends it, so
-/// what that agent still had queued stays out of the preview as well, beside the next agent's
-/// own hold (`Session::replaying` keeps both).
-pub(super) struct ReplayHold<'a> {
-    session: &'a Session,
-    agent: &'a crate::agent::ChildAgent,
-}
-
-impl<'a> ReplayHold<'a> {
-    pub(super) fn start(session: &'a Session, agent: &'a crate::agent::ChildAgent) -> Self {
-        session.replaying.lock().unwrap_or_else(|e| e.into_inner()).push(agent.generation);
-        Self { session, agent }
-    }
-
-    /// Lifts the hold once the inbound loop reaches what the agent sent so far; at once when
-    /// its queue is closed (nothing more can arrive).
-    pub(super) async fn end(self) {
-        if !self.agent.queue_replay_done().await {
-            self.session.end_replay(self.agent.generation);
-        }
-    }
-}
+#[path = "replay_hold.rs"]
+mod replay_hold;
+pub(super) use replay_hold::ReplayHold;
 
 /// Whether `session`'s start waits on its harness instead of a deadline: the person's
 /// (`Session::person`), or one that asked to (`Session::wait_start`). Either ends when its harness
