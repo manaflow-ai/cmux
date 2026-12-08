@@ -249,20 +249,26 @@ private nonisolated enum SaveShimLog {
         contextMenuResults = []
     }
 
+    private static func answer(_ dialogID: Int32, _ multiple: Int32, _ paths: UnsafePointer<CChar>?) -> Int32 {
+        fileDialogAnswers.append(.init(dialogID: dialogID, multiple: multiple, paths: paths.map { String(cString: $0) } ?? ""))
+        return 1
+    }
+
+    private static func pageCommand(_ browser: Int32, _ command: Int32) -> Int32 {
+        pageCommands.append(.init(browser: browser, command: command))
+        return 1
+    }
+
+    private static func contextMenuDone(_ token: Int32, _ command: Int32, _: Int32) {
+        contextMenuResults.append(.init(token: token, command: command))
+    }
+
     static func library() throws -> CEFShimLibrary {
         let version: @convention(c) () -> Int32 = { 39 }
         let createWindow: @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = { _, _, _, _, _, _ in 1 }
-        let answer: @convention(c) (Int32, Int32, UnsafePointer<CChar>?) -> Int32 = { dialogID, multiple, paths in
-            fileDialogAnswers.append(.init(dialogID: dialogID, multiple: multiple, paths: paths.map { String(cString: $0) } ?? ""))
-            return 1
-        }
-        let pageCommand: @convention(c) (Int32, Int32) -> Int32 = { browser, command in
-            pageCommands.append(.init(browser: browser, command: command))
-            return 1
-        }
-        let contextMenuDone: @convention(c) (Int32, Int32, Int32) -> Void = { token, command, _ in
-            contextMenuResults.append(.init(token: token, command: command))
-        }
+        let answer: @convention(c) (Int32, Int32, UnsafePointer<CChar>?) -> Int32 = SaveShimLog.answer
+        let pageCommand: @convention(c) (Int32, Int32) -> Int32 = SaveShimLog.pageCommand
+        let contextMenuDone: @convention(c) (Int32, Int32, Int32) -> Void = SaveShimLog.contextMenuDone
         let nothing: @convention(c) () -> Int = { 0 }
         return try CEFShimLibrary.resolving { name in
             switch name {
