@@ -2162,7 +2162,8 @@ mod codex_adapter;
 mod discover;
 pub use codex_adapter::{CODEX_ACP_PACKAGE, adapter_package_launch, resolve_adapter_package_bin};
 pub use discover::{
-    CHIEF_FAMILY, CHIEF_PROFILE, CLOUD_V2_PROFILE, UNIICHAT_PROFILE, add_chief, discover_harnesses,
+    CHIEF_FAMILY, CHIEF_PROFILE, CLOUD_V2_PROFILE, CMUX_MODELS_DEFAULT_MODEL, CMUX_MODELS_PROFILE,
+    UNIICHAT_PROFILE, add_chief, add_cmux_models, bundled_cloud_v2, discover_harnesses,
     discover_harnesses_from, discoverable,
 };
 mod peer;

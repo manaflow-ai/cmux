@@ -18,7 +18,9 @@ A sub-session is a new agent chat the person can open, steer and stop. Use one o
 work with its own result (a branch, a PR, a separate investigation) that can run while
 you go on, never for a step you need the answer to right now: do that yourself or in your
 harness's own subagent, whose result comes back to you. Fork it by default (Claude Code
-Agent with `subagent_type: "fork"`, Codex with inherited turns).
+Agent with `subagent_type: "fork"`, Codex with inherited turns). Claude Code refuses a
+fork inside a fork, so a forked helper that needs help starts a fresh one
+(`subagent_type` `lean` or `claude`) with a self-contained brief.
 
 - `start_session` (`cmux.subsessions_start_session` in cmux_exec): starts a child now. Use it when the person
   asked for parallel or background work. Pass `worktree: true` when it edits files that

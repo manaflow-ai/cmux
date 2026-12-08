@@ -27,11 +27,14 @@ unsafe extern "C" {
     fn SessionGetInfo(session: i32, session_id: *mut u32, attributes: *mut u32) -> i32;
 }
 
+// Only `checked` outside tests calls these (through `window_server_session_gone`).
+#[cfg(not(test))]
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGSessionCopyCurrentDictionary() -> *const std::ffi::c_void;
 }
 
+#[cfg(not(test))]
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(cf: *const std::ffi::c_void);
@@ -42,6 +45,7 @@ unsafe extern "C" {
 /// `launchctl print gui/<uid>` also failed, "141: Reentrancy avoided", so the login at the
 /// screen could not be read from there). The login at the screen, and a fast user switch's
 /// login in the background, get their session's dictionary.
+#[cfg(not(test))]
 fn window_server_session_gone() -> bool {
     // SAFETY: no arguments; the result is a +1 CFDictionary or NULL.
     let dict = unsafe { CGSessionCopyCurrentDictionary() };
@@ -148,6 +152,11 @@ const ENDED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 pub(crate) struct Checked {
     pub(crate) at: std::time::Instant,
     pub(crate) at_ms: u64,
+    /// This daemon's GUI session (`own_gui_session_id`).
+    pub(crate) daemon: u32,
+    /// The login at the screen (`domain_session_id`); None when launchd did not answer and the
+    /// window server proved this login ended.
+    pub(crate) login: Option<u32>,
     pub(crate) ended: Option<Ended>,
 }
 
@@ -165,14 +174,22 @@ static LAST: std::sync::Mutex<Option<Checked>> = std::sync::Mutex::new(None);
 /// Asked only after a failure that may come from it, never at rest; one `launchctl print`,
 /// reused for [`ENDED_FOR`]. Blocking: call it off the runtime.
 pub(crate) fn ended() -> Option<Ended> {
-    // Tests never read this machine's login: a hub test's failing turn would run `launchctl`
-    // and write the kept answer the reuse tests check (`ended_with` is what they test).
+    checked().and_then(|c| c.ended)
+}
+
+/// The same cached check as [`ended`], with both session ids: adoption ends a host only from
+/// a daemon that is the login at the screen (`hub/login_hosts.rs`). None when either id does
+/// not read. Blocking: call it off the runtime.
+pub(crate) fn checked() -> Option<Checked> {
+    // Tests never read this machine's login: a hub test's failing turn or adoption would run
+    // `launchctl` and write the kept answer the reuse tests check (`checked_with` is what they
+    // test, and adoption tests inject their reads).
     #[cfg(test)]
     return None;
     #[cfg(not(test))]
-    ended_with(std::time::Instant::now(), crate::store::now_ms(), || {
+    checked_with(std::time::Instant::now(), crate::store::now_ms(), || {
         // A daemon outside a GUI login (an ssh login) has no login to have outlived: no
-        // `launchctl` for it, on every failing turn.
+        // `launchctl` for it, on every failing turn or adoption.
         let Some(own) = own_gui_session_id() else { return (None, None, false) };
         let login = gui_domain_print(&gui_domain()).as_deref().and_then(domain_session_id);
         // Asked only when launchd did not answer: inside an ended login it does not.
@@ -182,26 +199,37 @@ pub(crate) fn ended() -> Option<Ended> {
 }
 
 /// [`ended`] at `now` with what `read` finds (this daemon's GUI session, the login at the
-/// screen, whether this session's window server session is gone), for tests. An answer is kept
-/// only when this daemon's session read and either the login read or the window server proved
-/// the login ended.
+/// screen, whether this session's window server session is gone), for tests.
+#[cfg(test)]
 pub(crate) fn ended_with(
     now: std::time::Instant,
     now_ms: u64,
     read: impl FnOnce() -> (Option<u32>, Option<u32>, bool),
 ) -> Option<Ended> {
+    checked_with(now, now_ms, read).and_then(|c| c.ended)
+}
+
+/// [`checked`] at `now` with what `read` finds: the kept answer while it is fresh, else a new
+/// read, kept only when this daemon's session read and either the login read or the window
+/// server proved the login ended.
+pub(crate) fn checked_with(
+    now: std::time::Instant,
+    now_ms: u64,
+    read: impl FnOnce() -> (Option<u32>, Option<u32>, bool),
+) -> Option<Checked> {
     let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
     let fresh = |c: &Checked| now.saturating_duration_since(c.at) < ENDED_FOR;
     if let Some(kept) = last_checked().filter(fresh) {
-        return kept.ended;
+        return Some(kept);
     }
-    let (daemon, login, window_server_gone) = read();
-    let ended = ended_verdict(daemon, login, window_server_gone);
-    if daemon.is_some() && (login.is_some() || ended.is_some()) {
-        *LAST.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Checked { at: now, at_ms: now_ms, ended });
+    let (Some(daemon), login, window_server_gone) = read() else { return None };
+    let ended = ended_verdict(Some(daemon), login, window_server_gone);
+    if login.is_none() && ended.is_none() {
+        return None;
     }
-    ended
+    let checked = Checked { at: now, at_ms: now_ms, daemon, login, ended };
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(checked);
+    Some(checked)
 }
 
 /// The last known answer of [`ended`], without asking again: `daemon status` reports it and
@@ -224,6 +252,38 @@ pub(crate) fn says_session_lost(message: &str) -> bool {
     m.contains("failed to synchronize managed preferences")
         || m.contains("errsecinteractionnotallowed")
         || m.contains("user interaction is not allowed")
+}
+
+/// `TASK_AUDIT_TOKEN` (mach/task_info.h).
+const TASK_AUDIT_TOKEN: u32 = 15;
+
+unsafe extern "C" {
+    static mach_task_self_: u32;
+    fn task_name_for_pid(target: u32, pid: i32, name: *mut u32) -> i32;
+    fn task_info(task: u32, flavor: u32, info: *mut u32, count: *mut u32) -> i32;
+    fn mach_port_deallocate(task: u32, name: u32) -> i32;
+}
+
+/// The audit session process `pid` runs in (`val[6]` of its audit token): the login it belongs
+/// to. A login that ended keeps its id, so a process left in it reads that old id. None when it
+/// cannot be read (the process is gone, or the kernel refused its task name port).
+pub(crate) fn audit_session_of(pid: u32) -> Option<u32> {
+    let pid = i32::try_from(pid).ok().filter(|pid| *pid > 0)?;
+    let mut task = 0u32;
+    // SAFETY: `mach_task_self_` is set before main runs; the out pointer is valid for the call.
+    if unsafe { task_name_for_pid(mach_task_self_, pid, &mut task) } != 0 {
+        return None;
+    }
+    let mut token = [0u32; 8];
+    let mut count = token.len() as u32;
+    // SAFETY: `token` holds `count` words, which is TASK_AUDIT_TOKEN_COUNT.
+    let status = unsafe { task_info(task, TASK_AUDIT_TOKEN, token.as_mut_ptr(), &mut count) };
+    // SAFETY: `task` is the send right `task_name_for_pid` gave this process.
+    unsafe { mach_port_deallocate(mach_task_self_, task) };
+    if status != 0 || count as usize != token.len() {
+        return None;
+    }
+    token.get(6).copied()
 }
 
 /// How long one `launchctl` call may take before it is killed: a stalled launchd never holds a
@@ -274,6 +334,11 @@ pub(crate) fn launchctl(args: &[&str], budget: std::time::Duration) -> Result<(b
 }
 
 /// The user's GUI launchd domain, `gui/<uid>`.
+/// Whether the user's `gui/<uid>` domain exists: someone is logged in at the screen. Blocking.
+pub(crate) fn gui_login_exists() -> bool {
+    gui_domain_print(&gui_domain()).is_some()
+}
+
 fn gui_domain() -> String {
     // SAFETY: getuid has no preconditions.
     format!("gui/{}", unsafe { libc::getuid() })
@@ -369,6 +434,9 @@ pub(crate) fn start_in_login_session(
 ) -> Result<Started> {
     use super::login_placement::{Placement, own_home, placement};
     let (here, own) = (in_login_session(), own_home(home, &crate::config::default_home()));
+    // A login that ended keeps its graphic access bit: a command run there is outside the login
+    // at the screen, so its daemon goes to that login when launchd answers.
+    let here = if here == Some(true) && ended().is_some() { Some(false) } else { here };
     let domain = gui_domain();
     // Only asked when it decides anything (one `launchctl print`).
     let domain_print =

@@ -3,6 +3,7 @@
 // (native host today, a Rust config service later). Other host ops go through the page client.
 // This class drives the fetches and owns only UI state: the owner link and per-row refusals,
 // which components read via useSettingsState (context.ts).
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { MutationObserver, type QueryClient } from "@tanstack/react-query";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import { userMessage } from "../shared/userMessage";
@@ -138,6 +139,11 @@ import {
   type DeveloperTokensRun,
   type DeveloperTokensState,
   type CloudPlanLimits,
+  type CloudInferenceChange,
+  type VaultRun,
+  type VaultRunReply,
+  type VaultState,
+  type CloudEnvironmentMethod,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -321,6 +327,9 @@ export class SettingsStore {
   private durableWanted = false;
   /** The newest read started; an older read finishing later is dropped. */
   private durableReads = 0;
+  /** Each card's last host answer, by the card's fixed name (`useCardMemory`): a section drawn
+   * again shows it in its first frame while the card's mount read runs. One entry per card. */
+  private readonly cardMemory = new Map<string, { account: string | null; value: unknown }>();
 
   constructor(
     private readonly client: SettingsClient,
@@ -379,19 +388,23 @@ export class SettingsStore {
     // Subscribe all at once (one round trip), before the reads, so no change lands between.
     const listening = Promise.all([
       this.listen("cmux.settings.host.changed", (host) => this.queryClient.setQueryData(settingsKeys.host, host)),
-      this.listen("cmux.settings.accounts.changed", (accounts) =>
-        this.queryClient.setQueryData(settingsKeys.accounts, accounts),
-      ),
+      this.listen("cmux.settings.accounts.changed", (accounts) => {
+        const prev = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
+        this.queryClient.setQueryData(settingsKeys.accounts, accounts);
+        const scopeOf = (state: AccountsState | undefined) =>
+          `${state?.cmux.detail ?? ""}\0${state?.teams?.options.find((option) => option.active)?.id ?? ""}`;
+        if (prev === undefined || scopeOf(prev) !== scopeOf(accounts)) {
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "cloudInference"] });
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "billing"] });
+        }
+      }),
       this.listen("cmux.settings.harnesses.changed", (harnesses) =>
         this.queryClient.setQueryData(settingsKeys.harnesses, harnesses),
       ),
       this.listen("cmux.settings.devices.changed", (devices) =>
         this.queryClient.setQueryData(settingsKeys.devices, devices),
       ),
-      this.listen("cmux.settings.models.changed", (models) => {
-        if (models.personal.available) this.modelsRead(true);
-        this.queryClient.setQueryData(settingsKeys.models, models);
-      }),
+      this.listen("cmux.settings.models.changed", (models) => this.modelsPushed(models)),
       // Extension installed, removed or saved (hot reload): Extensions re-reads.
       this.listen("cmux.settings.extensions.changed", () => {
         for (const listener of this.extensionListeners) listener();
@@ -909,6 +922,13 @@ export class SettingsStore {
     call: <R>(op: string, params: unknown): Promise<R> => this.client.call<R>(op, params),
   };
 
+  /** Settings > Cloud's live Cloud ops (`cmux.cloud.*`, `cmux.app.action.run` for confirmed ops). */
+  readonly cloudCalls = {
+    call: <R>(op: string, params: unknown): Promise<R> => this.client.call<R>(op, params),
+    subscribe: <E>(stream: string, onEvent: (event: E) => void): Promise<() => void> =>
+      this.client.subscribe<E>(stream, onEvent),
+  };
+
   /** Settings > Updates' channels, with the way back to `ring` (the Channel row's value); null
    * when the host has no updater. */
   async channelsState(ring?: string): Promise<ChannelsState | null> {
@@ -1149,10 +1169,30 @@ export class SettingsStore {
     return reply;
   }
 
+  /** Settings > Cloud > Cloud Environments: one request of the shared Cloud environment editor. Rejects
+   * with the host's `{code, message}`, which the editor maps to its own sentences. */
+  async cloudEnvironment<T>(method: CloudEnvironmentMethod, params: Record<string, unknown> = {}): Promise<T> {
+    const reply = await this.request("cmux.settings.cloud_environment", { method, params });
+    if (!reply.ok) throw reply.error;
+    return reply.value as T;
+  }
+
   /** Settings > Accounts > Cloud Environments: the host's state (null when the host has none). */
   async environments(): Promise<CloudEnvironmentsState | null> {
     const reply = await this.request("cmux.settings.environments.state", {});
     return reply.ok ? reply.value : null;
+  }
+
+  /** Settings > Cloud > Environment: the vault's entries and grants, null when the host has none. */
+  async vault(): Promise<VaultState | null> {
+    const reply = await this.request("cmux.settings.vault.state", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** One vault write: the host's answer, or its refusal as `error` (`code` names it). */
+  async runVault(run: VaultRun): Promise<VaultRunReply> {
+    const reply = await this.request("cmux.settings.vault.run", run);
+    return reply.ok ? (reply.value ?? {}) : { error: reply.error.message, code: reply.error.code };
   }
 
   /** Settings > Agents > Worktree Setup: the session host's projects with their saved recipes,
@@ -1253,6 +1293,16 @@ export class SettingsStore {
    * has no Billing part, the switch is off or the read failed. */
   async billingSummary(): Promise<Reply<BillingSummary>> {
     return this.request("cmux.settings.billing.summary", {});
+  }
+
+  /** Settings > Models > Included models: the backend's inference status; the refusal where the host has none. */
+  async cloudInference(): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.get", {});
+  }
+
+  /** The person's click there: agree, revoke, or the team admin's switch; the status after it. */
+  async cloudInferenceSet(change: CloudInferenceChange): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.set", { change });
   }
 
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */
@@ -1463,8 +1513,38 @@ export class SettingsStore {
     return reply;
   }
 
+  /** Who the page's account is: its name, its address and its active team, null before the host
+   * sent its accounts. A card stamps what it remembers with the account it was drawn for. */
+  cardAccount(): string | null {
+    const accounts = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
+    if (!accounts) return null;
+    const team = accounts.teams?.options.find((option) => option.active)?.id ?? null;
+    return JSON.stringify([accounts.cmux.name ?? null, accounts.cmux.detail, team]);
+  }
+
+  /** The card's last host answer (`useCardMemory`), undefined before its first. An answer kept for
+   * another account (a sign-out, a sign-in or a team switch since) is someone else's: it is dropped,
+   * and the card waits for its own read, as on a first visit. */
+  recallCard<T>(card: string): T | undefined {
+    this.forgetOtherAccounts(this.cardAccount());
+    return this.cardMemory.get(card)?.value as T | undefined;
+  }
+
+  /** Keeps `value` for `card`, stamped with `account`: the account the card was drawn for, so an
+   * answer that lands after a switch is never kept as the new account's. */
+  rememberCard(card: string, account: string | null, value: unknown): void {
+    const now = this.cardAccount();
+    this.forgetOtherAccounts(now);
+    if (account === now) this.cardMemory.set(card, { account, value });
+  }
+
+  private forgetOtherAccounts(account: string | null): void {
+    for (const [card, kept] of this.cardMemory) if (kept.account !== account) this.cardMemory.delete(card);
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.cardMemory.clear();
     clearTimeout(this.graceTimer);
     clearTimeout(this.modelsRetryTimer);
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
@@ -2060,6 +2140,26 @@ export class SettingsStore {
     }
   }
 
+  /** A pushed Models state. The host pushes the card's state on any change of it (a Cloud runner's
+   * link, the team's keys), and before the card's first acpmux read that state says unavailable
+   * without having asked (cmux#74437). Such a push never stands in for a read: seeded into the
+   * cache, it made the section's `ensureQueryData` skip the read, so the card showed its error until
+   * Try again. A later unavailable push re-reads quietly, as an unavailable read does. */
+  private modelsPushed(models: ModelsState): void {
+    if (models.personal.available) {
+      this.modelsRead(true);
+      this.queryClient.setQueryData(settingsKeys.models, models);
+      return;
+    }
+    const state = this.queryClient.getQueryState<ModelsData>(settingsKeys.models);
+    // Never read: the section's own read asks the host when it opens.
+    if (state?.data === undefined) return;
+    // A read in flight or a re-read already scheduled answers for this push. The re-read is scheduled
+    // before the write, so the page the write redraws already draws it as loading, not as the error.
+    if (state.fetchStatus !== "fetching" && this.modelsRetryTimer === undefined) this.modelsRead(false);
+    this.queryClient.setQueryData(settingsKeys.models, models);
+  }
+
   /** One Models read's outcome: an available one ends the re-reads; an unavailable one schedules
    * the next (quietly for the first few, then backing off to ``MODELS_RETRY_MAX_MS``). */
   private modelsRead(available: boolean): void {
@@ -2145,7 +2245,13 @@ export function managedOf(state: SettingsState, key: string): ManagedInfo | null
 
 /** The current value of a row, falling back to the schema default before the first list. */
 export function valueOf(state: SettingsState, key: string): unknown {
-  const row = state.rows.get(key);
+  return valueOfRows(state.rows, key);
+}
+
+/** `valueOf` from the rows alone: the owner's value, else the schema's default. The search reads it,
+ * so its prepared text and its scoring read the same values. */
+export function valueOfRows(rows: SettingsState["rows"], key: string): unknown {
+  const row = rows.get(key);
   return row ? row.value : rowsByKey.get(key)?.default;
 }
 

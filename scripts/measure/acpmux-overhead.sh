@@ -304,9 +304,14 @@ SH
 fi
 [[ "$bench" == hibernate ]] && mode=hibernate
 [[ "$bench" == procs ]] && mode=procs
+# CMUX_ACPMUX_TRACE_BENCH=1 (a ci-step bench toggle: the controller passes CMUX_<NAME>_BENCH): the stand-in model
+# writes every request it gets, with its time and body, to $work/requests-<label>.jsonl, so a hop of a turn (a
+# tool's round trip, a side request acpmux adds) can be read per request. Bring it back with
+# --artifact .build/acpmux-overhead/requests-after.jsonl.
 run() {
-  local label="$1" bin="$2"
-  python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" --tool-calls "$tool_calls" \
+  local label="$1" bin="$2" trace=()
+  [[ "${CMUX_ACPMUX_TRACE_BENCH:-0}" == 1 ]] && trace=(env "ACPMUX_BENCH_LOG=$work/requests-$label.jsonl")
+  ${trace[@]+"${trace[@]}"} python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" --tool-calls "$tool_calls" \
     ${daemon_env[@]+"${daemon_env[@]}"} --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
 }
 if [[ "$bench" == hibernate ]]; then

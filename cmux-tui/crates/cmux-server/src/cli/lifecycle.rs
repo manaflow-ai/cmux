@@ -11,12 +11,15 @@ use serde_json::{Value, json};
 
 use super::{Args, Context, Output};
 use crate::config::ServerConfig;
-use crate::error::{Error, Result};
+use crate::error::{Error, ExitKind, Result};
 use crate::exec::ExecRequest;
 use crate::pg::{PgOptions, Postgres, WalMethod, utc_stamp};
 use crate::service::Services;
 use crate::store::fetch::fetch_small;
-use crate::store::{ApplyOutcome, ApplyReport, ApplyRequest, MANIFEST_LIMIT, StagedCmux, Store};
+use crate::store::{
+    ApplyEnvelopeRequest, ApplyOutcome, ApplyReport, ApplyRequest, MANIFEST_LIMIT, StagedCmux,
+    Store,
+};
 use crate::{access, fsx, host, sys};
 
 /// The default channel base; `<base>/<channel>/<target>/latest.json` or
@@ -124,7 +127,17 @@ fn no_keys() -> Error {
     )
 }
 
-/// Fetches and applies the channel manifest (or `version`).
+fn envelope_url(manifest_url: &str) -> String {
+    if let Some(stem) = manifest_url.strip_suffix(".json") {
+        format!("{stem}.envelope.json")
+    } else {
+        format!("{manifest_url}.envelope.json")
+    }
+}
+
+/// Fetches and applies the channel manifest (or `version`), preferring the hybrid
+/// `cmux-signed-envelope` sibling (`*.envelope.json`) and falling back to legacy detached `.sig`
+/// only on HTTP 404 before the one-way envelope ratchet arms.
 fn apply_channel(
     ctx: &Context<'_>,
     args: &Args,
@@ -139,19 +152,39 @@ fn apply_channel(
         return Err(no_keys());
     }
     ctx.with_fetcher(|fetcher| {
-        let manifest = fetch_small(fetcher, &url, MANIFEST_LIMIT)?;
-        let signature = fetch_small(fetcher, &format!("{url}.sig"), 1024)?;
-        let request = ApplyRequest {
-            manifest: &manifest,
-            signature: &signature,
-            keys: &ctx.keys,
-            channel: &channel,
-            running_cmux: &ctx.running_cmux,
-            roles: ROLES,
-            now_ms: ctx.now_ms,
-        };
         let store = Store::new(layout);
-        match store.apply_outcome(&request, fetcher)? {
+        let env_url = envelope_url(&url);
+        let outcome = match fetch_small(fetcher, &env_url, MANIFEST_LIMIT) {
+            Ok(envelope) => {
+                let request = ApplyEnvelopeRequest {
+                    envelope: &envelope,
+                    keys: &ctx.keys,
+                    partners: &[],
+                    channel: &channel,
+                    running_cmux: &ctx.running_cmux,
+                    roles: ROLES,
+                    now_ms: ctx.now_ms,
+                };
+                store.apply_envelope_outcome(&request, fetcher)?
+            }
+            Err(err) if err.kind == ExitKind::NotFound => {
+                store.require_legacy_allowed(&channel)?;
+                let manifest = fetch_small(fetcher, &url, MANIFEST_LIMIT)?;
+                let signature = fetch_small(fetcher, &format!("{url}.sig"), 1024)?;
+                let request = ApplyRequest {
+                    manifest: &manifest,
+                    signature: &signature,
+                    keys: &ctx.keys,
+                    channel: &channel,
+                    running_cmux: &ctx.running_cmux,
+                    roles: ROLES,
+                    now_ms: ctx.now_ms,
+                };
+                store.apply_outcome(&request, fetcher)?
+            }
+            Err(err) => return Err(err),
+        };
+        match outcome {
             ApplyOutcome::Applied(report) => Ok(report),
             ApplyOutcome::NeedsNewerCmux(staged) => Err(reexec_newer(ctx, args, layout, &staged)),
         }
@@ -275,7 +308,7 @@ pub fn install(ctx: &Context<'_>, args: &Args) -> Result<Output> {
         cfg.set_channel(channel);
     }
     let report = match apply_channel(ctx, args, &layout, &cfg) {
-        Err(e) if e.kind == crate::error::ExitKind::NotFound && !store_flags => {
+        Err(e) if e.kind == ExitKind::NotFound && !store_flags => {
             return super::session_service::install(ctx, args, &layout, Some(NO_CHANNEL));
         }
         result => result?,

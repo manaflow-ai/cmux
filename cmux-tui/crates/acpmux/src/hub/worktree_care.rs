@@ -256,7 +256,10 @@ impl Hub {
     async fn care_if_due(self: &Arc<Self>, why: &'static str) {
         let Some(_running) = Running::claim(&CARE.running) else { return };
         let claim = tokio::task::spawn_blocking(move || {
-            if !auto_cleanup_enabled() {
+            // A daemon under a scratch `$HOME` (a script's or test's) keeps its claim and stamp
+            // there, so nothing spaces its passes against the machine's own, yet its families
+            // walk the real `/tmp` with an `lsof` per entry: only the account's daemon cares.
+            if !auto_cleanup_enabled() || !crate::daemon::home_is_accounts() {
                 return None;
             }
             let home = dirs::home_dir()?;

@@ -290,7 +290,7 @@ export function unsigned(text: string, name: string): string {
   return signed && namesSender(signed.name, [name]) ? signed.text : text;
 }
 
-/// The machine the person's own `acpmux send` ran on, from the recorded client (`acpmux-cli#…@a fleet host`, or `acpmux-peer#…@a fleet host` via a peer, server/requests.rs).
+/// The machine the person's own `acpmux send` ran on, from the recorded client (`acpmux-cli#…@big-red`, or `acpmux-peer#…@big-red` via a peer, server/requests.rs).
 export function cliHost(client: unknown): string | undefined {
   return /^acpmux-(?:cli|peer|outbox)#[^@\s]*@([A-Za-z0-9._-]{1,64})$/.exec(String(client ?? ""))?.[1];
 }
@@ -856,7 +856,7 @@ const AGENT_NAME = /^[\w.@/:-]+(?: [\w.@/:-]+){0,3}$/;
 const NOT_A_NAME = /^(?:Request interrupted|Subagent hand-back|cmux agent message)/;
 
 /// A one-word sender name then a colon, `merge-timeout: please deploy …`; `unsigned` drops it only
-/// when it names the sender, so the line never names it twice (Leo, 2026-11-02, on "a fleet host/merge-timeout · lane-v… merge-timeout: please deploy …": "wtf these tool
+/// when it names the sender, so the line never names it twice (Leo, 2026-11-02, on "lane-vm-01/merge-timeout · lane-v… merge-timeout: please deploy …": "these tool
 /// call spacing things are still weird").
 const COLON_PREFIX = /^([\w.@/-]+):\s+(\S[\s\S]*)$/;
 function colonFirst(text: string): { name: string; text: string } | undefined {

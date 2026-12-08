@@ -538,8 +538,7 @@ extension SidebarListViewComponents {
             // The chevron turns on every fold of the user's own (Lawrence msg 15763), also an opening whose new rows show
             // at once (`ui.animations.newWorkspace` off makes both the fold and a full apply step without motion).
             view.configure(group, row: row, details: details, status: subtree.statusRollUp(collapsed: row.isCollapsed),
-                           animated: animated || model.followsUserIntent)
-            view.railReach = railReach(for: row)
+                           busyAndUnread: subtree.hasBusyAndUnread(collapsed: row.isCollapsed), animated: animated || model.followsUserIntent)
             view.isDropTarget = highlightsDropGroup(id)
         case let (.section(id), view as SectionHeaderRowView):
             guard let section = sections[id] else { return }
@@ -587,7 +586,7 @@ extension SidebarListViewComponents {
         hasViewport = true
         guard drag == nil, external == nil, !displayed.rows.isEmpty, let extent = selectionReveal(in: displayed, height: height) else { return }
         revealedActive = selectionRevealKey
-        let viewport = displayed.viewportFrame(height: height)
+        let viewport = displayed.viewportFrame(height: height, scrollsPast: coveredEnds.bottom)
         // A row already wholly in view does not move (close-focus.md rule 7, as `revealSelectionNow`).
         guard !viewport.isFullyVisible(extent, at: clip.bounds.minY, padding: 0) else { return }
         let target = viewport.reveal(extent, from: clip.bounds.minY, padding: SidebarLayout.revealPadding)

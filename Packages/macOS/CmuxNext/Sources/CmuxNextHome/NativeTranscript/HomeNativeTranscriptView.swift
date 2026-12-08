@@ -157,6 +157,7 @@ public final class HomeNativeTranscriptView: NSView {
     /// This chat's chosen bubble colours over the default for every chat (Chat Colors…,
     /// `home.bubbleColors.*`); empty keeps the bubble style's colours.
     public var bubbleColors = HomeBubbleColors() { didSet { if bubbleColors != oldValue { applyTheme() } } }
+    var follows: [String: CancellableTracking.Held] = [:] // each live setting's armed tracking, by name; they end with the view
     /// The chats' own colours (Chat Colors…): set, the view follows this conversation's, live, over the
     /// default for every chat (`home.bubbleColors.*`, ``bubbleColors``). Nil keeps ``bubbleColors`` as set.
     public var chatColors: HomeChatColorStore? { didSet { if chatColors !== oldValue { followChatColors() } } }
@@ -469,42 +470,42 @@ public final class HomeNativeTranscriptView: NSView {
     /// (`followZoom`), so the empty chat's panel grows with the header and field around it. The
     /// MessagesLab transcript owns its own text and field metrics.
     private func followTextSize() {
-        withObservationTracking {
+        follows["textSize"] = CancellableTracking.track {
             applyTextScale(Typography.chatUserScale * Self.chatScale)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followTextSize() }
-        }
+        }.registration.held
     }
 
     /// Agent Chat Zoom (`agentPane.zoom`; Cmd-= / Cmd-- / Cmd-0 on Home, `home.zoomIn`): the Chief chat
     /// is drawn at it over its default size (`defaultChatScale`), live, as an agent chat is.
     private func followZoom() {
-        withObservationTracking {
+        follows["zoom"] = CancellableTracking.track {
             transcript.zoom = Self.chatScale
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followZoom() }
-        }
+        }.registration.held
         needsLayout = true
     }
 
     /// Settings > Chief > Chief Chat > Bubble Style: iMessage's colours or the theme's, live.
     private func followBubbleStyle() {
-        withObservationTracking {
+        follows["bubbleStyle"] = CancellableTracking.track {
             bubbleStyle = DesignSettings.shared.homeChiefBubblesThemed ? .theme : .iMessage
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followBubbleStyle() }
-        }
+        }.registration.held
     }
 
     /// Chat Colors…: this conversation's colours over the default for every chat, live.
     private func followChatColors() {
         guard let store = chatColors else { return }
         let id = conversationID.rawValue
-        withObservationTracking {
+        follows["chatColors"] = CancellableTracking.track {
             bubbleColors = store.colors(for: id).over(HomeChatColorStore.colors(fromHexes: DesignSettings.shared.homeBubbleColors))
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followChatColors() }
-        }
+        }.registration.held
     }
 
     func applyTextScale(_ scale: CGFloat) {

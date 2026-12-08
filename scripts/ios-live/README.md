@@ -1,7 +1,7 @@
 # ios-live: the always-on iOS simulator
 
 iPhone simulators run cmux NEXT's iOS app (`cmux-next-ios/`) at all times: several slots on each
-reserved ios pool Mac, plus the one person-mirroring iPhone on a fleet host. Any agent takes a free slot,
+reserved ios pool Mac, plus the one person-mirroring iPhone on air-blue. Any agent takes a free slot,
 drives it, and puts its own change into it in seconds, without a fleet step, a fresh simulator or a
 new sign-in.
 
@@ -11,6 +11,7 @@ scripts/ios-live/ios-live shot                # screenshot of your slot -> ./ios
 scripts/ios-live/ios-live swift               # your Swift edits, live, no rebuild or relaunch (~2 s)
 scripts/ios-live/ios-live swap                # anything else: warm rebuild + reinstall + relaunch
 scripts/ios-live/ios-live test test only=SUITE ui=UISUITE video   # a proof run on your slot's Mac, no fleet queue
+scripts/ios-live/ios-live test --runtime 23F77 test ...   # the same on iOS 26.5 (a runtime build the host has)
 scripts/ios-live/ios-live lease release
 ```
 
@@ -24,7 +25,8 @@ each other and signed in to the staging agent account. It is up before you ask. 
 scripts/ios-live/ios-live pair                 # take a pair (yours again, else a free one) -> ios-live-pair/phone.png, mac.png
 scripts/ios-live/ios-live pair swap            # your change into the phone app, warm, still paired
 scripts/ios-live/ios-live pair up              # your change into both apps (incremental), then they pair again
-scripts/ios-live/ios-live pair tap X Y | type TEXT | tree | video [SECONDS]
+scripts/ios-live/ios-live pair tap X Y | tap --label TEXT | tap --id ID   # HID to the phone: no window, no focus
+scripts/ios-live/ios-live pair type TEXT | tree | video [SECONDS]
 scripts/ios-live/ios-live pair list            # every pair: up, base, holder, reservation
 scripts/ios-live/ios-live pair release         # free it; it goes back to the tip on its own
 ```
@@ -42,6 +44,19 @@ scripts/ios-live/ios-live pair release         # free it; it goes back to the ti
   the hold ends, launchd starts a new one, and the apps pair again. A crash or a reboot heals itself, and the
   supervisor keeps the phone's app running in between. NOW pages when a pair is down for more than 5 min
   (leo-workspace `tools/now_ios_pairs_source.py`, `machines/ios-live-pairs.json`).
+- Every slot's and pair's phone is an iPhone 17 Pro on the newest iOS runtime that has one (host.sh `device_pick`;
+  with none, the newest runtime's last one-screen iPhone, said in the log). An agent slot's build (`up`, `swap`) and
+  `pair up` (also the keeper's rebuild at the tip) make a phone of another model or runtime again, and delete the set's
+  devices whose runtime is gone. `pair up` does it after the Mac build, as the hold restarts and pairs the new phone,
+  so the running pair keeps its phone through the build. `pair swap`, `shot`, `tap` and
+  `tree` take the phone as it is. A person's phone and the host's default device are never made again.
+- `tap`, `type` and `tree` drive the phone in its own device set through AXe with `devset.dylib` inserted (host.sh
+  `axe_set`; plain AXe reads only the default set and found no slot's or pair's phone). The host builds it at the first
+  use, or at `pair setup` and every `pair up`, under `~/ios-live/tools/axe-devset-VERSION-KEY/`. Taps are HID events
+  to the simulator: no Simulator window, no focus taken on the host.
+- `pair setup` and every `pair up` set `"pressure_sim_runtimes": false` in the host's `~/.config/glaeda/disk-policy.json`
+  (host.sh `keep_pair_runtimes`). glaeda-disk's pressure pass deletes the runtimes no booted simulator uses on a host
+  no CI simulator job reaches, and it reads only the default device set, so it deleted the runtime under running pairs.
 - Setting up a pair is one command from a Mac with `gh`: `ios-live pair setup HOST/N`. It signs the host in (below)
   if it isn't yet, builds both apps at the tip and starts the agent. The first Mac build is cold, about 20 to 40 min
   on a fleet M4 Pro.
@@ -69,13 +84,27 @@ whose app you never touched, without the rebuild at the base that `lease release
 
 The run is on an iPhone 17 Pro, on the newest runtime that has one (iOS 27.2), unless you pass `device=NAME`
 (`device=iPhone,16e`) or a scene that picks its own (`appstore=iphone-6.9`). `ios-live test` prints the device
-first (`ios-live: device iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)`). With no device
-named, cmux-next-ios-sim.sh took the newest runtime's first iPhone, which on a fleet host was the two-display
+first (`ios-live: device iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)`).
+
+`--runtime BUILD` runs it on that iOS runtime build instead (`xcrun simctl list runtimes`; 23F77 is iOS 26.5):
+
+```bash
+scripts/ios-live/ios-live test --runtime 23F77 test only=SUITE ui=UISUITE video
+# ios-live: device iPhone 17 Pro, iOS 26.5 (23F77) (the default; device=NAME for another) (runtime 23F77, as asked)
+```
+
+The client sends it as `CMUX_CI_IOS_SIM_RUNTIME`, which `cmux-next-ios-sim.sh` (`scripts/ci/ios_sim_runtime.py`)
+takes as the only runtime the step may boot; the step's SUMMARY.md says it (`- simulator: iPhone-17-Pro on
+iOS-26-5`). A host that lacks the build starts no run and says which runtimes it has (`ios-live: no test run here:
+iOS runtime 23F77 is not on this host; it has iOS 27.2 (24B8117)`): take a slot on a host that has it. Before, the
+client sent no runtime, and host.sh called with `CMUX_CI_IOS_SIM_RUNTIME=23F77` booted iOS 26.5 while its device
+line said iOS 27.2 (2026-12-06). With no device
+named, cmux-next-ios-sim.sh took the newest runtime's first iPhone, which on cmux10s-mac-mini was the two-display
 iPhone Duo (its iOS 27.2 iPhone19,4 runtime lists only that, 2026-12-04).
 
 A run that exits 0 passes only with its proof in SUMMARY.md: the step's header and its build line, test results from an
 xcresult with at least one test run (`test`), and the screens line (`shots`). Without it the run exits 1 and its
-SUMMARY.md says why (`- ios-live: exit 1, no proof of a run: 0 tests executed`). On a fleet host, 2026-12-04, a
+SUMMARY.md says why (`- ios-live: exit 1, no proof of a run: 0 tests executed`). On cmux10s-mac-mini, 2026-12-04, a
 ref whose sim script sourced a file the commit lacked exited 0 in 1-3 s (bash 3.2 exits 0 on a failed `source` under
 an EXIT trap), and `ios-live test` reported a pass with no build and no test.
 
@@ -117,7 +146,7 @@ M4 Pro), across all its slots, person slots and pairs. A build is the FFI build,
 finds every slot held prints one line (`ios-live: waiting for a build slot: HOST runs at most 3 builds at once
 (IOS_LIVE_BUILD_SLOTS); ...`) and waits; `ios-live test` says it once, and the wait counts in the run's "waited" time
 (`timing.json` `wait_s`, with `build_wait_s` beside it). `up` and `swap` record theirs in `state.json` `build_wait_ms`.
-a fleet host (14 cores, 6 slots), 2026-12-04: six cold builds at once held its load average at 600-1000. Set
+aws-m4pro-1 (14 cores, 6 slots), 2026-12-04: six cold builds at once held its load average at 600-1000. Set
 `IOS_LIVE_BUILD_SLOTS` in your environment to send another count with your commands.
 
 Every FFI restore and build (`up`, `swap`, `pair up`, a test run) uses a `CMUX_CI_CACHE_DIR` (scripts/ci/ios_ffi_cache.py)
@@ -128,7 +157,7 @@ miss reads the fleet's component store and the R2 seed, and waits for a fleet st
 never uploads or claims a key (that needs a step's `CI_JOB_DIR` and job id). A build that still misses runs in the
 cache's warm cargo targets, so a checkout's own `cmux-next-ios/rust/target` (about 9 GiB in each of `src` and
 `test-src`) is removed. Before this, every slot build said `ios-ffi cache: off (no CMUX_CI_CACHE_DIR)` and built the
-FFI cold: 1982-4259 s on a fleet host (2026-12-04).
+FFI cold: 1982-4259 s on aws-m4pro-1 (2026-12-04).
 
 A slot keeps its DerivedData (`live/dd`, `dd`, `phone/dd`) across bases, and Xcode reuses a precompiled module (.pcm)
 after a binary target's header changed under it (a GhosttyNextKit or FFI pin change). An app build of `up`, `swap` or
@@ -136,14 +165,14 @@ after a binary target's header changed under it (a GhosttyNextKit or FFI pin cha
 `Failed to query serialized dependencies`) sets aside that DerivedData's `ModuleCache.noindex`,
 `ExplicitPrecompiledModules`, `SwiftExplicitPrecompiledModules` and `XCBuildData`, says so in one line
 (`ios-live: stale precompiled modules (...): set aside ... building once more`) and builds once more; the first
-try's log is kept beside the second's as `*.first.log`. a fleet host slot 2, 2026-12-04: every `ios-live up` failed for
+try's log is kept beside the second's as `*.first.log`. cmux11s-mac-mini slot 2, 2026-12-04: every `ios-live up` failed for
 12 h on `ghostty.h has been modified since the module file ... GhosttyNextKit-*.pcm was built` after the
 GhosttyNextKit pin moved.
 
 ## Data floor
 
 A slot holds a checkout, a test checkout and a test DerivedData of 10-35 GiB each, on the Data volume the host's
-fleet worker also uses (a fleet host, 2026-12-04: its 500 GiB volume reached 100%, and its fleet worker refused steps
+fleet worker also uses (aws-m4pro-7, 2026-12-04: its 500 GiB volume reached 100%, and its fleet worker refused steps
 for an hour). With less than `IOS_LIVE_MIN_FREE_GIB` (default 40; 0 turns it off) free on the volume that holds
 `~/ios-live` (`df -g`), a host:
 
@@ -155,7 +184,7 @@ for an hour). With less than `IOS_LIVE_MIN_FREE_GIB` (default 40; 0 turns it off
 - starts no warm build (the line goes to `~/ios-live/logs/supervise.log`, at most once per `IOS_LIVE_WARM_EVERY`).
 
 `video` starts no recording with less than 2 GiB free there, and an empty recording says when the disk is full (a full
-volume left a silent 0 B video on a fleet host, 2026-12-04). A test run whose step log has `No space left on
+volume left a silent 0 B video on cmux12s-mac-mini, 2026-12-04). A test run whose step log has `No space left on
 device` adds `- ios-live: disk full (No space left on device) ...` to its SUMMARY.md, which said only `exit status: 1`.
 
 The client sends its floor (40 when unset) with every host command, so one caller's floor never decides another's;
@@ -168,7 +197,7 @@ until its checkout is past this change; the disk cap (below) holds its slots for
 The floor stops new work only once a host is under it. A cold slot build that starts over it takes 25-50 GiB more (src,
 test-src, test-dd), and a client older than #74522 also wrote `warm_slots=6` / `warm_every=600` into `host.conf` with
 every take, so the warm keeper rebuilt up to six slots per tip move. On 2026-12-04 the slot hosts fell back under the
-floor within about 30 min of each cleanup (a fleet host refilled 25 GiB in 30 min), and a fleet host reached 0 bytes
+floor within about 30 min of each cleanup (cmux10s-mac-mini refilled 25 GiB in 30 min), and aws-m4pro-1 reached 0 bytes
 free and its test runs died on ENOSPC. An old client runs its own host.sh for `slot-take` and `test-start`, so the cap
 lives in the launchd supervisor (`supervisor_version` 6: only a copy with a higher version replaces it, and
 `supervise-install` from an older host.sh keeps it), and acts through the slot leases every host.sh honours:
@@ -177,7 +206,7 @@ lives in the launchd supervisor (`supervisor_version` 6: only a copy with a high
   env says (`supervise.log`: `warm: host.conf asks warm_slots=6 warm_every=600; the supervisor keeps 2 slots warm, one
   start per 1800 s at most`, once per change). The client sends no more than that either.
 - Room: how many cold slot builds the volume takes now, `(free - floor) / IOS_LIVE_COLD_SLOT_GIB` (default 35: a
-  full slot on a fleet host, 2026-12-04, less the FFI target the FFI cache removes), less one for each slot taken
+  full slot on cmux11s-mac-mini, 2026-12-04, less the FFI target the FFI cache removes), less one for each slot taken
   cold in the last 90 min that is not up and has finished no test run since (`ios-live-warm` counts too). A warm build
   starts only with room for one (`warm: Data 60 GiB free, under the 75 GiB a cold slot needs ...; no warm build`).
 - Holds: with no room, the supervisor holds every free slot that is cold (no app build and no built test tree) beyond
@@ -202,7 +231,7 @@ lives in the launchd supervisor (`supervisor_version` 6: only a copy with a high
 
 Run it from your cmux checkout. "Your change" is that checkout against its merge base with
 `origin/feat-cmux-next`: commits, staged, unstaged and untracked files under `cmux-next-ios/` and
-`scripts/`. Nothing is pushed. Hosts are reached with `reach` (from a lane VM through the lane-gh broker, which relays the slot commands on an `ios` pool host with no whole-host fleet lease: the slot lease is the admission, so a CI step or another lane on the host does not block you; `ios-live` sets `REACH_AUTO_LEASE=0` so reach never takes the host); `ios-live help` lists every command.
+`scripts/`. Nothing is pushed. Hosts are reached with `reach` (from a lane VM through the lane-gh broker, which relays the slot commands on an `ios` pool host with no whole-host fleet lease: the slot lease is the admission, so a CI step or another lane on the host does not block you; `ios-live` sets `REACH_AUTO_LEASE=0` so reach never takes the host). ios-live runs the first reach of: PATH, `~/.local/share/ws-sync/deploy/tools/reach`, `~/Projects/leo-workspace/tools/reach`; with none, a host command stops at once and says so (before, `pair list` showed every pair as `no answer`). `ios-live help` lists every command.
 
 The broker relay takes a command of at most 16384 bytes and carries no stdin, so no command carries
 host.sh. The client names a commit on origin that has its host.sh (HEAD when it is pushed, else the
@@ -218,8 +247,8 @@ Leo, 2026-11-25: "he needs to be able to test on his phone, as well as have his 
 simulator... always-on simulators are capable of having code changes reflect fast if they stay on".
 One device with one driver made agents queue, so the default is slots:
 
-- `IOS_LIVE_HOSTS` (default: the preview hosts `a fleet host,a fleet host,a fleet host` first,
-  then the reserved ios pool `a fleet host,a fleet host,a fleet host,a fleet host,a fleet host,a fleet host,a fleet host,a fleet host,a fleet host,a fleet host`)
+- `IOS_LIVE_HOSTS` (default: the preview hosts `aws-m4pro-1,cmux10s-mac-mini,cmux11s-mac-mini` first,
+  then the reserved ios pool `aws-m4pro-7,cmux25,cmux26,cmux27,cmux28,cmux29,cmux30,cmux31,cmux32,cmux33`)
   each carry `IOS_LIVE_SLOTS_PER_HOST` iPhones, `cmux-ios-live-1..N`. The count is `N` for every
   host or `HOST=N,...[,*=N]` per host; unnamed, a preview host has 6 and any other host 3. host.sh
   keeps the count in `~/ios-live/host.conf`, so the launchd supervisor uses it too.
@@ -227,7 +256,7 @@ One device with one driver made agents queue, so the default is slots:
   fleet), so a `lease take`, and with it every proof run, lands on one of their warm phones; the
   pool is the fallback when every preview slot is held. Their warm keeper keeps two slots at the
   tip (`IOS_LIVE_WARM_SLOTS` 2, `IOS_LIVE_WARM_EVERY` 1800 s, which the env may lower and lengthen but not raise or
-  shorten; a held slot is never touched): every slot every 600 s was six cold builds at once on a fleet host (2026-12-04).
+  shorten; a held slot is never touched): every slot every 600 s was six cold builds at once on aws-m4pro-1 (2026-12-04).
   `IOS_LIVE_PREVIEW_HOSTS=0` gives the old default: the ios pool alone.
 - `ios-live lease take` holds the first free slot on any host (your own first, so a second take
   renews it) and prints `HOST/SLOT`. Every other command then drives that slot. The client
@@ -249,7 +278,7 @@ DEBUG default, the development project: sign in with the `agent` profile
 (`cmux_dev_secrets_load --profile agent`), never a person's account. No slot has a `launch.env`
 unless an agent writes one for its own test.
 
-The person-mirroring iPhone stays as it was: set `IOS_LIVE_HOST=a fleet host` and leave
+The person-mirroring iPhone stays as it was: set `IOS_LIVE_HOST=air-blue` and leave
 `IOS_LIVE_HOSTS` unset, and every command behaves exactly as before slots (one device,
 `cmux-ios-live`, one lease).
 
@@ -286,7 +315,11 @@ held (a swap in progress):
   device and never quits Simulator.
 - **App not running**: relaunch it with the slot's launch environment, then re-apply the newest
   live code patch (`swift` patches are cumulative, kept in `live-patches/`), so a crash does not
-  lose your edits. `swap`, `up` and `undo --all` clear that stack.
+  lose your edits. `swap`, `up` and `undo --all` clear that stack. "Running" is read from the host's
+  process list (the app's executable under this device's UDID folder, in about 0.1 s); the device's
+  `launchctl list` (over 20 s on some hosts) is asked only when that shows no app, and a listing
+  that times out or fails skips the relaunch for that pass (`supervise.log`: `cannot tell whether the
+  app runs (...); no relaunch this pass`).
 - It never erases a device.
 - Each restart is recorded in `state.json` `restarts` (time, cause, what it did, ms to back);
   `ios-live status` shows the last few and the device's RSS (its `launchd_sim` tree). Memory per
@@ -305,12 +338,12 @@ Before this, a change reached a simulator only through a fleet step
 in the queue at the median (26 min at p90), built for 287 s, and sent back one screenshot from a
 simulator it then deleted (the controller's last 88 iOS simulator steps, 2026-11-16/17).
 
-Measured 2026-11-17, a SwiftUI text edit run from a fleet host checkout, timed to the app's redraw and
+Measured 2026-11-17, a SwiftUI text edit run from a cosmic-gray checkout, timed to the app's redraw and
 checked in a screenshot:
-- `ios-live swift` to a fleet host (iOS 27.2, Xcode 27.2): p50 4.9 s (4.0 to 5.5 s, 6 edits). The patch
+- `ios-live swift` to air-blue (iOS 27.2, Xcode 27.2): p50 4.9 s (4.0 to 5.5 s, 6 edits). The patch
   compiles and links on the host in 1.7 to 2.7 s; the rest is the diff and one `reach` round trip.
-- The same edits to a fleet host: p50 4.1 s (3.9 to 9.9 s).
-- The first live code build of a new host: 262 s on a fleet host, 198 s on a fleet host.
+- The same edits to aws-m4pro-8: p50 4.1 s (3.9 to 9.9 s).
+- The first live code build of a new host: 262 s on air-blue, 198 s on aws-m4pro-8.
 
 `swift` is the live code of `docs/cmux-next/live-code.md` (`scripts/live-code/ios-sim.sh`). It
 refuses a change it can't apply, names the functions involved, and leaves the app running; use
@@ -318,7 +351,7 @@ refuses a change it can't apply, names the functions involved, and leaves the ap
 
 ## Rules
 
-- **One driver per device** (a slot, or a fleet host's iPhone). Anything that changes or touches the app (`swift`, `swap`, `up`, `relaunch`,
+- **One driver per device** (a slot, or air-blue's iPhone). Anything that changes or touches the app (`swift`, `swap`, `up`, `relaunch`,
   `tap`, `type`, `undo`) needs the lease. Looking at it (`status`, `shot`, `tree`, `log`) does not.
   The lease names you and lapses on its own. The name is `IOS_LIVE_OWNER` when set, else
   `HOST/SESSION/CHECKOUT` (the Claude Code or Codex session id), else `HOST/CHECKOUT-TOKEN` with the

@@ -195,6 +195,8 @@ impl LocalStore {
         }
         crate::home_fs::remove_file(&path)?;
         sync_directory(&self.dir(id).join("events"))?;
+        self.turn_index.forget(id);
+        let _ = crate::home_fs::remove_dir_all(self.dir(id).join(super::turn_index::DIR));
         Ok(())
     }
 
@@ -465,6 +467,8 @@ impl LocalStore {
         if fails_before_marker(id) {
             anyhow::bail!("test: the compaction's marker fails after its segments are in place");
         }
+        self.turn_index.forget(id);
+        let _ = crate::home_fs::remove_dir_all(self.dir(id).join(super::turn_index::DIR));
         marker.complete = true;
         write_durably(&self.marker(id), &serde_json::to_vec_pretty(&marker)?)?;
         Ok(true)

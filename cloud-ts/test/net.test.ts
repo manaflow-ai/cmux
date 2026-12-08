@@ -136,7 +136,7 @@ test("preview answers a GET from a port on the machine, sandboxed", async () => 
 });
 
 test("the generated key pair is a valid OpenSSH key", async () => {
-  const k = generateSshKey("test");
+  const k = await generateSshKey("test");
   const f = join(dataDir, "gen-key");
   writeFileSync(f, k.privateKey, { mode: 0o600 });
   const r = await run(["ssh-keygen", "-y", "-f", f]);
@@ -202,7 +202,7 @@ test.skipIf(!hasSshd)("an ssh key stops working when it expires, and a key that 
   const ok = await attempt(key);
   expect(ok.stdout).toContain("in-2"); // the host key matched and the key was accepted
   const stranger = join(dir, "stranger");
-  writeFileSync(stranger, generateSshKey("stranger").privateKey, { mode: 0o600 });
+  writeFileSync(stranger, (await generateSshKey("stranger")).privateKey, { mode: 0o600 });
   const no = await attempt(stranger);
   expect(no.code).not.toBe(0);
   expect(no.stderr).toContain("Permission denied");
@@ -213,7 +213,7 @@ test.skipIf(!hasSshd)("an ssh key stops working when it expires, and a key that 
   // A caller's own public key is accepted too, and nothing but one key line gets into authorized_keys.
   const bad = await fetch(`${app.url}/v1/machines/${machineId}/ssh`, { method: "POST", body: JSON.stringify({ publicKey: 'command="evil" ssh-ed25519 AAAA\nssh-rsa B' }) });
   expect(bad.status).toBe(400);
-  const own = generateSshKey("own");
+  const own = await generateSshKey("own");
   const mine = (await fetch(`${app.url}/v1/machines/${machineId}/ssh`, { method: "POST", body: JSON.stringify({ publicKey: `${own.publicKey} me@laptop` }) }).then((r) =>
     r.json(),
   )) as SshAccess;

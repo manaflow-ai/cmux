@@ -1,6 +1,6 @@
 //! `acpmux machine cells`: the fleet's lane hosts as one cell, read-only (RFD 0181 B2).
 //!
-//! Leo, 2026-11-25: "treating a bundle of computers as one defacto big-ass scaling up and down
+//! Leo, 2026-11-25: "treating a bundle of computers as one defacto big scaling up and down
 //! \"computer\" aka... cmux v2". Borg runs a cell from one view of what runs where against each
 //! machine's quota. Ours had none. On 2026-11-25, 12 lane hosts ran past their
 //! `lanes.max_lanes`, the worst with 25 live sessions on a cap of 6. And 42 live sessions ran on

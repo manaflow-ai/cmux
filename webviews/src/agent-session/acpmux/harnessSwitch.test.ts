@@ -283,6 +283,51 @@ test("a start's direct options go to the opened chat though it lists none of the
   expect(asked).toContain("cloud_folder");
 });
 
+test("a held pick the host refuses says which option and which choice", async () => {
+  // The line was the host's bare reason, "Click the choice again to apply it.", with no word of which choice:
+  // a start that carried a level, a mode and a machine size left the person guessing (cloud-v2 dev build).
+  const said: string[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({ notice: (text) => void said.push(text) });
+  const port = openedPort([]);
+  const refusal = Object.assign(new Error("no gesture"), { code: "transport.gesture_required" });
+  harnessSwitch.connect({
+    ...port,
+    shown: () => {
+      const shown = port.shown();
+      return (
+        shown && {
+          ...shown,
+          configOptions: [
+            {
+              id: "effort",
+              name: "Effort",
+              category: "thought_level",
+              currentValue: "high",
+              options: [{ value: "low", name: "Low" }, { value: "high" }],
+            },
+          ],
+        }
+      );
+    },
+    setConfig: async () => {
+      throw refusal;
+    },
+  });
+  // `cloud_folder` is the bridge's own option: the chat lists no name for it, so its refusal keeps the bare reason.
+  const started = harnessSwitch.switchTo("claude", "/work", {
+    options: { effort: "low" },
+    direct: { cloud_folder: "none" },
+  });
+  const sent = harnessSwitch.send("fix the tests", [], undefined, undefined, true);
+  expect(await started).toBe("s1");
+  await sent;
+  expect(said.sort()).toEqual([
+    "Click the choice again to apply it.",
+    "Couldn't set Effort to Low: Click the choice again to apply it.",
+  ]);
+});
+
 test("a start's mode takes its gesture ticket before the start goes out", async () => {
   // The relay grants tickets on the Enter's gesture, and `session/new` spends it: a mode ticket asked for after
   // the start was refused ("Couldn't switch to auto: Click the choice again to apply it").

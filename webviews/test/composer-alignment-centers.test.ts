@@ -4,7 +4,7 @@
 //   - the box's columns: + sits as far from the box's left edge as the mic's glyph sits from its right
 //     edge (8 px and 8 px: + and the mic glyphs' centers both sit 22 px in), and the placeholder
 //     starts one 8 px lead gap after the + button, so the caret lines up with that column (Leo
-//     2026-10-31: "composer still looks like shit with the + spacing indent to the text");
+//     2026-10-31: "composer still looks bad with the + spacing indent to the text");
 //   - the quiet row under the box: the permission mode (button, text, shield), the model (button,
 //     text) and the context ring (the spinner before usage is reported) share one vertical center.
 // Measured in Chromium on the gallery's composer row (agent-pane.composer-row, the idle chat with an

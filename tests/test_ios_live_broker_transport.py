@@ -54,6 +54,8 @@ case "$1" in
   shot) [[ -z "${FAKE_SHOT_FAIL:-}" ]] || { echo "ios-live: simctl screenshot wrote no $2: $FAKE_SHOT_FAIL"; exit 1; }
     cd "$HOME" && mkdir -p "$(dirname "$2")" && head -c 450000 /dev/urandom >"$2" && echo "$2"; exit 0 ;;
   pull-part) cd "$HOME" && tail -c "+$(($3 + 1))" "$2" | head -c 190000 | base64 | tr -d '\\n'; echo; wc -c <"$2" | tr -d ' '; exit 0 ;;
+  # test-start: the runtime it was sent (ios-live test --runtime), then a refusal, so the client stops there.
+  test-start) echo "${CMUX_CI_IOS_SIM_RUNTIME:-none}" >"$HOME/test-start.runtime"; exit 1 ;;
 esac
 echo "stub=$STUB_TAG"
 echo "args=$*"
@@ -211,6 +213,27 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.assertIn("the shot failed on fakehost/1 (rc 1)", r.stderr)
         self.assertIn("device not booted", r.stderr)
         self.assertFalse(out.exists())
+
+    def test_test_runtime_reaches_host_sh_as_its_env(self) -> None:
+        # 2026-12-06: agents ran iOS 26.5 only by calling host.sh test-start by hand with CMUX_CI_IOS_SIM_RUNTIME=23F77;
+        # `ios-live test` sent no runtime.
+        seen = self.host_home / "test-start.runtime"
+        r = self.run_client("test", "--runtime", "23F77", "test", "only=X", IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("test-start failed on fakehost/1", r.stderr)
+        self.assertEqual(seen.read_text().strip(), "23F77")
+        r = self.run_client("test", "--ref", git(self.co, "rev-parse", "HEAD"), "--runtime", "23F77", "test",
+                            IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(seen.read_text().strip(), "23F77", r.stderr)
+        seen.unlink()
+        self.run_client("test", "test", IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(seen.read_text().strip(), "none")
+        seen.unlink()
+        r = self.run_client("test", "--runtime", "26.5", "test", IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("--runtime wants a simulator runtime build such as 23F77", r.stderr)
+        self.assertEqual(self.sizes(), [])
+        self.assertFalse(seen.exists())
 
     def test_patch_over_the_cap_is_refused_before_reach(self) -> None:
         (self.co / "cmux-next-ios" / "Big.swift").write_text(os.urandom(12_000).hex())

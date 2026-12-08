@@ -3,10 +3,11 @@
 
 scripts/ci/ios_cmux_testflight.py decides the marketing version and build number of each build
 .github/workflows/ios-cmux-testflight.yml uploads to the plain cmux record, then sets its export compliance
-and checks it reached the record's internal TestFlight group. The rule these hold: the lane never shares the
-App Store version's build train and never uses an all-digit build number, so it can never refuse or block an
-App Store upload (ios-appstore-next-review.yml's hand-picked yyyymmddHHMMSS numbers), and it never reaches an
-external group.
+and checks it reached the record's internal TestFlight group. The rules these hold: the lane's builds are the
+top of the record's TestFlight (a version above every other train), it never shares the App Store version's build
+train and never uses an all-digit build number, so it can never refuse or block an App Store upload
+(ios-appstore-next-review.yml's hand-picked yyyymmddHHMMSS numbers), it never reaches an external group, and its CI
+is cmux INTERNAL's: the same heads, the same runners.
 """
 from __future__ import annotations
 
@@ -47,9 +48,10 @@ class FakeAsc:
     """App Store Connect answers by path; records every call."""
 
     def __init__(self, *, versions=(), builds=(), groups=None, build=None, compliance=False, internal="READY_FOR_BETA_TESTING",
-                 record=("cmux", "com.cmux.app"), linked=None):
+                 record=("cmux", "com.cmux.app"), linked=None, trains=None):
         self.calls = []
         self.versions, self.builds = list(versions), list(builds)
+        self.trains = trains or {}
         self.groups = groups if groups is not None else [
             {"id": "g1", "attributes": {"name": t.GROUP, "isInternalGroup": True, "hasAccessToAllBuilds": True}}]
         self.build = build or {"id": "b1", "attributes": {"version": "20261205031500.1", "processingState": "VALID",
@@ -75,6 +77,10 @@ class FakeAsc:
             return {"data": [{"attributes": {"versionString": v}} for v in self.versions]}
         if path == "/v1/builds" and "filter[version]" in query:
             return {"data": [self.build]}
+        if path == "/v1/preReleaseVersions":
+            return {"data": [{"attributes": {"version": v}} for v in self.trains]}
+        if path == "/v1/builds" and "filter[preReleaseVersion.version]" in query:
+            return {"data": [{"attributes": {"version": b}} for b in self.trains[query["filter[preReleaseVersion.version]"]]]}
         if path == "/v1/builds":
             return {"data": [{"attributes": {"version": v}} for v in self.builds]}
         if path.endswith("/betaGroups"):
@@ -131,6 +137,31 @@ class MarketingVersion(unittest.TestCase):
     def test_ignores_junk_versions(self):
         self.assertEqual(t.marketing_for("1.0.0", ["", "beta", "1.0.0"])[0], "1.0.1")
 
+    # cmux's record on 2026-12-05: the retired app's train 1.2.0 sits above the App Store version 1.0.0.
+    RECORD = {"1.0.0": ["20261205045900", "20261205015500"], "1.0.4": ["20261028000000"],
+              "1.2.0": ["20261119000056", "20261118222710"]}
+
+    def test_above_every_train_another_lane_put_on_the_record(self):
+        """A 1.0.1 build sat under the retired app's 1.2.0 and TestFlight showed the old app first (Aziz,
+        2026-12-05: "the testflight build upload for prod cmux testflight is the old one")."""
+        version, why = t.marketing_for("1.0.0", ["1.0.0"], self.RECORD)
+        self.assertEqual(version, "1.2.1")
+        self.assertIn("TestFlight train 1.2.0", why)
+
+    def test_never_below_internals_version(self):
+        self.assertEqual(t.marketing_for("1.0.0", ["1.0.0"], {}, internal="1.3.0")[0], "1.3.1")
+        self.assertEqual(t.internal_marketing(PROJECT_YML), "1.2.0")
+
+    def test_its_own_train_holds_until_something_else_moves_above(self):
+        record = dict(self.RECORD, **{"1.2.1": ["20261205061822.1", "20261205070000.1"]})
+        self.assertEqual(t.marketing_for("1.0.0", ["1.0.0"], record)[0], "1.2.1")
+        record["1.2.1"].append("20261206000000")  # another lane uploaded into it: move above
+        self.assertEqual(t.marketing_for("1.0.0", ["1.0.0"], record)[0], "1.2.2")
+        self.assertEqual(t.marketing_for("1.0.0", ["1.0.0", "1.3.0"], record)[0], "1.3.1")
+
+    def test_an_empty_train_decides_nothing(self):
+        self.assertEqual(t.marketing_for("1.0.0", ["1.0.0"], {"9.9.9": []})[0], "1.0.1")
+
 
 class BuildNumber(unittest.TestCase):
     def test_utc_timestamp_with_the_lane_suffix(self):
@@ -160,13 +191,60 @@ exit 0"""
         self.assertFalse(above("20261205015500", "20261205031500"))
         self.assertTrue(above("20261205031501", "20261205031500"))  # the INTERNAL lane's numbers as before
 
+    def floor(self, marketing: str, number: str) -> subprocess.CompletedProcess:
+        """testflight-build.sh's own floor block, run against a stand-in App Store Connect: 1.0.0 holds App
+        Review's 20261205045900 (all digits), 1.0.1 this lane's 20261205040000.1."""
+        script = (ROOT / "cmux-next-ios/scripts/testflight-build.sh").read_text()
+        block = re.search(r'^if \[\[ "\$build_number" == \*\.\* \]\]; then\n.*?the latest \$build_scope"\n', script,
+                          re.M | re.S).group(0)
+        stub = """asc_() {
+  case " $* " in
+    *" --version 1.0.1 "*) echo '{"data":[{"attributes":{"version":"20261205040000.1"}}]}' ;;
+    *" --version 1.0.0 "*|*) echo '{"data":[{"attributes":{"version":"20261205045900"}},{"attributes":{"version":"20261205040000.1"}}]}' ;;
+  esac
+}
+json() { python3 -I -c "$1" 2>/dev/null; }
+die() { echo "error: $*" >&2; exit 1; }
+app_id=6783338052 app_name=cmux marketing=$1 build_number=$2
+"""
+        return subprocess.run(["bash", "-c", "set -euo pipefail\n" + stub + block, "_", marketing, number],
+                              capture_output=True, text=True)
+
+    def test_an_app_store_upload_to_another_train_never_refuses_this_lanes_build(self):
+        """Run 47481054744: stamped 20261205045428.1 for 1.0.1, then App Review's 20261205045900 (1.0.0) landed
+        before the upload and the record-wide floor refused it. The lane's floor is its own train."""
+        self.assertEqual(self.floor("1.0.1", "20261205045428.1").returncode, 0)
+
+    def test_this_lanes_build_still_floors_on_its_own_train(self):
+        refused = self.floor("1.0.1", "20261205035959.1")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("not above 20261205040000.1, the latest cmux build of version 1.0.1", refused.stderr)
+
+    def test_an_all_digit_build_still_floors_on_every_all_digit_build_of_the_record(self):
+        refused = self.floor("1.0.1", "20261205045800")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("not above 20261205045900, the latest cmux build", refused.stderr)
+        self.assertEqual(self.floor("1.0.0", "20261205050000").returncode, 0)  # this lane's dotted builds never count
+
 
 class Stamp(OutputTest):
     def test_stamp_writes_both_numbers(self):
-        asc = FakeAsc(versions=["1.0.0"], builds=["20261205015500"])
+        asc = FakeAsc(versions=["1.0.0"], builds=["20261205015500"],
+                      trains={"1.0.0": ["20261205015500"], "1.2.0": ["20261119000056"], "1.3.0": ["20261205020000.1"]})
         self.assertEqual(t.cmd_stamp(self.dir / "project.yml", t.APP_ID, asc=asc, now=NOW), 0)
-        self.assertEqual(self.outputs(), {"marketing": "1.0.1", "build_number": "20261205031500.1"})
+        # 1.3.0 is this lane's own train (dotted builds only), above 1.2.0 (the retired app's): it stays.
+        self.assertEqual(self.outputs(), {"marketing": "1.3.0", "build_number": "20261205031500.1"})
         self.assertTrue(all(method == "GET" for method, *_ in asc.calls))  # read only
+        # Only trains at or above every other floor (1.2.0, project.yml's base version) are read build by build.
+        read = [q["filter[preReleaseVersion.version]"] for m, path, q in asc.calls if "filter[preReleaseVersion.version]" in (q or {})]
+        self.assertEqual(sorted(read), ["1.2.0", "1.3.0"])
+
+    def test_stamp_moves_above_the_retired_apps_train(self):
+        asc = FakeAsc(versions=["1.0.0"], builds=["20261205045900"],
+                      trains={"1.0.0": ["20261205045900"], "1.0.4": ["20261028000000"], "1.2.0": ["20261119000056"]})
+        (self.dir / "project.yml").write_text(PROJECT_YML.replace("MARKETING_VERSION: 1.2.0", "MARKETING_VERSION: 1.1.0"))
+        self.assertEqual(t.cmd_stamp(self.dir / "project.yml", t.APP_ID, asc=asc, now=NOW), 0)
+        self.assertEqual(self.outputs()["marketing"], "1.2.1")
 
     def test_stamp_refuses_another_record(self):
         for record in (("cmux INTERNAL", "dev.cmux.app.internal"), ("cmux", "com.cmux.app.next")):
@@ -223,10 +301,19 @@ class Distribute(OutputTest):
 
 
 class Workflow(unittest.TestCase):
-    """The workflow's promises: internal testers only, never a submission, the trigger's same heads."""
+    """The workflow's promises: internal testers only, never a submission, cmux INTERNAL's heads and runners."""
 
     WORKFLOW = (ROOT / ".github/workflows/ios-cmux-testflight.yml").read_text()
+    INTERNAL = (ROOT / ".github/workflows/ios-internal-nightly.yml").read_text()
     TRIGGER = (ROOT / ".github/workflows/ios-internal-nightly-trigger.yml").read_text()
+
+    @staticmethod
+    def job(text: str, name: str) -> str:
+        return text.split(f"\n  {name}:\n", 1)[1].split("\n  # ", 1)[0].split("\n\n  ", 1)[0]
+
+    @staticmethod
+    def runs_on(text: str, name: str) -> str:
+        return re.search(r"^    runs-on: (.*)$", text.split(f"\n  {name}:\n", 1)[1], re.M).group(1)
 
     def test_never_submits_or_reaches_external_testers(self):
         for word in ("--submit", "submit_review", "asc_submit_review", "betaAppReviewSubmissions", "--internal-only"):
@@ -239,13 +326,27 @@ class Workflow(unittest.TestCase):
                      "ios_cmux_testflight.py distribute"):
             self.assertIn(line, self.WORKFLOW)
 
-    def test_the_trigger_dispatches_it_beside_internal_never_for_app_review(self):
-        step = self.TRIGGER.split("- name: Dispatch the cmux (com.cmux.app) TestFlight build", 1)[1].split("\n      - name:", 1)[0]
-        self.assertIn("--workflow .github/workflows/ios-cmux-testflight.yml", step)
-        self.assertIn("inputs.submittable != true", step)
-        self.assertIn("continue-on-error: true", step)
-        yolo = self.TRIGGER.split("\n  yolo:", 1)[1]
-        self.assertNotIn("ios-cmux-testflight", yolo)
+    def test_every_internal_build_starts_it_never_for_app_review(self):
+        """Inside INTERNAL's builder run, so a plan's build, a dispatch by hand and a YOLO stack all start it."""
+        twin = self.INTERNAL.split("\n  cmux-testflight:\n", 1)[1].split("\n  archive:\n", 1)[0]
+        self.assertIn("ios_internal_builder.py twin --sha \"$SHA\" --base \"$BASE\"", twin)
+        self.assertIn("inputs.submittable != true", twin)
+        self.assertIn("continue-on-error: true", twin)
+        self.assertIn("actions: write", twin)
+        self.assertNotIn("ios-cmux-testflight", self.TRIGGER)  # one starter: two would build every head twice
+
+    # The Linux jobs ahead of the archive take the overflow switch before cmux-linux (2026-12-05: 45+ minutes
+    # queued on cmux-linux held the archive); INTERNAL's still name cmux-linux.
+    OVERFLOW_LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+
+    def test_runs_on_internals_runners(self):
+        for name in ("archive", "upload"):
+            self.assertEqual(self.runs_on(self.WORKFLOW, name), self.runs_on(self.INTERNAL, name), name)
+        self.assertEqual(self.runs_on(self.WORKFLOW, "notes"), self.OVERFLOW_LINUX)
+        # No picker job: the archive states cmux-mac + xcode-27.2 and the fleet scheduler places it (Kumquat, CI v2).
+        for text in (self.WORKFLOW, self.INTERNAL):
+            self.assertNotIn("pick-archive-runner", text)
+        self.assertNotIn("'blacksmith-6vcpu-macos-26'", self.runs_on(self.WORKFLOW, "upload"))
 
 
 if __name__ == "__main__":

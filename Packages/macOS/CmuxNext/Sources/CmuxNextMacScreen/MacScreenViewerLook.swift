@@ -2,7 +2,7 @@ import AppKit
 public import CmuxNextDesign
 
 /// How the screen-share viewer pane is drawn (Debug Settings `macScreen.viewerLook`, Leo 2026-11-21: "our screen shared
-/// screen looks like ass"). `a` is the default; `current` is the pane before the redesign; `b` and `c` are the competing
+/// screen looks bad"). `a` is the default; `current` is the pane before the redesign; `b` and `c` are the competing
 /// redesigns, each in its own file (`MacScreenViewerLook+A.swift` and so on) that only fills in its ``MacScreenViewerStyle``.
 public nonisolated enum MacScreenViewerLook: String, Sendable, CaseIterable, Hashable, TunableChoice {
     /// The pane before the redesign: a top toolbar bar, a black backdrop, a square picture, a popup card.

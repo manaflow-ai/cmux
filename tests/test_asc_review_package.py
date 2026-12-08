@@ -255,9 +255,11 @@ class NotesTests(FakeAscCase):
         self.assertIn("already paired with a demo Mac named MacBook Pro", pkg.TEMPLATE_COMMENT.sub("", self.TEMPLATE))
         for text in ("Workspaces", "website", "terminal", "git status", "Tabs"):
             self.assertIn(text, block)
-        # Never a real, remote or hosted computer, nor one that runs on the iPhone.
+        # Never a real, remote or hosted computer, nor one that runs on the iPhone. The 4.2.7 answer
+        # names the guideline's own term to deny it ("not a remote desktop", app_review_gate.py
+        # review-notes.remote-desktop); nothing else says remote.
         for text in ("real computer", "remote", "simulated", "run on the iPhone", "hosted"):
-            self.assertNotIn(text, self.TEMPLATE)
+            self.assertNotIn(text, self.TEMPLATE.replace("not a remote desktop", ""))
         # Hidden in v1: no Cloud Chief, voice, calls or background audio (I56).
         # "no StoreKit call" (the 2.1(b) line) is an API call, not a phone call.
         for text in ("Cloud", "Microphone", "Speech", "voice", "audio", "call"):
@@ -416,6 +418,9 @@ class InternalNotesTests(FakeAscCase):
         def body(text: str) -> str:
             text = pkg.TEMPLATE_COMMENT.sub("", text).replace("Launch cmux INTERNAL", "Launch cmux")
             text = text.replace(" A screen recording of the whole flow is attached.", "")
+            # Only the App Store notes say which agent Chief runs (Aziz, 2026-12-05): INTERNAL, with its own
+            # lines, has no room for it under App Store Connect's 4,000 characters. Every other line is the same.
+            text = text.replace(" Chief runs on the user's own Mac and uses the AI coding agent the user has set up there, by default their own signed-in Claude Code or Codex. The iPhone app contacts no AI model and holds no AI key.", "")
             return re.sub(r"\n(In-app purchases|Purchases):\n(- [^\n]*\n)+\n?", "\n", text)
         self.assertEqual(body(self.TEMPLATE), body(NotesTests.TEMPLATE))
 
@@ -455,6 +460,182 @@ class CheckoutTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set(fake.locales.values()), {SUPPORT})
         self.assertIn("Review path (no Mac needed):", fake.detail["notes"])
+
+
+class FakeReviewServices:
+    """A loopback App Store Connect (the preflight's reads) and production sign-in (Stack's
+    send-sign-in-code), in one server: the paths do not overlap."""
+
+    def __init__(self, state="PREPARE_FOR_SUBMISSION", demo="cmux-rev-0e6ba145@mailinator.com", required=True,
+                 answers=None, stack=(200, {"nonce": "nonce-1"})):
+        self.state, self.demo, self.required, self.stack = state, demo, required, stack
+        self.answers = dict(answers if answers is not None else
+                            json.loads((ROOT / "cmux-next-ios/AppStoreReview/age-rating.json").read_text())["answers"])
+        self.requests: list[tuple[str, str, dict, dict]] = []
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def _send(self, status, body):
+                raw = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                fake.requests.append(("GET", self.path, {}, dict(self.headers)))
+                self._send(*fake.get(self.path))
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                fake.requests.append(("POST", self.path, body, dict(self.headers)))
+                if self.path == "/api/v1/auth/otp/send-sign-in-code":
+                    self._send(*fake.stack)
+                else:
+                    self._send(404, {})
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def get(self, full_path):
+        path = full_path.split("?")[0]
+        if path == f"/v1/apps/{APP}/appStoreVersions":
+            return 200, {"data": [{"id": "version-1", "attributes": {"appStoreState": self.state}}]}
+        if path == "/v1/appStoreVersions/version-1/appStoreReviewDetail":
+            return 200, {"data": {"id": "detail-1", "attributes": {
+                "demoAccountRequired": self.required, "demoAccountName": self.demo}}}
+        if path == f"/v1/apps/{APP}/appInfos":
+            return 200, {"data": [{"id": "info-live", "attributes": {"state": "READY_FOR_DISTRIBUTION"}},
+                                  {"id": "info-next", "attributes": {"state": "PREPARE_FOR_SUBMISSION"}}]}
+        if path == "/v1/appInfos/info-next/ageRatingDeclaration":
+            return 200, {"data": {"id": "age-1", "attributes": self.answers}}
+        return 404, {"errors": [{"code": "NOT_FOUND"}]}
+
+    def sign_in_codes(self) -> list[dict]:
+        return [r[2] for r in self.requests if r[0] == "POST"]
+
+
+class PreflightTests(unittest.TestCase):
+    """asc_review_package.py preflight (the review gate's asc-validate job): the demo account App
+    Store Connect names is the one the app gives the demo to and signs in, and the age rating
+    answers are the recorded ones. 2026-12-05: a reviewer's Delete Account must not leave the next
+    review without a demo account (T3 Code audit, precaution 3)."""
+
+    def run_preflight(self, fake: FakeReviewServices, *args: str) -> tuple[int, dict, str]:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("ASC_")}
+        env.update({"CMUX_ASC_API_BASE_URL": fake.url, "CMUX_ASC_TEST_TOKEN": "test-token",
+                    "CMUX_STACK_API_BASE_URL": fake.url, "ASC_TIMEOUT_SECONDS": "5"})
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "asc-preflight.json"
+            result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--app", APP, "preflight", "--version", VERSION,
+                                     "--source-root", str(ROOT), "--out", str(out), *args],
+                                    env=env, capture_output=True, text=True, timeout=60)
+            body = json.loads(out.read_text()) if out.exists() else {}
+        return result.returncode, body, result.stderr
+
+    def fake(self, **kwargs) -> FakeReviewServices:
+        fake = FakeReviewServices(**kwargs)
+        self.addCleanup(fake.close)
+        return fake
+
+    def codes(self, body: dict) -> list[tuple[str, str]]:
+        return [(i["code"], i["severity"]) for i in body.get("issues", [])]
+
+    def test_the_named_demo_account_signs_in_and_the_answers_match(self):
+        fake = self.fake()
+        code, body, err = self.run_preflight(fake)
+        self.assertEqual((code, self.codes(body)), (0, []), err)
+        self.assertEqual(body["checked"], ["review.demo_account", "review.demo_account.sign_in", "age_rating"])
+        # Production sign-in, as "Continue with email" asks it: the production project, no key.
+        (post,) = [r for r in fake.requests if r[0] == "POST"]
+        self.assertEqual(post[2], {"email": "cmux-rev-0e6ba145@mailinator.com", "callback_url": "https://cmux.com/auth/callback"})
+        headers = {k.lower(): v for k, v in post[3].items()}
+        self.assertEqual(headers["x-stack-project-id"], pkg.STACK_PRODUCTION_PROJECT_ID)
+        self.assertEqual(headers["x-stack-access-type"], "client")
+        self.assertNotIn("x-stack-publishable-client-key", headers)
+        # Read-only in App Store Connect: nothing but GETs went there.
+        self.assertEqual({r[0] for r in fake.requests}, {"GET", "POST"})
+
+    def test_a_demo_account_that_no_longer_signs_in_blocks(self):
+        # Sign-up closed and the account deleted: production sends no code, so the reviewer is stuck.
+        fake = self.fake(stack=(400, {"code": "SIGN_UP_NOT_ENABLED", "error": "echoed cmux-rev-0e6ba145@mailinator.com"}))
+        code, body, _ = self.run_preflight(fake)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.codes(body), [("review.demo_account.sign_in", "error")])
+        message = body["issues"][0]["message"]
+        self.assertIn("HTTP 400 (SIGN_UP_NOT_ENABLED)", message)
+        self.assertNotIn("echoed", message)
+
+    def test_a_demo_account_the_app_does_not_know_blocks_before_any_code(self):
+        fake = self.fake(demo="someone-else@mailinator.com")
+        code, body, _ = self.run_preflight(fake)
+        self.assertEqual((code, self.codes(body)), (1, [("review.demo_account.unknown", "error")]))
+        self.assertIn("cmux-rev-0e6ba145@mailinator.com", body["issues"][0]["message"])
+        self.assertEqual(fake.sign_in_codes(), [])
+        fake = self.fake(required=False)
+        self.assertEqual(self.codes(self.run_preflight(fake)[1]), [("review.demo_account.missing", "error")])
+
+    def test_no_code_while_a_reviewer_may_be_signing_in_or_when_asked_not_to(self):
+        # A new code would be the newest email in the inbox the notes send the reviewer to.
+        for state in ("WAITING_FOR_REVIEW", "IN_REVIEW"):
+            fake = self.fake(state=state)
+            code, body, _ = self.run_preflight(fake)
+            self.assertEqual((code, self.codes(body)), (0, [("review.demo_account.sign_in", "info")]), state)
+            self.assertEqual(fake.sign_in_codes(), [], state)
+        fake = self.fake()
+        code, body, _ = self.run_preflight(fake, "--no-send-code")
+        self.assertEqual((code, self.codes(body)), (0, [("review.demo_account.sign_in", "info")]))
+        self.assertEqual(fake.sign_in_codes(), [])
+
+    def test_age_rating_answers_that_differ_from_the_record_block(self):
+        answers = json.loads((ROOT / "cmux-next-ios/AppStoreReview/age-rating.json").read_text())["answers"]
+        fake = self.fake(answers=dict(answers, unrestrictedWebAccess=False, newQuestion=True))
+        code, body, _ = self.run_preflight(fake)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.codes(body), [("age_rating.unrecorded", "error"), ("age_rating.mismatch", "error")])
+        self.assertIn("unrestrictedWebAccess=False", body["issues"][1]["message"])
+
+    def test_the_report_blocks_on_the_preflight_and_names_the_guidelines(self):
+        import app_review_gate as gate
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "asc-preflight.json"
+            path.write_text(json.dumps({"issues": [
+                {"severity": "error", "code": "review.demo_account.sign_in", "message": "no code"},
+                {"severity": "error", "code": "age_rating.mismatch", "message": "differs"},
+                {"severity": "info", "code": "review.demo_account.sign_in", "message": "not tried"}]}))
+            found = [(f["rule"], f["guideline"], f["severity"]) for f in gate.asc_findings(path)]
+        self.assertEqual(found, [("asc.review.demo_account.sign_in", "2.1", "blocker"),
+                                 ("asc.age_rating.mismatch", "2.3.6", "blocker"),
+                                 ("asc.review.demo_account.sign_in", "2.1", "info")])
+
+    def test_the_sign_in_constants_are_the_app_store_builds(self):
+        auth = (ROOT / "Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/Coordinator/AuthConfig.swift").read_text()
+        self.assertIn(f'productionProjectId = "{pkg.STACK_PRODUCTION_PROJECT_ID}"', auth)
+        config_tests = (ROOT / "Packages/Shared/CmuxAuthRuntime/Tests/CmuxAuthRuntimeTests/AuthConfigTests.swift").read_text()
+        self.assertIn(f'config.magicLinkCallbackURL == "{pkg.STACK_CALLBACK_URL}"', config_tests)
+        self.assertEqual(pkg.app_demo_account(ROOT), "cmux-rev-0e6ba145@mailinator.com")
+
+    def test_a_stack_base_off_loopback_is_refused(self):
+        old = os.environ.get("CMUX_STACK_API_BASE_URL")
+        os.environ["CMUX_STACK_API_BASE_URL"] = "https://example.com"
+        try:
+            with self.assertRaises(pkg.PackageError):
+                pkg.stack_base()
+        finally:
+            if old is None:
+                os.environ.pop("CMUX_STACK_API_BASE_URL", None)
+            else:
+                os.environ["CMUX_STACK_API_BASE_URL"] = old
 
 
 if __name__ == "__main__":

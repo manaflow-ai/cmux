@@ -1,7 +1,7 @@
 name: cmux-next perf bench
 
 # Nightly xbench (msg 2654): cmux NEXT against Chrome, Helium, Ardia, Dia and
-# Safari on the bench mini (a fleet host; scripts/perf-bench/README.md). The step builds a
+# Safari on the bench mini (cmux20-bench; scripts/perf-bench/README.md). The step builds a
 # Release app at the feat-cmux-next tip, runs alone on an idle worker
 # (class exclusive) and fails when a cmux row regressed past
 # scripts/perf-bench/baseline/<chip>-macos<major>.json, or broke an enforced resource budget
@@ -19,7 +19,7 @@ on:
         description: "browsers"
         default: "cmux-chromium,cmux-webkit,cmux-terminal,cmux-budget,chrome,helium,ardia,dia,safari"
       worker:
-        description: "fleet worker (empty: any idle bench worker, the repository variable PERF_BENCH_WORKER)"
+        description: "fleet worker (empty: any idle bench worker, today cmux20-bench)"
         default: ""
       gate:
         description: "1: fail on a cmux row regressed past the baseline; 0: report only (a budget-only run has no baseline rows)"
@@ -49,7 +49,8 @@ jobs:
     # The job waits on the exclusive queue (p90 744 min on 2026-11-30) and then the build (~52 min) and 9 browsers x 3
     # rounds (~3 h); 420 cancelled run 46130129434 at exactly 7h00m while its step was still queued. The run itself
     # stays bounded by --timeout below and the controller's measured bound; this only stops the client giving up.
-    timeout-minutes: 1440
+    # Bounded at 2x the workflow p95 (114 min): the 24 h bound let a hung bench hold its runner for the whole day.
+    timeout-minutes: 240
     steps:
       # No checkout: the gateway runner takes only thin cmux-ci clients (glaeda GATEWAY_JOBS), and this
       # job needs only the measured commit's sha. The bench mini checks the tree out itself.
@@ -87,12 +88,27 @@ jobs:
           # No --pool: the perf-lead reservation of cmux16-24 was lifted on 2026-11-06 (Leo: "16 to 24 are no
           # longer under reserve"; hq fleet.json has no owner_only_hosts), and the controller refuses a --pool job
           # whose pool reserves no worker ("pool perf-lead reserves no worker now", every run 11-07..11-14).
-          # a fleet host is the only worker with the bench label, so the label alone picks it.
+          # cmux20-bench is the only worker with the bench label, so the label alone picks it.
+          # Detached: the controller posts the check run "cmux-next perf bench (fleet)" on "$sha" when the
+          # measurement ends, so this gateway runner is not held by the exclusive queue. A synchronous fallback
+          # keeps older gateway clients working until their fleet client is refreshed.
+          report_check="cmux-next perf bench (fleet)"
+          detach=()
+          if [[ "$("$client" run --help 2>/dev/null || true)" == *--detach* ]]; then
+            detach=(--repo "$GITHUB_REPOSITORY" --report-check "$report_check" --detach)
+          fi
           "$client" run --class exclusive --measurement --label bench \
             --script scripts/measure/perf-bench.sh --ref "$sha" --timeout 23400 \
             --artifact artifacts/perf-bench/results.json ${target[@]+"${target[@]}"} \
             --arg="rounds=$ROUNDS" --arg="browsers=$BROWSERS" --arg="gate=$GATE" \
-            --arg="tabswitch=$TABSWITCH" --arg="palette=$PALETTE" | tee "$RUNNER_TEMP/bench.log" || status=$?
+            --arg="tabswitch=$TABSWITCH" --arg="palette=$PALETTE" \
+            ${detach[@]+"${detach[@]}"} | tee "$RUNNER_TEMP/bench.log" || status=$?
+          if [[ "$status" == 0 && ${#detach[@]} -gt 0 ]] && grep -q ') detached; check run' "$RUNNER_TEMP/bench.log"; then
+            cat "$RUNNER_TEMP/bench.log"
+            echo "::notice title=Perf bench::the fleet posts \"$report_check\" on ${sha:0:12} when the bench ends"
+            echo "### Perf bench at ${sha:0:12}: submitted; the check \"$report_check\" carries the verdict" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # The report prints BENCH.md into the step log; show it on the run page.
           sed -n '/^# xbench, /,$p' "$RUNNER_TEMP/bench.log" | grep -v '^PERF-BENCH-' >> "$GITHUB_STEP_SUMMARY" || true
           grep -E '^(PERF-BENCH-GATE|PERF-BUDGET)' "$RUNNER_TEMP/bench.log" >> "$GITHUB_STEP_SUMMARY" || true

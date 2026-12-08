@@ -28,6 +28,10 @@ public final class MockTerminalSession: TerminalSession {
     private var busy = false
     private var escapeBuffer: [UInt8] = []
     private var history: [String] = []
+    /// The shell's working folder (`cd`, `pwd`, the prompt), from the repository it opens in.
+    private var directory = MockOutput.repository
+    /// The folder before the last `cd` (`cd -`).
+    private var previousDirectory = MockOutput.repository
     /// The emulated round trip: each write of input reaches the shell this
     /// much later, in order (`-cmux-mobile-term-rtt-ms N`; predictive echo
     /// dogfood and measurement). Zero answers at once.
@@ -256,7 +260,9 @@ public final class MockTerminalSession: TerminalSession {
     }
 
     private func prompt() {
-        write("\r\n\u{1B}[36m~/cmux-next\u{1B}[0m on \u{1B}[35m\u{E0A0} main\u{1B}[0m \u{1B}[2m[!2 ?1]\u{1B}[0m\r\n\u{1B}[32m❯\u{1B}[0m ")
+        // The branch and its changes only inside the repository, as the prompt shows them on a Mac.
+        let branch = MockOutput.isInRepository(directory) ? " on \u{1B}[35m\u{E0A0} main\u{1B}[0m \u{1B}[2m[!2 ?1]\u{1B}[0m" : ""
+        write("\r\n\u{1B}[36m\(MockOutput.displayPath(directory))\u{1B}[0m\(branch)\r\n\u{1B}[32m❯\u{1B}[0m ")
     }
 
     private func run(_ body: @escaping @MainActor (MockTerminalSession) async throws -> Void) {
@@ -379,10 +385,34 @@ public final class MockTerminalSession: TerminalSession {
     private func execute(_ command: String) async throws {
         let parts = command.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
         guard let name = parts.first else { return prompt() }
+        let arguments = Array(parts.dropFirst())
+        let flags = arguments.filter { $0.hasPrefix("-") && $0.count > 1 }
         switch name {
-        case "ls": try await stream(MockOutput.ls(long: parts.contains { $0.hasPrefix("-") && $0.contains("l") }))
-        case "git" where parts.dropFirst().first == "log": try await stream(MockOutput.gitLog)
-        case "git" where parts.dropFirst().first == "status": try await stream(MockOutput.gitStatus)
+        case "ls":
+            let target = arguments.first { !$0.hasPrefix("-") }
+            try await stream(MockOutput.ls(target, in: directory, long: flags.contains { $0.contains("l") }))
+        case "cd":
+            if arguments.first == "-" {
+                (directory, previousDirectory) = (previousDirectory, directory)
+                write(MockOutput.displayPath(directory) + "\r\n")
+            } else {
+                let moved = MockOutput.cd(arguments.first, from: directory)
+                if let error = moved.error {
+                    write(error + "\r\n")
+                } else if moved.directory != directory {
+                    previousDirectory = directory
+                    directory = moved.directory
+                }
+            }
+        case "pwd": write(directory + "\r\n")
+        case "whoami": write(MockOutput.user + "\r\n")
+        case "hostname": write(MockOutput.hostName + "\r\n")
+        case "uname": try await stream(MockOutput.uname(flags))
+        case "date": write(MockOutput.date(utc: flags.contains("-u")) + "\r\n")
+        case "git" where !MockOutput.isInRepository(directory):
+            write("fatal: not a git repository (or any of the parent directories): .git\r\n")
+        case "git":
+            try await git(arguments)
         case "cargo", "make", "build": try await stream(MockOutput.buildLog(), lineDelay: 4, batch: 3)
         case "stream":
             // stream [LINES=3000] [MS=20]: numbered rows like the rig's stream20.py,
@@ -426,7 +456,7 @@ public final class MockTerminalSession: TerminalSession {
             }
             try await stream(lines, lineDelay: 2, batch: 20)
         case "clear": write("\u{1B}[H\u{1B}[2J")
-        case "echo": write(parts.dropFirst().joined(separator: " ") + "\r\n")
+        case "echo": write(MockOutput.expand(arguments.joined(separator: " "), directory: directory) + "\r\n")
         case "cat": try await stream(MockOutput.file(named: parts.dropFirst().first ?? ""))
         case "help": try await stream(MockOutput.help)
         case "htop", "top":
@@ -458,6 +488,23 @@ public final class MockTerminalSession: TerminalSession {
             write("zsh: command not found: \(name)\r\n")
         }
         prompt()
+    }
+
+    /// `git` in the repository: the subcommands a reviewer is likely to try.
+    private func git(_ arguments: [String]) async throws {
+        guard let subcommand = arguments.first else {
+            return write("usage: git [--version] [--help] <command> [<args>]\r\n")
+        }
+        switch subcommand {
+        case "log": try await stream(MockOutput.gitLog)
+        case "status": try await stream(MockOutput.gitStatus)
+        case "branch": try await stream(MockOutput.gitBranch)
+        case "diff": try await stream(arguments.contains("--stat") ? MockOutput.gitDiffStat : MockOutput.gitDiff)
+        case "pull": write("Already up to date.\r\n")
+        case "fetch": break
+        case "--version", "version": write("git version 2.50.1 (Apple Git-155)\r\n")
+        default: write("git: '\(subcommand)' is not a git command. See 'git --help'.\r\n")
+        }
     }
 
     /// Writes `lines` `batch` at a time, `lineDelay` ms apart. Takes them as

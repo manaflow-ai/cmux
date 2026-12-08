@@ -27,6 +27,10 @@ export type P9Node = {
   link?: string;
   name: string;
   parent: P9Node | null;
+  /** Counts what the tree learned changed in or of this node; part of what the kernel compares to know its copy is old. */
+  rev?: number;
+  /** No longer in the tree (deleted or renamed on the person's computer): a handle to it is stale. */
+  gone?: boolean;
 };
 
 export type P9Tree = {
@@ -41,6 +45,10 @@ export type P9Tree = {
   known?(node: P9Node): void;
   /** A directory was opened to be read from its start (a walk's step). */
   opened?(dir: P9Node): void;
+  /** Before a call is answered: learn what changed where the tree comes from, if it was not asked lately. Never rejects. */
+  fresh?(): Promise<void> | undefined;
+  /** Bring `node` up to date before it is answered about; false when it is no longer in the tree. Never rejects. */
+  current?(node: P9Node): Promise<boolean> | boolean;
 };
 
 export const ERRNO = { EPERM: 1, ENOENT: 2, EIO: 5, EBADF: 9, EACCES: 13, ENOTDIR: 20, EISDIR: 21, EINVAL: 22, EROFS: 30, EOPNOTSUPP: 95 } as const;

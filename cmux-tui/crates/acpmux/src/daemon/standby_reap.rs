@@ -1,8 +1,8 @@
 //! One daemon per home: the serving daemon unloads this home's launchd login job when that job's
 //! process runs a build an update superseded.
 //!
-//! Leo, 2026-11-30: "clearly our restart to update is just retarded and we have no sense of garbage
-//! collcetion". On a fleet host the app's daemon for `~/.acpmux` (pid 92063, taken over at the
+//! Leo, 2026-11-30: "clearly our restart to update is just broken and we have no sense of garbage
+//! collcetion". On cosmic-gray the app's daemon for `~/.acpmux` (pid 92063, taken over at the
 //! 19:18Z update) ran beside pid 60347, launchd's `com.cmux.acpmux.daemon.93dddea71c4f4569` from
 //! `~/.acpmux/daemon-login-session.plist`, started 11-26 18:55Z. 60347 found the home held and
 //! stood by (`launchd_standby.rs`): no lock, no socket, no relay, so no handover ever asked it to
@@ -184,7 +184,7 @@ fn watch(
 /// A look at once, then again each time the home's login plist or a running job's program file
 /// changes, off the runtime's workers, while the daemon runs. No timer: an idle daemon with no
 /// standby beside it never looks again (it ran two `launchctl print` every 60 s, the one periodic
-/// wake of an idle daemon, a fleet host 2026-12-01).
+/// wake of an idle daemon, cmux20-bench 2026-12-01).
 pub(super) async fn every_while_serving(home: PathBuf) {
     #[cfg(not(target_os = "macos"))]
     {

@@ -261,6 +261,66 @@ import Testing
         // Find, zoom, Disabled, History, Help, Settings (6 rows) and two separators.
         #expect(size.height == MenuMetrics.highlightInset * 2 + rows + GlassMenuMaterial.rowHeight)
     }
+
+    @Test func theStepperButtonsAreHeliumPillsWithVerticalDivider() {
+        let fixture = Fixture()
+        let size = fixture.list.fittingMenuSize()
+        fixture.list.frame = NSRect(origin: .zero, size: size)
+        fixture.list.layoutSubtreeIfNeeded()
+        let row = fixture.zoomRow
+        #expect(row.divider.bounds.height == GlassMenuStepperButton.side)
+        #expect(row.divider.bounds.width == Metrics.lineWidth(1))
+        for button in [row.minus, row.plus, row.resetButton] {
+            #expect(button.bounds.width == GlassMenuStepperButton.side)
+            #expect(button.bounds.height == GlassMenuStepperButton.side)
+            #expect(button.fillCornerRadius == Metrics.buttonCornerRadius)
+        }
+    }
+
+    @Test func trailingFullScreenActionClosesMenuAndValueResetsZoom() throws {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let target = GlassMenuStepperTarget()
+        let make = { (title: String, key: String, flags: NSEvent.ModifierFlags) -> NSMenuItem in
+            let item = NSMenuItem(title: title, action: #selector(GlassMenuStepperTarget.run(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = flags
+            item.target = target
+            return item
+        }
+        let zoom = GlassMenuStepperItem(
+            title: "Zoom",
+            decrement: make("Zoom Out", "-", [.command]),
+            increment: make("Zoom In", "=", [.command]),
+            reset: make("Actual Size", "0", [.command]),
+            trailingAction: make("Toggle Full Screen", "f", [.control, .command])
+        ) { "\(target.percent)%" }
+        menu.addItem(zoom)
+        menu.addItem(.separator())
+        menu.addItem(make("Settings", ",", [.command]))
+
+        let glass = GlassMenu(menu: menu)
+        glass.chromeStyle = .browserMore
+        var closes = 0
+        glass.onClose = { closes += 1 }
+        glass.loadRows()
+
+        let size = glass.list.fittingMenuSize()
+        #expect(size.width >= GlassMenuListView.browserMoreMinWidth)
+        #expect(size.height == 8 * 2 + GlassMenuMaterial.rowHeight * 2 + GlassMenuListView.browserMoreSeparatorHeight)
+
+        let row = try #require(glass.list.stepperRow(at: 0))
+        let fullScreen = try #require(row.trailingActionButton)
+        #expect(row.plus.press())
+        #expect(row.valueLabel.stringValue == "110%")
+        #expect(row.resetButton.press(), "clicking the centered zoom percent resets to Actual Size")
+        #expect(row.valueLabel.stringValue == "100%")
+        #expect(closes == 0)
+
+        #expect(fullScreen.press())
+        Self.turnRunLoop()
+        #expect(closes == 1, "Full Screen button closes the menu")
+        #expect(target.ran.last == "Toggle Full Screen")
+    }
 }
 
 /// The type-to-jump rule alone.

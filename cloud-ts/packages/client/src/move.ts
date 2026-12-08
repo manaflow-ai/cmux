@@ -17,6 +17,7 @@ import type {
   ToCloudResponse,
 } from "@cloud-ts/protocol/ext/move";
 import { MOVE_NS } from "@cloud-ts/protocol/ext/move";
+import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import type { CloudClient, LiveSocket } from "./index.ts";
 import { CloudError } from "./index.ts";
 import type { BlobIO } from "./move-git.ts";
@@ -70,6 +71,8 @@ export type MoveToCloudOpts = {
   prompt?: string;
   home?: string;
   hostId?: string;
+  /** The person's model login for the chat's agent, sent with the move as a start sends it. */
+  credentials?: ModelCredentials;
 };
 
 export type MoveToCloudResult = {
@@ -101,18 +104,20 @@ export type BringBackResult = {
 };
 
 export function blobs(client: CloudClient): BlobIO {
-  const f = client.o.fetch ?? fetch;
-  const auth: Record<string, string> = client.o.token ? { authorization: `Bearer ${client.o.token}` } : {};
+  // As every other call goes (`client.raw`): with the team and the build space beside the token. Sent with the
+  // token alone, a chunk was refused (401) by a backend that tells a dev build's account by its build space,
+  // and no folder was ever copied there.
+  const sent = (what: string, r: Promise<Response>) =>
+    r.catch((e) => {
+      throw e instanceof CloudError ? new CloudError(e.status, `chunk ${what} failed (${e.status}${e.message ? `: ${e.message}` : ""})`, e.noRoute, e.refusal) : e;
+    });
   return {
     missing: (shas) => client.call<{ missing: string[] }>("POST", "/v1/move/blobs/missing", { shas }).then((r) => r.missing),
     async put(sha, data) {
-      const r = await f(`${client.o.baseUrl}/v1/move/blobs/${sha}`, { method: "PUT", headers: auth, body: data as unknown as BodyInit });
-      if (!r.ok) throw new CloudError(r.status, `chunk upload failed (${r.status})`);
+      await sent("upload", client.raw("PUT", `/v1/move/blobs/${sha}`, data));
     },
     async get(sha) {
-      const r = await f(`${client.o.baseUrl}/v1/move/blobs/${sha}`, { headers: auth });
-      if (!r.ok) throw new CloudError(r.status, `chunk download failed (${r.status})`);
-      return new Uint8Array(await r.arrayBuffer());
+      return new Uint8Array(await (await sent("download", client.raw("GET", `/v1/move/blobs/${sha}`))).arrayBuffer());
     },
   };
 }
@@ -177,7 +182,12 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
       prompt: o.prompt,
       localCwd: s.cwd,
       hostId: s.hostId ?? o.hostId ?? hostname(),
+      ...(o.credentials && o.activate !== false ? { credentials: o.credentials } : {}),
     };
+    // A chat that was in Cloud before goes on in its thread: the thread gets the login again first, the way a
+    // client replaces one (a control plane that restarted holds none). A backend with no model route has no such call.
+    if (o.credentials && o.activate !== false && chat.threadId)
+      await client.call("PUT", `/v1/model-route/threads/${chat.threadId}/credentials`, o.credentials).catch(() => undefined);
     const r = await client.call<ToCloudResponse>("POST", `/v1/move/chats/${chat.id}/to-cloud`, body);
     // What went up is now the state both sides share: the base of the next move either way.
     if (r.thread) await markSynced(root, snap);

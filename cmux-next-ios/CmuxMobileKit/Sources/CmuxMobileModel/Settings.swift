@@ -153,7 +153,9 @@ public enum FollowUpBehavior: String, CaseIterable, Identifiable, Sendable, Coda
 /// Settings → Browser → Open New Pages: where a browser page opened while linked to a Mac
 /// shows, the phone's own web view or the Mac's browser streamed. Read when a new
 /// browser tab appears (`BrowserPagePlacement`); the person's Open on iPhone /
-/// Mirror from Mac on a tab always wins over it afterwards.
+/// Mirror from Mac on a tab always wins over it afterwards. On iPhone by default
+/// (Aziz, 2026-12-04): the page loads in this iPhone's own browser, and the Mac can hand
+/// over its sign-in for the page's site when the person allows it (`MacSignIns`).
 public enum BrowserOpenDefault: String, CaseIterable, Identifiable, Sendable, Codable {
     /// The page's kind decides: a public web page or an HTML file opens on the phone; a
     /// sign-in site, a private host or a Mac-only page streams from the Mac.
@@ -183,8 +185,10 @@ public enum BrowserOpenDefault: String, CaseIterable, Identifiable, Sendable, Co
     }
 
     public static let defaultsKey = "cmuxMobile.settings.browserOpenDefault"
-    /// An install that never chose.
-    public static let fallback: BrowserOpenDefault = .automatic
+    /// An install that never chose: On iPhone. Pages the phone can never load (the Mac's
+    /// `file:` and `chrome:` pages, an unforwarded `localhost`) still stream under every choice.
+    /// An install that picked Automatic or Stream keeps its pick.
+    public static let fallback: BrowserOpenDefault = .phone
 
     /// The saved choice (a launch argument `-cmuxMobile.settings.browserOpenDefault phone` too).
     public static func current(_ defaults: UserDefaults = .standard) -> BrowserOpenDefault {

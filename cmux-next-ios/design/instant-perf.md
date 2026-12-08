@@ -112,16 +112,10 @@ oldest first after `afterSeq` alone, and `toolOutputMaxBytes`) with index arithm
 its own cost does not grow with the log. A cut record's line is made once per log and kept,
 as every other record is a prebuilt line.
 
-UI level (`cmux-next-ios/UITests/InstantListPerfUITests.swift`, wired; runs on
-owned simulators):
-
-| Metric | How | Target |
-|---|---|---|
-| cold launch to first Home row | `XCTApplicationLaunchMetric`, `XCTClockMetric` to `home.row.stress-4` | 300 ms |
-| warm launch to first Home row | `XCTApplicationLaunchMetric(waitUntilResponsive:)`, `XCTClockMetric` | 100 ms |
-| Home scroll, 20 vs 5,000 rows | `XCTOSSignpostMetric.scrollingAndDecelerationMetric`, `XCTCPUMetric` | no hitches |
-| reconnect after a network change | skipped: needs a DEBUG link-drop hook | 150 ms |
-| fold or unfold (iPhone Duo): selection and scroll kept, no reload | skipped: no two-column layout yet (`testFoldTransitionKeepsSelectionAndScroll`) | one frame, 0 reloads, 0 pt |
+UI level: none now. `InstantListPerfUITests` timed the first Home row and Home's scroll; Home's
+list left the iPhone on 2026-12-06 (the first tab is Chief's conversation), and the test with it.
+The kit benches above still time the Mac's list as the phone reads it (Chief's "…" menu and New
+Message read it).
 
 ## Running it
 
@@ -138,7 +132,6 @@ the Debug build the kit's tests use.
 
 On the simulator: `xcodebuild test -scheme CmuxMobileKit-Package -only-testing:CmuxMobileInstantPerfTests`
 with `TEST_RUNNER_CMUX_INSTANT_PERF_OUT=...` (xcodebuild strips the prefix for the test process).
-UI half: `scripts/ci/cmux-next-ios-sim.sh test ui=InstantListPerfUITests`.
 
 In CI, `.github/workflows/cmux-next-ios-kit.yml` skips the bench in the main
 `swift test` and `xcodebuild test` runs, then runs it alone on macOS and on the iOS
