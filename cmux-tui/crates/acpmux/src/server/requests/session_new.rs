@@ -204,13 +204,18 @@ pub(super) async fn create(
     // The session this one takes over from: its harness is kept (`requests/successor.rs`).
     let succ = successor::find(hub, conn, &params, lineage.as_ref(), adopting).await?;
     let copy = succ.as_ref().and_then(|s| s.copy.clone()).unwrap_or_default();
-    // A fleet hold lets only its allowlist start, unless the person asks (`hub/session_hold.rs`),
-    // here or on their phone.
-    if !adopting
-        && let Some(refusal) =
-            hub.fleet_hold_refuses_new(pick("name").as_deref(), person_asks(conn) || app)
-    {
-        return Err(refusal);
+    // A fleet hold lets only its allowlist start, by name or by harness family (`harness:codex`),
+    // unless the person asks (`hub/session_hold.rs`), here or on their phone.
+    if !adopting {
+        let harness = succ.as_ref().and_then(|s| s.copy.as_ref()).and_then(|c| c.harness.clone());
+        let family = hub.admission_family(harness.or_else(|| pick("harness")).as_deref()).await;
+        if let Some(refusal) = hub.fleet_hold_refuses_new(
+            pick("name").as_deref(),
+            Some(&family),
+            person_asks(conn) || app,
+        ) {
+            return Err(refusal);
+        }
     }
     // No room here and a peer has some: it starts there (`hub/admission_redirect.rs`).
     // A fixed id, an adopt or a successor is this daemon's own; a start that fails

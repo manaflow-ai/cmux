@@ -40,5 +40,5 @@
   "appearance.background": "none",
   "appearance.backgroundBlur": "none",
   "appearance.backgroundOpacity": 1,
-  "appearance.chromeStyle": "flat-sidebar-line"
+  "appearance.chromeStyle": "flat"
 }

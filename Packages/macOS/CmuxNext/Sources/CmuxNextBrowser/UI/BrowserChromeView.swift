@@ -440,8 +440,8 @@ public final class BrowserChromeView: NSView {
         promptDialogs.render(suggested ? nil : first, in: contentContainer, shownBar: pageBars.promptBarIfMade) { [pageBars] in pageBars.promptBar }
     }
 
-    private func render() {
-        let state = tab.state
+    func render() {
+        guard !isAwaitingTab else { return }; let state = tab.state
         backButton.isEnabled = state.canGoBack; forwardButton.isEnabled = state.canGoForward
         reloadButton.isEnabled = !hosted.rowField.isNewTabRow
 
