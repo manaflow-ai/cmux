@@ -30,14 +30,14 @@ final class HomeAgentPillGlassHost: CustomRowHosting {
     }
 
     func didLayout(_ list: RowRecycler) {
-        let visible = Set(list.visibleCells.compactMap { ($0 as? RowCell).map(ObjectIdentifier.init) })
+        let visibleCells = list.visibleCells.compactMap { $0 as? RowCell }
+        let visible = Set(visibleCells.map(ObjectIdentifier.init))
         for entry in activeCells {
             guard let cell = entry.cell else { continue }
-            if !visible.contains(ObjectIdentifier(cell)) {
-                detach(cell)
-            } else if let spec = cell.spec {
-                sync(cell, spec: spec)
-            }
+            if !visible.contains(ObjectIdentifier(cell)) { detach(cell) }
+        }
+        for cell in visibleCells {
+            if let spec = cell.spec { sync(cell, spec: spec) } else { detach(cell) }
         }
         activeCells.removeAll { $0.cell == nil }
     }
@@ -95,13 +95,18 @@ final class HomeAgentPillGlassHost: CustomRowHosting {
         view.apply(layout)
     }
 
-    /// Finds the enclosing `TranscriptScrollView` by walking `cell.layer`'s superlayer chain to `pinnedContent`.
+    /// Finds the pane's `TranscriptScrollView` by walking `cell.layer`'s superlayer chain to `below`
+    /// (`LayerHostView`) and then its ancestor `HostView`.
     private func scrollView(for cell: RowCell) -> TranscriptScrollView? {
         var layer: CALayer? = cell.layer
         while let current = layer {
             if let view = current.delegate as? NSView {
-                if let scroll = view.enclosingScrollView as? TranscriptScrollView { return scroll }
-                if let scroll = view.superview?.superview as? TranscriptScrollView { return scroll }
+                var ancestor: NSView? = view
+                while let currentView = ancestor {
+                    if let host = currentView as? HostView { return host.scrollView }
+                    if let scroll = currentView as? TranscriptScrollView { return scroll }
+                    ancestor = currentView.superview
+                }
             }
             layer = current.superlayer
         }
@@ -149,6 +154,9 @@ private final class HomeAgentGlassPillItemView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) { (glass as? NSGlassEffectView)?.effectIsInteractive = true }
+        #endif
         glass.contentView = content
         addSubview(glass)
     }
