@@ -10,22 +10,28 @@
             "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sekunden zwischen GitHub-Aktualisierungen. Aktualisieren im Posteingang erfolgt sofort."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Secondes entre les actualisations GitHub. Actualiser dans la boîte de réception s’exécute immédiatement."
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "الثواني بين تحديثات GitHub. يعمل التحديث في صندوق الوارد فوراً."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sekunde između osvježavanja GitHuba. Osvježavanje u prijemnom sandučetu pokreće se odmah."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sekunder mellem GitHub-opdateringer. Opdater i indbakken kører med det samme."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sekunden zwischen GitHub-Aktualisierungen. Aktualisieren im Posteingang erfolgt sofort."
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Segundos entre actualizaciones de GitHub. Actualizar en la bandeja se ejecuta inmediatamente."
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub 重新整理之間的秒數。在收件匣中重新整理會立即執行。"
+            "value" : "Secondes entre les actualisations GitHub. Actualiser dans la boîte de réception s’exécute immédiatement."
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub 刷新之间的秒数。在收件箱中刷新会立即执行。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "GitHub 새로 고침 간격(초)입니다. 받은 편지함에서 새로 고침은 즉시 실행됩니다."
+            "value" : "Secondi tra un aggiornamento di GitHub e l’altro. Aggiorna in Posta in arrivo agisce subito."
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "GitHub の更新間隔（秒）。受信トレイでの更新はすぐに実行されます。"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
+            "state" : "translated",
+            "value" : "ចំនួនវិនាទីរវាងការផ្ទុក GitHub ឡើងវិញ។ ការផ្ទុកឡើងវិញក្នុងប្រអប់ទទួលដំណើរការភ្លាមៗ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub 새로 고침 간격(초)입니다. 받은 편지함에서 새로 고침은 즉시 실행됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
+            "state" : "translated",
+            "value" : "Sekunder mellom GitHub-oppdateringer. Oppdater i innboksen kjører med en gang."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
+            "state" : "translated",
+            "value" : "Liczba sekund między odświeżeniami GitHub. Odśwież w skrzynce odbiorczej działa od razu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
+            "state" : "translated",
+            "value" : "Segundos entre atualizações do GitHub. Atualizar na caixa de entrada é imediato."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
+            "state" : "translated",
+            "value" : "Секунды между обновлениями GitHub. Кнопка «Обновить» во «Входящих» срабатывает сразу."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
+            "state" : "translated",
+            "value" : "จำนวนวินาทีระหว่างการรีเฟรช GitHub การรีเฟรชในกล่องขาเข้าจะทำงานทันที"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
+            "state" : "translated",
+            "value" : "GitHub yenilemeleri arasındaki saniye. Gelen Kutusu'ndaki Yenile hemen çalışır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
+            "state" : "translated",
+            "value" : "Секунди між оновленнями GitHub. Кнопка «Оновити» у «Вхідних» спрацьовує одразу."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Seconds between GitHub refreshes. Refresh in the Inbox runs immediately."
+            "state" : "translated",
+            "value" : "Số giây giữa các lần làm mới GitHub. Làm mới trong Hộp thư đến chạy ngay lập tức."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub 刷新之间的秒数。在收件箱中刷新会立即执行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub 重新整理之間的秒數。在收件匣中重新整理會立即執行。"
           }
         }
       }

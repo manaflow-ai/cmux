@@ -5,6 +5,12 @@
       "comment" : "Agent pane chat header",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pull request #{number}, {state}"
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
@@ -27,12 +33,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pull Request #{number}, {state}"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pull request #{number}, {state}"
           }
         },
         "es" : {
@@ -98,13 +98,13 @@
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pull request #{number}, {state}"
+            "value" : "พูลรีเควสต์ #{number}, {state}"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pull request #{number}, {state}"
+            "value" : "Çekme isteği #{number}, {state}"
           }
         },
         "uk" : {

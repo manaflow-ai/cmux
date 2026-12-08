@@ -103,8 +103,9 @@ export function lineCuts(
   });
 }
 
-/** One bar segment per prompt part, in send order, for the size bar. */
-export type Segment = { label: string; bytes: number; tone: "system" | "view-system" | "view" | "messages" };
+/** One bar segment per prompt part, in send order, for the size bar. Its name is the catalog
+ *  string `inspector.segment.<tone>`. */
+export type Segment = { bytes: number; tone: "system" | "view-system" | "view" | "messages" };
 
 export function segments(blocks: Block[] | undefined): Segment[] {
   const out: Segment[] = [];
@@ -117,25 +118,18 @@ export function segments(blocks: Block[] | undefined): Segment[] {
           : b.role === "system"
             ? "view-system"
             : "view";
-    const label =
-      tone === "system"
-        ? "Instructions"
-        : tone === "messages"
-          ? "New messages"
-          : tone === "view-system"
-            ? "View head (in system prompt)"
-            : "View";
     const prev = out[out.length - 1];
     if (prev && prev.tone === tone) prev.bytes += b.bytes;
-    else out.push({ label, bytes: b.bytes, tone });
+    else out.push({ bytes: b.bytes, tone });
   }
   return out;
 }
 
-export function turnLabel(t: TurnRow): string {
+/** `#first · date time`, in `locale` (the page's language) or the browser's. */
+export function turnLabel(t: TurnRow, locale?: string): string {
   const when = new Date(t.ts);
-  const hh = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return `#${t.first} · ${when.toLocaleDateString([], { month: "short", day: "numeric" })} ${hh}`;
+  const hh = when.toLocaleTimeString(locale ?? [], { hour: "2-digit", minute: "2-digit" });
+  return `#${t.first} · ${when.toLocaleDateString(locale ?? [], { month: "short", day: "numeric" })} ${hh}`;
 }
 
 export function topTools(names: Record<string, number> | undefined, k = 3): string {

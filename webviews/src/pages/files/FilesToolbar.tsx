@@ -8,6 +8,7 @@ import { ArrowLeftIcon, ArrowRightIcon, DotsIcon, SearchIcon, SidebarToggleIcon 
 import type { ReadingPrefs } from "./MarkdownFilePane";
 import type { ActiveFileState, SearchHit } from "./store";
 import { isMarkdownPath, type MarkdownViewMode } from "./types";
+import { useFilesStrings } from "./filesStrings";
 
 function ToolbarOverflowMenu({
   activeFile,
@@ -46,6 +47,7 @@ function ToolbarOverflowMenu({
   onNewFile(): void;
   onRefresh(): void;
 }) {
+  const strings = useFilesStrings();
   if (!activeFile) {
     return (
       <div className="ui-glass ui-popup fv-menu" role="menu">
@@ -58,7 +60,7 @@ function ToolbarOverflowMenu({
             onNewFile();
           }}
         >
-          <span>New File</span>
+          <span>{strings.t("files.action.newFile")}</span>
         </button>
         <button
           type="button"
@@ -69,7 +71,7 @@ function ToolbarOverflowMenu({
             onRefresh();
           }}
         >
-          <span>Refresh Files</span>
+          <span>{strings.t("files.menu.refreshFiles")}</span>
         </button>
       </div>
     );
@@ -90,7 +92,7 @@ function ToolbarOverflowMenu({
             onSave();
           }}
         >
-          <span>Save</span>
+          <span>{strings.t("files.menu.save")}</span>
           <span className="fv-menu-meta">⌘S</span>
         </button>
       ) : null}
@@ -103,7 +105,7 @@ function ToolbarOverflowMenu({
             className="fv-menu-item"
             onClick={onToggleWordWrap}
           >
-            <span>Word Wrap</span>
+            <span>{strings.t("files.menu.wordWrap")}</span>
             <span className="fv-menu-meta">{wordWrap ? "✓" : ""}</span>
           </button>
           <button
@@ -113,20 +115,20 @@ function ToolbarOverflowMenu({
             className="fv-menu-item"
             onClick={onToggleMinimap}
           >
-            <span>Minimap</span>
+            <span>{strings.t("files.menu.minimap")}</span>
             <span className="fv-menu-meta">{minimap ? "✓" : ""}</span>
           </button>
         </>
       ) : null}
       {showReadingPrefs ? (
         <div className="fv-menu-reading">
-          <span className="fv-rs-label">Typeface</span>
+          <span className="fv-rs-label">{strings.t("files.menu.typeface")}</span>
           <div className="fv-rs-row">
             {(
               [
-                ["sans", "Sans"],
-                ["serif", "Serif"],
-                ["mono", "Mono"],
+                ["sans", "files.menu.font.sans"],
+                ["serif", "files.menu.font.serif"],
+                ["mono", "files.menu.font.mono"],
               ] as const
             ).map(([value, label]) => (
               <button
@@ -135,11 +137,11 @@ function ToolbarOverflowMenu({
                 className={reading.font === value ? "is-active" : undefined}
                 onClick={() => onChangeReading({ ...reading, font: value })}
               >
-                {label}
+                {strings.t(label)}
               </button>
             ))}
           </div>
-          <span className="fv-rs-label">Size</span>
+          <span className="fv-rs-label">{strings.t("files.menu.size")}</span>
           <div className="fv-rs-row">
             {([14, 15, 17] as const).map((size) => (
               <button
@@ -148,7 +150,7 @@ function ToolbarOverflowMenu({
                 className={reading.size === size ? "is-active" : undefined}
                 onClick={() => onChangeReading({ ...reading, size })}
               >
-                {size}px
+                {`${size}px`}
               </button>
             ))}
           </div>
@@ -164,7 +166,7 @@ function ToolbarOverflowMenu({
           onOpenInTab();
         }}
       >
-        <span>Open in Own Tab</span>
+        <span>{strings.t("files.menu.openInOwnTab")}</span>
       </button>
       <button
         type="button"
@@ -175,7 +177,7 @@ function ToolbarOverflowMenu({
           onCopyRelative();
         }}
       >
-        <span>Copy Relative Path</span>
+        <span>{strings.t("files.menu.copyRelativePath")}</span>
       </button>
       <button
         type="button"
@@ -186,7 +188,7 @@ function ToolbarOverflowMenu({
           onCopyFull();
         }}
       >
-        <span>Copy Full Path</span>
+        <span>{strings.t("files.menu.copyFullPath")}</span>
       </button>
       <div className="fv-menu-sep" />
       <button
@@ -198,7 +200,7 @@ function ToolbarOverflowMenu({
           onGoHome();
         }}
       >
-        <span>Back to Files Home</span>
+        <span>{strings.t("files.menu.backHome")}</span>
       </button>
     </div>
   );
@@ -225,6 +227,7 @@ function ToolbarQuickOpen({
   onClose(): void;
   onOpenRecent(path: string): void;
 }) {
+  const strings = useFilesStrings();
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -235,23 +238,23 @@ function ToolbarQuickOpen({
   }, []);
 
   return (
-    <div className="ui-glass ui-popup fv-quick-pop" role="region" aria-label="Quick open files">
+    <div className="ui-glass ui-popup fv-quick-pop" role="region" aria-label={strings.t("files.quickOpen.label")}>
       <label className="fv-quick-input-wrap">
         <SearchIcon size={14} />
         <input
           ref={inputRef}
           type="text"
           className="fv-quick-input"
-          placeholder="Search for files, folders..."
+          placeholder={strings.t("files.search.placeholder")}
           value={searchQuery}
           onChange={(event) => onSearchChange(event.target.value)}
           onKeyDown={onSearchKeyDown}
         />
       </label>
-      <div className="fv-quick-list" role="listbox" aria-label="Quick open matches">
+      <div className="fv-quick-list" role="listbox" aria-label={strings.t("files.quickOpen.matches")}>
         {searchQuery.trim() ? (
           searchHits.length === 0 ? (
-            <div className="fv-search-empty">No matches</div>
+            <div className="fv-search-empty">{strings.t("files.quickOpen.noMatches")}</div>
           ) : (
             searchHits
               .slice(0, 12)
@@ -282,7 +285,7 @@ function ToolbarQuickOpen({
             );
           })
         ) : (
-          <div className="fv-search-empty">Type to search files</div>
+          <div className="fv-search-empty">{strings.t("files.quickOpen.hint")}</div>
         )}
       </div>
     </div>
@@ -290,12 +293,13 @@ function ToolbarQuickOpen({
 }
 
 function SaveStatusChip({ file, onSave }: { file: ActiveFileState | null; onSave(): void }) {
+  const strings = useFilesStrings();
   if (!file) return null;
-  if (file.saving) return <span className="fv-save-state">Saving…</span>;
+  if (file.saving) return <span className="fv-save-state">{strings.t("files.save.saving")}</span>;
   if (file.dirty) {
     return (
       <button type="button" className="fv-save-chip" onClick={onSave}>
-        Save
+        {strings.t("files.menu.save")}
       </button>
     );
   }
@@ -373,6 +377,7 @@ export function FilesToolbar({
   onOpenRecent(path: string): void;
   onToggleSidebar(): void;
 }) {
+  const strings = useFilesStrings();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const quickRef = useRef<HTMLDivElement | null>(null);
@@ -404,13 +409,19 @@ export function FilesToolbar({
   return (
     <header className="fv-toolbar">
       <div className="fv-tb-left">
-        <button type="button" className="fv-icon-btn" aria-label="Back" disabled={!canGoBack} onClick={onGoBack}>
+        <button
+          type="button"
+          className="fv-icon-btn"
+          aria-label={strings.t("files.toolbar.back")}
+          disabled={!canGoBack}
+          onClick={onGoBack}
+        >
           <ArrowLeftIcon />
         </button>
         <button
           type="button"
           className="fv-icon-btn"
-          aria-label="Forward"
+          aria-label={strings.t("files.toolbar.forward")}
           disabled={!canGoForward}
           onClick={onGoForward}
         >
@@ -436,7 +447,7 @@ export function FilesToolbar({
 
       <div className="fv-tb-right">
         {activeFile && !activeFile.binary && isMd ? (
-          <div className="fv-md-toggle" role="tablist" aria-label="Markdown view">
+          <div className="fv-md-toggle" role="tablist" aria-label={strings.t("files.toolbar.markdownView")}>
             <button
               type="button"
               role="tab"
@@ -444,7 +455,7 @@ export function FilesToolbar({
               className={mdMode === "preview" ? "is-active" : undefined}
               onClick={() => onSetMdMode("preview")}
             >
-              Preview
+              {strings.t("files.toolbar.preview")}
             </button>
             <button
               type="button"
@@ -453,7 +464,7 @@ export function FilesToolbar({
               className={mdMode === "source" ? "is-active" : undefined}
               onClick={() => onSetMdMode("source")}
             >
-              Source
+              {strings.t("files.toolbar.source")}
             </button>
           </div>
         ) : null}
@@ -462,7 +473,7 @@ export function FilesToolbar({
           <button
             type="button"
             className={`fv-icon-btn${menuOpen ? " is-active" : ""}`}
-            aria-label="More options"
+            aria-label={strings.t("files.toolbar.more")}
             aria-expanded={menuOpen}
             onClick={() => {
               onCloseQuickOpen();
@@ -498,7 +509,7 @@ export function FilesToolbar({
           <button
             type="button"
             className={`fv-icon-btn${quickOpen ? " is-active" : ""}`}
-            aria-label="Search files"
+            aria-label={strings.t("files.toolbar.search")}
             onClick={() => {
               setMenuOpen(false);
               if (!activeFile) onFocusHomeSearch();
@@ -525,7 +536,7 @@ export function FilesToolbar({
         <button
           type="button"
           className="fv-icon-btn"
-          aria-label={sidebarOpen ? "Hide file sidebar" : "Show file sidebar"}
+          aria-label={strings.t(sidebarOpen ? "files.toolbar.hideSidebar" : "files.toolbar.showSidebar")}
           aria-pressed={sidebarOpen}
           onClick={onToggleSidebar}
         >

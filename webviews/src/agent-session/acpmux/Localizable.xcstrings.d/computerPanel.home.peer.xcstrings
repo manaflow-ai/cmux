@@ -5,130 +5,130 @@
       "comment" : "Computer panel: where the agent runs.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "On another Mac"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على Mac آخر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na drugom Macu"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "På en anden Mac"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf einem anderen Mac"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "En otro Mac"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "Sur un autre Mac"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "Su un altro Mac"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "別の Mac 上"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "នៅលើ Mac ផ្សេង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "다른 Mac에서"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "På en annen Mac"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "Na innym Macu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "Em outro Mac"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "На другом Mac"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "บน Mac เครื่องอื่น"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "Başka bir Mac’te"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "На іншому Mac"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "Trên máy Mac khác"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "在另一台 Mac 上"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On another Mac"
+            "state" : "translated",
+            "value" : "在另一台 Mac 上"
           }
         }
       }

@@ -5,130 +5,130 @@
       "comment" : "Computer panel history.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Made bigger"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "صار أكبر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povećano"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gjort større"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vergrößert"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "Ampliado"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "Agrandi"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "Ingrandito"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "大きくしました"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "បានធ្វើឱ្យធំជាងមុន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "확대함"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "Gjort større"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "Zwiększono"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "Ampliado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "Увеличено"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "ปรับให้ใหญ่ขึ้นแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "Büyütüldü"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "Збільшено"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "Đã phóng to"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "已调大"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made bigger"
+            "state" : "translated",
+            "value" : "已調大"
           }
         }
       }

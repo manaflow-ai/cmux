@@ -5,31 +5,31 @@
       "comment" : "Computer panel history: the id of the cloud computer.",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Computer {id}"
+          }
+        },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "الكمبيوتر {id}"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "Računar {id}"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Computer {id}"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
-          }
-        },
-        "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Computer {id}"
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "Computadora {id}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "Ordinateur {id}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Computer {id}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "コンピュータ {id}"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "កុំព្យូទ័រ {id}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "컴퓨터 {id}"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "Datamaskin {id}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "Komputer {id}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "Computador {id}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "Компьютер {id}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "คอมพิวเตอร์ {id}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "Bilgisayar {id}"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "Комп’ютер {id}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "Máy tính {id}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "计算机 {id}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer {id}"
+            "state" : "translated",
+            "value" : "電腦 {id}"
           }
         }
       }

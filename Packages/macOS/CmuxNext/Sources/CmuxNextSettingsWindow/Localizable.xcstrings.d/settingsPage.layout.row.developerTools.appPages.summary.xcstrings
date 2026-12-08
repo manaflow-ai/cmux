@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.developerTools.appPages.summary" : {
+      "comment" : "Settings > developer > Developer Tools: the one-line description under the 'Developer Tools for cmux Pages' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable Inspect Element and ⌥⌘I in chats, Home, Markdown, and Settings."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يفعّل «فحص العنصر» و⌥⌘I في المحادثات والرئيسية وMarkdown والإعدادات."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uključuje Pregledaj element i ⌥⌘I u chatovima, Početnoj, Markdownu i Postavkama."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slår Undersøg element og ⌥⌘I til i chats, Hjem, Markdown og Indstillinger."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktiviert „Element untersuchen“ und ⌥⌘I in Chats, Start, Markdown und Einstellungen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa Inspeccionar elemento y ⌥⌘I en chats, Inicio, Markdown y Ajustes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Active Inspecter l’élément et ⌥⌘I dans les conversations, Accueil, Markdown et Réglages."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attiva Ispeziona elemento e ⌥⌘I in chat, Home, Markdown e Impostazioni."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャット、ホーム、Markdown、設定で「要素を調べる」と ⌥⌘I を使えるようにします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បើក Inspect Element និង ⌥⌘I ក្នុងការជជែក ទំព័រដើម Markdown និងការកំណត់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅, 홈, Markdown, 설정에서 요소 검사와 ⌥⌘I를 사용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slår på Inspiser element og ⌥⌘I i chatter, Hjem, Markdown og Innstillinger."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Włącza Zbadaj element i ⌥⌘I w czatach, Start, Markdown i Ustawieniach."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ativa Inspecionar Elemento e ⌥⌘I em chats, Início, Markdown e Ajustes."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включает «Просмотреть элемент» и ⌥⌘I в чатах, на главной, в Markdown и настройках."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดใช้ตรวจสอบองค์ประกอบและ ⌥⌘I ในแชท หน้าหลัก Markdown และการตั้งค่า"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sohbetler, Ana Sayfa, Markdown ve Ayarlar’da Öğeyi İncele ile ⌥⌘I’yı etkinleştirir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вмикає «Переглянути елемент» і ⌥⌘I в чатах, на головній, у Markdown і параметрах."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật Kiểm tra phần tử và ⌥⌘I trong cuộc trò chuyện, Trang chủ, Markdown và Cài đặt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天、主页、Markdown 和设置中启用“检查元素”和 ⌥⌘I。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天、首頁、Markdown 和設定中啟用「檢查元素」和 ⌥⌘I。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

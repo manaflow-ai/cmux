@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the Connect GitHub card under a turn whose GitHub call found no GitHub connection for this chat (conversation/GitHubConnectCard.tsx): the card's line when the connection leaves the repository out; {repo} is OWNER/REPO",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This chat's GitHub connection doesn't include {repo}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يشمل ربط GitHub لهذه المحادثة {repo}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub veza ovog chata ne uključuje {repo}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne chats GitHub-forbindelse omfatter ikke {repo}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die GitHub-Verbindung dieses Chats umfasst {repo} nicht"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "La conexión de GitHub de este chat no incluye {repo}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "La connexion GitHub de cette conversation n’inclut pas {repo}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "Il collegamento GitHub di questa chat non include {repo}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "このチャットの GitHub 接続には {repo} が含まれていません"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "ការភ្ជាប់ GitHub របស់ការជជែកនេះមិនរួមបញ្ចូល {repo} ទេ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "이 채팅의 GitHub 연결에 {repo}이(가) 포함되어 있지 않습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "GitHub-tilkoblingen til denne chatten omfatter ikke {repo}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "Połączenie tego czatu z GitHubem nie obejmuje {repo}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "A conexão do GitHub desta conversa não inclui {repo}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "Подключение GitHub этого чата не включает {repo}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "การเชื่อมต่อ GitHub ของแชทนี้ไม่ครอบคลุม {repo}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "Bu sohbetin GitHub bağlantısı {repo} deposunu kapsamıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "Під’єднання GitHub цього чату не охоплює {repo}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "Kết nối GitHub của cuộc trò chuyện này không bao gồm {repo}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "此聊天的 GitHub 连接不包括 {repo}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection doesn't include {repo}"
+            "state" : "translated",
+            "value" : "此聊天的 GitHub 連接不包括 {repo}"
           }
         }
       }

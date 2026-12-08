@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "الإعلانات"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Obavijesti"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Meddelelser"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Mitteilungen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Avisos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Annonces"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Annunci"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "ប្រកាស"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "공지"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Kunngjøringer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Ogłoszenia"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Avisos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Объявления"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "ประกาศ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Duyurular"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Оголошення"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "Thông báo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "公告"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Announcements"
+            "state" : "translated",
+            "value" : "公告"
           }
         }
       }

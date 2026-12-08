@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card: the next step (cmux-cloud-start-core surface::Next)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Retry to start it again."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أعد المحاولة لبدئها مجددًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokušajte ponovo da je pokrenete."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prøv igen for at starte den igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Versuche es erneut, um ihn neu zu starten."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "Reintenta para iniciarlo de nuevo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "Réessayez pour le relancer."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "Riprova per avviarlo di nuovo."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "再試行してもう一度開始してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "ព្យាយាមម្តងទៀតដើម្បីចាប់ផ្តើមវាម្តងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "다시 시도해 다시 시작하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "Prøv igjen for å starte den på nytt."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "Ponów, aby uruchomić ponownie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "Tente novamente para iniciar de novo."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "Повторите, чтобы запустить снова."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "ลองอีกครั้งเพื่อเริ่มใหม่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "Yeniden başlatmak için tekrar deneyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "Повторіть, щоб запустити знову."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "Thử lại để bắt đầu lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "请重试以再次开始。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Retry to start it again."
+            "state" : "translated",
+            "value" : "請重試以再次開始。"
           }
         }
       }

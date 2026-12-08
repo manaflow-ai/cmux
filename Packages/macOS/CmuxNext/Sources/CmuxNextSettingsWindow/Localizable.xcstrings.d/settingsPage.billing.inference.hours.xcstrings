@@ -5,52 +5,52 @@
       "comment" : "Billing: a quota bar that counts a rolling window; %@ is the number of hours.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "last %@ hours"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "آخر %@ ساعة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "zadnjih %@ h"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "seneste %@ timer"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "letzte %@ Std."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "últimas %@ horas"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "%@ dernières heures"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "ultime %@ ore"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "%@ ម៉ោងចុងក្រោយ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "최근 %@시간"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "siste %@ timer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "ostatnie %@ godz."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "últimas %@ horas"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "за последние %@ ч"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "%@ ชั่วโมงล่าสุด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "son %@ saat"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "за останні %@ год"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "%@ giờ qua"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "过去 %@ 小时"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "last %@ hours"
+            "state" : "translated",
+            "value" : "過去 %@ 小時"
           }
         }
       }

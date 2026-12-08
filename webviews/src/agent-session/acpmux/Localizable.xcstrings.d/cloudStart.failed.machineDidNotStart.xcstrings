@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card headline: what failed (cmux-cloud-start-core surface::What)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The Cloud machine did not start"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يبدأ جهاز Cloud"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud mašina se nije pokrenula"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-maskinen startede ikke"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Cloud-Maschine ist nicht gestartet"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "La máquina de Cloud no se inició"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "La machine Cloud n’a pas démarré"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "La macchina Cloud non si è avviata"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "Cloud マシンが起動しませんでした"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីន Cloud មិនបានចាប់ផ្តើមទេ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "Cloud 머신이 시작되지 않았습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "Cloud-maskinen startet ikke"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "Maszyna Cloud się nie uruchomiła"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "A máquina do Cloud não iniciou"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "Машина Cloud не запустилась"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "เครื่อง Cloud ไม่ได้เริ่มทำงาน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "Cloud makinesi başlamadı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "Машина Cloud не запустилася"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "Máy Cloud chưa khởi động"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "Cloud 机器未启动"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The Cloud machine did not start"
+            "state" : "translated",
+            "value" : "Cloud 機器未啟動"
           }
         }
       }

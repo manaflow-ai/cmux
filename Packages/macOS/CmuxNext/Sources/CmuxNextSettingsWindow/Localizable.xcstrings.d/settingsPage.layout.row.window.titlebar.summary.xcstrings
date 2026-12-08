@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.window.titlebar.summary" : {
+      "comment" : "Settings > general > Window: the one-line description under the 'Titlebar' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minimal hides the title strip and lets you drag the window from the top row."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُخفي النمط «البسيط» شريط العنوان ويتيح لك سحب النافذة من الصف العلوي."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minimalno skriva traku naslova i omogućava pomjeranje prozora preko gornjeg reda."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minimal skjuler titellinjen, og du kan trække vinduet i den øverste række."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Minimal“ blendet die Titelleiste aus; das Fenster lässt sich an der obersten Zeile bewegen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Mínima» oculta la barra de título y te permite arrastrar la ventana desde la fila superior."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« Minimal » masque la barre de titre ; faites glisser la fenêtre depuis la rangée du haut."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Minimale» nasconde la barra del titolo e permette di trascinare la finestra dalla riga superiore."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「ミニマル」ではタイトル部分を隠し、いちばん上の行からウインドウをドラッグできます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រចនាប័ទ្មតិចតួចលាក់របារចំណងជើង ហើយអនុញ្ញាតឱ្យអូសបង្អួចពីជួរខាងលើ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최소화 스타일은 제목 막대를 숨기고 맨 위 행을 드래그해 윈도우를 이동할 수 있게 합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minimal skjuler tittellinjen, og du kan dra vinduet etter den øverste raden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Styl „Minimalny” ukrywa pasek tytułu; okno przeciągasz za górny wiersz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Mínima” oculta a barra de título e permite arrastar a janela pela linha superior."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Минимальная» скрывает заголовок, а окно можно перетаскивать за верхнюю строку."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แบบมินิมอลจะซ่อนแถบชื่อ และให้คุณลากหน้าต่างจากแถวบนสุดได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minimal, başlık şeridini gizler; pencereyi en üst satırdan sürükleyebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Мінімальна» приховує заголовок, а вікно можна перетягувати за верхній рядок."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tối giản sẽ ẩn thanh tiêu đề và cho phép kéo cửa sổ từ hàng trên cùng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“极简”会隐藏标题栏，你可以拖移最上面一行来移动窗口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「極簡」會隱藏標題列，你可以拖移最上方一列來移動視窗。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

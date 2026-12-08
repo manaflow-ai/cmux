@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card headline: what failed (cmux-cloud-start-core surface::What)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "You are signed out of cmux Cloud"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سجّلت الخروج من cmux Cloud"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odjavljeni ste iz cmux Clouda"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du er logget ud af cmux Cloud"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du bist von cmux Cloud abgemeldet"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "Cerraste sesión en cmux Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "Vous êtes déconnecté de cmux Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "Sei disconnesso da cmux Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "cmux Cloud からサインアウトしています"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "អ្នកបានចាកចេញពី cmux Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "cmux Cloud에서 로그아웃되었습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "Du er logget av cmux Cloud"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "Wylogowano z cmux Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "Você saiu do cmux Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "Вы вышли из cmux Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "คุณออกจากระบบ cmux Cloud แล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "cmux Cloud oturumunuz kapalı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "Ви вийшли з cmux Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "Bạn đã đăng xuất khỏi cmux Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "你已退出 cmux Cloud"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You are signed out of cmux Cloud"
+            "state" : "translated",
+            "value" : "你已登出 cmux Cloud"
           }
         }
       }

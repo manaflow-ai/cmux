@@ -5,130 +5,130 @@
       "comment" : "Settings > Accounts > Billing: the row that shows how much of the plan's included Cloud machine time is used.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cloud machine time"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وقت جهاز Cloud"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vrijeme Cloud mašine"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tid på Cloud-maskiner"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-Maschinenzeit"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Tiempo de máquina de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Temps machine Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Tempo macchina Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Cloud マシン時間"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "ពេលម៉ាស៊ីន Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Cloud 머신 시간"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Tid på Cloud-maskiner"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Czas maszyn Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Tempo de máquina do Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Время машин Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "เวลาเครื่อง Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Cloud makine süresi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Час машин Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Thời gian máy Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Cloud 机器时间"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine time"
+            "state" : "translated",
+            "value" : "Cloud 機器時間"
           }
         }
       }

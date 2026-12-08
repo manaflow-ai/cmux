@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card: the next step (cmux-cloud-start-core surface::Next)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Wait for its usage to reset, or pick another agent or account."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتظر حتى يُعاد تعيين استخدامه، أو اختر وكيلًا أو حسابًا آخر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sačekajte da se upotreba resetuje ili odaberite drugog agenta ili račun."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vent til forbruget nulstilles, eller vælg en anden agent eller konto."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warte, bis die Nutzung zurückgesetzt wird, oder wähle einen anderen Agenten oder ein anderes Konto."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "Espera a que se restablezca su uso o elige otro agente o cuenta."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "Attendez que son utilisation soit réinitialisée, ou choisissez un autre agent ou compte."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "Attendi che l’utilizzo si azzeri o scegli un altro agente o account."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "利用枠がリセットされるのを待つか、別のエージェントまたはアカウントを選択してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "រង់ចាំការប្រើប្រាស់កំណត់ឡើងវិញ ឬជ្រើសភ្នាក់ងារ ឬគណនីផ្សេង។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "사용량이 초기화될 때까지 기다리거나 다른 에이전트나 계정을 선택하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "Vent til forbruket tilbakestilles, eller velg en annen agent eller konto."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "Poczekaj na odnowienie limitu lub wybierz innego agenta albo konto."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "Aguarde o uso ser renovado ou escolha outro agente ou conta."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "Дождитесь обновления лимита или выберите другого агента или аккаунт."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "รอให้โควตารีเซ็ต หรือเลือกเอเจนต์หรือบัญชีอื่น"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "Kullanımın sıfırlanmasını bekleyin veya başka bir ajan ya da hesap seçin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "Дочекайтеся оновлення ліміту або виберіть іншого агента чи обліковий запис."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "Chờ mức dùng được đặt lại, hoặc chọn tác tử hay tài khoản khác."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "等待其用量重置，或选择其他智能体或账户。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait for its usage to reset, or pick another agent or account."
+            "state" : "translated",
+            "value" : "等待其用量重設，或選擇其他代理或帳號。"
           }
         }
       }

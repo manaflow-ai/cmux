@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.mobile.allowIPhoneConnections.summary" : {
+      "comment" : "Settings > mobile > iPhone Connection: the one-line description under the 'Allow iPhone connections' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Let your iPhone connect to workspaces and agents on this Mac."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتيح لجهاز iPhone الاتصال بمساحات العمل والوكلاء على هذا Mac."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dozvoljava iPhoneu da se poveže s radnim prostorima i agentima na ovom Macu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lader din iPhone oprette forbindelse til arbejdsområder og agenter på denne Mac."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein iPhone darf sich mit Arbeitsbereichen und Agents auf diesem Mac verbinden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que tu iPhone se conecte a espacios de trabajo y agentes de este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet à votre iPhone de se connecter aux espaces et agents de ce Mac."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente all’iPhone di collegarsi ad aree di lavoro e agenti di questo Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone からこの Mac のワークスペースとエージェントに接続できるようにします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អនុញ្ញាតឱ្យ iPhone តភ្ជាប់ទៅកន្លែងធ្វើការ និងភ្នាក់ងារលើ Mac នេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone이 이 Mac의 작업 공간과 에이전트에 연결할 수 있게 합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lar iPhonen koble til arbeidsområder og agenter på denne Macen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone może łączyć się z obszarami roboczymi i agentami tego Maca."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que seu iPhone se conecte a espaços de trabalho e agentes deste Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone сможет подключаться к рабочим пространствам и агентам этого Mac."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ให้ iPhone เชื่อมต่อกับเวิร์กสเปซและเอเจนต์บน Mac นี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone’unuzun bu Mac’teki çalışma alanlarına ve ajanlara bağlanmasına izin verir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone зможе під’єднуватися до робочих просторів і агентів цього Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho iPhone kết nối tới không gian làm việc và tác tử trên Mac này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许你的 iPhone 连接此 Mac 上的工作区和智能体。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許你的 iPhone 連線到此 Mac 上的工作區和代理。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

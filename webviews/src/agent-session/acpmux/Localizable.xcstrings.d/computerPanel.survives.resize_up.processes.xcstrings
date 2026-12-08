@@ -5,130 +5,130 @@
       "comment" : "Survives table note.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "It grows while running."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يكبر أثناء التشغيل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Raste dok radi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den vokser, mens den kører."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Er wächst im laufenden Betrieb."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "Crece sin detenerse."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "Il grandit sans s’arrêter."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "Cresce mentre è in funzione."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "稼働したまま拡大します。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "វាធំឡើងពេលកំពុងដំណើរការ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "실행 중에 커집니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "Den vokser mens den kjører."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "Rośnie w trakcie pracy."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "Cresce sem parar."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "Увеличивается на ходу."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "ขยายขณะกำลังทำงาน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "Çalışırken büyür."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "Збільшується на ходу."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "Tăng kích thước khi đang chạy."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "运行时直接扩容。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "It grows while running."
+            "state" : "translated",
+            "value" : "執行時直接擴容。"
           }
         }
       }

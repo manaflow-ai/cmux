@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.palette.searchHistory.summary" : {
+      "comment" : "Settings > keyboard > Command Palette and Remote: the one-line description under the 'Remember palette searches' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rank frequently picked items higher in the Command Palette."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يرفع ترتيب العناصر التي تختارها كثيرًا في لوحة الأوامر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Češće birane stavke rangira više u paleti naredbi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Placerer ofte valgte elementer højere i kommandopaletten."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Häufig gewählte Einträge in der Befehlspalette weiter oben anzeigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra más arriba los elementos que eliges a menudo en la paleta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Classe plus haut les éléments souvent choisis dans la palette de commandes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra più in alto gli elementi scelti spesso nella palette."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "よく選ぶ項目をコマンドパレットで上位に表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ដាក់ធាតុដែលជ្រើសញឹកញាប់ឱ្យខ្ពស់ជាងក្នុងផ្ទាំងពាក្យបញ្ជា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령 팔레트에서 자주 고르는 항목을 위쪽에 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rangerer ofte valgte elementer høyere i kommandopaletten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Częściej wybierane elementy są wyżej w palecie poleceń."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra mais acima os itens escolhidos com frequência na paleta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Часто выбираемые элементы показываются выше в палитре команд."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จัดอันดับรายการที่เลือกบ่อยให้สูงขึ้นในแผงคำสั่ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sık seçilen öğeleri Komut Paleti’nde üst sıralara alır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Часто вибрані елементи показуються вище в палітрі команд."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xếp mục hay chọn lên cao hơn trong bảng lệnh."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在命令面板中将常选项目排在更前。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在命令面板中將常選項目排在更前。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

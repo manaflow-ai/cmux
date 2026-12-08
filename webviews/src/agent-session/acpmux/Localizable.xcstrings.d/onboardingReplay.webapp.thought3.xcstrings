@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.webapp.thought3" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Both `theme.css` and `Header.tsx` are updated cleanly. Running `bun test` to verify component rendering and dark-mode contrast ratios before summarizing."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم تحديث `theme.css` و`Header.tsx` بنجاح. أشغّل `bun test` للتحقق من عرض المكونات ونسب تباين الوضع الداكن قبل التلخيص."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` i `Header.tsx` su uredno ažurirani. Pokrećem `bun test` da provjerim prikaz komponenti i omjere kontrasta tamnog načina prije sažetka."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Både `theme.css` og `Header.tsx` er opdateret. Kører `bun test` for at tjekke komponentvisning og kontrast i mørk tilstand før opsummeringen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` und `Header.tsx` sind sauber aktualisiert. Führe `bun test` aus, um Komponenten-Rendering und Kontrastwerte im Dunkelmodus vor der Zusammenfassung zu prüfen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` y `Header.tsx` están actualizados. Ejecuto `bun test` para verificar el renderizado de componentes y el contraste del modo oscuro antes de resumir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` et `Header.tsx` sont à jour. Je lance `bun test` pour vérifier le rendu des composants et les contrastes du mode sombre avant de résumer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` e `Header.tsx` sono aggiornati. Eseguo `bun test` per verificare il rendering dei componenti e i rapporti di contrasto della modalità scura prima del riepilogo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` と `Header.tsx` の更新が完了しました。まとめる前に `bun test` を実行して、コンポーネントの描画とダークモードのコントラスト比を確認します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` និង `Header.tsx` បានធ្វើបច្ចុប្បន្នភាពរួចរាល់។ កំពុងដំណើរការ `bun test` ដើម្បីផ្ទៀងផ្ទាត់ការបង្ហាញ component និងកម្រិតពណ៌របៀបងងឹត មុនពេលសង្ខេប។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css`와 `Header.tsx`가 깔끔하게 업데이트되었습니다. 요약 전에 `bun test`를 실행해 컴포넌트 렌더링과 다크 모드 대비를 확인합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Både `theme.css` og `Header.tsx` er oppdatert. Kjører `bun test` for å sjekke komponentvisning og kontrast i mørk modus før oppsummeringen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` i `Header.tsx` są zaktualizowane. Uruchamiam `bun test`, aby sprawdzić renderowanie komponentów i kontrast trybu ciemnego przed podsumowaniem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` e `Header.tsx` foram atualizados. Executando `bun test` para verificar a renderização dos componentes e o contraste do modo escuro antes de resumir."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` и `Header.tsx` обновлены. Запускаю `bun test`, чтобы проверить отрисовку компонентов и контраст тёмной темы перед итогом."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อัปเดต `theme.css` และ `Header.tsx` เรียบร้อยแล้ว กำลังรัน `bun test` เพื่อตรวจการแสดงผลคอมโพเนนต์และคอนทราสต์ของโหมดมืดก่อนสรุป"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` ve `Header.tsx` sorunsuz güncellendi. Özetlemeden önce bileşen görüntülemesini ve karanlık mod kontrastını doğrulamak için `bun test` çalıştırıyorum."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` і `Header.tsx` оновлено. Запускаю `bun test`, щоб перевірити відображення компонентів і контраст темної теми перед підсумком."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cập nhật xong `theme.css` và `Header.tsx`. Đang chạy `bun test` để kiểm tra hiển thị thành phần và độ tương phản chế độ tối trước khi tóm tắt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` 和 `Header.tsx` 都已更新。正在运行 `bun test`，在总结前验证组件渲染和深色模式对比度。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`theme.css` 和 `Header.tsx` 都已更新。正在執行 `bun test`，在總結前驗證元件繪製和深色模式對比度。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

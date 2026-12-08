@@ -5,52 +5,52 @@
       "comment" : "Agent pane model picker refresh",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn’t refresh models"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر تحديث النماذج"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nije moguće osvježiti modele"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modeller kunne ikke opdateres"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modelle konnten nicht aktualisiert werden"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "No se pudieron actualizar los modelos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "Impossible d’actualiser les modèles"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "Impossibile aggiornare i modelli"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "មិនអាចផ្ទុកម៉ូដែលឡើងវិញបាន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "모델을 새로 고칠 수 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "Kunne ikke oppdatere modellene"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "Nie można odświeżyć modeli"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "Não foi possível atualizar os modelos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "Не удалось обновить модели"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "รีเฟรชโมเดลไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "Modeller yenilenemedi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "Не вдалося оновити моделі"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "Không làm mới được mô hình"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "无法刷新模型"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t refresh models"
+            "state" : "translated",
+            "value" : "無法重新整理模型"
           }
         }
       }

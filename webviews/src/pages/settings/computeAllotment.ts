@@ -1,4 +1,3 @@
-// l10n-allow-file: the Compute card's English copy until the backend serves it localized.
 // Settings > Team > Compute's view-model: everything the card draws, derived from the backend's
 // `AllotmentView` (cloud.allotment.get) with no React. The proposal sentence, the figure under each
 // position of the dial, the member rows (sorted, with their notes), the meter's segments and ticks
@@ -7,6 +6,7 @@
 // worded with the Cloud page's spend-cap formatter (pages/cloud/spendCap.ts).
 import { day, usd } from "../cloud/spendCap";
 import { intl } from "../../ui/intl";
+import { t } from "./strings";
 import type { AllotmentPosition, AllotmentReason, AllotmentView, ChiefTier, MemberUse, PersonHoldSeconds } from "./ops";
 
 /** The Labs switch that mounts the card in Settings > Cloud (schemas/settings/source/labs.json);
@@ -37,13 +37,10 @@ export function holdModel(view: AllotmentView): ComputeModel["hold"] {
     seconds,
     options: HOLD_CHOICES.map((choice) => ({
       seconds: choice,
-      label: choice === null ? "Off" : `${choice / 60} min`,
+      label: choice === null ? t("settingsPage.compute.holdOff") : t("settingsPage.compute.holdMinutes", choice / 60),
       selected: choice === seconds,
     })),
-    line:
-      seconds === null
-        ? "Machines pause when idle and wake on the next message."
-        : `A machine someone is chatting on stays ready for ${seconds / 60} minutes after each reply. Agents' machines still pause when idle.`,
+    line: seconds === null ? t("settingsPage.compute.holdLineOff") : t("settingsPage.compute.holdLineOn", seconds / 60),
   };
 }
 
@@ -133,10 +130,15 @@ export type ComputeModel = {
   };
 };
 
-const TIER_NAMES: Record<ChiefTier, string> = { standard: "Standard", plus: "Chief Plus", max: "Chief Max" };
-const LABELS: Record<AllotmentPosition, string> = { down: "Scale down", hold: "Hold", up: "Scale up" };
-
-const times = (count: number) => (count === 1 ? "once" : `${count} times`);
+/** A Chief tier's name: Chief Plus and Chief Max are product names, never translated. */
+const tierName = (tier: ChiefTier) =>
+  tier === "plus" ? "Chief Plus" : tier === "max" ? "Chief Max" : t("settingsPage.compute.tierStandard");
+/** Each dial position's button, a catalog key read when the model is made. */
+const LABELS: Record<AllotmentPosition, string> = {
+  down: "settingsPage.compute.scaleDown",
+  hold: "settingsPage.compute.hold",
+  up: "settingsPage.compute.scaleUp",
+};
 
 /** The members in the card's order: most used in the last 14 days first, then this month, then by name. */
 export function sortedMembers(members: readonly MemberUse[]): MemberUse[] {
@@ -156,13 +158,47 @@ export function isEmpty(view: AllotmentView): boolean {
 }
 
 function changeText(micros: number, language: string, auto: boolean, position: AllotmentPosition): string {
-  if (micros === 0) return "no change";
+  if (micros === 0) return t("settingsPage.compute.change.none");
   const amount = money(Math.abs(micros), language);
   if (auto)
     return position === "up"
-      ? `Auto scales up, adding ${amount} a month`
-      : `Auto scales down, saving ${amount} a month`;
-  return micros > 0 ? `costs ${amount} a month` : `saves ${amount} a month`;
+      ? t("settingsPage.compute.change.autoUp", amount)
+      : t("settingsPage.compute.change.autoDown", amount);
+  return micros > 0 ? t("settingsPage.compute.change.costs", amount) : t("settingsPage.compute.change.saves", amount);
+}
+
+type ScalingKeys = Record<"up" | "down", Record<"none" | "costs" | "saves", string>>;
+const SCALING: ScalingKeys = {
+  up: {
+    none: "settingsPage.compute.scaling.upNone",
+    costs: "settingsPage.compute.scaling.upCosts",
+    saves: "settingsPage.compute.scaling.upSaves",
+  },
+  down: {
+    none: "settingsPage.compute.scaling.downNone",
+    costs: "settingsPage.compute.scaling.downCosts",
+    saves: "settingsPage.compute.scaling.downSaves",
+  },
+};
+const REASON_SCALING: ScalingKeys = {
+  up: {
+    none: "settingsPage.compute.reasonScaling.upNone",
+    costs: "settingsPage.compute.reasonScaling.upCosts",
+    saves: "settingsPage.compute.reasonScaling.upSaves",
+  },
+  down: {
+    none: "settingsPage.compute.reasonScaling.downNone",
+    costs: "settingsPage.compute.reasonScaling.downCosts",
+    saves: "settingsPage.compute.reasonScaling.downSaves",
+  },
+};
+
+/** "scaling up costs $40 a month" (`capital`: "Scaling up ..." to start a sentence): one whole clause
+ * per position and change, so a language words each its own way. */
+function scalingText(micros: number, language: string, position: AllotmentPosition, capital = false): string {
+  const kind = micros === 0 ? "none" : micros > 0 ? "costs" : "saves";
+  const keys = capital ? REASON_SCALING : SCALING;
+  return t(keys[position === "up" ? "up" : "down"][kind], money(Math.abs(micros), language));
 }
 
 /** What a reason says on its own, without the cost ("Austin passed the allotment 4 times"). */
@@ -170,14 +206,19 @@ function cause(reason: AllotmentReason, seats: number, language: string, name: (
   switch (reason.kind) {
     case "unused":
       return reason.members.length === 1
-        ? `${name(reason.members[0])} used nothing in ${DAYS} days`
-        : `${reason.members.length} of ${seats} members used nothing in ${DAYS} days`;
+        ? t("settingsPage.compute.cause.unusedOne", DAYS, name(reason.members[0]))
+        : t("settingsPage.compute.cause.unusedSome", seats, reason.members.length, DAYS);
     case "over":
-      return `${name(reason.member)} passed the allotment ${times(reason.count)}`;
+      return t("settingsPage.compute.cause.over", reason.count, name(reason.member));
     case "runaway":
-      return `${name(reason.member)} is using ${money(reason.rate_micros_h, language)} an hour`;
+      return t("settingsPage.compute.cause.runaway", name(reason.member), money(reason.rate_micros_h, language));
     case "tier":
-      return `${name(reason.member)} could use ${TIER_NAMES[reason.to]}: +${money(reason.costs_micros, language)} a month`;
+      return t(
+        "settingsPage.compute.cause.tier",
+        name(reason.member),
+        tierName(reason.to),
+        money(reason.costs_micros, language),
+      );
   }
 }
 
@@ -193,36 +234,43 @@ const acceptOf = (reason: AllotmentReason): AllotmentPosition | null =>
 export function proposalSentence(view: AllotmentView, language: string): string {
   const { decision, allotment } = view;
   const seats = decision.members.length;
-  if (isEmpty(view))
-    return `No one has used Cloud yet. ${seats} seats include ${money(seats * SEAT_MICROS, language)} a month. Nothing to decide.`;
+  if (isEmpty(view)) return t("settingsPage.compute.sentence.empty", seats, money(seats * SEAT_MICROS, language));
   const snoozed = allotment?.snoozed_until != null && allotment.snoozed_until > view.as_of;
   if (decision.position === "hold")
     return snoozed
-      ? `Holding at ${money(decision.allot_micros, language)} until ${day(allotment.snoozed_until!, language)}. Nothing to decide.`
-      : "Usage fits the allotment. Nothing to decide.";
+      ? t(
+          "settingsPage.compute.sentence.snoozed",
+          money(decision.allot_micros, language),
+          day(allotment.snoozed_until!, language),
+        )
+      : t("settingsPage.compute.sentence.fits");
   const reason = decision.reasons.find((candidate) => drives(candidate, decision.position));
   const why = reason
     ? cause(reason, seats, language, (member) => memberName(view, member))
-    : `This month is on track for ${money(decision.forecast_micros, language)} of ${money(decision.allot_micros, language)}`;
+    : t(
+        "settingsPage.compute.cause.onTrack",
+        money(decision.forecast_micros, language),
+        money(decision.allot_micros, language),
+      );
   const auto = allotment?.mode === "auto";
   const change = monthlyChange(view, decision.to_commit_micros);
   const what = auto
     ? changeText(change, language, true, decision.position)
-    : `scaling ${decision.position} ${changeText(change, language, false, decision.position)}`;
-  return `${why}: ${what}.`;
+    : scalingText(change, language, decision.position);
+  return t("settingsPage.compute.sentence.proposal", why, what);
 }
 
 function rowNote(row: MemberUse, reasons: readonly AllotmentReason[], language: string): string {
   const notes: string[] = [];
-  if (row.over_share14 > 0) notes.push(`passed allotment ${row.over_share14}x`);
+  if (row.over_share14 > 0) notes.push(t("settingsPage.compute.note.over", row.over_share14));
   for (const reason of reasons) {
     if (reason.kind === "runaway" && reason.member === row.member)
-      notes.push(`${money(reason.rate_micros_h, language)} an hour now`);
+      notes.push(t("settingsPage.compute.note.runaway", money(reason.rate_micros_h, language)));
     if (reason.kind === "tier" && reason.member === row.member)
-      notes.push(`could use ${TIER_NAMES[reason.to]}: +${money(reason.costs_micros, language)}`);
+      notes.push(t("settingsPage.compute.note.tier", tierName(reason.to), money(reason.costs_micros, language)));
   }
-  if (row.usd14_micros === 0) notes.push("unused");
-  return notes.join(", ");
+  if (row.usd14_micros === 0) notes.push(t("settingsPage.compute.note.unused"));
+  return notes.join(t("settingsPage.compute.note.separator"));
 }
 
 const percent = (fraction: number) => `${Math.round(fraction * 100)}%`;
@@ -239,9 +287,9 @@ export function computeModel(view: AllotmentView, language: string): ComputeMode
     const allotMicros = decision.allot_micros - commit + target;
     return {
       position,
-      label: LABELS[position],
+      label: t(LABELS[position]),
       allotMicros,
-      figure: `${money(allotMicros, language)} a month`,
+      figure: t("settingsPage.compute.perMonth", money(allotMicros, language)),
       change: changeText(monthlyChange(view, target), language, false, position),
       proposed: position === proposed,
       disabled: empty || (position !== "hold" && target === commit),
@@ -253,7 +301,10 @@ export function computeModel(view: AllotmentView, language: string): ComputeMode
   const rows = members.map((row): MemberRow => ({
     member: row.member,
     name: name(row.member),
-    detail: `${row.active_days14} of ${DAYS} days${row.tier === "standard" ? "" : `, ${TIER_NAMES[row.tier]}`}`,
+    detail:
+      row.tier === "standard"
+        ? t("settingsPage.compute.detail", DAYS, row.active_days14)
+        : t("settingsPage.compute.detailTier", DAYS, row.active_days14, tierName(row.tier)),
     month: money(row.month_micros, language),
     share: percent(row.month_micros / allot),
     note: rowNote(row, decision.reasons, language),
@@ -270,24 +321,30 @@ export function computeModel(view: AllotmentView, language: string): ComputeMode
     options,
     rows,
     spares: {
-      member: "Warm spares",
-      detail: "ours",
+      member: t("settingsPage.compute.spares"),
+      detail: t("settingsPage.compute.sparesDetail"),
       month: money(0, language),
-      note: "not counted against the allotment",
+      note: t("settingsPage.compute.sparesNote"),
     },
-    holdLine: `Holding at ${money(decision.allot_micros, language)}, Auto ${auto ? "on" : "off"}`,
+    holdLine: t(
+      auto ? "settingsPage.compute.holdingAutoOn" : "settingsPage.compute.holdingAutoOff",
+      money(decision.allot_micros, language),
+    ),
     hardCap:
-      cap === null
-        ? "No hard cap. Set one under Spending cap on the Cloud page."
-        : `Hard cap: ${money(cap, language)} a month. Change it under Spending cap on the Cloud page.`,
+      cap === null ? t("settingsPage.compute.hardCapNone") : t("settingsPage.compute.hardCapSet", money(cap, language)),
     hold: holdModel(view),
     reasons: decision.reasons.map((reason, index): ReasonCard => {
       const accept = acceptOf(reason);
-      const change = accept ? changeText(monthlyChange(view, commitFor(view, accept)), language, false, accept) : "";
-      const then = accept ? ` Scaling ${accept} ${change}.` : "";
+      const said = cause(reason, members.length, language, name);
       return {
         key: `${reason.kind}-${index}`,
-        text: `${cause(reason, members.length, language, name)}.${then}`,
+        text: accept
+          ? t(
+              "settingsPage.compute.reasonThen",
+              said,
+              scalingText(monthlyChange(view, commitFor(view, accept)), language, accept, true),
+            )
+          : t("settingsPage.compute.reason", said),
         accept,
       };
     }),
@@ -302,8 +359,8 @@ export function computeModel(view: AllotmentView, language: string): ComputeMode
         })),
       allot: decision.allot_micros / scale,
       cap: cap === null ? null : cap / scale,
-      allotLabel: `Allotment ${money(decision.allot_micros, language)}`,
-      capLabel: cap === null ? null : `Hard cap ${money(cap, language)}`,
+      allotLabel: t("settingsPage.compute.allotmentAmount", money(decision.allot_micros, language)),
+      capLabel: cap === null ? null : t("settingsPage.compute.hardCapAmount", money(cap, language)),
     },
   };
 }

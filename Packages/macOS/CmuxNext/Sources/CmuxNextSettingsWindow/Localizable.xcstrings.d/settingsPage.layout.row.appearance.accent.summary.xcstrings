@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.appearance.accent.summary" : {
+      "comment" : "Settings > appearance > Theme: the one-line description under the 'Accent color' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unified highlight color for selections, toggles, focus rings and active controls."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لون تمييز موحّد للتحديدات ومفاتيح التبديل وحلقات التركيز وعناصر التحكم النشطة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jedinstvena boja za odabire, prekidače, prstenove fokusa i aktivne kontrole."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fælles fremhævningsfarve til markeringer, kontakter, fokusringe og aktive betjeningselementer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einheitliche Hervorhebungsfarbe für Auswahlen, Schalter, Fokusringe und aktive Steuerelemente."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Color único para selecciones, interruptores, anillos de foco y controles activos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couleur unique pour les sélections, interrupteurs, contours de focus et commandes actives."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colore unico per selezioni, interruttori, anelli di focus e controlli attivi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択範囲、スイッチ、フォーカスリング、アクティブなコントロールに共通で使う強調色。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ពណ៌សង្កត់រួមសម្រាប់ការជ្រើសរើស កុងតាក់ រង្វង់ផ្ដោត និងការគ្រប់គ្រងសកម្ម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택 영역, 토글, 포커스 링, 활성 컨트롤에 공통으로 쓰이는 강조 색상입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Felles uthevingsfarge for markeringer, brytere, fokusringer og aktive kontroller."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeden kolor zaznaczeń, przełączników, pierścieni fokusu i aktywnych elementów."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cor única para seleções, chaves, anéis de foco e controles ativos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Единый цвет выделения, переключателей, колец фокуса и активных элементов."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สีเน้นเดียวกันสำหรับส่วนที่เลือก สวิตช์ วงโฟกัส และตัวควบคุมที่ใช้งานอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seçimler, anahtarlar, odak halkaları ve etkin denetimler için ortak vurgu rengi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Єдиний колір виділення, перемикачів, кілець фокуса й активних елементів."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Màu nhấn chung cho vùng chọn, công tắc, vòng tiêu điểm và điều khiển đang hoạt động."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用于选中内容、开关、焦点环和活跃控件的统一高亮色。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用於選取內容、開關、焦點環和使用中控制項的統一強調色。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

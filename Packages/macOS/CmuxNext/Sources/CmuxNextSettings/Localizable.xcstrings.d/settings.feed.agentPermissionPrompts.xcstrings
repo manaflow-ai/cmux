@@ -10,123 +10,123 @@
             "value" : "Send Agent Permission Requests to the Feed"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إرسال طلبات أذونات الوكلاء إلى الموجز"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šalji zahtjeve agenata za dozvole u feed"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send agenters anmodninger om tilladelse til feedet"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Berechtigungsanfragen von Agenten an den Feed senden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar solicitudes de permiso de agentes al feed"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyer les demandes d’autorisation des agents au flux"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invia le richieste di autorizzazione degli agenti al feed"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "エージェントの許可リクエストをフィードに送信"
           }
         },
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Send Agent Permission Requests to the Feed"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Send Agent Permission Requests to the Feed"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Send Agent Permission Requests to the Feed"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Berechtigungsanfragen von Agenten an den Feed senden"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enviar solicitudes de permiso de agentes al feed"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Envoyer les demandes d’autorisation des agents au flux"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Invia le richieste di autorizzazione degli agenti al feed"
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Send Agent Permission Requests to the Feed"
+            "state" : "translated",
+            "value" : "ផ្ញើសំណើសិទ្ធិរបស់ភ្នាក់ងារទៅមតិព័ត៌មាន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "에이전트 권한 요청을 피드로 보내기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Send Agent Permission Requests to the Feed"
+            "state" : "translated",
+            "value" : "Send agentenes tillatelsesforespørsler til feeden"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Send Agent Permission Requests to the Feed"
+            "state" : "translated",
+            "value" : "Wysyłaj prośby agentów o uprawnienia do kanału"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Enviar solicitações de permissão dos agentes ao feed"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Отправлять запросы разрешений агентов в ленту"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Send Agent Permission Requests to the Feed"
+            "state" : "translated",
+            "value" : "ส่งคำขอสิทธิ์ของเอเจนต์ไปยังฟีด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Send Agent Permission Requests to the Feed"
+            "state" : "translated",
+            "value" : "Ajan izin isteklerini akışa gönder"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Send Agent Permission Requests to the Feed"
+            "state" : "translated",
+            "value" : "Надсилати запити агентів на дозволи до стрічки"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Send Agent Permission Requests to the Feed"
+            "state" : "translated",
+            "value" : "Gửi yêu cầu cấp quyền của tác tử tới bảng tin"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "将代理权限请求发送到动态"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "將代理權限請求傳送到動態"
           }
         }

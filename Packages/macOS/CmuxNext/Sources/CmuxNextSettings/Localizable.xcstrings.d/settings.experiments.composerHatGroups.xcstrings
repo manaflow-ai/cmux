@@ -5,130 +5,130 @@
       "comment" : "Settings > Experimental row title: the composer hat groups subagents and background tasks.",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Composer Hat: Two Groups"
+          }
+        },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "قبعة المحرر: مجموعتان"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Kapa uređivača: dvije grupe"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Editorhat: to grupper"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Composer-Leiste: zwei Gruppen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Barra del editor: dos grupos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Bandeau du compositeur : deux groupes"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Barra del compositore: due gruppi"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "コンポーザーのハット: 2 グループ"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "មួករបស់ប្រអប់សរសេរ៖ ពីរក្រុម"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "작성기 상단 바: 두 그룹"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Skriverens topplinje: to grupper"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Pasek kompozytora: dwie grupy"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Barra do compositor: dois grupos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Панель над полем ввода: две группы"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "แถบเหนือช่องเขียน: สองกลุ่ม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Oluşturucu şeridi: iki grup"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Панель над полем введення: дві групи"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "Thanh trên khung soạn: hai nhóm"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "输入框顶栏：两组"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Composer Hat: Two Groups"
+            "state" : "translated",
+            "value" : "輸入框頂列：兩組"
           }
         }
       }

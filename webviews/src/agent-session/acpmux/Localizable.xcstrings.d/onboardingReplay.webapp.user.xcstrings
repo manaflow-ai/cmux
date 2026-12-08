@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.webapp.user" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add dark mode support across the dashboard and verify contrast in the live browser."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أضف دعم الوضع الداكن في لوحة المعلومات بالكامل وتحقق من التباين في المتصفح المباشر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj podršku za tamni način na cijeloj kontrolnoj tabli i provjeri kontrast u pregledniku uživo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilføj mørk tilstand i hele dashboardet, og tjek kontrasten i browseren."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Füge Dunkelmodus im gesamten Dashboard hinzu und prüfe den Kontrast im Live-Browser."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añade el modo oscuro en todo el panel y verifica el contraste en el navegador."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajoute le mode sombre à tout le tableau de bord et vérifie le contraste dans le navigateur."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi la modalità scura in tutta la dashboard e verifica il contrasto nel browser."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダッシュボード全体にダークモードを追加して、ライブブラウザでコントラストを確認して。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បន្ថែមរបៀបងងឹតទូទាំងផ្ទាំងគ្រប់គ្រង ហើយពិនិត្យកម្រិតពណ៌ក្នុងកម្មវិធីរុករក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대시보드 전체에 다크 모드를 추가하고 라이브 브라우저에서 대비를 확인해 줘."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legg til mørk modus i hele dashbordet, og sjekk kontrasten i nettleseren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj tryb ciemny w całym panelu i sprawdź kontrast w przeglądarce."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicione o modo escuro em todo o painel e verifique o contraste no navegador."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавь тёмную тему для всей панели и проверь контраст в браузере."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เพิ่มโหมดมืดทั่วทั้งแดชบอร์ด แล้วตรวจคอนทราสต์ในเบราว์เซอร์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Panonun tamamına karanlık mod ekle ve kontrastı canlı tarayıcıda doğrula."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додай темну тему для всієї панелі й перевір контраст у браузері."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thêm chế độ tối cho toàn bộ bảng điều khiển và kiểm tra độ tương phản trong trình duyệt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为整个仪表盘添加深色模式，并在实时浏览器中检查对比度。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為整個儀表板加入深色模式，並在即時瀏覽器中檢查對比度。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

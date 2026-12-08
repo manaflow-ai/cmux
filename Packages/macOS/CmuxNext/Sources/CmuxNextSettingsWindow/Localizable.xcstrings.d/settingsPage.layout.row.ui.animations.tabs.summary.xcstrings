@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.ui.animations.tabs.summary" : {
+      "comment" : "Settings > appearance > Motion: the one-line description under the 'Animate Tabs' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabs grow, shrink and slide as they open, close and move."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تكبر علامات التبويب وتصغر وتنزلق عند فتحها وإغلاقها ونقلها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kartice rastu, smanjuju se i klize kad se otvore, zatvore i pomaknu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faner vokser, krymper og glider, når de åbnes, lukkes og flyttes."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabs wachsen, schrumpfen und gleiten beim Öffnen, Schließen und Verschieben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las pestañas crecen, se encogen y se deslizan al abrirse, cerrarse y moverse."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les onglets grandissent, rétrécissent et glissent quand ils s’ouvrent, se ferment et bougent."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le schede crescono, si restringono e scorrono quando si aprono, si chiudono e si spostano."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タブを開く、閉じる、移動するときに、伸縮やスライドで表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្ទាំងរីក រួម និងរំកិលនៅពេលបើក បិទ និងផ្លាស់ទី។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "탭을 열고, 닫고, 옮길 때 커지고 줄어들며 미끄러집니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faner vokser, krymper og glir når de åpnes, lukkes og flyttes."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karty rosną, kurczą się i przesuwają przy otwieraniu, zamykaniu i przenoszeniu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As abas crescem, encolhem e deslizam ao abrir, fechar e mover."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вкладки растут, сжимаются и скользят при открытии, закрытии и перемещении."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แท็บจะขยาย หด และเลื่อนเมื่อเปิด ปิด และย้าย"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sekmeler açılırken, kapanırken ve taşınırken büyür, küçülür ve kayar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вкладки ростуть, стискаються й ковзають під час відкриття, закриття й переміщення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thẻ phóng to, thu nhỏ và trượt khi mở, đóng và di chuyển."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标签页在打开、关闭和移动时伸缩并滑动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分頁在開啟、關閉和移動時伸縮並滑動。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

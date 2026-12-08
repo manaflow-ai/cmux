@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.display.streaming.summary" : {
+      "comment" : "Settings > chat > Display and Layout: the one-line description under the 'Reply streaming' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Control how agent replies appear as text arrives."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحكّم في طريقة ظهور ردود الوكيل أثناء وصول النص."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odredite kako se odgovori agenta pojavljuju dok tekst stiže."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Styr, hvordan agentsvar vises, efterhånden som teksten kommer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legt fest, wie Agent-Antworten erscheinen, während der Text eintrifft."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controla cómo aparecen las respuestas del agente a medida que llega el texto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réglez l’affichage des réponses de l’agent à mesure que le texte arrive."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stabilisci come appaiono le risposte dell’agente man mano che arriva il testo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキストが届くにつれて、エージェントの返信をどう表示するかを設定します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "គ្រប់គ្រងរបៀបដែលចម្លើយភ្នាក់ងារបង្ហាញ ពេលអត្ថបទមកដល់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트가 도착할 때 에이전트 응답이 표시되는 방식을 조절합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Styr hvordan agentsvar vises etter hvert som teksten kommer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Określ, jak pojawiają się odpowiedzi agenta, gdy napływa tekst."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controle como as respostas do agente aparecem à medida que o texto chega."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Как отображаются ответы агента по мере поступления текста."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ควบคุมวิธีแสดงคำตอบของเอเจนต์ขณะข้อความเข้ามา"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metin geldikçe ajan yanıtlarının nasıl görüneceğini denetleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Як відображаються відповіді агента в міру надходження тексту."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Điều chỉnh cách phản hồi của tác tử xuất hiện khi văn bản đến."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制文本到达时智能体回复的呈现方式。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制文字送達時代理回覆的呈現方式。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.notifications.sounds.events.needsInput.summary" : {
+      "comment" : "Settings > notifications > Sounds: the one-line description under the 'Needs input sound' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sound played when an agent asks a question or requests approval."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الصوت الذي يُشغَّل عندما يطرح الوكيل سؤالًا أو يطلب موافقة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zvuk koji se pušta kada agent postavi pitanje ili zatraži odobrenje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lyd, der afspilles, når en agent stiller et spørgsmål eller beder om godkendelse."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ton, der abgespielt wird, wenn ein Agent eine Frage stellt oder um Freigabe bittet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sonido que se reproduce cuando un agente pregunta o pide aprobación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Son joué quand un agent pose une question ou demande une approbation."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suono riprodotto quando un agente fa una domanda o chiede approvazione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが質問したり承認を求めたりしたときに鳴るサウンドです。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "សំឡេងដែលចាក់ពេលភ្នាក់ងារសួរសំណួរ ឬសុំការយល់ព្រម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 질문하거나 승인을 요청하면 재생되는 사운드입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lyd som spilles når en agent stiller et spørsmål eller ber om godkjenning."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dźwięk, gdy agent zadaje pytanie lub prosi o zgodę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Som tocado quando um agente faz uma pergunta ou pede aprovação."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Звук, когда агент задаёт вопрос или просит подтверждения."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เสียงที่เล่นเมื่อเอเจนต์ถามคำถามหรือขออนุมัติ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir ajan soru sorduğunda veya onay istediğinde çalan ses."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Звук, коли агент ставить запитання або просить підтвердження."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Âm thanh phát khi tác tử đặt câu hỏi hoặc xin phê duyệt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体提问或请求批准时播放的声音。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理提問或請求核准時播放的聲音。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

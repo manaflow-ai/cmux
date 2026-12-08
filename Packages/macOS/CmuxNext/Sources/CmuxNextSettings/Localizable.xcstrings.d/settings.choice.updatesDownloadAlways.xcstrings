@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "التنزيل دائمًا"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Uvijek preuzmi"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Hent altid"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Immer laden"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Descargar siempre"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Toujours télécharger"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Scarica sempre"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "ទាញយកជានិច្ច"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "항상 다운로드"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Last alltid ned"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Zawsze pobieraj"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Sempre baixar"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Всегда загружать"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "ดาวน์โหลดเสมอ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Her zaman indir"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Завжди завантажувати"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "Luôn tải xuống"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "始终下载"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Always Download"
+            "state" : "translated",
+            "value" : "一律下載"
           }
         }
       }

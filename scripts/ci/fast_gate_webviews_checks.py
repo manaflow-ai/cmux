@@ -68,6 +68,7 @@ CHECKS = (
     "typecheck",
     "check:catalog-keys",
     "check:catalog-unused",
+    "check:web-literals",
     "check:popup-hover-reveals",
     "check:surface-bypass",
     "check:status-outside-dot",
@@ -101,6 +102,7 @@ CHECK_CLASSES = {
     "typecheck": ("blocks", "#32056's TS2448 broke every agent pane and was published 2026-11-02"),
     "check:catalog-keys": LINT,
     "check:catalog-unused": LINT,
+    "check:web-literals": ("blocks", "with the app in Japanese, Settings, the composer and the chat showed English that no catalog held, 2026-12-07"),
     "check:popup-hover-reveals": LINT,
     "check:surface-bypass": LINT,
     "check:status-outside-dot": LINT,
@@ -118,6 +120,7 @@ NEW_CHECK_SCRIPTS = {
     "check:bundle-matrix": "../scripts/ci/web-bundle-matrix.sh",
     "check:refresh-exports": "scripts/check-refresh-exports.mjs",
     "check:stable-ref-reads": "scripts/check-stable-ref-reads.mjs",
+    "check:web-literals": "../scripts/cmux-next/check-web-literals.mjs",
 }
 ADVISORY_EXCERPT = 40  # findings per check in the advisory report; the run log holds them all
 # A typecheck red only in files the app never ships (benches, tests, galleries, the dev server, scripts) says

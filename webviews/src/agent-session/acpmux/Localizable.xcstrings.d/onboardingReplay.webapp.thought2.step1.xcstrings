@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.webapp.thought2.step1" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Add `@media (prefers-color-scheme: dark)` overrides for `--surface` ({surface}), `--text-primary` ({text}, 16.4:1 contrast), and `--border-subtle` ({border})."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. إضافة تجاوزات `@media (prefers-color-scheme: dark)` لـ `--surface` ({surface}) و`--text-primary` ({text}، تباين 16.4:1) و`--border-subtle` ({border})."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Dodati `@media (prefers-color-scheme: dark)` vrijednosti za `--surface` ({surface}), `--text-primary` ({text}, kontrast 16.4:1) i `--border-subtle` ({border})."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Tilføj `@media (prefers-color-scheme: dark)`-tilsidesættelser for `--surface` ({surface}), `--text-primary` ({text}, kontrast 16.4:1) og `--border-subtle` ({border})."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. `@media (prefers-color-scheme: dark)`-Überschreibungen für `--surface` ({surface}), `--text-primary` ({text}, Kontrast 16.4:1) und `--border-subtle` ({border}) hinzufügen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Añadir sobrescrituras `@media (prefers-color-scheme: dark)` para `--surface` ({surface}), `--text-primary` ({text}, contraste 16.4:1) y `--border-subtle` ({border})."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Ajouter des surcharges `@media (prefers-color-scheme: dark)` pour `--surface` ({surface}), `--text-primary` ({text}, contraste 16.4:1) et `--border-subtle` ({border})."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Aggiungere override `@media (prefers-color-scheme: dark)` per `--surface` ({surface}), `--text-primary` ({text}, contrasto 16.4:1) e `--border-subtle` ({border})."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. `--surface`（{surface}）、`--text-primary`（{text}、コントラスト 16.4:1）、`--border-subtle`（{border}）に `@media (prefers-color-scheme: dark)` の上書きを追加。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. បន្ថែមការជំនួស `@media (prefers-color-scheme: dark)` សម្រាប់ `--surface` ({surface}), `--text-primary` ({text}, កម្រិតពណ៌ 16.4:1) និង `--border-subtle` ({border})។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. `--surface`({surface}), `--text-primary`({text}, 대비 16.4:1), `--border-subtle`({border})에 `@media (prefers-color-scheme: dark)` 재정의 추가."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Legg til `@media (prefers-color-scheme: dark)`-overstyringer for `--surface` ({surface}), `--text-primary` ({text}, kontrast 16.4:1) og `--border-subtle` ({border})."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Dodać nadpisania `@media (prefers-color-scheme: dark)` dla `--surface` ({surface}), `--text-primary` ({text}, kontrast 16.4:1) i `--border-subtle` ({border})."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Adicionar substituições `@media (prefers-color-scheme: dark)` para `--surface` ({surface}), `--text-primary` ({text}, contraste 16.4:1) e `--border-subtle` ({border})."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Добавить переопределения `@media (prefers-color-scheme: dark)` для `--surface` ({surface}), `--text-primary` ({text}, контраст 16.4:1) и `--border-subtle` ({border})."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. เพิ่มการแทนที่ `@media (prefers-color-scheme: dark)` สำหรับ `--surface` ({surface}), `--text-primary` ({text}, คอนทราสต์ 16.4:1) และ `--border-subtle` ({border})"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. `--surface` ({surface}), `--text-primary` ({text}, 16.4:1 kontrast) ve `--border-subtle` ({border}) için `@media (prefers-color-scheme: dark)` geçersiz kılmaları ekle."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Додати перевизначення `@media (prefers-color-scheme: dark)` для `--surface` ({surface}), `--text-primary` ({text}, контраст 16.4:1) і `--border-subtle` ({border})."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Thêm ghi đè `@media (prefers-color-scheme: dark)` cho `--surface` ({surface}), `--text-primary` ({text}, tương phản 16.4:1) và `--border-subtle` ({border})."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. 为 `--surface`（{surface}）、`--text-primary`（{text}，对比度 16.4:1）和 `--border-subtle`（{border}）添加 `@media (prefers-color-scheme: dark)` 覆盖。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. 為 `--surface`（{surface}）、`--text-primary`（{text}，對比度 16.4:1）和 `--border-subtle`（{border}）加入 `@media (prefers-color-scheme: dark)` 覆寫。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

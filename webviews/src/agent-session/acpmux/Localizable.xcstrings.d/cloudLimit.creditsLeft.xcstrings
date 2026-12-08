@@ -5,52 +5,52 @@
       "comment" : "On a Cloud limit card: how many bought credits the team has left ({credits} is a whole number).",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{credits} credits left."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتبقى {credits} رصيد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preostalo kredita: {credits}."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{credits} kreditter tilbage."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch {credits} Guthaben."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "Quedan {credits} créditos."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "Il reste {credits} crédits."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "Restano {credits} crediti."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "នៅសល់ {credits} ក្រេឌីត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "크레딧 {credits} 남음."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "{credits} kreditter igjen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "Pozostało kredytów: {credits}."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "Restam {credits} créditos."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "Осталось кредитов: {credits}."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "เหลือ {credits} เครดิต"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "{credits} kredi kaldı."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "Залишилось кредитів: {credits}."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "Còn {credits} tín dụng."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "剩余 {credits} 点。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} credits left."
+            "state" : "translated",
+            "value" : "剩餘 {credits} 點。"
           }
         }
       }

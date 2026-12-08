@@ -5,52 +5,52 @@
       "comment" : "A button on a Cloud limit card: opens Settings > Cloud to connect the person's own model login.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{percent} used"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استُخدم {percent}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iskorišteno {percent}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{percent} brugt"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{percent} verbraucht"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "{percent} usado"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "{percent} utilisé"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "{percent} usato"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "បានប្រើ {percent}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "{percent} 사용"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "{percent} brukt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "Wykorzystano {percent}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "{percent} usado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "Использовано {percent}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "ใช้ไป {percent}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "{percent} kullanıldı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "Використано {percent}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "Đã dùng {percent}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "已使用 {percent}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{percent} used"
+            "state" : "translated",
+            "value" : "已使用 {percent}"
           }
         }
       }

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.cloud.useMyGitHubLogin.summary" : {
+      "comment" : "Settings > cloud > Cloud Workspaces: the one-line description under the 'Proxy GitHub login from this Mac' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proxy each Cloud chat's repo via this Mac's gh login; your token stays local."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمرّر مستودع كل محادثة سحابية عبر تسجيل دخول gh على هذا Mac؛ يبقى رمزك محليًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repozitorij svakog chata u oblaku ide preko gh prijave ovog Maca; vaš token ostaje lokalno."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hver cloudchats repository går via gh-login på denne Mac; dit token forbliver lokalt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leitet das Repository jedes Cloud-Chats über die gh-Anmeldung dieses Macs; dein Token bleibt lokal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El repositorio de cada chat en la nube usa la sesión gh de este Mac; tu token se queda en local."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le dépôt de chaque conversation cloud passe par la connexion gh de ce Mac ; le jeton reste local."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il repository di ogni chat cloud passa per il login gh di questo Mac; il token resta in locale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "各クラウドチャットのリポジトリにこの Mac の gh ログインを中継して使います。トークンはこの Mac から出ません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បញ្ជូនឃ្លាំងនៃការជជែកពពកនីមួយៗតាមការចូល gh របស់ Mac នេះ; តូខឹនរបស់អ្នកនៅក្នុងម៉ាស៊ីន។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "각 클라우드 채팅의 저장소를 이 Mac의 gh 로그인으로 중계합니다. 토큰은 로컬에 남습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hver skychats depot går via gh-påloggingen på denne Macen; tokenet blir lokalt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repozytorium każdego czatu w chmurze działa przez logowanie gh na tym Macu; token zostaje lokalnie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acessa o repositório de cada chat na nuvem pelo login gh deste Mac; seu token fica local."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Доступ к репозиторию каждого облачного чата идёт через вход gh на этом Mac; токен остаётся локально."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ส่งการเข้าถึงรีโพของแต่ละแชทคลาวด์ผ่านการเข้าสู่ระบบ gh ของ Mac นี้ โทเค็นของคุณจะอยู่ในเครื่อง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Her bulut sohbetinin deposuna bu Mac’in gh oturumu üzerinden erişilir; belirteciniz yerelde kalır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Репозиторій кожного хмарного чату працює через вхід gh на цьому Mac; токен лишається локально."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kho mã của mỗi cuộc trò chuyện đám mây dùng đăng nhập gh của Mac này; mã thông báo vẫn ở máy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过此 Mac 的 gh 登录为每个云端聊天的代码库代理访问；你的令牌保留在本地。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "透過此 Mac 的 gh 登入為每個雲端聊天的儲存庫代理存取；你的權杖保留在本機。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

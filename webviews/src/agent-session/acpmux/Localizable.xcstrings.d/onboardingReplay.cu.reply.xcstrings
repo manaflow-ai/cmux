@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.cu.reply" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verified dark mode on `localhost:5173` with Browser Use: switched Light to Dark, checked token contrast (**16.4:1 AAA**), confirmed interactive checks, and approved the build."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم التحقق من الوضع الداكن على `localhost:5173` باستخدام Browser Use: التبديل من الفاتح إلى الداكن، وفحص تباين الرموز (**16.4:1 AAA**)، وتأكيد الفحوص التفاعلية، واعتماد الإصدار."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provjeren tamni način na `localhost:5173` uz Browser Use: prebačeno sa svijetlog na tamni, provjeren kontrast tokena (**16.4:1 AAA**), potvrđene interaktivne provjere i odobren build."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekræftede mørk tilstand på `localhost:5173` med Browser Use: skiftede fra lys til mørk, tjekkede tokenkontrast (**16.4:1 AAA**), bekræftede de interaktive tjek og godkendte buildet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dunkelmodus auf `localhost:5173` mit Browser Use geprüft: von Hell auf Dunkel umgeschaltet, Token-Kontrast geprüft (**16.4:1 AAA**), interaktive Prüfungen bestätigt und den Build freigegeben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifiqué el modo oscuro en `localhost:5173` con Browser Use: cambié de claro a oscuro, revisé el contraste de los tokens (**16.4:1 AAA**), confirmé las comprobaciones interactivas y aprobé la compilación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mode sombre vérifié sur `localhost:5173` avec Browser Use : passage de clair à sombre, contraste des jetons contrôlé (**16.4:1 AAA**), vérifications interactives confirmées et build approuvé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificata la modalità scura su `localhost:5173` con Browser Use: passato da chiaro a scuro, controllato il contrasto dei token (**16.4:1 AAA**), confermati i controlli interattivi e approvata la build."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Browser Use で `localhost:5173` のダークモードを確認しました。ライトからダークに切り替え、トークンのコントラスト（**16.4:1 AAA**）を確認し、インタラクティブなチェックを確かめてビルドを承認しました。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បានផ្ទៀងផ្ទាត់របៀបងងឹតលើ `localhost:5173` ជាមួយ Browser Use៖ ប្តូរពីភ្លឺទៅងងឹត ពិនិត្យកម្រិតពណ៌ token (**16.4:1 AAA**) បញ្ជាក់ការពិនិត្យអន្តរកម្ម និងអនុម័ត build។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Browser Use로 `localhost:5173`의 다크 모드를 확인했습니다. 라이트에서 다크로 전환하고, 토큰 대비(**16.4:1 AAA**)를 확인하고, 인터랙티브 검사를 확인한 뒤 빌드를 승인했습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekreftet mørk modus på `localhost:5173` med Browser Use: byttet fra lys til mørk, sjekket tokenkontrast (**16.4:1 AAA**), bekreftet de interaktive sjekkene og godkjente bygget."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprawdzono tryb ciemny na `localhost:5173` za pomocą Browser Use: przełączono z jasnego na ciemny, sprawdzono kontrast tokenów (**16.4:1 AAA**), potwierdzono testy interaktywne i zatwierdzono build."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifiquei o modo escuro em `localhost:5173` com o Browser Use: troquei de claro para escuro, verifiquei o contraste dos tokens (**16.4:1 AAA**), confirmei as verificações interativas e aprovei o build."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверил тёмную тему на `localhost:5173` с Browser Use: переключил со светлой на тёмную, проверил контраст токенов (**16.4:1 AAA**), подтвердил интерактивные проверки и одобрил сборку."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตรวจโหมดมืดบน `localhost:5173` ด้วย Browser Use แล้ว: สลับจากสว่างเป็นมืด ตรวจคอนทราสต์ของโทเค็น (**16.4:1 AAA**) ยืนยันการตรวจแบบโต้ตอบ และอนุมัติบิลด์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`localhost:5173` üzerinde karanlık mod Browser Use ile doğrulandı: açıktan karanlığa geçildi, belirteç kontrastı denetlendi (**16.4:1 AAA**), etkileşimli denetimler onaylandı ve derleme onaylandı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перевірив темну тему на `localhost:5173` з Browser Use: перемкнув зі світлої на темну, перевірив контраст токенів (**16.4:1 AAA**), підтвердив інтерактивні перевірки й схвалив збірку."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã xác minh chế độ tối trên `localhost:5173` bằng Browser Use: chuyển từ Sáng sang Tối, kiểm tra độ tương phản token (**16.4:1 AAA**), xác nhận các kiểm tra tương tác và duyệt bản build."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用 Browser Use 验证 `localhost:5173` 的深色模式：从浅色切换到深色，检查了令牌对比度（**16.4:1 AAA**），确认了交互检查，并批准了构建。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用 Browser Use 驗證 `localhost:5173` 的深色模式：從淺色切換到深色，檢查了權杖對比度（**16.4:1 AAA**），確認了互動檢查，並核准了建置。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

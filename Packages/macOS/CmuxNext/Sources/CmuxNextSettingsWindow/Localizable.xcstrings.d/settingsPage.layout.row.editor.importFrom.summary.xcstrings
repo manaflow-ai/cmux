@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.editor.importFrom.summary" : {
+      "comment" : "Settings > editor > Font and Formatting: the one-line description under the 'Import settings from' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read default settings and keybindings from another installed editor."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يقرأ الإعدادات الافتراضية واختصارات المفاتيح من محرر آخر مثبت."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Učitava zadane postavke i prečice iz drugog instaliranog uređivača."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Læser standardindstillinger og genveje fra en anden installeret editor."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standardeinstellungen und Tastenbelegungen aus einem anderen installierten Editor übernehmen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lee los ajustes y atajos predeterminados de otro editor instalado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprend les réglages et raccourcis d’un autre éditeur installé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legge impostazioni e scorciatoie predefinite da un altro editor installato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストール済みの別のエディタから、標準の設定とキーバインドを読み込みます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អានការកំណត់លំនាំដើម និងគ្រាប់ចុចផ្លូវកាត់ពីកម្មវិធីកែសម្រួលផ្សេងដែលបានដំឡើង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치된 다른 편집기에서 기본 설정과 키 바인딩을 읽어 옵니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leser standardinnstillinger og hurtigtaster fra et annet installert redigeringsprogram."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wczytuje domyślne ustawienia i skróty z innego zainstalowanego edytora."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lê ajustes e atalhos padrão de outro editor instalado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Считывает настройки и сочетания клавиш из другого установленного редактора."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อ่านการตั้งค่าเริ่มต้นและปุ่มลัดจากโปรแกรมแก้ไขอื่นที่ติดตั้งไว้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Varsayılan ayarları ve tuş bağlarını yüklü başka bir düzenleyiciden okur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зчитує налаштування й поєднання клавіш з іншого встановленого редактора."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đọc cài đặt mặc định và phím tắt từ trình soạn thảo khác đã cài."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从另一个已安装的编辑器读取默认设置和按键绑定。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從另一個已安裝的編輯器讀取預設設定和按鍵綁定。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

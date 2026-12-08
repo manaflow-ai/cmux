@@ -5,52 +5,52 @@
       "comment" : "Agent pane: what a Cloud plan includes, on the pricing card. {size} is a machine size such as '8 vCPU and 16 GB memory'",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Machines up to {size}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أجهزة حتى {size}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mašine do {size}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maskiner op til {size}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maschinen bis {size}"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "Máquinas de hasta {size}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "Machines jusqu’à {size}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "Macchine fino a {size}"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីនរហូតដល់ {size}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "최대 {size} 머신"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "Maskiner opptil {size}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "Maszyny do {size}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "Máquinas de até {size}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "Машины до {size}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "เครื่องสูงสุด {size}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "{size} boyutuna kadar makineler"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "Машини до {size}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "Máy tối đa {size}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "最高 {size} 的机器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Machines up to {size}"
+            "state" : "translated",
+            "value" : "最高 {size} 的機器"
           }
         }
       }

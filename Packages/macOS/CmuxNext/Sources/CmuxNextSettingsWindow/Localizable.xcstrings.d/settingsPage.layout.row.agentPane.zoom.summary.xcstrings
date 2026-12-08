@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.zoom.summary" : {
+      "comment" : "Settings > chat > Display and Layout: the one-line description under the 'Chat zoom' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adjust the display scale for agent chat panes; reset with ⌘0."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اضبط مقياس عرض أجزاء محادثة الوكيل؛ وأعد التعيين باستخدام ⌘0."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podesite razmjer prikaza okna chata s agentom; vratite s ⌘0."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Justér visningsskalaen for agentchats; nulstil med ⌘0."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anzeigegröße der Agent-Chatbereiche anpassen; mit ⌘0 zurücksetzen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajusta la escala de los paneles de chat; restablécela con ⌘0."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réglez l’échelle des volets de conversation ; réinitialisez avec ⌘0."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regola la scala dei riquadri chat; ripristina con ⌘0."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのチャットペインの表示倍率を調整します。⌘0 でリセットします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កែសម្រួលមាត្រដ្ឋានបង្ហាញផ្ទាំងជជែកភ្នាក់ងារ កំណត់ឡើងវិញដោយ ⌘0។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 채팅 패인의 표시 배율을 조정하며, ⌘0으로 재설정합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Juster visningsskalaen for agentchatter; tilbakestill med ⌘0."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dostosuj skalę paneli czatu z agentem; reset skrótem ⌘0."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajuste a escala dos painéis de chat; redefina com ⌘0."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Масштаб панелей чата с агентом; сброс — ⌘0."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ปรับขนาดการแสดงผลของบานหน้าต่างแชทเอเจนต์ รีเซ็ตด้วย ⌘0"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajan sohbet bölmelerinin ölçeğini ayarlayın; ⌘0 ile sıfırlayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Масштаб панелей чату з агентом; скидання — ⌘0."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Điều chỉnh tỷ lệ hiển thị ngăn trò chuyện của tác tử; đặt lại bằng ⌘0."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整智能体聊天窗格的显示比例；按 ⌘0 重置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "調整代理聊天窗格的顯示比例；按 ⌘0 重置。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

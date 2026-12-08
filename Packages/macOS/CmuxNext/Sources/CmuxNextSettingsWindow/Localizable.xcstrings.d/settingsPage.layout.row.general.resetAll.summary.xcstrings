@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.general.resetAll.summary" : {
+      "comment" : "Settings > general > System and Storage: the one-line description under the 'Reset All Settings…' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resets everything in cmux-next.json. Custom actions stay."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعيد تعيين كل ما في cmux-next.json. تبقى الإجراءات المخصصة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vraća sve u cmux-next.json na zadano. Prilagođene radnje ostaju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nulstiller alt i cmux-next.json. Tilpassede handlinger bevares."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setzt alles in cmux-next.json zurück. Eigene Aktionen bleiben erhalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablece todo lo de cmux-next.json. Las acciones personalizadas se mantienen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réinitialise tout le contenu de cmux-next.json. Les actions personnalisées sont conservées."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ripristina tutto in cmux-next.json. Le azioni personalizzate restano."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux-next.json の内容をすべてリセットします。カスタムアクションは残ります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំណត់អ្វីៗទាំងអស់ក្នុង cmux-next.json ឡើងវិញ។ សកម្មភាពផ្ទាល់ខ្លួននៅដដែល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux-next.json의 모든 항목을 재설정합니다. 사용자 지정 동작은 유지됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilbakestiller alt i cmux-next.json. Egendefinerte handlinger beholdes."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetuje wszystko w cmux-next.json. Własne akcje zostają."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redefine tudo em cmux-next.json. As ações personalizadas são mantidas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбрасывает всё в cmux-next.json. Пользовательские действия сохраняются."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รีเซ็ตทุกอย่างใน cmux-next.json การทำงานที่กำหนดเองจะยังคงอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux-next.json içindeki her şeyi sıfırlar. Özel eylemler korunur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скидає все в cmux-next.json. Власні дії зберігаються."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đặt lại mọi thứ trong cmux-next.json. Tác vụ tùy chỉnh vẫn được giữ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置 cmux-next.json 中的所有内容。自定义操作会保留。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置 cmux-next.json 中的所有內容。自訂動作會保留。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

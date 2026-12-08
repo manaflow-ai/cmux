@@ -6,7 +6,7 @@ import {
 } from "./cloudStartProgress";
 import { fileSizeLabel } from "./fileAttachmentModel";
 import { githubFolderRepo } from "./githubRepos";
-import { paneLanguage, type StringKey, type Translate } from "./i18n";
+import { paneLanguage, translate, type StringKey, type Translate } from "./i18n";
 
 type ChecklistStatus = "done" | "running" | "pending" | "skipped" | "error";
 export type ChecklistStep = {
@@ -74,24 +74,24 @@ const PHASE_KEYS: Record<string, StringKey> = {
 
 /** Why a seed copied the folder instead, by its `fallback_code` (cmux-tui `link/seed/plan.rs`, `link/seed_cli.rs`). */
 const FALLBACK_KEYS: Record<string, StringKey> = {
-  not_git: "cloudStartup.because.notGit",
-  no_remote: "cloudStartup.because.noRemote",
-  ambiguous_remote: "cloudStartup.because.noRemote",
-  not_github: "cloudStartup.because.notGithub",
-  no_base: "cloudStartup.because.noBase",
-  unmerged: "cloudStartup.because.unmerged",
-  submodule_local_work: "cloudStartup.because.submodule",
-  "seed.needs_github": "cloudStartup.because.needsGithub",
-  "seed.base_missing": "cloudStartup.because.noBase",
-  "seed.clone_failed": "cloudStartup.because.cloneFailed",
-  machine_outdated: "cloudStartup.because.machineOutdated",
-  "seed.unavailable": "cloudStartup.because.machineOutdated",
+  not_git: "cloudStartup.copyInstead.notGit",
+  no_remote: "cloudStartup.copyInstead.noRemote",
+  ambiguous_remote: "cloudStartup.copyInstead.noRemote",
+  not_github: "cloudStartup.copyInstead.notGithub",
+  no_base: "cloudStartup.copyInstead.noBase",
+  unmerged: "cloudStartup.copyInstead.unmerged",
+  submodule_local_work: "cloudStartup.copyInstead.submodule",
+  "seed.needs_github": "cloudStartup.copyInstead.needsGithub",
+  "seed.base_missing": "cloudStartup.copyInstead.noBase",
+  "seed.clone_failed": "cloudStartup.copyInstead.cloneFailed",
+  machine_outdated: "cloudStartup.copyInstead.machineOutdated",
+  "seed.unavailable": "cloudStartup.copyInstead.machineOutdated",
 };
 
-/** "Copying the folder instead", with why in plain words when the code is one the card knows. */
+/** "Copying the folder instead", with why in plain words when the code is one the card knows: one whole
+ *  sentence per reason, so a translation orders its words as its language does. */
 function copyInstead(fallback: string, t: Translate): string {
-  const reason = FALLBACK_KEYS[fallback];
-  return reason ? t("cloudStartup.copyInsteadBecause", { reason: t(reason) }) : t("cloudStartup.copyInstead");
+  return t(FALLBACK_KEYS[fallback] ?? "cloudStartup.copyInstead");
 }
 
 function cloneDetail(operation: CloudStartupOperation | undefined, t: Translate, language: string): string | undefined {
@@ -137,50 +137,9 @@ function cloneDetail(operation: CloudStartupOperation | undefined, t: Translate,
   return parts.filter(Boolean).join(" · ") || operation.error;
 }
 
-const DEFAULT_STARTUP_STRINGS: Record<string, string> = {
-  "cloudStartup.machine": "Set up a Cloud machine",
-  "cloudStartup.waking": "Waking machine",
-  "cloudStartup.clone": "Clone repository",
-  "cloudStartup.setup": "Run setup script",
-  "cloudStartup.setupHint": "Add a setup script to install dependencies and configure your environment.",
-  "cloudStartup.cached": "cached",
-  "cloudStartup.harness": "Started {harness}",
-  "cloudStartup.harnessStarting": "Starting {harness}",
-  "cloudStartup.copyInstead": "Copying the folder instead",
-  "cloudStartup.copyInsteadBecause": "Copying the folder instead, because {reason}",
-  "cloudStartup.because.notGit": "it is not a git repository",
-  "cloudStartup.because.noRemote": "its repository has no remote to clone from",
-  "cloudStartup.because.notGithub": "its remote is not on GitHub",
-  "cloudStartup.because.noBase": "none of its commits are on GitHub",
-  "cloudStartup.because.unmerged": "it has unresolved merge conflicts",
-  "cloudStartup.because.submodule": "a submodule is at a commit that is not on GitHub",
-  "cloudStartup.because.needsGithub": "the Cloud machine can't read the repository",
-  "cloudStartup.because.cloneFailed": "the Cloud machine could not clone the repository",
-  "cloudStartup.because.machineOutdated": "the Cloud machine needs an update to clone",
-  "cloudStartup.phase.prepare": "Checking files",
-  "cloudStartup.phase.folders": "Making folders",
-  "cloudStartup.copyingFiles": "{done} of {total} files",
-  "cloudStartup.ofSize": "{done} of {total}",
-  "cloudStartup.installApp": "Install the cmux GitHub App to clone it next time",
-  "cloudStartup.phase.upload": "Sending your changes ({size})",
-  "cloudStartup.phase.clone": "Cloning from GitHub",
-  "cloudStartup.phase.fetch": "Fetching from GitHub",
-  "cloudStartup.phase.bundle": "Applying your changes",
-  "cloudStartup.phase.checkout": "Checking out files",
-  "cloudStartup.phase.submodules": "Getting submodules",
-  "cloudStartup.phase.lfs": "Getting large files",
-  "cloudStart.stage.machine": "Starting your Cloud machine",
-  "cloudStart.stage.clone": "Copying your folder",
-  "cloudStart.stage.project": "Linking your folder",
-  "cloudStart.stage.setup": "Running your setup script",
-  "cloudStart.eta.longer": "taking longer than usual",
-  "cloudStartup.leftOnMac": "{count} files stayed on this Mac",
-  "cloudStartup.leftOnMac#one": "{count} file stayed on this Mac",
-};
-const defaultTranslate: Translate = (key, values = {}) =>
-  (DEFAULT_STARTUP_STRINGS[values.n === 1 ? `${key}#one` : key] ?? DEFAULT_STARTUP_STRINGS[key] ?? key)
-    .replace("{harness}", String(values.harness ?? "Harness"))
-    .replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole));
+/// Outside the pane's render (tests, a caller with no translator): the catalog in the pane's language
+/// now, never a second English copy of these strings.
+const defaultTranslate: Translate = (key, values = {}) => translate(key, { harness: "Harness", ...values });
 export function startupChecklist(
   start: CloudStartProgress,
   t: Translate = defaultTranslate,

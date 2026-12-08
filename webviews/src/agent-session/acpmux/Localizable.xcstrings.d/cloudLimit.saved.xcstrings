@@ -5,52 +5,52 @@
       "comment" : "A Cloud start was refused: the plan's kept-machines limit is reached.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جميع أجهزة Cloud المحفوظة في خطتك مستخدمة. احذف أحدها، أو رقِّ خطتك للمزيد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sve sačuvane Cloud mašine iz vašeg plana su iskorištene. Izbrišite jednu ili nadogradite za više."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle dit abonnements gemte Cloud-maskiner er i brug. Slet en, eller opgrader for at få flere."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle gespeicherten Cloud-Maschinen deines Tarifs sind belegt. Lösche eine oder upgrade für mehr."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Todas las máquinas de Cloud guardadas de tu plan están en uso. Elimina una o mejora tu plan para tener más."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Toutes les machines Cloud enregistrées de votre forfait sont utilisées. Supprimez-en une, ou passez à un forfait supérieur."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Tutte le macchine Cloud salvate del piano sono in uso. Eliminane una o passa a un piano superiore."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីន Cloud ដែលបានរក្សាទុកក្នុងគម្រោងត្រូវបានប្រើអស់។ លុបមួយ ឬដំឡើងកម្រិតដើម្បីបានច្រើនទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "요금제에서 저장할 수 있는 Cloud 머신을 모두 사용 중입니다. 하나를 삭제하거나 업그레이드해 더 늘리세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Alle lagrede Cloud-maskiner i abonnementet er i bruk. Slett én, eller oppgrader for flere."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Wszystkie zapisane maszyny Cloud z planu są w użyciu. Usuń jedną lub ulepsz plan, aby mieć więcej."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Todas as máquinas salvas do Cloud do seu plano estão em uso. Exclua uma ou faça upgrade para ter mais."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Все сохранённые машины Cloud вашего тарифа заняты. Удалите одну или перейдите на тариф выше."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "เครื่อง Cloud ที่บันทึกไว้ในแพ็กเกจใช้ครบแล้ว ลบหนึ่งเครื่อง หรืออัปเกรดเพื่อเพิ่ม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Planınızdaki kayıtlı Cloud makinelerinin tümü kullanılıyor. Birini silin veya daha fazlası için yükseltin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Усі збережені машини Cloud вашого тарифу зайняті. Видаліть одну або перейдіть на вищий тариф."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "Đã dùng hết số máy Cloud đã lưu trong gói. Hãy xóa một máy hoặc nâng cấp để có thêm."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "套餐中可保存的 Cloud 机器已全部使用。请删除一台，或升级以获得更多。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+            "state" : "translated",
+            "value" : "方案中可儲存的 Cloud 機器已全部使用。請刪除一台，或升級以取得更多。"
           }
         }
       }

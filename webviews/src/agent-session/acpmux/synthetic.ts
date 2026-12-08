@@ -29,7 +29,7 @@ export function syntheticRows(count: number, mix: "mixed" | "short" = "mixed"): 
       kind: "user",
       text: `Question ${turn}: how should the transcript handle item ${turn % 97}?`,
     });
-    let answer = `Answer ${turn}. ` + "This sentence adds some width to the paragraph. ".repeat(1 + (turn % 5));
+    let answer = `Answer ${turn}. ` + "This sentence adds some width to the paragraph. ".repeat(1 + (turn % 5)); // l10n-exempt: synthetic debug transcript
     if (turn % 3 === 0) answer += "\n\n- first point\n- second point\n- third point";
     if (turn % 7 === 0) answer += `\n\n\`\`\`swift\nlet value = ${turn}\nprint(value)\n\`\`\``;
     next({ id: `synthetic-assistant-${turn}`, kind: "assistant", text: answer });
@@ -48,7 +48,7 @@ export function workedResizeRows(count: number): AcpmuxRow[] {
     version: 1,
     at: baseAt,
     kind: "user",
-    text: "Keep working through this long task.",
+    text: "Keep working through this long task.", // l10n-exempt: synthetic debug transcript
   });
   const steps = Math.max(1, count - rows.length - 3);
   for (let index = 0; index < steps; index += 1) {
@@ -84,7 +84,7 @@ export function workedResizeRows(count: number): AcpmuxRow[] {
       version: 1,
       at: baseAt + (steps + 1) * 1_000,
       kind: "assistant",
-      text: "The long task is complete.",
+      text: "The long task is complete.", // l10n-exempt: synthetic debug transcript
     },
     {
       id: "worked-resize-summary",

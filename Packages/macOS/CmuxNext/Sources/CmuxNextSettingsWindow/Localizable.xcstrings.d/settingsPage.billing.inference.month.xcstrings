@@ -5,52 +5,52 @@
       "comment" : "Billing: a quota bar that counts the calendar month.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "this month"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا الشهر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ovaj mjesec"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "denne måned"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "diesen Monat"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "este mes"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "ce mois-ci"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "questo mese"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "ខែនេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "이번 달"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "denne måneden"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "w tym miesiącu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "este mês"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "в этом месяце"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "เดือนนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "bu ay"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "цього місяця"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "tháng này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "本月"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this month"
+            "state" : "translated",
+            "value" : "本月"
           }
         }
       }

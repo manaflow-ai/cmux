@@ -5,52 +5,52 @@
       "comment" : "A quiet row over a Cloud chat's composer for a person on a plan's included model in zero data retention. {times} is a number, how many times more included usage shared-data mode gives.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عدم الاحتفاظ بالبيانات مفعّل. أوقفه لتحصل على استخدام مضمّن أكثر بـ{times}×."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bez zadržavanja podataka je uključeno. Isključite ga za {times}× više uključene upotrebe."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen datalagring er slået til. Slå det fra for {times}× mere inkluderet forbrug."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Keine Datenspeicherung“ ist aktiv. Schalte es aus für {times}× mehr inklusive Nutzung."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "La retención cero de datos está activada. Desactívala para tener {times}× más uso incluido."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "L’absence de conservation des données est activée. Désactivez-la pour {times}× plus d’utilisation incluse."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "Nessuna conservazione dei dati è attiva. Disattivala per avere {times}× utilizzo incluso in più."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "មិនរក្សាទុកទិន្នន័យកំពុងបើក។ បិទវាដើម្បីទទួលបានការប្រើប្រាស់ច្រើនជាង {times}×។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "데이터 보존 안 함이 켜져 있습니다. 끄면 포함 사용량이 {times}배가 됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "Ingen datalagring er på. Slå det av for {times}× mer inkludert bruk."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "Brak przechowywania danych jest włączony. Wyłącz, aby mieć {times}× więcej użycia w planie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "A retenção zero de dados está ativada. Desative para ter {times}× mais uso incluído."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "Хранение данных отключено. Выключите эту защиту, чтобы получить в {times}× больше включённого использования."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "เปิดการไม่เก็บรักษาข้อมูลอยู่ ปิดเพื่อใช้งานได้มากขึ้น {times} เท่า"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "Sıfır veri saklama açık. {times}× daha fazla dahil kullanım için kapatın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "Зберігання даних вимкнено. Вимкніть цей захист, щоб отримати в {times}× більше включеного використання."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "Đang bật không lưu giữ dữ liệu. Tắt đi để được gấp {times}× mức dùng kèm gói."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "零数据保留已开启。关闭后包含用量变为 {times} 倍。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+            "state" : "translated",
+            "value" : "零資料保留已開啟。關閉後包含用量變為 {times} 倍。"
           }
         }
       }

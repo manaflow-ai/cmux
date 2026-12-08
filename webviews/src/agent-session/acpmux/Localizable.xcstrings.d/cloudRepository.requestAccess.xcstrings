@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Request access"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "طلب الوصول"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatraži pristup"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anmod om adgang"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zugriff anfordern"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "Solicitar acceso"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "Demander l’accès"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "Richiedi accesso"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "アクセスをリクエスト"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "ស្នើសុំសិទ្ធិចូល"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "접근 권한 요청"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "Be om tilgang"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "Poproś o dostęp"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "Solicitar acesso"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "Запросить доступ"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "ขอสิทธิ์เข้าถึง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "Erişim iste"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "Запросити доступ"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "Yêu cầu quyền truy cập"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "请求访问权限"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Request access"
+            "state" : "translated",
+            "value" : "要求存取權限"
           }
         }
       }

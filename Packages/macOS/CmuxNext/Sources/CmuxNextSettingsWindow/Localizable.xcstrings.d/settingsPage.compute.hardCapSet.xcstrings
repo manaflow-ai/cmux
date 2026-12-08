@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.compute.hardCapSet" : {
+      "comment" : "Settings > Cloud > Compute (Labs team compute allotment): Advanced: the spending cap; %@ is money",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hard cap: %@ a month. Change it under Spending cap on the Cloud page."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الحد الأقصى: %@ شهريًا. غيّره في حد الإنفاق في صفحة السحابة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čvrsta granica: %@ mjesečno. Promijenite je pod Granica potrošnje na stranici Cloud."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fast grænse: %@ om måneden. Skift den under Forbrugsgrænse på Cloud-siden."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feste Obergrenze: %@ pro Monat. Ändere sie unter „Ausgabengrenze“ auf der Cloud-Seite."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Límite fijo: %@ al mes. Cámbialo en Límite de gasto, en la página de Cloud."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plafond : %@ par mois. Modifiez-le dans Plafond de dépenses sur la page Cloud."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limite massimo: %@ al mese. Modificalo in Limite di spesa nella pagina Cloud."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上限：月額 %@。クラウドページの「支出上限」で変更できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ដែនកំណត់តឹងរ៉ឹង៖ %@ ក្នុងមួយខែ។ ប្ដូរវានៅដែនកំណត់ចំណាយ ក្នុងទំព័រ Cloud។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고정 한도: 월 %@. Cloud 페이지의 지출 한도에서 변경하십시오."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fast grense: %@ i måneden. Endre den under Utgiftsgrense på Cloud-siden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twardy limit: %@ miesięcznie. Zmień go w sekcji Limit wydatków na stronie Cloud."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limite fixo: %@ por mês. Altere em Limite de gastos, na página do Cloud."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Жёсткий лимит: %@ в месяц. Изменить его можно в разделе «Лимит расходов» на странице Cloud."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วงเงินสูงสุด: %@ ต่อเดือน เปลี่ยนได้ที่วงเงินการใช้จ่ายในหน้า Cloud"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kesin sınır: aylık %@. Cloud sayfasındaki Harcama sınırı bölümünden değiştirin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Жорсткий ліміт: %@ на місяць. Змінити його можна в розділі «Ліміт витрат» на сторінці Cloud."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hạn mức cứng: %@ mỗi tháng. Đổi trong Giới hạn chi tiêu ở trang Cloud."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "硬性上限：每月 %@。可在“云端”页面的“支出上限”中更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "硬性上限：每月 %@。可在「雲端」頁面的「支出上限」中更改。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

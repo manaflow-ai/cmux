@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.webapp.thought2.intro" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inspecting `src/styles/theme.css` and `src/components/Header.tsx` to see how surface and text tokens propagate across the dashboard."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أفحص `src/styles/theme.css` و`src/components/Header.tsx` لمعرفة كيف تنتشر رموز السطح والنص في لوحة المعلومات."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pregledam `src/styles/theme.css` i `src/components/Header.tsx` da vidim kako se tokeni površine i teksta šire kroz kontrolnu tablu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ser på `src/styles/theme.css` og `src/components/Header.tsx` for at se, hvordan flade- og teksttokens spreder sig i dashboardet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sehe mir `src/styles/theme.css` und `src/components/Header.tsx` an, um zu sehen, wie Flächen- und Text-Tokens sich im Dashboard auswirken."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviso `src/styles/theme.css` y `src/components/Header.tsx` para ver cómo se propagan los tokens de superficie y texto por el panel."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "J’inspecte `src/styles/theme.css` et `src/components/Header.tsx` pour voir comment les jetons de surface et de texte se propagent dans le tableau de bord."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esamino `src/styles/theme.css` e `src/components/Header.tsx` per vedere come i token di superficie e testo si propagano nella dashboard."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`src/styles/theme.css` と `src/components/Header.tsx` を調べ、サーフェスとテキストのトークンがダッシュボード全体にどう伝わるかを確認しています。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំពុងពិនិត្យ `src/styles/theme.css` និង `src/components/Header.tsx` ដើម្បីមើលរបៀបដែល token ផ្ទៃ និងអត្ថបទរីករាលដាលទូទាំងផ្ទាំងគ្រប់គ្រង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`src/styles/theme.css`와 `src/components/Header.tsx`를 살펴 표면과 텍스트 토큰이 대시보드 전체에 어떻게 전달되는지 확인하는 중입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ser på `src/styles/theme.css` og `src/components/Header.tsx` for å se hvordan flate- og teksttokener sprer seg i dashbordet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprawdzam `src/styles/theme.css` i `src/components/Header.tsx`, aby zobaczyć, jak tokeny powierzchni i tekstu rozchodzą się po panelu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inspecionando `src/styles/theme.css` e `src/components/Header.tsx` para ver como os tokens de superfície e texto se propagam pelo painel."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изучаю `src/styles/theme.css` и `src/components/Header.tsx`, чтобы понять, как токены поверхности и текста расходятся по панели."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กำลังตรวจ `src/styles/theme.css` และ `src/components/Header.tsx` เพื่อดูว่าโทเค็นพื้นผิวและข้อความกระจายไปทั่วแดชบอร์ดอย่างไร"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yüzey ve metin belirteçlerinin panoya nasıl yayıldığını görmek için `src/styles/theme.css` ve `src/components/Header.tsx` dosyalarını inceliyorum."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вивчаю `src/styles/theme.css` і `src/components/Header.tsx`, щоб зрозуміти, як токени поверхні й тексту поширюються панеллю."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang xem `src/styles/theme.css` và `src/components/Header.tsx` để biết token bề mặt và văn bản lan ra toàn bảng điều khiển thế nào."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查 `src/styles/theme.css` 和 `src/components/Header.tsx`，了解表面和文本令牌如何在整个仪表盘中传递。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在檢查 `src/styles/theme.css` 和 `src/components/Header.tsx`，了解表面和文字權杖如何在整個儀表板中傳遞。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

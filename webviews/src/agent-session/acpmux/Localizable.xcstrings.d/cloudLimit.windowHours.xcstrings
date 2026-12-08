@@ -5,52 +5,52 @@
       "comment" : "On a Cloud limit card: which rolling window of model usage was hit ({hours} is a number like 5).",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{hours}-hour limit."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حد كل {hours} ساعة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ograničenje od {hours} h."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grænse på {hours} timer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{hours}-Stunden-Limit."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "Límite de {hours} horas."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "Limite de {hours} heures."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "Limite di {hours} ore."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "ដែនកំណត់ {hours} ម៉ោង។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "{hours}시간 한도."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "Grense på {hours} timer."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "Limit {hours}-godzinny."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "Limite de {hours} horas."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "Лимит на {hours} ч."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "ขีดจำกัดทุก {hours} ชั่วโมง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "{hours} saatlik sınır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "Ліміт на {hours} год."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "Giới hạn {hours} giờ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "{hours} 小时限额。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{hours}-hour limit."
+            "state" : "translated",
+            "value" : "{hours} 小時限額。"
           }
         }
       }

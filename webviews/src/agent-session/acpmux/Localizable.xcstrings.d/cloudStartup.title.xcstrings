@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "جارٍ تهيئة الجلسة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Pokretanje sesije"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Klargør session"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Sitzung wird initialisiert"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Iniciando sesión de trabajo"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Initialisation de la session"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Inizializzazione della sessione"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "セッションを初期化しています"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "កំពុងចាប់ផ្តើមវគ្គ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "세션 초기화하는 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Klargjør økten"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Inicjowanie sesji"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Inicializando sessão"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Инициализация сеанса"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "กำลังเริ่มต้นเซสชัน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Oturum başlatılıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Ініціалізація сеансу"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "Đang khởi tạo phiên"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "正在初始化会话"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initializing session"
+            "state" : "translated",
+            "value" : "正在初始化工作階段"
           }
         }
       }

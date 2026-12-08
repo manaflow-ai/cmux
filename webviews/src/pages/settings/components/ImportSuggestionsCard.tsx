@@ -6,6 +6,7 @@ import { parseImportCards, type ImportCardButton, type ImportCardData } from "..
 import { useSettingsState, useStore } from "../context";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { EmptyCallout } from "./EmptyCallout";
+import { t } from "../strings";
 
 const SYNCED_KINDS = new Set(["claudeCode", "codex", "ghostty"]);
 const CHAT_HISTORY_KINDS = new Set(["claudeCode", "codex"]);
@@ -50,14 +51,14 @@ function ImportRow({ card, onAction }: { card: ImportCardData; onAction: (id: st
     ? card.primary
       ? {
           action: card.primary.action,
-          title: isChatHistory ? "Open Chats" : card.primary.title,
+          title: isChatHistory ? t("settingsPage.import.openChats") : card.primary.title,
         }
       : isChatHistory
-        ? { action: "open", title: "Open Chats" }
+        ? { action: "open", title: t("settingsPage.import.openChats") }
         : undefined
     : card.primary;
   const facts = card.kind === "ghostty" ? "" : card.facts;
-  const description = isChatHistory ? "Indexed automatically and searchable in Chat Search." : card.benefit;
+  const description = isChatHistory ? t("settingsPage.import.chatsIndexed") : card.benefit;
   const showJobStatus = !synced && Boolean(card.status);
 
   return (
@@ -115,7 +116,7 @@ function ImportRow({ card, onAction }: { card: ImportCardData; onAction: (id: st
             {synced && (
               <span className="agent-tools-status import-row-synced" data-status="success">
                 <SyncedCheck />
-                Synced
+                {t("settingsPage.import.synced")}
               </span>
             )}
             {secondary.map((btn) => (
@@ -177,24 +178,24 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
 
   const groups: ImportSectionGroup[] = [];
   if (requests.length > 0) {
-    groups.push({ id: "requests", title: "Requested by Chief", cards: requests });
+    groups.push({ id: "requests", title: t("settingsPage.import.requestedByChief"), cards: requests });
   }
   if (browsers.length > 0) {
-    groups.push({ id: "browsers", title: "Browsers", cards: browsers });
+    groups.push({ id: "browsers", title: t("settingsPage.import.browsers"), cards: browsers });
   }
   if (workspaces.length > 0) {
     const hasThemes = workspaces.some((c) => c.kind === "iterm2");
     groups.push({
       id: "workspaces",
-      title: hasThemes ? "Workspaces & Themes" : "Workspaces",
+      title: hasThemes ? t("settingsPage.import.workspacesThemes") : t("settingsPage.import.workspaces"),
       cards: workspaces,
     });
   }
   if (synced.length > 0) {
     groups.push({
       id: "synced",
-      title: "Already in cmux",
-      description: "cmux reads these automatically. Nothing to import.",
+      title: t("settingsPage.import.alreadyInCmux"),
+      description: t("settingsPage.import.alreadyInCmuxHelp"),
       cards: synced,
     });
   }

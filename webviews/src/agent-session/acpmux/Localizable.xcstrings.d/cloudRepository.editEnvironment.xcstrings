@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Edit cloud environment"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعديل بيئة السحابة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uredi Cloud okruženje"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rediger cloud-miljø"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-Umgebung bearbeiten"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Editar entorno de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Modifier l’environnement Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Modifica ambiente Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Cloud 環境を編集"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "កែសម្រួលបរិស្ថាន Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Cloud 환경 편집"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Rediger Cloud-miljø"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Edytuj środowisko Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Editar ambiente do Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Изменить окружение Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "แก้ไขสภาพแวดล้อม Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Cloud ortamını düzenle"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Змінити середовище Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "Sửa môi trường Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "编辑 Cloud 环境"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Edit cloud environment"
+            "state" : "translated",
+            "value" : "編輯 Cloud 環境"
           }
         }
       }

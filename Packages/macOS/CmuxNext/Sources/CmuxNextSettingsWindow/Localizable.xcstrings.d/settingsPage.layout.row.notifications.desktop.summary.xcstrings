@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.notifications.desktop.summary" : {
+      "comment" : "Settings > notifications > Banners and Dock: the one-line description under the 'macOS banners' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show macOS notification banners when agents or terminals need you."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض شعارات إشعارات macOS عندما يحتاجك الوكلاء أو الطرفيات."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje macOS banere obavještenja kada vas agenti ili terminali trebaju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser macOS-notifikationsbannere, når agenter eller terminaler har brug for dig."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt macOS-Mitteilungsbanner, wenn Agents oder Terminals dich brauchen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra banners de notificación de macOS cuando los agentes o terminales te necesitan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche des bannières de notification macOS quand des agents ou des terminaux ont besoin de vous."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra i banner di notifica di macOS quando agenti o terminali hanno bisogno di te."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントやターミナルがあなたの対応を必要とするとき、macOS の通知バナーを表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញបដាការជូនដំណឹង macOS ពេលភ្នាក់ងារ ឬទែមីណាល់ត្រូវការអ្នក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트나 터미널에 확인이 필요하면 macOS 알림 배너를 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser varselbannere i macOS når agenter eller terminaler trenger deg."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokazuje banery powiadomień macOS, gdy agenci lub terminale Cię potrzebują."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra faixas de notificação do macOS quando agentes ou terminais precisam de você."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывает баннеры уведомлений macOS, когда агентам или терминалам нужно ваше участие."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงแบนเนอร์การแจ้งเตือนของ macOS เมื่อเอเจนต์หรือเทอร์มินัลต้องการคุณ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajanlar veya terminaller size ihtiyaç duyduğunda macOS bildirim afişleri gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показує банери сповіщень macOS, коли агентам або терміналам потрібна ваша участь."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện biểu ngữ thông báo macOS khi tác tử hoặc terminal cần bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在智能体或终端需要你处理时显示 macOS 通知横幅。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在代理或終端機需要你處理時顯示 macOS 通知橫幅。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.terminal.predictiveLocalEcho.summary" : {
+      "comment" : "Settings > terminal > Behavior: the one-line description under the 'Predictive local echo' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show typed characters immediately over slow remote connections."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض الأحرف المكتوبة فورًا عبر الاتصالات البعيدة البطيئة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odmah prikazuje upisane znakove preko sporih udaljenih veza."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser indtastede tegn med det samme over langsomme fjernforbindelser."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt getippte Zeichen bei langsamen Fernverbindungen sofort an."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra al instante lo que escribes en conexiones remotas lentas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche immédiatement les caractères saisis sur les connexions distantes lentes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra subito i caratteri digitati sulle connessioni remote lente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遅いリモート接続でも、入力した文字をすぐに表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញតួអក្សរដែលបានវាយភ្លាមៗ លើការតភ្ជាប់ពីចម្ងាយយឺត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "느린 원격 연결에서도 입력한 문자를 즉시 보여 줍니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser tegn du skriver, umiddelbart over trege eksterne tilkoblinger."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Od razu pokazuje wpisane znaki przy wolnych połączeniach zdalnych."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra imediatamente os caracteres digitados em conexões remotas lentas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сразу показывает набранные символы при медленном удалённом подключении."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงอักขระที่พิมพ์ทันทีบนการเชื่อมต่อระยะไกลที่ช้า"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yavaş uzak bağlantılarda yazılan karakterleri hemen gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Одразу показує введені символи за повільного віддаленого підключення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện ngay ký tự đã gõ trên kết nối từ xa chậm."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在较慢的远程连接上立即显示输入的字符。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在較慢的遠端連線上立即顯示輸入的字元。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

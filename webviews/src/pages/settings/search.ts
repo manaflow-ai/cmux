@@ -17,6 +17,8 @@ import {
   PHASE1_TITLES,
   phase1CustomRowSection,
   type Phase1CustomRowKey,
+  rowSummary,
+  rowTitle,
 } from "./phase1Overhaul";
 import { ROW_LEVELS } from "./rowLevelsData";
 import { english, locale, t, text } from "./strings";
@@ -96,7 +98,7 @@ function buildVisibleGroups(category: Category): CategoryGroup[] {
       if (rows.length > 0) {
         groups.push({
           key: `${category.id}.${spec.id}`,
-          title: { text: spec.title, key: null },
+          title: spec.title,
           rows,
         });
       }
@@ -246,8 +248,7 @@ function staticSearchFields(row: SchemaRow): StaticSearchFields {
   const cached = staticFieldsCache.get(row);
   if (cached?.locale === activeLocale) return cached;
   textBuilds += 1;
-  const isEnglish = activeLocale === "en";
-  const displayRaw = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
+  const displayRaw = rowTitle(row);
   const titleParts = [displayRaw, text(row.title), row.title.text, PHASE1_TITLES[row.key] ?? ""].filter(Boolean);
   const title = titleParts.join(" ").toLowerCase();
   const homeCategory = visibleSectionByKey.get(row.key) ?? homes.get(row.key)?.category;
@@ -256,7 +257,7 @@ function staticSearchFields(row: SchemaRow): StaticSearchFields {
   const group = rowGroupByKey.get(row.key);
   const groupTitle = group ? `${text(group.title)} ${group.title.text}` : "";
   const summaryParts = [
-    (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? "",
+    rowSummary(row) ?? "",
     text(row.summary),
     row.summary?.text ?? "",
     PHASE1_SUMMARIES[row.key] ?? "",

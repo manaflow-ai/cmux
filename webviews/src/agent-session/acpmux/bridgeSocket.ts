@@ -225,7 +225,7 @@ export class BridgeSocket {
 
   /// Queues `text`; every frame written in one task goes to the host in one bridge call, in order.
   send(text: string): void {
-    if (this.readyState !== OPEN) throw new DOMException("The acpmux transport is not open", "InvalidStateError");
+    if (this.readyState !== OPEN) throw new DOMException("The acpmux transport is not open", "InvalidStateError"); // l10n-exempt: error for the log
     // A request the boot script sent already is answered by its answer (chatSnapshot/earlyWire.ts).
     if (this.early) {
       const answered = this.early.outgoing(text);

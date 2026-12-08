@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card: the next step (cmux-cloud-start-core surface::Next)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sign in to cmux Cloud, then retry."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سجّل الدخول إلى cmux Cloud، ثم أعد المحاولة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prijavite se na cmux Cloud, zatim pokušajte ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Log ind på cmux Cloud, og prøv så igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Melde dich bei cmux Cloud an und versuche es dann erneut."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "Inicia sesión en cmux Cloud y vuelve a intentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "Connectez-vous à cmux Cloud, puis réessayez."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "Accedi a cmux Cloud, poi riprova."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "cmux Cloud にサインインしてから再試行してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "ចូល cmux Cloud រួចព្យាយាមម្តងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "cmux Cloud에 로그인한 후 다시 시도하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "Logg på cmux Cloud, og prøv igjen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "Zaloguj się do cmux Cloud, a potem ponów."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "Entre no cmux Cloud e tente novamente."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "Войдите в cmux Cloud, затем повторите."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "ลงชื่อเข้าใช้ cmux Cloud แล้วลองอีกครั้ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "cmux Cloud’da oturum açın, sonra yeniden deneyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "Увійдіть у cmux Cloud, потім повторіть."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "Đăng nhập cmux Cloud rồi thử lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "先登录 cmux Cloud，然后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sign in to cmux Cloud, then retry."
+            "state" : "translated",
+            "value" : "先登入 cmux Cloud，然後重試。"
           }
         }
       }

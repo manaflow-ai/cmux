@@ -173,7 +173,7 @@ function deliveryOf(result: { value?: Record<string, unknown>; text: string }): 
   }
   // The text alone (subsession_mcp.rs `sent_text`).
   const said = result.text.trim();
-  if (said.startsWith("Delivered into its running turn")) return { kind: "next_step" };
+  if (said.startsWith("Delivered into its running turn")) return { kind: "next_step" }; // l10n-exempt: parses the tool's English reply
   const queued = /^Queued behind its running turn \(position (\d+)/.exec(said);
   if (queued) return { kind: "queued", position: Number(queued[1]) };
   if (said.startsWith("Sent: it started a turn")) return { kind: "started" };

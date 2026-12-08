@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.localStorage.summary" : {
+      "comment" : "Settings > General > Local storage: the row's description when nothing is archived and no custom wallpaper is stored",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage archived workspaces, worktree cleanup and build caches."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إدارة مساحات العمل المؤرشفة وتنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upravljajte arhiviranim radnim prostorima, čišćenjem radnih stabala i keš memorijom buildova."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrer arkiverede arbejdsområder, oprydning af arbejdstræer og build-caches."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archivierte Arbeitsbereiche, Worktree-Bereinigung und Build-Caches verwalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestiona los espacios de trabajo archivados, la limpieza de árboles de trabajo y las cachés de compilación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gérez les espaces de travail archivés, le nettoyage des arbres de travail et les caches de compilation."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestisci le aree di lavoro archiviate, la pulizia dei worktree e le cache di build."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アーカイブ済みのワークスペース、ワークツリーのクリーンアップ、ビルドキャッシュを管理します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "គ្រប់គ្រងកន្លែងធ្វើការដែលបានទុកក្នុងបណ្ណសារ ការសម្អាតមែកធាងការងារ និងឃ្លាំងសម្ងាត់នៃការស្ថាបនា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보관된 작업 공간, 작업 트리 정리 및 빌드 캐시를 관리합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrer arkiverte arbeidsområder, opprydding av arbeidstrær og byggebuffere."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zarządzaj zarchiwizowanymi obszarami roboczymi, czyszczeniem drzew roboczych i pamięcią podręczną kompilacji."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerencie espaços de trabalho arquivados, a limpeza de worktrees e os caches de build."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Управление архивными рабочими пространствами, очисткой рабочих деревьев и кэшами сборки."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จัดการเวิร์กสเปซที่เก็บถาวร การล้างเวิร์กทรี และแคชการบิลด์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arşivlenmiş çalışma alanlarını, çalışma ağacı temizliğini ve derleme önbelleklerini yönetin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Керування архівованими робочими просторами, очищенням робочих дерев і кешами збирання."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quản lý không gian làm việc đã lưu trữ, dọn dẹp worktree và bộ nhớ đệm bản dựng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理已归档的工作区、工作树清理和构建缓存。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理已封存的工作區、工作樹清理和建置快取。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -5,52 +5,52 @@
       "comment" : "Agent pane: a Cloud send after 'Switch to <team>' that the app refused because another team switch was still saving; Retry sends it again",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your team is still switching. Send again in a moment."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما زال فريقك قيد التبديل. أرسل مرة أخرى بعد لحظة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaš tim se još mijenja. Pošaljite ponovo za trenutak."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit team skifter stadig. Send igen om et øjeblik."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Team wird noch gewechselt. Sende es gleich noch einmal."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "Tu equipo aún está cambiando. Vuelve a enviar en un momento."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "Votre équipe est toujours en cours de changement. Renvoyez dans un instant."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "Il cambio di team è ancora in corso. Invia di nuovo tra un momento."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "ក្រុមរបស់អ្នកនៅតែកំពុងប្តូរ។ ផ្ញើម្តងទៀតបន្តិចទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "팀을 아직 전환하는 중입니다. 잠시 후 다시 보내세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "Teamet bytter fortsatt. Send igjen om et øyeblikk."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "Zespół wciąż się przełącza. Wyślij ponownie za chwilę."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "Sua equipe ainda está mudando. Envie de novo em instantes."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "Команда ещё переключается. Отправьте снова через мгновение."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "ทีมยังเปลี่ยนไม่เสร็จ ส่งอีกครั้งในอีกสักครู่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "Ekibiniz hâlâ değişiyor. Birazdan tekrar gönderin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "Команда ще перемикається. Надішліть знову за мить."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "Nhóm vẫn đang chuyển. Hãy gửi lại sau giây lát."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "团队仍在切换中，请稍后再发送。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team is still switching. Send again in a moment."
+            "state" : "translated",
+            "value" : "團隊仍在切換中，請稍後再傳送。"
           }
         }
       }

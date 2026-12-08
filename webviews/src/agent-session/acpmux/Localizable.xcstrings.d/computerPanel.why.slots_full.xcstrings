@@ -5,130 +5,130 @@
       "comment" : "AUTO's reason, one sentence.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cloud had no free slot."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يكن في Cloud مكان شاغر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud nije imao slobodnog mjesta."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud havde ingen ledig plads."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud hatte keinen freien Platz."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud no tenía hueco libre."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud n’avait aucune place libre."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud non aveva posti liberi."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud に空きがありませんでした。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud គ្មានកន្លែងទំនេរ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud에 빈자리가 없었습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud hadde ingen ledig plass."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "W Cloud nie było wolnego miejsca."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "O Cloud não tinha vaga livre."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "В Cloud не было свободных мест."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud ไม่มีช่องว่าง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud’da boş yer yoktu."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "У Cloud не було вільних місць."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud không còn chỗ trống."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud 没有空余名额。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud had no free slot."
+            "state" : "translated",
+            "value" : "Cloud 沒有空餘名額。"
           }
         }
       }

@@ -228,7 +228,7 @@ function ProviderOptions({
               bare
               type="button"
               className="models-search-clear"
-              aria-label="Clear search"
+              aria-label={t("settingsPage.background.clearSearch")}
               onClick={() => {
                 setQuery("");
                 setHighlight(null);

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.hibernation.summary" : {
+      "comment" : "Settings > browser > Memory: the one-line description under the 'Hibernate hidden tabs' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Free memory from inactive browser tabs while keeping history and scroll position."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحرّر ذاكرة علامات التبويب غير النشطة مع الإبقاء على السجل وموضع التمرير."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oslobađa memoriju neaktivnih kartica, a čuva historiju i položaj pomjeranja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frigør hukommelse fra inaktive faner og bevarer historik og rulleposition."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gibt Speicher inaktiver Browser-Tabs frei; Verlauf und Scrollposition bleiben erhalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Libera memoria de las pestañas inactivas conservando el historial y la posición."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Libère la mémoire des onglets inactifs en conservant historique et position de défilement."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Libera memoria dalle schede inattive mantenendo cronologia e posizione di scorrimento."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使っていないブラウザタブのメモリを解放します。履歴とスクロール位置は保たれます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ដោះលែងអង្គចងចាំពីផ្ទាំងអសកម្ម ខណៈរក្សាប្រវត្តិ និងទីតាំងរំកិល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비활성 브라우저 탭의 메모리를 해제하고 방문 기록과 스크롤 위치는 유지합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frigjør minne fra inaktive faner og beholder logg og rulleposisjon."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zwalnia pamięć nieaktywnych kart, zachowując historię i pozycję przewinięcia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Libera memória de abas inativas, mantendo histórico e posição de rolagem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Освобождает память неактивных вкладок, сохраняя историю и позицию прокрутки."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คืนหน่วยความจำจากแท็บที่ไม่ได้ใช้งาน โดยยังเก็บประวัติและตำแหน่งการเลื่อนไว้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Etkin olmayan tarayıcı sekmelerinin belleğini boşaltır; geçmiş ve kaydırma konumu korunur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Звільняє пам’ять неактивних вкладок, зберігаючи історію й позицію прокручування."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giải phóng bộ nhớ thẻ không hoạt động, vẫn giữ lịch sử và vị trí cuộn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "释放非活跃浏览器标签页的内存，同时保留历史记录和滚动位置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "釋放非活躍瀏覽器分頁的記憶體，同時保留歷史記錄和捲動位置。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

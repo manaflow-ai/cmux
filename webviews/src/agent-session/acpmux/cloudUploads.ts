@@ -24,7 +24,8 @@ const NOT_TAKEN = new Set(["unsupported", "native.invalid_request"]);
 const REFUSED = new Set(["io", ...NOT_TAKEN]);
 const CHUNK_BYTES = 512 * 1024;
 const LEGACY_FRAME_SAFE_BYTES = 24 * 1024 * 1024;
-export const UPLOAD_TIMED_OUT = "The upload timed out: the app did not answer.";
+/// The upload's timeout error, in the pane's language when it fails.
+export const uploadTimedOut = (): string => translate("cloudUpload.timedOut");
 
 /// `call`, refused when the host does not answer within `ms`; null delegates its deadline to native.
 export function callWithin(call: Call, ms: number | null = null, signal?: AbortSignal): Call {
@@ -46,7 +47,7 @@ export function callWithin(call: Call, ms: number | null = null, signal?: AbortS
           : setTimeout(() => {
               late = true;
               stop();
-              reject(new Error(UPLOAD_TIMED_OUT));
+              reject(new Error(uploadTimedOut()));
             }, ms);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) {

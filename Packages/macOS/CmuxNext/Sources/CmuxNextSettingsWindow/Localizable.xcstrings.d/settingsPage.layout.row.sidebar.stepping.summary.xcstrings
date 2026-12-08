@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.sidebar.stepping.summary" : {
+      "comment" : "Settings > keyboard > Tabs and Sidebar: the one-line description under the 'Step shortcuts target' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose what ⌃⌘[ and ⌃⌘] cycle through."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر ما يتنقّل بينه ⌃⌘[ و⌃⌘]."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite kroz šta prolaze ⌃⌘[ i ⌃⌘]."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, hvad ⌃⌘[ og ⌃⌘] skifter mellem."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege fest, was ⌃⌘[ und ⌃⌘] durchlaufen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige qué recorren ⌃⌘[ y ⌃⌘]."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez ce que ⌃⌘[ et ⌃⌘] parcourent."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli cosa scorrono ⌃⌘[ e ⌃⌘]."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌃⌘[ と ⌃⌘] で順に切り替える対象を選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសអ្វីដែល ⌃⌘[ និង ⌃⌘] វិលជុំ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌃⌘[ 및 ⌃⌘]로 순환할 대상을 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg hva ⌃⌘[ og ⌃⌘] blar gjennom."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, co przełączają ⌃⌘[ i ⌃⌘]."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha o que ⌃⌘[ e ⌃⌘] percorrem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите, что перебирают ⌃⌘[ и ⌃⌘]."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกสิ่งที่ ⌃⌘[ และ ⌃⌘] จะวนผ่าน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌃⌘[ ve ⌃⌘] tuşlarının neler arasında dolaşacağını seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть, що перебирають ⌃⌘[ і ⌃⌘]."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn đối tượng mà ⌃⌘[ và ⌃⌘] lần lượt chuyển qua."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 ⌃⌘[ 和 ⌃⌘] 循环切换的对象。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇 ⌃⌘[ 和 ⌃⌘] 循環切換的對象。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

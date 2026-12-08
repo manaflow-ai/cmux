@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "قائمة تحقق بدء Cloud"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Kontrolna lista pokretanja Clouda"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Tjekliste for Cloud-opstart"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Checkliste für den Cloud-Start"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Lista de inicio de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Liste de démarrage Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Elenco di avvio di Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Cloud 起動チェックリスト"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "បញ្ជីពិនិត្យការចាប់ផ្តើម Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Cloud 시작 체크리스트"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Sjekkliste for Cloud-oppstart"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Lista kontrolna uruchamiania Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Lista de inicialização do Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Контрольный список запуска Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "รายการตรวจสอบการเริ่ม Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Cloud başlatma kontrol listesi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Контрольний список запуску Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Danh sách khởi động Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Cloud 启动清单"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud startup checklist"
+            "state" : "translated",
+            "value" : "Cloud 啟動清單"
           }
         }
       }

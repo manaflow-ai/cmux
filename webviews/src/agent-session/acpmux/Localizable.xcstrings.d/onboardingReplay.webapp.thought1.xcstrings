@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.webapp.thought1" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inspecting theme tokens in src/styles/theme.css and checking how Header.tsx reads the active color scheme."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أفحص رموز السمة في src/styles/theme.css وكيف يقرأ Header.tsx نظام الألوان النشط."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pregledam tokene teme u src/styles/theme.css i kako Header.tsx čita aktivnu shemu boja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ser på tematokenerne i src/styles/theme.css og hvordan Header.tsx læser det aktive farveskema."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sehe mir die Theme-Tokens in src/styles/theme.css an und wie Header.tsx das aktive Farbschema liest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviso los tokens de tema en src/styles/theme.css y cómo Header.tsx lee el esquema de color activo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "J’inspecte les jetons de thème dans src/styles/theme.css et la façon dont Header.tsx lit le schéma de couleurs actif."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esamino i token del tema in src/styles/theme.css e come Header.tsx legge lo schema colori attivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "src/styles/theme.css のテーマトークンと、Header.tsx がアクティブな配色をどう読むかを調べています。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំពុងពិនិត្យ token រចនាប័ទ្មក្នុង src/styles/theme.css និងរបៀបដែល Header.tsx អានគ្រោងពណ៌សកម្ម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "src/styles/theme.css의 테마 토큰과 Header.tsx가 활성 색 구성표를 읽는 방식을 살펴보는 중입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ser på tematokenene i src/styles/theme.css og hvordan Header.tsx leser det aktive fargeskjemaet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprawdzam tokeny motywu w src/styles/theme.css i to, jak Header.tsx odczytuje aktywny schemat kolorów."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inspecionando os tokens de tema em src/styles/theme.css e como Header.tsx lê o esquema de cores ativo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изучаю токены темы в src/styles/theme.css и то, как Header.tsx читает активную цветовую схему."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กำลังตรวจโทเค็นธีมใน src/styles/theme.css และดูว่า Header.tsx อ่านโทนสีที่ใช้งานอยู่อย่างไร"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "src/styles/theme.css içindeki tema belirteçlerini ve Header.tsx’in etkin renk şemasını nasıl okuduğunu inceliyorum."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вивчаю токени теми в src/styles/theme.css і те, як Header.tsx читає активну колірну схему."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang xem token giao diện trong src/styles/theme.css và cách Header.tsx đọc bảng màu đang dùng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查 src/styles/theme.css 中的主题令牌，以及 Header.tsx 如何读取当前配色方案。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在檢查 src/styles/theme.css 中的主題權杖，以及 Header.tsx 如何讀取目前的配色方案。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

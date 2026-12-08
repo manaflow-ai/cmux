@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "منافذ Serve"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Portovi za Serve"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Serve-porte"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Serve-Ports"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Puertos de Serve"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Ports Serve"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Porte di Serve"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Serve のポート"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "ច្រក Serve"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Serve 포트"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Serve-porter"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Porty Serve"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Portas do Serve"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Порты Serve"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "พอร์ตของ Serve"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Serve bağlantı noktaları"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Порти Serve"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Cổng Serve"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Serve 端口"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Serve Ports"
+            "state" : "translated",
+            "value" : "Serve 連接埠"
           }
         }
       }

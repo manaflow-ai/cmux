@@ -5,52 +5,52 @@
       "comment" : "Settings > Cloud > Included models: beside a model that runs in shared-data mode.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Shared-data"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بيانات مشتركة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dijeljeni podaci"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delte data"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geteilte Daten"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "Datos compartidos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "Données partagées"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "Dati condivisi"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "ទិន្នន័យចែករំលែក"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "데이터 공유"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "Delte data"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "Udostępniane dane"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "Dados compartilhados"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "Общие данные"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "แชร์ข้อมูล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "Paylaşılan veri"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "Спільні дані"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "Chia sẻ dữ liệu"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "数据共享"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data"
+            "state" : "translated",
+            "value" : "資料共享"
           }
         }
       }

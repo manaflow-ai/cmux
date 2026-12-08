@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.app.warnBeforeQuitShortcut.summary" : {
+      "comment" : "Settings > general > Quitting: the one-line description under the 'Warn before quitting with ⌘Q' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Require pressing ⌘Q a second time to confirm quitting."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يجب الضغط على ⌘Q مرة ثانية لتأكيد الإنهاء."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Za potvrdu zatvaranja ⌘Q treba pritisnuti još jednom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du skal trykke på ⌘Q en gang til for at bekræfte."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zum Beenden muss ⌘Q ein zweites Mal gedrückt werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hay que pulsar ⌘Q una segunda vez para confirmar la salida."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il faut appuyer une seconde fois sur ⌘Q pour confirmer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per confermare l’uscita bisogna premere ⌘Q una seconda volta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了するには ⌘Q をもう一度押す必要があります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ត្រូវចុច ⌘Q ម្តងទៀតដើម្បីបញ្ជាក់ការចាកចេញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "종료하려면 ⌘Q를 한 번 더 눌러야 합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du må trykke ⌘Q en gang til for å bekrefte."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aby zamknąć, trzeba nacisnąć ⌘Q drugi raz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "É preciso pressionar ⌘Q uma segunda vez para confirmar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для выхода нужно нажать ⌘Q ещё раз."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ต้องกด ⌘Q อีกครั้งเพื่อยืนยันการออก"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çıkışı onaylamak için ⌘Q tuşlarına ikinci kez basmak gerekir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для виходу потрібно натиснути ⌘Q ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cần nhấn ⌘Q lần nữa để xác nhận thoát."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要再次按下 ⌘Q 才能确认退出。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要再次按下 ⌘Q 才能確認結束。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

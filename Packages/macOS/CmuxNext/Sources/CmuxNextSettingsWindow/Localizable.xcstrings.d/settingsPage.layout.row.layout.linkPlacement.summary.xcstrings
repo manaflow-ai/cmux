@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.layout.linkPlacement.summary" : {
+      "comment" : "Settings > tabs > Panes and Splits: the one-line description under the 'Open links and files' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose where clicked links and files open relative to the active pane."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر مكان فتح الروابط والملفات المنقورة بالنسبة إلى الجزء النشط."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite gdje se otvaraju kliknuti linkovi i datoteke u odnosu na aktivno okno."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, hvor links og filer, du klikker på, åbnes i forhold til den aktive rude."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege fest, wo angeklickte Links und Dateien relativ zum aktiven Bereich öffnen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige dónde se abren los enlaces y archivos respecto al panel activo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez où s’ouvrent les liens et fichiers cliqués par rapport au volet actif."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli dove si aprono link e file cliccati rispetto al riquadro attivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリックしたリンクやファイルを、アクティブなペインに対してどこに開くかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសកន្លែងបើកតំណ និងឯកសារដែលបានចុច ធៀបនឹងផ្ទាំងសកម្ម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클릭한 링크와 파일을 활성 패인 기준으로 어디에 열지 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg hvor lenker og filer du klikker på, åpnes i forhold til den aktive ruten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, gdzie otwierają się kliknięte linki i pliki względem aktywnego panelu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha onde links e arquivos clicados abrem em relação ao painel ativo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите, где открываются ссылки и файлы относительно активной панели."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกตำแหน่งที่จะเปิดลิงก์และไฟล์ที่คลิกเทียบกับบานหน้าต่างที่ใช้งานอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tıklanan bağlantıların ve dosyaların etkin bölmeye göre nerede açılacağını seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть, де відкриваються посилання й файли відносно активної панелі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn nơi mở liên kết và tệp đã nhấp so với ngăn đang dùng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择点按的链接和文件相对于当前窗格在哪里打开。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇點按的連結和檔案相對於目前窗格在哪裡打開。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -5,130 +5,130 @@
       "comment" : "Survives table event (cloud).",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pause or wake"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إيقاف مؤقت أو تنشيط"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza ili buđenje"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause eller vækning"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausieren oder Aufwecken"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "Pausa o reactivación"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "Pause ou réveil"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "Pausa o riattivazione"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "一時停止または再開"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "ផ្អាក ឬដាស់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "일시 정지 또는 깨우기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "Pause eller vekking"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "Wstrzymanie lub wybudzenie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "Pausar ou retomar"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "Пауза или пробуждение"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "หยุดชั่วคราวหรือปลุก"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "Duraklatma veya uyandırma"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "Пауза або пробудження"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "Tạm dừng hoặc đánh thức"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "暂停或唤醒"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pause or wake"
+            "state" : "translated",
+            "value" : "暫停或喚醒"
           }
         }
       }

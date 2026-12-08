@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "تطبيقات جديدة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Nove aplikacije"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Nye apps"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Neue Apps"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Apps nuevas"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Nouvelles apps"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Nuove app"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "新しいアプリ"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "កម្មវិធីថ្មី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "새로운 앱"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Nye apper"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Nowe aplikacje"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Novos apps"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Новые приложения"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "แอปใหม่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Yeni uygulamalar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Нові програми"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "Ứng dụng mới"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "新 App"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "New apps"
+            "state" : "translated",
+            "value" : "新 App"
           }
         }
       }

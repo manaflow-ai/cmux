@@ -3,6 +3,7 @@
 import { memo, useEffect, useRef, useState, type DragEvent } from "react";
 import { dragMayOpen, droppedItem } from "../../viewer-empty/drop";
 import { FolderIcon } from "./FilesIcons";
+import { useFilesStrings } from "./filesStrings";
 import type { RecentFolderItem } from "./types";
 
 const DRAG_SLOP_PX = 6;
@@ -33,6 +34,7 @@ export const FilesEmptyState = memo(function FilesEmptyState({
   onOpenFolder(path: string): void;
   onStartDragFolder(folderPath: string): void;
 }) {
+  const strings = useFilesStrings();
   const [draggingOver, setDraggingOver] = useState(false);
   const dragDepthRef = useRef(0);
   const dragCleanupRef = useRef<(() => void) | null>(null);
@@ -106,16 +108,16 @@ export const FilesEmptyState = memo(function FilesEmptyState({
         <div className="fv-empty-mark" aria-hidden="true">
           <FolderIcon open={false} />
         </div>
-        <h1 className="fv-empty-title">Open a folder</h1>
-        <p className="fv-empty-sub">Browse, search, and edit files, or drop any folder here.</p>
+        <h1 className="fv-empty-title">{strings.t("files.empty.title")}</h1>
+        <p className="fv-empty-sub">{strings.t("files.empty.subtitle")}</p>
 
         <div className="fv-empty-actions">
           <button type="button" className="fv-empty-btn-primary" onClick={onChooseFolder}>
-            Choose Folder…
+            {strings.t("files.action.chooseFolder")}
           </button>
           {homeDir ? (
             <button type="button" className="fv-empty-btn-secondary" onClick={() => onOpenFolder(homeDir)}>
-              Home (~)
+              {strings.t("files.empty.home")}
             </button>
           ) : null}
         </div>
@@ -128,7 +130,7 @@ export const FilesEmptyState = memo(function FilesEmptyState({
 
         {recentFolders.length > 0 ? (
           <div className="fv-empty-recents">
-            <div className="fv-home-section">Recent Folders</div>
+            <div className="fv-home-section">{strings.t("files.recentFolders")}</div>
             <div className="fv-empty-recent-list">
               {recentFolders.slice(0, 8).map((item) => (
                 <button
@@ -157,12 +159,12 @@ export const FilesEmptyState = memo(function FilesEmptyState({
           </div>
         ) : null}
 
-        <p className="fv-empty-tip">Drag any folder onto a pane or edge to open it in a new tab or split.</p>
+        <p className="fv-empty-tip">{strings.t("files.empty.tip")}</p>
       </div>
 
       {draggingOver ? (
         <div className="fv-empty-drop" aria-hidden="true">
-          <span className="fv-empty-drop-label">Drop folder to open</span>
+          <span className="fv-empty-drop-label">{strings.t("files.empty.drop")}</span>
         </div>
       ) : null}
     </div>

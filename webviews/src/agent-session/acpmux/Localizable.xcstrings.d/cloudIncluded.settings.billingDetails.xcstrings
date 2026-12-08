@@ -5,31 +5,31 @@
       "comment" : "Settings > Accounts > Billing: a disclosure that shows the rest of the usage (other meters, other time windows, a team's seats).",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Details"
+          }
+        },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "التفاصيل"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Detalji"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Detaljer"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
-          }
-        },
-        "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Details"
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Detalles"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Détails"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Dettagli"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "詳細"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "ព័ត៌មានលម្អិត"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "세부사항"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Detaljer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Szczegóły"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Detalhes"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Подробности"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "รายละเอียด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Ayrıntılar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Подробиці"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "Chi tiết"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "详细信息"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Details"
+            "state" : "translated",
+            "value" : "詳細資訊"
           }
         }
       }

@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the Connect GitHub card under a turn whose GitHub call found no GitHub connection for this chat (conversation/GitHubConnectCard.tsx): the card's line when the cmux GitHub App is not installed on the repository's owner for this team, so the team's GitHub grant does not cover it",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يشمل إذن GitHub لهذه المحادثة مالك هذا المستودع: cmux GitHub App غير مثبّت هناك"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub dozvola ovog chata ne pokriva vlasnika ovog repozitorija: cmux GitHub App tamo nije instaliran"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne chats GitHub-tilladelse dækker ikke ejeren af dette repository: cmux GitHub App er ikke installeret der"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die GitHub-Berechtigung dieses Chats deckt den Eigentümer dieses Repositorys nicht ab: Die cmux GitHub App ist dort nicht installiert"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "El permiso de GitHub de este chat no cubre al propietario de este repositorio: la cmux GitHub App no está instalada allí"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "L’autorisation GitHub de cette conversation ne couvre pas le propriétaire de ce dépôt : la cmux GitHub App n’y est pas installée"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "L’autorizzazione GitHub di questa chat non copre il proprietario di questo repository: la cmux GitHub App non è installata lì"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "このチャットの GitHub 権限はこのリポジトリの所有者に及びません。そこには cmux GitHub App がインストールされていません"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "សិទ្ធិ GitHub របស់ការជជែកនេះមិនគ្របដណ្តប់ម្ចាស់ឃ្លាំងនេះ៖ cmux GitHub App មិនបានដំឡើងនៅទីនោះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "이 채팅의 GitHub 권한은 이 저장소의 소유자를 포함하지 않습니다. 그곳에 cmux GitHub App이 설치되어 있지 않습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "GitHub-tillatelsen til denne chatten dekker ikke eieren av dette repoet: cmux GitHub App er ikke installert der"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "Uprawnienie GitHub tego czatu nie obejmuje właściciela repozytorium: cmux GitHub App nie jest tam zainstalowana"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "A permissão do GitHub desta conversa não cobre o dono deste repositório: o cmux GitHub App não está instalado lá"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "Разрешение GitHub этого чата не охватывает владельца репозитория: там не установлено cmux GitHub App"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "สิทธิ์ GitHub ของแชทนี้ไม่ครอบคลุมเจ้าของที่เก็บนี้: ไม่ได้ติดตั้ง cmux GitHub App ไว้ที่นั่น"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "Bu sohbetin GitHub izni bu deponun sahibini kapsamıyor: cmux GitHub App orada yüklü değil"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "Дозвіл GitHub цього чату не охоплює власника репозиторію: там не встановлено cmux GitHub App"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "Quyền GitHub của cuộc trò chuyện này không áp dụng cho chủ sở hữu kho: cmux GitHub App chưa được cài ở đó"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "此聊天的 GitHub 授权不涵盖此仓库的所有者：那里未安装 cmux GitHub App"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub grant doesn't cover this repository's owner: the cmux GitHub App isn't installed there"
+            "state" : "translated",
+            "value" : "此聊天的 GitHub 授權不涵蓋此儲存庫的擁有者：那裡未安裝 cmux GitHub App"
           }
         }
       }

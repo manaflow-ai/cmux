@@ -5,52 +5,52 @@
       "comment" : "A Cloud start card after the person agreed to shared-data mode: nothing failed, Retry sends the kept prompt.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Shared-data mode is on. Retry sends your prompt again."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وضع البيانات المشتركة مفعّل. تعيد إعادة المحاولة إرسال مطالبتك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Način dijeljenih podataka je uključen. Ponovni pokušaj ponovo šalje vaš upit."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilstanden med delte data er slået til. Prøv igen sender din prompt igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Modus „Geteilte Daten“ ist aktiv. „Erneut versuchen“ sendet deinen Prompt noch einmal."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "El modo de datos compartidos está activado. Reintentar vuelve a enviar tu prompt."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Le mode données partagées est activé. Réessayer renvoie votre prompt."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "La modalità dati condivisi è attiva. Riprova invia di nuovo il prompt."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "របៀបចែករំលែកទិន្នន័យបានបើក។ ព្យាយាមម្តងទៀតនឹងផ្ញើសំណើរបស់អ្នកម្តងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "데이터 공유 모드가 켜졌습니다. 다시 시도하면 프롬프트를 다시 보냅니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Modus for delte data er på. Prøv igjen sender prompten din på nytt."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Tryb udostępniania danych jest włączony. Ponów, aby ponownie wysłać prompt."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "O modo de dados compartilhados está ativado. Tentar novamente reenvia seu prompt."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Режим общих данных включён. «Повторить» снова отправит запрос."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "เปิดโหมดแชร์ข้อมูลแล้ว ลองอีกครั้งเพื่อส่งพรอมต์อีกครั้ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Paylaşılan veri modu açık. Yeniden Dene isteminizi tekrar gönderir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Режим спільних даних увімкнено. «Повторити» знову надішле запит."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Chế độ chia sẻ dữ liệu đã bật. Thử lại sẽ gửi lại lời nhắc của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "已开启数据共享模式。重试会再次发送你的提示词。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared-data mode is on. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "已開啟資料共享模式。重試會再次傳送你的提示詞。"
           }
         }
       }

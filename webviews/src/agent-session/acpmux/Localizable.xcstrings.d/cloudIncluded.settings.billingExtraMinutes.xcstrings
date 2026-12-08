@@ -5,130 +5,130 @@
       "comment" : "Settings > Accounts > Billing: under Cloud machine time, the machine minutes bought on top of the plan. {minutes} is a number.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{minutes} extra min"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{minutes} دقيقة إضافية"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{minutes} dodatnih min"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{minutes} ekstra min."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{minutes} zusätzliche Min."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "{minutes} min extra"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "{minutes} min supplémentaires"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "{minutes} min extra"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "追加 {minutes} 分"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "បន្ថែម {minutes} នាទី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "추가 {minutes}분"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "{minutes} ekstra min"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "Dodatkowe min: {minutes}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "{minutes} min extras"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "Доп. мин: {minutes}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "เพิ่ม {minutes} นาที"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "{minutes} ek dk"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "Дод. хв: {minutes}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "thêm {minutes} phút"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "额外 {minutes} 分钟"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{minutes} extra min"
+            "state" : "translated",
+            "value" : "額外 {minutes} 分鐘"
           }
         }
       }

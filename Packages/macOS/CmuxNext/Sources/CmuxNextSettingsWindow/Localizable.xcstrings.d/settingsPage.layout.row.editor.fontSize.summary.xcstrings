@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.editor.fontSize.summary" : {
+      "comment" : "Settings > editor > Font and Formatting: the one-line description under the 'Font size' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default text size for code editors; empty inherits the terminal size."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حجم النص الافتراضي لمحرر الشيفرة؛ تركه فارغًا يستخدم حجم الطرفية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zadana veličina teksta u uređivaču koda; prazno koristi veličinu terminala."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standardtekststørrelse i kodeeditoren; tom bruger terminalstørrelsen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standardtextgröße im Code-Editor; leer übernimmt die Terminalgröße."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamaño de texto predeterminado del editor; vacío usa el del terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taille de texte par défaut de l’éditeur ; vide, celle du terminal est utilisée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dimensione predefinita del testo nell’editor; se vuota usa quella del terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードエディタの標準の文字サイズ。空欄のときはターミナルのサイズを使います。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ទំហំអក្សរលំនាំដើមសម្រាប់កម្មវិធីកែកូដ ទុកទទេនឹងប្រើទំហំទែមីណាល់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드 편집기의 기본 텍스트 크기로, 비워 두면 터미널 크기를 따릅니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard tekststørrelse i koderedigering; tom bruker terminalstørrelsen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Domyślny rozmiar tekstu w edytorze; puste pole oznacza rozmiar z terminala."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamanho de texto padrão do editor; vazio usa o do terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Размер текста в редакторе; пусто — как в терминале."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ขนาดข้อความเริ่มต้นของโปรแกรมแก้ไขโค้ด เว้นว่างไว้เพื่อใช้ขนาดของเทอร์มินัล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kod düzenleyicileri için varsayılan metin boyutu; boşsa terminal boyutu kullanılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Розмір тексту в редакторі; порожньо — як у терміналі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cỡ chữ mặc định cho trình soạn mã; để trống sẽ dùng cỡ chữ terminal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代码编辑器的默认文字大小；留空则沿用终端大小。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "程式碼編輯器的預設文字大小；留空則沿用終端機大小。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

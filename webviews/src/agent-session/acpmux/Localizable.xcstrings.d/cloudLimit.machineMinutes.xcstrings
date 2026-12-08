@@ -5,52 +5,52 @@
       "comment" : "A Cloud start was refused: the plan's included machine minutes are used.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your plan's machine minutes for this period are used."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استُنفدت دقائق الأجهزة في خطتك لهذه الفترة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minute mašina iz vašeg plana za ovaj period su iskorištene."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit abonnements maskinminutter for denne periode er brugt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Maschinenminuten deines Tarifs für diesen Zeitraum sind aufgebraucht."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "Se agotaron los minutos de máquina de tu plan para este periodo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "Les minutes machine de votre forfait pour cette période sont épuisées."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "I minuti macchina del piano per questo periodo sono esauriti."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "នាទីម៉ាស៊ីនក្នុងគម្រោងរបស់អ្នកសម្រាប់រយៈពេលនេះត្រូវបានប្រើអស់។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "이번 기간의 요금제 머신 시간을 모두 사용했습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "Abonnementets maskinminutter for denne perioden er brukt opp."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "Minuty maszyn z planu na ten okres zostały wykorzystane."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "Os minutos de máquina do seu plano para este período acabaram."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "Машинные минуты тарифа за этот период израсходованы."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "นาทีเครื่องในแพ็กเกจของรอบนี้ใช้หมดแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "Planınızın bu dönemki makine dakikaları bitti."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "Машинні хвилини тарифу за цей період вичерпано."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "Số phút máy của gói trong kỳ này đã dùng hết."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "本期套餐的机器分钟数已用完。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan's machine minutes for this period are used."
+            "state" : "translated",
+            "value" : "本期方案的機器分鐘數已用完。"
           }
         }
       }

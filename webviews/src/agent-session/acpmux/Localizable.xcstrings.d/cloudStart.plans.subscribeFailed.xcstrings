@@ -5,52 +5,52 @@
       "comment" : "Agent pane: under the Cloud pricing card, when the app could not open the plan's checkout",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't open checkout."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر فتح صفحة الدفع."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nije moguće otvoriti plaćanje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Betalingssiden kunne ikke åbnes."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Bezahlvorgang konnte nicht geöffnet werden."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "No se pudo abrir el pago."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "Impossible d’ouvrir le paiement."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "Impossibile aprire il pagamento."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "មិនអាចបើកការទូទាត់បានទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "결제 화면을 열 수 없습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "Kunne ikke åpne betalingen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "Nie można otworzyć płatności."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "Não foi possível abrir o pagamento."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "Не удалось открыть оплату."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "เปิดหน้าชำระเงินไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "Ödeme sayfası açılamadı."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "Не вдалося відкрити оплату."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "Không mở được trang thanh toán."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "无法打开结账页面。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't open checkout."
+            "state" : "translated",
+            "value" : "無法打開結帳頁面。"
           }
         }
       }

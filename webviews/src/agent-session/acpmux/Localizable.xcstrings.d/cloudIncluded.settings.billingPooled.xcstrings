@@ -5,52 +5,52 @@
       "comment" : "Settings > Accounts > Billing: the label of the machine time a team plan pools across its members.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Team machine time (shared by all seats)"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وقت أجهزة الفريق (مشترك بين كل المقاعد)"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vrijeme mašina tima (dijele ga sva mjesta)"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teamets maskintid (deles af alle pladser)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maschinenzeit des Teams (für alle Plätze gemeinsam)"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "Tiempo de máquina del equipo (compartido por todos los puestos)"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "Temps machine de l’équipe (partagé par tous les sièges)"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "Tempo macchina del team (condiviso da tutte le postazioni)"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "ពេលម៉ាស៊ីនក្រុម (ចែករំលែកដោយកៅអីទាំងអស់)"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "팀 머신 시간 (모든 좌석이 공유)"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "Teamets maskintid (delt av alle plasser)"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "Czas maszyn zespołu (wspólny dla wszystkich stanowisk)"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "Tempo de máquina da equipe (compartilhado por todos os assentos)"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "Машинное время команды (общее для всех мест)"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "เวลาเครื่องของทีม (ใช้ร่วมกันทุกที่นั่ง)"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "Ekip makine süresi (tüm koltuklarca paylaşılır)"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "Машинний час команди (спільний для всіх місць)"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "Thời gian máy của nhóm (dùng chung cho mọi chỗ)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "团队机器时间（所有席位共享）"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Team machine time (shared by all seats)"
+            "state" : "translated",
+            "value" : "團隊機器時間（所有席位共享）"
           }
         }
       }

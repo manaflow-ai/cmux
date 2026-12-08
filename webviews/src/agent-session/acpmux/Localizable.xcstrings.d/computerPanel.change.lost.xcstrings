@@ -5,130 +5,130 @@
       "comment" : "Computer panel history.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Computer lost"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فُقد الكمبيوتر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Računar izgubljen"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Computer mistet"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Computer verloren"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "Computadora perdida"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "Ordinateur perdu"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "Computer perso"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "コンピュータが失われました"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "បាត់កុំព្យូទ័រ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "컴퓨터 유실됨"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "Datamaskin tapt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "Utracono komputer"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "Computador perdido"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "Компьютер потерян"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "คอมพิวเตอร์สูญหาย"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "Bilgisayar kayboldu"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "Комп’ютер втрачено"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "Mất máy tính"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "计算机已丢失"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Computer lost"
+            "state" : "translated",
+            "value" : "電腦已遺失"
           }
         }
       }

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.sessionWorktrees.summary" : {
+      "comment" : "Settings > agents > Defaults and Permissions: the one-line description under the 'Session worktrees' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose where cmux stores git worktrees for local chats and forks."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر أين يخزّن cmux أشجار عمل Git للمحادثات المحلية والتفرعات."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite gdje cmux sprema Git worktreeje za lokalne chatove i grananja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, hvor cmux gemmer Git-worktrees til lokale chats og forgreninger."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege fest, wo cmux Git-Worktrees für lokale Chats und Forks speichert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige dónde guarda cmux los worktrees de Git de los chats locales y las bifurcaciones."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez où cmux stocke les worktrees Git des conversations locales et des forks."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli dove cmux salva i worktree Git per le chat locali e i fork."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカルのチャットとフォーク用の Git ワークツリーを cmux がどこに保存するかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសកន្លែងដែល cmux រក្សាទុក Git worktree សម្រាប់ការជជែកមូលដ្ឋាន និងការបំបែក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux가 로컬 채팅과 포크용 Git 워크트리를 저장할 위치를 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg hvor cmux lagrer Git-worktrees for lokale chatter og forgreninger."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, gdzie cmux przechowuje worktree Git dla czatów lokalnych i forków."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha onde o cmux guarda worktrees do Git para chats locais e forks."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Где cmux хранит Git worktree для локальных чатов и ответвлений."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกตำแหน่งที่ cmux จัดเก็บ Git worktree สำหรับแชทในเครื่องและการแยก"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux’un yerel sohbetler ve çatallar için Git worktree’lerini nerede saklayacağını seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Де cmux зберігає Git worktree для локальних чатів і відгалужень."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn nơi cmux lưu Git worktree cho cuộc trò chuyện cục bộ và nhánh rẽ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 cmux 为本地聊天和分支存放 Git 工作树的位置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇 cmux 為本機聊天和分支存放 Git 工作樹的位置。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

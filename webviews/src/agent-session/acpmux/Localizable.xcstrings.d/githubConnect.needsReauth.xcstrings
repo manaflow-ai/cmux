@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the Connect GitHub card under a turn whose GitHub call found no GitHub connection for this chat (conversation/GitHubConnectCard.tsx): the card's line when the connection must be linked again",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This chat's GitHub connection needs connecting again"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يجب ربط GitHub لهذه المحادثة مجددًا"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub vezu ovog chata treba ponovo povezati"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne chats GitHub-forbindelse skal forbindes igen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die GitHub-Verbindung dieses Chats muss erneuert werden"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "Hay que volver a conectar GitHub en este chat"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "La connexion GitHub de cette conversation doit être rétablie"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "Il collegamento GitHub di questa chat va ripristinato"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "このチャットの GitHub 接続をやり直す必要があります"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "ការភ្ជាប់ GitHub របស់ការជជែកនេះត្រូវភ្ជាប់ម្តងទៀត"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "이 채팅의 GitHub 연결을 다시 해야 합니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "GitHub-tilkoblingen til denne chatten må kobles til på nytt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "Połączenie tego czatu z GitHubem trzeba odnowić"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "A conexão do GitHub desta conversa precisa ser refeita"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "Подключение GitHub для этого чата нужно обновить"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "ต้องเชื่อมต่อ GitHub ของแชทนี้ใหม่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "Bu sohbetin GitHub bağlantısının yenilenmesi gerekiyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "Під’єднання GitHub для цього чату потрібно оновити"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "Cần kết nối lại GitHub cho cuộc trò chuyện này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "此聊天的 GitHub 连接需要重新连接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This chat's GitHub connection needs connecting again"
+            "state" : "translated",
+            "value" : "此聊天的 GitHub 連接需要重新連接"
           }
         }
       }

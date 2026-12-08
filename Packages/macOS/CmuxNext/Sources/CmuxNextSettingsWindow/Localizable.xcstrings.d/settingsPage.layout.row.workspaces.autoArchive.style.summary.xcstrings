@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.workspaces.autoArchive.style.summary" : {
+      "comment" : "Settings > general > Idle Workspaces: the one-line description under the 'Auto-archive idle workspaces' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move inactive workspaces out of the sidebar once their agents finish."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينقل مساحات العمل غير النشطة خارج الشريط الجانبي بعد انتهاء وكلائها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uklanja neaktivne radne prostore s bočne trake kada njihovi agenti završe."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytter inaktive arbejdsområder ud af indholdsoversigten, når deres agenter er færdige."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verschiebt inaktive Arbeitsbereiche aus der Seitenleiste, sobald ihre Agents fertig sind."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saca de la barra lateral los espacios inactivos cuando sus agentes terminan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retire de la barre latérale les espaces inactifs une fois leurs agents terminés."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sposta fuori dalla barra laterale le aree inattive quando i loro agenti hanno finito."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントの作業が終わった非アクティブなワークスペースをサイドバーから移動します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្លាស់កន្លែងធ្វើការអសកម្មចេញពីរបារចំហៀង នៅពេលភ្នាក់ងាររបស់វាបញ្ចប់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 작업이 끝난 비활성 작업 공간을 사이드바에서 옮깁니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytter inaktive arbeidsområder ut av sidepanelet når agentene deres er ferdige."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usuwa nieaktywne obszary z paska bocznego, gdy ich agenci skończą pracę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove da barra lateral os espaços inativos quando seus agentes terminam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Убирает неактивные пространства с боковой панели, когда их агенты завершили работу."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ย้ายเวิร์กสเปซที่ไม่ได้ใช้งานออกจากแถบด้านข้างเมื่อเอเจนต์ทำงานเสร็จ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajanları bitince etkin olmayan çalışma alanlarını kenar çubuğundan kaldırır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прибирає неактивні простори з бічної панелі, коли їхні агенти завершили роботу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đưa các không gian làm việc không hoạt động ra khỏi thanh bên khi tác tử đã xong."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "非活跃工作区的智能体完成后，将其移出边栏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "非活躍工作區的代理完成後，將其移出側邊欄。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.editedFiles.show.summary" : {
+      "comment" : "Settings > chat > Files and History: the one-line description under the 'Edited files card' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show a summary card of files modified during a turn with Undo and diff links."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض بطاقة ملخص للملفات المعدّلة خلال الدور مع روابط للتراجع والفروق."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje karticu s datotekama izmijenjenim u potezu, uz Poništi i linkove na diff."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser et oversigtskort over filer ændret i en tur med Fortryd og diff-links."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt eine Übersichtskarte der im Durchgang geänderten Dateien mit Widerrufen und Diff-Links."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra una tarjeta con los archivos modificados en el turno, con Deshacer y enlaces a los diffs."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Résume les fichiers modifiés pendant un tour dans une carte, avec Annuler et liens vers les diffs."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra una scheda riepilogativa dei file modificati nel turno, con Annulla e link ai diff."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターン中に変更したファイルを、取り消しと差分へのリンク付きのカードにまとめて表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញកាតសង្ខេបឯកសារដែលបានកែក្នុងវេន ជាមួយតំណមិនធ្វើវិញ និង Diff។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "턴 동안 수정된 파일을 실행 취소와 diff 링크가 있는 요약 카드로 보여 줍니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser et sammendragskort over filer endret i en runde, med Angre og diff-lenker."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta z plikami zmienionymi w turze, z cofaniem i linkami do diffów."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra um cartão com os arquivos modificados no turno, com Desfazer e links para diffs."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Карточка с файлами, изменёнными за ход, с отменой и ссылками на diff."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงการ์ดสรุปไฟล์ที่แก้ไขในรอบนั้น พร้อมลิงก์เลิกทำและ Diff"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir turda değiştirilen dosyaların özetini Geri Al ve diff bağlantılarıyla bir kartta gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Картка з файлами, зміненими за хід, зі скасуванням і посиланнями на diff."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện thẻ tóm tắt tệp đã sửa trong lượt, kèm Hoàn tác và liên kết diff."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示本回合修改文件的摘要卡片，附带撤销和差异链接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示本回合修改檔案的摘要卡片，附帶還原和差異連結。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

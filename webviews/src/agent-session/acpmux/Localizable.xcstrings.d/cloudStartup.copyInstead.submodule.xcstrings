@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudStartup.copyInstead.submodule" : {
+      "comment" : "Cloud start checklist, clone row: the folder is copied, not cloned, and why",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copying the folder instead, because a submodule is at a commit that is not on GitHub"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يجري نسخ المجلد بدلًا من ذلك لأن وحدة فرعية عند إيداع غير موجود على GitHub"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umjesto toga se kopira mapa jer je podmodul na commitu koji nije na GitHubu"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopierer mappen i stedet, fordi et submodul står på et commit, der ikke er på GitHub"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stattdessen wird der Ordner kopiert, da ein Submodul auf einem Commit steht, der nicht auf GitHub liegt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se copiará la carpeta en su lugar porque un submódulo está en un commit que no está en GitHub"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copie du dossier à la place, car un sous-module pointe vers un commit absent de GitHub"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viene copiata la cartella perché un sottomodulo è a un commit che non è su GitHub"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブモジュールが GitHub 上にないコミットを指しているため、代わりにフォルダをコピーしています"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំពុងចម្លងថតជំនួសវិញ ព្រោះ submodule មួយនៅ commit ដែលមិននៅលើ GitHub"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서브모듈이 GitHub에 없는 커밋을 가리키므로 대신 폴더를 복사하는 중"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopierer mappen i stedet, fordi en undermodul står på en commit som ikke er på GitHub"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zamiast tego kopiowany jest folder, bo podmoduł wskazuje commit, którego nie ma na GitHubie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiando a pasta, pois um submódulo está em um commit que não está no GitHub"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вместо этого копируется папка: подмодуль указывает на коммит, которого нет на GitHub"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กำลังคัดลอกโฟลเดอร์แทน เพราะซับโมดูลชี้ไปยังคอมมิตที่ไม่ได้อยู่บน GitHub"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir alt modül GitHub’da olmayan bir commit’te olduğu için klasör kopyalanıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Натомість копіюється папка: підмодуль указує на коміт, якого немає на GitHub"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang sao chép thư mục thay thế vì một submodule trỏ đến commit không có trên GitHub"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有子模块指向不在 GitHub 上的提交，改为复制文件夹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有子模組指向不在 GitHub 上的提交，改為拷貝資料夾"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

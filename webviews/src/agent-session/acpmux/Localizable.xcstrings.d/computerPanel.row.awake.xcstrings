@@ -5,130 +5,130 @@
       "comment" : "Computer panel row label.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Awake today"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "النشاط اليوم"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktivno danas"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vågen i dag"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heute aktiv"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "Activo hoy"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "Actif aujourd’hui"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "Attivo oggi"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "今日の稼働"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "ភ្ញាក់ថ្ងៃនេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "오늘 활성"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "Våken i dag"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "Aktywny dziś"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "Ativo hoje"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "Активен сегодня"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "ทำงานวันนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "Bugün etkin"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "Активний сьогодні"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "Hoạt động hôm nay"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "今日运行"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Awake today"
+            "state" : "translated",
+            "value" : "今日運行"
           }
         }
       }

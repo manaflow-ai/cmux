@@ -5,52 +5,52 @@
       "comment" : "When a plan limit resets; {when} is a relative or absolute time.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Resets {when}."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُعاد التعيين {when}."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetuje se {when}."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nulstilles {when}."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird {when} zurückgesetzt."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "Se restablece {when}."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "Réinitialisation {when}."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "Si azzera {when}."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "កំណត់ឡើងវិញ {when}។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "{when} 초기화됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "Tilbakestilles {when}."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "Odnowienie {when}."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "Renova {when}."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "Обновится {when}."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "รีเซ็ต{when}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "{when} sıfırlanır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "Оновиться {when}."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "Đặt lại {when}."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "将于{when}重置。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resets {when}."
+            "state" : "translated",
+            "value" : "將於{when}重設。"
           }
         }
       }

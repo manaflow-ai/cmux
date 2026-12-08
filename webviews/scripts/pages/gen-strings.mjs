@@ -348,7 +348,31 @@ export const PAGES = {
   // The Files page (cmux-page://cmux.files/, cx-p4rt); its table lives next to it.
   files: {
     out: "webviews/src/pages/files/generated/strings.json",
-    catalogs: [{ file: "webviews/src/pages/files/Localizable.xcstrings" }],
+    catalogs: [
+      { file: "webviews/src/pages/files/Localizable.xcstrings" },
+      // A Markdown file's preview is the markdown page's editor (MarkdownFilePane.tsx): its block labels.
+      {
+        file: "webviews/src/pages/markdown/Localizable.xcstrings",
+        keys: () => [
+          "block.frontmatter",
+          "block.html",
+          "block.definition",
+          "block.source",
+          "code.plainText",
+          "page.title",
+          "remoteImage.blocked",
+          "remoteImage.load",
+          "comment.marker",
+          "comment.delete",
+        ],
+      },
+    ],
+  },
+  // The Chief memory inspector (src/optchat-inspector): the chief-inspector page and the standalone
+  // page optchat-chief serves (scripts/cmux-next/build-optchat-inspector-web.sh) bundle the whole table.
+  "optchat-inspector": {
+    out: "webviews/src/optchat-inspector/generated/strings.json",
+    catalogs: [{ file: "webviews/src/optchat-inspector/Localizable.xcstrings" }],
   },
   // The server page (cmux-page://cmux.server-cards/): the menu bar popover's routes. Every card (Add Server, Pair
   // Another Machine, Add Machine, app health) is native (AddServerDialog, PairInviteDialog, AddMachineDialog).

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.editor.fontLigatures.summary" : {
+      "comment" : "Settings > editor > Font and Formatting: the one-line description under the 'Font ligatures' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Render programming ligatures like arrows and comparison operators."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض حروف البرمجة المركبة مثل الأسهم وعوامل المقارنة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje programerske ligature poput strelica i operatora poređenja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser programmeringsligaturer som pile og sammenligningsoperatorer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt Programmierligaturen wie Pfeile und Vergleichsoperatoren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra ligaduras de programación como flechas y operadores de comparación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche les ligatures de programmation comme les flèches et opérateurs de comparaison."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra legature di programmazione come frecce e operatori di confronto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "矢印や比較演算子などのプログラミング用合字を表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញអក្សរភ្ជាប់សម្រាប់កម្មវិធី ដូចជាព្រួញ និងសញ្ញាប្រមាណវិធីប្រៀបធៀប។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화살표와 비교 연산자 같은 프로그래밍 합자를 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser programmeringsligaturer som piler og sammenligningsoperatorer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyświetla ligatury programistyczne, np. strzałki i operatory porównania."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exibe ligaduras de programação como setas e operadores de comparação."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отображает программные лигатуры: стрелки, операторы сравнения."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงอักษรควบสำหรับเขียนโปรแกรม เช่น ลูกศรและตัวดำเนินการเปรียบเทียบ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oklar ve karşılaştırma işleçleri gibi programlama bitişik harflerini gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відображає програмні лігатури: стрілки, оператори порівняння."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị chữ ghép lập trình như mũi tên và toán tử so sánh."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "渲染箭头、比较运算符等编程连字。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繪製箭頭、比較運算子等程式設計連字。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

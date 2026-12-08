@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Install on {target}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التثبيت على {target}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instaliraj na {target}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installer på {target}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf {target} installieren"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "Instalar en {target}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "Installer sur {target}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "Installa su {target}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "{target} にインストール"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "ដំឡើងលើ {target}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "{target}에 설치"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "Installer på {target}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "Zainstaluj w {target}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "Instalar em {target}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "Установить в {target}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "ติดตั้งใน {target}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "{target} üzerine yükle"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "Установити в {target}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "Cài trên {target}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "安装到 {target}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install on {target}"
+            "state" : "translated",
+            "value" : "安裝到 {target}"
           }
         }
       }

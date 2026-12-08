@@ -5,52 +5,52 @@
       "comment" : "Under a Cloud limit card after one of its buttons changed the account (mode switched, checkout opened): Retry now leads.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "That's set. Retry sends your prompt again."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم الضبط. تعيد إعادة المحاولة إرسال مطالبتك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Postavljeno. Ponovni pokušaj ponovo šalje vaš upit."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det er indstillet. Prøv igen sender din prompt igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erledigt. „Erneut versuchen“ sendet deinen Prompt noch einmal."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Listo. Reintentar vuelve a enviar tu prompt."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "C’est fait. Réessayer renvoie votre prompt."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Fatto. Riprova invia di nuovo il prompt."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "បានកំណត់ហើយ។ ព្យាយាមម្តងទៀតនឹងផ្ញើសំណើរបស់អ្នកម្តងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "설정했습니다. 다시 시도하면 프롬프트를 다시 보냅니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Det er satt. Prøv igjen sender prompten på nytt."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Gotowe. Ponów, aby ponownie wysłać prompt."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Pronto. Tentar novamente reenvia seu prompt."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Готово. «Повторить» снова отправит запрос."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "ตั้งค่าแล้ว ลองอีกครั้งเพื่อส่งพรอมต์อีกครั้ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Ayarlandı. Yeniden Dene isteminizi tekrar gönderir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Готово. «Повторити» знову надішле запит."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "Đã đặt. Thử lại sẽ gửi lại lời nhắc của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "已设置。重试会再次发送你的提示词。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That's set. Retry sends your prompt again."
+            "state" : "translated",
+            "value" : "已設定。重試會再次傳送你的提示詞。"
           }
         }
       }

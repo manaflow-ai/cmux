@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "وسوم ACL المطلوبة لكل جهاز Cloud منضم."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "ACL oznake koje se traže za svaku pridruženu Cloud mašinu."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "ACL-tags, der anmodes om for hver tilsluttet Cloud-maskine."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "ACL-Tags, die für jede hinzugefügte Cloud-Maschine angefordert werden."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "Etiquetas de ACL que se solicitan para cada máquina de Cloud unida."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "Tags ACL demandés pour chaque machine Cloud connectée."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "Tag ACL da richiedere per ogni macchina Cloud aggiunta."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "参加する各 Cloud マシンに要求する ACL タグ。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "ស្លាក ACL ដែលត្រូវស្នើសម្រាប់ម៉ាស៊ីន Cloud នីមួយៗដែលបានចូលរួម។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "참여하는 각 Cloud 머신에 요청할 ACL 태그입니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "ACL-tagger som bes om for hver tilkoblet Cloud-maskin."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "Tagi ACL żądane dla każdej dołączonej maszyny Cloud."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "Tags de ACL solicitadas para cada máquina Cloud adicionada."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "Теги ACL, запрашиваемые для каждой подключённой машины Cloud."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "แท็ก ACL ที่จะขอสำหรับเครื่อง Cloud แต่ละเครื่องที่เข้าร่วม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "Katılan her Cloud makinesi için istenecek ACL etiketleri."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "Теги ACL, що запитуються для кожної приєднаної машини Cloud."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "Thẻ ACL được yêu cầu cho mỗi máy Cloud tham gia."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "为每台已加入的 Cloud 机器请求的 ACL 标签。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "為每台已加入的 Cloud 機器要求的 ACL 標籤。"
           }
         }
       }

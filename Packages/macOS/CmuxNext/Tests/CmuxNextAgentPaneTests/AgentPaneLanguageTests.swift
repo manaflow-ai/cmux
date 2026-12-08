@@ -41,6 +41,28 @@ struct AgentPaneLanguageTests {
         #expect(scripts.last == PageWebView.languageScript(nil))
     }
 
+    /// A NIGHTLY's language pack activates after launch, when restored chats already loaded their
+    /// English table: the old host's document asks for its locale table again (refresh), as the
+    /// registered pages do. Before, chats stayed English in a Japanese or Chinese app while Settings
+    /// switched.
+    @Test(.timeLimit(.minutes(1)))
+    func aLanguagePackActivationRefreshesTheOldHostsDocument() async throws {
+        _ = NSApplication.shared
+        let before = DesignSettings.shared.appLanguage
+        defer { DesignSettings.shared.appLanguage = before }
+        DesignSettings.shared.appLanguage = "zh-Hans"
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(URL(filePath: "/dev/null"))))
+        defer { view.close() }
+        var scripts: [String] = []
+        view.evaluateScript = { scripts.append($0) }
+        let refreshed = PageWebView.languageScript("zh-Hans", refresh: true)
+        #expect(!scripts.contains(refreshed))
+
+        DesignSettings.shared.languagePackRevision &+= 1
+        try await Self.until { scripts.contains(refreshed) }
+        #expect(scripts.contains(refreshed))
+    }
+
     @Test func aLoadAndAHandshakeHandTheDocumentTheLanguage() throws {
         _ = NSApplication.shared
         let before = DesignSettings.shared.appLanguage

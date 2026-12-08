@@ -141,7 +141,7 @@ export const FONT_PREVIEWS: Readonly<Record<string, FontPreview>> = {
 
 /** The specimens: letters every Latin face draws distinctly, and the characters code fonts are chosen
  * by. Not words, so they need no translation. */
-export const TEXT_SPECIMEN = "Aa Gg Rr 0123";
+export const TEXT_SPECIMEN = "Aa Gg Rr 0123"; // l10n-exempt: glyph specimen, not words
 export const CODE_SPECIMEN = "0O 1lI {} => != ~ <>";
 
 /** Interface text for the App Font's sample: glyphs, then a line of the kind of text cmux shows. */

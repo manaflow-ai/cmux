@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudStartup.copyInstead.cloneFailed" : {
+      "comment" : "Cloud start checklist, clone row: the folder is copied, not cloned, and why",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copying the folder instead, because the Cloud machine could not clone the repository"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يجري نسخ المجلد بدلًا من ذلك لأن جهاز Cloud تعذّر عليه استنساخ المستودع"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umjesto toga se kopira mapa jer Cloud mašina nije mogla klonirati repozitorij"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopierer mappen i stedet, fordi Cloud-maskinen ikke kunne klone repositoryet"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stattdessen wird der Ordner kopiert, da die Cloud-Maschine das Repository nicht klonen konnte"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se copiará la carpeta en su lugar porque la máquina de Cloud no pudo clonar el repositorio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copie du dossier à la place, car la machine Cloud n’a pas pu cloner le dépôt"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viene copiata la cartella perché la macchina Cloud non è riuscita a clonare il repository"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud マシンがリポジトリをクローンできなかったため、代わりにフォルダをコピーしています"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំពុងចម្លងថតជំនួសវិញ ព្រោះម៉ាស៊ីន Cloud មិនអាច clone ឃ្លាំងបាន"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 머신이 저장소를 복제하지 못했으므로 대신 폴더를 복사하는 중"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopierer mappen i stedet, fordi Cloud-maskinen ikke kunne klone repoet"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zamiast tego kopiowany jest folder, bo maszyna Cloud nie mogła sklonować repozytorium"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiando a pasta, pois a máquina do Cloud não conseguiu clonar o repositório"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вместо этого копируется папка: машине Cloud не удалось клонировать репозиторий"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กำลังคัดลอกโฟลเดอร์แทน เพราะเครื่อง Cloud โคลนที่เก็บไม่สำเร็จ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud makinesi depoyu klonlayamadığı için klasör kopyalanıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Натомість копіюється папка: машині Cloud не вдалося клонувати репозиторій"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang sao chép thư mục thay thế vì máy Cloud không clone được kho"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 机器无法克隆该仓库，改为复制文件夹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 機器無法複製該儲存庫，改為拷貝資料夾"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -5,52 +5,52 @@
       "comment" : "Under a Cloud limit card's Buy credits button when this backend sells no credits.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Purchases are not available here."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عمليات الشراء غير متاحة هنا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kupovine ovdje nisu dostupne."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Køb er ikke tilgængelige her."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Käufe sind hier nicht verfügbar."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "Las compras no están disponibles aquí."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "Les achats ne sont pas disponibles ici."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "Gli acquisti non sono disponibili qui."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "ការទិញមិនមាននៅទីនេះទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "여기에서는 구입할 수 없습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "Kjøp er ikke tilgjengelig her."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "Zakupy nie są tu dostępne."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "Compras não estão disponíveis aqui."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "Покупки здесь недоступны."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "ซื้อที่นี่ไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "Satın alma burada kullanılamıyor."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "Покупки тут недоступні."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "Không thể mua tại đây."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "此处无法购买。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Purchases are not available here."
+            "state" : "translated",
+            "value" : "此處無法購買。"
           }
         }
       }

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agents.sandbox.mode.summary" : {
+      "comment" : "Settings > agents > Defaults and Permissions: the one-line description under the 'Agent sandbox' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restrict agent writes to their workspace folder and disable full-access modes."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يقصر كتابة الوكلاء على مجلد مساحة العمل ويعطّل أوضاع الوصول الكامل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ograničava pisanje agenata na mapu radnog prostora i isključuje puni pristup."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Begrænser agenters skrivning til arbejdsområdets mappe og slår fuld adgang fra."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beschränkt Schreibzugriffe von Agents auf ihren Arbeitsbereich und deaktiviert Vollzugriff."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limita las escrituras de los agentes a su carpeta y desactiva los modos de acceso total."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limite les écritures des agents à leur dossier d’espace et désactive les modes d’accès complet."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limita le scritture degli agenti alla cartella dell’area e disattiva l’accesso completo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントの書き込みをワークスペースのフォルダに制限し、フルアクセスモードを無効にします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំណត់ការសរសេររបស់ភ្នាក់ងារត្រឹមថតកន្លែងធ្វើការ ហើយបិទរបៀបចូលប្រើពេញលេញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트의 쓰기를 작업 공간 폴더로 제한하고 전체 접근 모드를 끕니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Begrenser agentenes skriving til arbeidsområdemappen og slår av full tilgang."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ogranicza zapisy agentów do folderu obszaru i wyłącza tryby pełnego dostępu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restringe a escrita dos agentes à pasta do espaço e desativa os modos de acesso total."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ограничивает запись агентов папкой пространства и отключает режимы полного доступа."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จำกัดการเขียนของเอเจนต์ไว้ในโฟลเดอร์เวิร์กสเปซและปิดโหมดเข้าถึงเต็มรูปแบบ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajan yazmalarını çalışma alanı klasörüyle sınırlar ve tam erişim modlarını kapatır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обмежує запис агентів папкою простору й вимикає режими повного доступу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giới hạn việc ghi của tác tử trong thư mục không gian làm việc và tắt chế độ toàn quyền."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将智能体的写入限制在其工作区文件夹内，并停用完全访问模式。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將代理的寫入限制在其工作區資料夾內，並停用完整存取模式。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

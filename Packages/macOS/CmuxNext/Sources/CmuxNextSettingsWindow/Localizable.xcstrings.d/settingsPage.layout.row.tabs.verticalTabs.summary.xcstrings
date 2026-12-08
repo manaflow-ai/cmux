@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.tabs.verticalTabs.summary" : {
+      "comment" : "Settings > tabs > Tab Bar: the one-line description under the 'Vertical tabs' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show tabs in a vertical list beside panes instead of a top strip."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض علامات التبويب في قائمة عمودية بجانب الأجزاء بدلًا من شريط علوي."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje kartice u vertikalnoj listi pored okna umjesto trake na vrhu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser faner i en lodret liste ved siden af ruderne i stedet for øverst."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt Tabs als vertikale Liste neben den Bereichen statt oben in einer Leiste."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra las pestañas en una lista vertical junto a los paneles en vez de arriba."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche les onglets dans une liste verticale à côté des volets plutôt qu’en haut."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra le schede in un elenco verticale accanto ai riquadri invece che in alto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タブを上部のバーではなく、ペインの横に縦のリストで表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញផ្ទាំងជាបញ្ជីបញ្ឈរនៅក្បែរផ្ទាំងជំនួសឱ្យរបារខាងលើ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "탭을 위쪽 막대 대신 패인 옆의 세로 목록으로 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser faner i en loddrett liste ved siden av rutene i stedet for øverst."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karty jako pionowa lista obok paneli zamiast paska u góry."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra as abas em uma lista vertical ao lado dos painéis, em vez de no topo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вкладки списком сбоку от панелей вместо полосы сверху."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงแท็บเป็นรายการแนวตั้งข้างบานหน้าต่างแทนแถบด้านบน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sekmeleri üstte bir şerit yerine bölmelerin yanında dikey bir listede gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вкладки списком збоку від панелей замість смуги зверху."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện thẻ dạng danh sách dọc bên cạnh ngăn thay vì thanh phía trên."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在窗格旁以竖排列表显示标签页，而不是顶部标签栏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在窗格旁以直式列表顯示分頁，而非頂部分頁列。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

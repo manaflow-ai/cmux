@@ -5,52 +5,52 @@
       "comment" : "Billing: a credit balance; %@ is a whole number.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ credits"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ رصيد"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ kredita"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ kreditter"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Credits"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ créditos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ crédits"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ crediti"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ ក្រេឌីត"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@크레딧"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ kreditter"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ kredytów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ créditos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ кредитов"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ เครดิต"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ kredi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ кредитів"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ tín dụng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ 点额度"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%@ credits"
+            "state" : "translated",
+            "value" : "%@ 點額度"
           }
         }
       }

@@ -5,130 +5,130 @@
       "comment" : "Agent pane: status while Share writes what was tried on as something another cmux can install",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Getting the line to share…"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ تجهيز السطر للمشاركة…"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Priprema se red za dijeljenje…"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henter linjen, der skal deles…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu teilende Zeile wird abgerufen …"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "Obteniendo la línea para compartir…"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "Récupération de la ligne à partager…"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "Recupero della riga da condividere…"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "共有する行を取得しています…"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "កំពុងយកបន្ទាត់ដើម្បីចែករំលែក…"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "공유할 줄을 가져오는 중…"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "Henter linjen som skal deles …"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "Pobieranie wiersza do udostępnienia…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "Obtendo a linha para compartilhar…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "Получаем строку для отправки…"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "กำลังเตรียมบรรทัดสำหรับแชร์…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "Paylaşılacak satır alınıyor…"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "Отримуємо рядок для поширення…"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "Đang lấy dòng để chia sẻ…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "正在获取要共享的命令…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting the line to share…"
+            "state" : "translated",
+            "value" : "正在取得要分享的指令…"
           }
         }
       }

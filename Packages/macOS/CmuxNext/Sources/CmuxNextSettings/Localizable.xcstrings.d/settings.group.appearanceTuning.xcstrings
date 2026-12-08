@@ -10,22 +10,28 @@
             "value" : "Appearance Tuning"
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Erscheinungsbild-Anpassung"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Réglage d’apparence"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "ضبط المظهر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podešavanje izgleda"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Justering af udseende"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erscheinungsbild-Anpassung"
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Ajuste de apariencia"
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "外觀調整"
+            "value" : "Réglage d’apparence"
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "外观调节"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "모양 조절"
+            "value" : "Regolazione dell’aspetto"
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "外観調整"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
+            "state" : "translated",
+            "value" : "ការកែតម្រូវរូបរាង"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모양 조절"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
+            "state" : "translated",
+            "value" : "Justering av utseende"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
+            "state" : "translated",
+            "value" : "Dostrajanie wyglądu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
+            "state" : "translated",
+            "value" : "Ajuste de aparência"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
+            "state" : "translated",
+            "value" : "Настройка оформления"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
+            "state" : "translated",
+            "value" : "การปรับลักษณะที่ปรากฏ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
+            "state" : "translated",
+            "value" : "Görünüm ayarı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
+            "state" : "translated",
+            "value" : "Налаштування вигляду"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Appearance Tuning"
+            "state" : "translated",
+            "value" : "Tinh chỉnh giao diện"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外观调节"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外觀調整"
           }
         }
       }

@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card: the next step (cmux-cloud-start-core surface::Next)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحقّق من عنوان URL للمستودع، أو امنح cmux الوصول إليه عبر cmux GitHub App، ثم أعد المحاولة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provjerite URL repozitorija ili dajte cmuxu pristup preko cmux GitHub App, zatim pokušajte ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tjek repositoryets URL, eller giv cmux adgang via cmux GitHub App, og prøv så igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prüfe die URL des Repositorys oder gib cmux mit der cmux GitHub App Zugriff darauf und versuche es dann erneut."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "Revisa la URL del repositorio o da acceso a cmux con la cmux GitHub App y vuelve a intentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "Vérifiez l’URL du dépôt, ou donnez-y accès à cmux avec la cmux GitHub App, puis réessayez."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "Controlla l’URL del repository o concedi l’accesso a cmux con la cmux GitHub App, poi riprova."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "リポジトリの URL を確認するか、cmux GitHub App で cmux にアクセス権を付与してから再試行してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "ពិនិត្យ URL ឃ្លាំង ឬផ្តល់សិទ្ធិឱ្យ cmux តាម cmux GitHub App រួចព្យាយាមម្តងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "저장소 URL을 확인하거나 cmux GitHub App으로 cmux에 접근 권한을 준 후 다시 시도하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "Sjekk URL-en til repoet, eller gi cmux tilgang med cmux GitHub App, og prøv igjen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "Sprawdź URL repozytorium lub nadaj cmux dostęp przez cmux GitHub App, a potem ponów."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "Verifique a URL do repositório ou dê acesso ao cmux pelo cmux GitHub App e tente novamente."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "Проверьте URL репозитория или дайте cmux доступ через cmux GitHub App, затем повторите."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "ตรวจสอบ URL ของที่เก็บ หรือให้สิทธิ์ cmux ผ่าน cmux GitHub App แล้วลองอีกครั้ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "Depo URL’sini denetleyin veya cmux GitHub App ile cmux’a erişim verin, sonra yeniden deneyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "Перевірте URL репозиторію або надайте cmux доступ через cmux GitHub App, потім повторіть."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "Kiểm tra URL của kho, hoặc cấp quyền cho cmux qua cmux GitHub App rồi thử lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "检查仓库 URL，或通过 cmux GitHub App 授予 cmux 访问权限，然后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check the repository URL, or give cmux access to it with the cmux GitHub App, then retry."
+            "state" : "translated",
+            "value" : "檢查儲存庫 URL，或透過 cmux GitHub App 授予 cmux 存取權限，然後重試。"
           }
         }
       }

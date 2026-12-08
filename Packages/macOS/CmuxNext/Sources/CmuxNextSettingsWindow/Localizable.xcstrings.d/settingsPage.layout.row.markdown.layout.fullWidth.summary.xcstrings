@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.markdown.layout.fullWidth.summary" : {
+      "comment" : "Settings > editor > Diff and Markdown: the one-line description under the 'Full-width Markdown' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Let Markdown content fill the pane instead of a centered column."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يملأ محتوى Markdown الجزء بدلًا من عمود في المنتصف."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown ispunjava cijelo okno umjesto centrirane kolone."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown fylder hele ruden i stedet for en centreret kolonne."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown füllt den ganzen Bereich statt einer zentrierten Spalte."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El Markdown ocupa todo el panel en vez de una columna centrada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le Markdown occupe tout le volet au lieu d’une colonne centrée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il Markdown riempie il riquadro invece di una colonna centrata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown を中央の列ではなく、ペインいっぱいに表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ឱ្យខ្លឹមសារ Markdown ពេញផ្ទាំង ជំនួសឱ្យជួរឈរកណ្តាល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown 내용을 가운데 열 대신 패인 전체에 채웁니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown fyller hele ruten i stedet for en midtstilt kolonne."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown wypełnia cały panel zamiast wyśrodkowanej kolumny."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Markdown ocupa todo o painel em vez de uma coluna centralizada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown заполняет всю панель вместо колонки по центру."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ให้เนื้อหา Markdown เต็มบานหน้าต่างแทนคอลัมน์ตรงกลาง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown içeriği ortalanmış bir sütun yerine bölmeyi doldurur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown заповнює всю панель замість колонки по центру."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nội dung Markdown lấp đầy ngăn thay vì một cột ở giữa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "让 Markdown 内容填满窗格，而不是居中成一列。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讓 Markdown 內容填滿窗格，而非置中成一欄。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -5,130 +5,130 @@
       "comment" : "Computer panel: the agent has used no cloud time today.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "No cloud time today"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا وقت في Cloud اليوم"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Danas nema vremena u Cloudu"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen Cloud-tid i dag"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heute keine Cloud-Zeit"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "Sin tiempo en Cloud hoy"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "Aucun temps Cloud aujourd’hui"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "Nessun tempo Cloud oggi"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "今日の Cloud 利用時間はありません"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "ថ្ងៃនេះគ្មានពេល Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "오늘 Cloud 사용 시간 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "Ingen Cloud-tid i dag"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "Dziś bez czasu w Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "Nenhum tempo no Cloud hoje"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "Сегодня без времени в Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "วันนี้ไม่มีเวลา Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "Bugün Cloud süresi yok"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "Сьогодні без часу в Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "Hôm nay chưa dùng Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "今天没有 Cloud 时长"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No cloud time today"
+            "state" : "translated",
+            "value" : "今天沒有 Cloud 時數"
           }
         }
       }

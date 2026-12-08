@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.updates.showWhatsNew.summary" : {
+      "comment" : "Settings > updates > Application: the one-line description under the 'Show What's New after updates' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open release notes once after cmux installs a new version."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يفتح ملاحظات الإصدار مرة واحدة بعد أن يثبّت cmux إصدارًا جديدًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvara napomene o izdanju jednom nakon što cmux instalira novu verziju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åbner udgivelsesnoterne én gang, når cmux har installeret en ny version."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffnet die Versionshinweise einmal, nachdem cmux eine neue Version installiert hat."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre las notas de la versión una vez después de que cmux instale una versión nueva."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvre une fois les notes de version après l’installation d’une nouvelle version de cmux."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apre le note di rilascio una volta dopo che cmux ha installato una nuova versione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux が新しいバージョンをインストールしたあと、リリースノートを一度だけ開きます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បើកកំណត់ចំណាំការចេញផ្សាយម្តង បន្ទាប់ពី cmux ដំឡើងកំណែថ្មី។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux가 새 버전을 설치한 뒤 릴리스 노트를 한 번 엽니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpner versjonsmerknadene én gang etter at cmux har installert en ny versjon."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwiera raz informacje o wydaniu po zainstalowaniu nowej wersji cmux."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre as notas da versão uma vez depois que o cmux instala uma nova versão."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Один раз открывает примечания к выпуску после установки новой версии cmux."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดบันทึกประจำรุ่นหนึ่งครั้งหลังจาก cmux ติดตั้งเวอร์ชันใหม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux yeni bir sürüm yükledikten sonra sürüm notlarını bir kez açar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Один раз відкриває примітки до випуску після встановлення нової версії cmux."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở ghi chú phát hành một lần sau khi cmux cài phiên bản mới."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 安装新版本后，打开一次发布说明。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 安裝新版本後，打開一次版本說明。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

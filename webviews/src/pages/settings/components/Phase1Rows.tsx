@@ -9,7 +9,8 @@ import { settingsFileName } from "../format";
 import type { Phase1CustomRowKey } from "../phase1Overhaul";
 import { rowsByKey } from "../schema";
 import { archivedQuery, channelsQuery, sectionActionsQuery } from "../sectionQueries";
-import { t } from "../strings";
+import { t, locale } from "../strings";
+import { formatBytes } from "./BackdropLink";
 import { ActionRow } from "./ActionRow";
 import { Card } from "./cardModules";
 import { SettingRow } from "./SettingRow";
@@ -20,18 +21,6 @@ const WORKTREE_STORAGE_KEYS = [
   "worktrees.location",
   "worktrees.branchPrefix",
 ] as const;
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value >= 10 ? value.toFixed(0) : value.toFixed(1)} ${units[unit]}`;
-}
 
 export function Phase1CustomRow({ rowKey }: { rowKey: Phase1CustomRowKey }) {
   switch (rowKey) {
@@ -141,17 +130,16 @@ function LocalStorageRow() {
   }, [store, open]);
 
   const archivedCount = archived?.available ? (archived.rows?.length ?? 0) : 0;
-  const parts: string[] = [];
-  if (archivedCount > 0) {
-    parts.push(`${archivedCount} archived ${archivedCount === 1 ? "workspace" : "workspaces"}`);
-  }
-  if (usage && usage.bytes > 0) {
-    parts.push(`${formatBytes(usage.bytes)} in custom wallpapers`);
-  }
+  const wallpaperBytes = usage && usage.bytes > 0 ? formatBytes(usage.bytes, locale()) : null;
+  // One whole sentence per case, so a language can order the count, the size and the words its own way.
   const summary =
-    parts.length > 0
-      ? `${parts.join(" · ")} · Worktree cleanup and build caches.`
-      : "Manage archived workspaces, worktree cleanup and build caches.";
+    archivedCount > 0 && wallpaperBytes
+      ? t("settingsPage.localStorage.archivedWallpapersSummary", archivedCount, wallpaperBytes)
+      : archivedCount > 0
+        ? t("settingsPage.localStorage.archivedSummary", archivedCount)
+        : wallpaperBytes
+          ? t("settingsPage.localStorage.wallpapersSummary", wallpaperBytes)
+          : t("settingsPage.localStorage.summary");
 
   const worktreeRows = WORKTREE_STORAGE_KEYS.map((key) => rowsByKey.get(key)).filter(
     (row): row is NonNullable<typeof row> => Boolean(row),
@@ -162,7 +150,7 @@ function LocalStorageRow() {
       <div className="row" data-row-key="general.storage" data-kind="action" tabIndex={-1}>
         <div className="row-main">
           <div className="row-label">
-            <div className="row-title">Local storage</div>
+            <div className="row-title">{t("settingsPage.localStorage.title")}</div>
             <div className="row-help">{summary}</div>
           </div>
           <div className="row-control">
@@ -173,7 +161,7 @@ function LocalStorageRow() {
               data-phase1-action="local-storage"
               onClick={() => setOpen(true)}
             >
-              Manage…
+              {t("settingsPage.localStorage.manage")}
             </Button>
           </div>
         </div>
@@ -187,16 +175,16 @@ function LocalStorageRow() {
       >
         <div className="phase1-dialog-head">
           <div>
-            <DialogTitle className="phase1-dialog-title">Local storage</DialogTitle>
+            <DialogTitle className="phase1-dialog-title">{t("settingsPage.localStorage.title")}</DialogTitle>
             <DialogDescription className="phase1-dialog-desc">
-              Manage archived workspaces, worktree cleanup, and cached wallpaper files.
+              {t("settingsPage.localStorage.dialogSummary")}
             </DialogDescription>
           </div>
         </div>
         <div className="phase1-dialog-body">
           {worktreeRows.length > 0 && (
             <section className="group">
-              <h3 className="group-title">Worktrees and Build Caches</h3>
+              <h3 className="group-title">{t("settingsPage.localStorage.worktrees")}</h3>
               <div className="rows">
                 {worktreeRows.map((row) => (
                   <SettingRow key={row.key} row={row} />
@@ -207,12 +195,14 @@ function LocalStorageRow() {
           {open && <Card card="archivedWorkspaces" focus={null} workspace={null} reveal={false} />}
           {usage && usage.bytes > 0 && (
             <section className="group">
-              <h3 className="group-title">Custom Wallpapers</h3>
+              <h3 className="group-title">{t("settingsPage.localStorage.wallpapers")}</h3>
               <div className="rows">
                 <div className="row">
                   <div className="row-main">
                     <div className="row-label">
-                      <div className="row-title">{`${formatBytes(usage.bytes)} stored locally`}</div>
+                      <div className="row-title">
+                        {t("settingsPage.localStorage.storedLocally", formatBytes(usage.bytes, locale()))}
+                      </div>
                       {usage.folder && <div className="row-help selectable">{usage.folder}</div>}
                     </div>
                     <div className="row-control">
@@ -222,7 +212,7 @@ function LocalStorageRow() {
                         className="button"
                         onClick={() => store.revealBackdropImage()}
                       >
-                        Reveal in Finder
+                        {t("settingsPage.localStorage.revealInFinder")}
                       </Button>
                     </div>
                   </div>
@@ -233,7 +223,7 @@ function LocalStorageRow() {
         </div>
         <div className="phase1-dialog-foot">
           <Button type="button" variant="subtle" className="button" onClick={() => setOpen(false)}>
-            Done
+            {t("settingsPage.dialogDone")}
           </Button>
         </div>
       </Dialog>
@@ -253,8 +243,8 @@ function ChangelogRow() {
       <div className="row" data-row-key="updates.changelog" data-kind="action" tabIndex={-1}>
         <div className="row-main">
           <div className="row-label">
-            <div className="row-title">Changelog</div>
-            <div className="row-help">Read what changed in recent cmux releases.</div>
+            <div className="row-title">{t("settingsPage.changelog.title")}</div>
+            <div className="row-help">{t("settingsPage.changelog.summary")}</div>
           </div>
           <div className="row-control">
             <Button
@@ -264,7 +254,7 @@ function ChangelogRow() {
               data-phase1-action="changelog"
               onClick={() => setOpen(true)}
             >
-              View changelog
+              {t("settingsPage.changelog.view")}
             </Button>
           </div>
         </div>
@@ -278,24 +268,24 @@ function ChangelogRow() {
       >
         <div className="phase1-dialog-head">
           <div>
-            <DialogTitle className="phase1-dialog-title">Changelog</DialogTitle>
+            <DialogTitle className="phase1-dialog-title">{t("settingsPage.changelog.title")}</DialogTitle>
             <DialogDescription className="phase1-dialog-desc">
-              Recent cmux builds, pull requests, and release notes across update channels.
+              {t("settingsPage.changelog.dialogSummary")}
             </DialogDescription>
           </div>
         </div>
         <div className="phase1-dialog-body">
           {query.isPending ? (
-            <div className="phase1-dialog-empty">Loading release history…</div>
+            <div className="phase1-dialog-empty">{t("settingsPage.changelog.loading")}</div>
           ) : query.data ? (
             <Card card="channels" focus={null} workspace={null} reveal={false} />
           ) : (
-            <div className="phase1-dialog-empty">Release history is unavailable for this build.</div>
+            <div className="phase1-dialog-empty">{t("settingsPage.changelog.unavailable")}</div>
           )}
         </div>
         <div className="phase1-dialog-foot">
           <Button type="button" variant="subtle" className="button" onClick={() => setOpen(false)}>
-            Done
+            {t("settingsPage.dialogDone")}
           </Button>
         </div>
       </Dialog>

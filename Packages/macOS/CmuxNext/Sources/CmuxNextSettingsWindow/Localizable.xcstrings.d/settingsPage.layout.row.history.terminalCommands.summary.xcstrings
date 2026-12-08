@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.history.terminalCommands.summary" : {
+      "comment" : "Settings > privacy > Data on This Mac: the one-line description under the 'Record terminal commands' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save finished shell commands so you can search them in History."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحفظ أوامر الصدفة المنتهية لتتمكن من البحث عنها في السجل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprema završene naredbe ljuske da ih možete tražiti u historiji."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemmer afsluttede shell-kommandoer, så du kan søge i dem i historikken."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speichert beendete Shell-Befehle, damit du sie im Verlauf suchen kannst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guarda los comandos terminados para buscarlos en el historial."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistre les commandes terminées pour les retrouver dans l’historique."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salva i comandi conclusi per cercarli nella cronologia."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了したシェルのコマンドを保存して、履歴で検索できるようにします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រក្សាទុកពាក្យបញ្ជា shell ដែលបានបញ្ចប់ ដើម្បីស្វែងរកក្នុងប្រវត្តិ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "완료된 셸 명령을 저장해 기록에서 검색할 수 있게 합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lagrer fullførte skallkommandoer så du kan søke etter dem i loggen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapisuje zakończone polecenia, by można je wyszukać w historii."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salva comandos concluídos para buscá-los no histórico."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохраняет завершённые команды, чтобы искать их в истории."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บันทึกคำสั่งเชลล์ที่เสร็จแล้วเพื่อค้นหาในประวัติได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biten kabuk komutlarını kaydeder; böylece Geçmiş’te arayabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зберігає завершені команди, щоб шукати їх в історії."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lưu lệnh shell đã xong để bạn tìm trong Lịch sử."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存已完成的 shell 命令，以便在历史记录中搜索。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存已完成的 shell 指令，以便在歷史記錄中搜尋。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

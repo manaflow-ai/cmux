@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.window.settingsPresentation.summary" : {
+      "comment" : "Settings > general > Window: the one-line description under the 'Open Settings in' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Settings inside the active pane or as a full-window sheet."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتح الإعدادات داخل الجزء النشط أو كورقة تملأ النافذة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvorite Postavke u aktivnom oknu ili kao list preko cijelog prozora."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åbn Indstillinger i den aktive rude eller som et ark over hele vinduet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einstellungen im aktiven Bereich oder als fensterfüllendes Sheet öffnen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre Ajustes en el panel activo o en una hoja que ocupa toda la ventana."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrez les réglages dans le volet actif ou dans une feuille occupant toute la fenêtre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri Impostazioni nel riquadro attivo o in un foglio a tutta finestra."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定を現在のペイン内に開くか、ウインドウ全体のシートとして開くかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បើកការកំណត់ក្នុងផ្ទាំងសកម្ម ឬជាសន្លឹកពេញបង្អួច។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정을 현재 패인 안에서 열거나 윈도우 전체 시트로 엽니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpne Innstillinger i den aktive ruten eller som et ark over hele vinduet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwieraj ustawienia w aktywnym panelu albo w arkuszu na całe okno."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abra Ajustes no painel ativo ou em uma folha que ocupa a janela inteira."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открывать настройки в активной панели или на листе во всё окно."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดการตั้งค่าในบานหน้าต่างที่ใช้งานอยู่ หรือเป็นแผ่นเต็มหน้าต่าง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ayarları etkin bölmede ya da pencereyi kaplayan bir sayfada açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкривати налаштування в активній панелі або на аркуші на все вікно."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở Cài đặt trong ngăn đang dùng hoặc dưới dạng trang phủ toàn cửa sổ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在当前窗格中打开设置，或以覆盖整个窗口的面板打开。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在目前窗格中打開設定，或以覆蓋整個視窗的面板打開。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

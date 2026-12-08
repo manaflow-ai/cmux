@@ -18761,44 +18761,44 @@
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "إغلاق"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Zatvori"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Luk"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Schließen"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Cerrar"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Fermer"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Chiudi"
           }
         },
         "ja": {
@@ -18809,74 +18809,74 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "បិទ"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "닫기"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Lukk"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Zamknij"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Fechar"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Закрыть"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "ปิด"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Kapat"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Закрити"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "Đóng"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "关闭"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dismiss"
+            "state": "translated",
+            "value": "關閉"
           }
         }
       }
@@ -39455,6 +39455,12 @@
     "sidebar.hoverCard.tab.kind.terminal": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal"
+          }
+        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -39474,12 +39480,6 @@
           }
         },
         "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Terminal"
-          }
-        },
-        "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Terminal"
@@ -39566,7 +39566,7 @@
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal"
+            "value": "Thiết bị đầu cuối"
           }
         },
         "zh-Hans": {

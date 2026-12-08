@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.sidebar.cmd9.summary" : {
+      "comment" : "Settings > keyboard > Tabs and Sidebar: the one-line description under the '⌘9 behavior' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump to the last item like a browser, or always the ninth item."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الانتقال إلى العنصر الأخير كما في المتصفح، أو دائمًا إلى العنصر التاسع."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skoči na posljednju stavku kao u pregledniku ili uvijek na devetu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spring til sidste element som i en browser, eller altid til det niende."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie in einem Browser zum letzten Element springen oder immer zum neunten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ir al último elemento como en un navegador, o siempre al noveno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aller au dernier élément comme dans un navigateur, ou toujours au neuvième."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vai all’ultimo elemento come in un browser, o sempre al nono."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブラウザと同じように最後の項目へ移動するか、常に9番目の項目へ移動します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "លោតទៅធាតុចុងក្រោយដូចកម្មវិធីរុករក ឬទៅធាតុទីប្រាំបួនជានិច្ច។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "브라우저처럼 마지막 항목으로 이동하거나 항상 아홉 번째 항목으로 이동합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hopp til siste element som i en nettleser, eller alltid til det niende."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skok do ostatniego elementu jak w przeglądarce albo zawsze do dziewiątego."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ir ao último item como em um navegador, ou sempre ao nono."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переход к последнему элементу, как в браузере, или всегда к девятому."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ข้ามไปรายการสุดท้ายแบบเบราว์เซอร์ หรือไปรายการที่เก้าเสมอ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tarayıcıdaki gibi son öğeye ya da her zaman dokuzuncu öğeye atlayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перехід до останнього елемента, як у браузері, або завжди до дев’ятого."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhảy tới mục cuối như trình duyệt, hoặc luôn tới mục thứ chín."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "像浏览器一样跳到最后一项，或始终跳到第九项。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "像瀏覽器一樣跳到最後一項，或一律跳到第九項。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

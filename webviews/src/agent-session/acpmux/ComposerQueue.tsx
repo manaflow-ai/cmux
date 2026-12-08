@@ -1469,7 +1469,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 ? undefined
                 : willStopTurn && canSendNow(entry)
                   ? "Meta+Enter Enter Alt+ArrowUp Alt+ArrowDown Delete"
-                  : "Enter Alt+ArrowUp Alt+ArrowDown Delete"
+                  : "Enter Alt+ArrowUp Alt+ArrowDown Delete" // l10n-exempt: key names for the shortcut handler
             }
             {...rovingTabStopProps(false, (event) => rowKeyDown(event, entry, index))}
           >

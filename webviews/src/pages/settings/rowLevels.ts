@@ -54,7 +54,7 @@ export function arrangeGroups(
       if (entries.length > 0 || spec.leadWidget) {
         cards.push({
           key: `${categoryId}.${spec.id}`,
-          title: { text: spec.title, key: null },
+          title: spec.title,
           rows,
           leadWidget: spec.leadWidget,
           entries,
@@ -98,7 +98,7 @@ export function arrangeGroups(
       gone.add(key);
     }
     if (merge.title === "") into.untitled = true;
-    else into.title = { text: merge.title, key: null };
+    else into.title = { text: merge.title, key: merge.key ?? null };
   }
   return sorted.filter((group) => !gone.has(group.key) && (group.rows.length > 0 || (group.more?.length ?? 0) > 0));
 }

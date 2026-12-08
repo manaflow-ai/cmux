@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "التحقق كل"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Provjeravaj svakih"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Søg hver"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Suchen alle"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Buscar cada"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Rechercher toutes les"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Controlla ogni"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "ពិនិត្យរៀងរាល់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "확인 간격"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Se etter hver"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Sprawdzaj co"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Verificar a cada"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Проверять каждые"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "ตรวจทุก"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Denetleme sıklığı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Перевіряти кожні"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "Kiểm tra mỗi"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "检查间隔"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Check Every"
+            "state" : "translated",
+            "value" : "檢查間隔"
           }
         }
       }

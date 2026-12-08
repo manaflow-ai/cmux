@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} محمّل"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} učitano"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} indlæst"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} geladen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} cargados"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} chargés"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} caricati"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} 件を読み込み済み"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} បានផ្ទុក"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count}개 로드됨"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} lastet inn"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "Wczytano: {count}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} carregados"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "Загружено: {count}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "โหลดแล้ว {count}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "{count} yüklendi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "Завантажено: {count}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "Đã tải {count}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "已载入 {count} 个"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} loaded"
+            "state" : "translated",
+            "value" : "已載入 {count} 個"
           }
         }
       }

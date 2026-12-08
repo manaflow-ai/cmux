@@ -38,6 +38,7 @@ import { rowIconSize } from "../icons/iconSize";
 import type { SubagentStatus } from "../summary/subagentStatusListModel";
 import type { Subagent } from "./subagentFold";
 import { TonedIcon } from "./TonedIcon";
+import { useT } from "../i18n";
 import { SenderIcon } from "./SenderIcon";
 import { useAgentProgress } from "./agentProgressStore";
 import { Tick } from "./trayMotion";
@@ -165,6 +166,7 @@ export function AgentLine({
   /// the line itself opens what it stands for (hatOpen.experiment.ts `row`). Tray lines only.
   disclose?: { open: boolean; label: string; onToggle: () => void };
 }) {
+  const t = useT();
   const liveProgress = useAgentProgress(progressAgent);
   progress = liveProgress ?? progress;
   const shimmer = waveProps(wave);
@@ -232,7 +234,7 @@ export function AgentLine({
         {step === undefined && latest && latest !== name && latestAt === "below" && (
           <span className={`acpmux-agent-line__latest${latestCode ? " is-code" : ""}`}>{latest}</span>
         )}
-        {via && <span className="acpmux-agent-line__via">via {via}</span>}
+        {via && <span className="acpmux-agent-line__via">{t("agentLine.via", { name: via })}</span>}
         {progress && trayColumns && progressAt === "meta" && (
           <span className="acpmux-agent-line__stats">{progress}</span>
         )}

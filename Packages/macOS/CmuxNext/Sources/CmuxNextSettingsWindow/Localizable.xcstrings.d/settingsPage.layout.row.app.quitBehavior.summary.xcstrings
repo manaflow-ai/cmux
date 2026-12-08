@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.app.quitBehavior.summary" : {
+      "comment" : "Settings > general > Quitting: the one-line description under the 'When quitting' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep background terminals and agents alive after cmux closes, or end them."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أبقِ الطرفيات والوكلاء في الخلفية قيد التشغيل بعد إغلاق cmux، أو أنهِها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ostavite terminale i agente u pozadini da rade nakon zatvaranja cmuxa ili ih zaustavite."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lad terminaler og agenter i baggrunden køre videre, når cmux lukkes, eller afslut dem."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminals und Agents im Hintergrund nach dem Schließen von cmux weiterlaufen lassen oder beenden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantén activos los terminales y agentes en segundo plano tras cerrar cmux, o finalízalos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laissez les terminaux et agents en arrière-plan actifs après la fermeture de cmux, ou arrêtez-les."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantieni attivi terminali e agenti in background dopo la chiusura di cmux, oppure terminali."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux を閉じたあともバックグラウンドのターミナルとエージェントを動かし続けるか、終了させるかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ទុកទែមីណាល់ និងភ្នាក់ងារក្នុងផ្ទៃខាងក្រោយឱ្យដំណើរការបន្ទាប់ពីបិទ cmux ឬបញ្ចប់ពួកវា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux를 닫은 뒤 백그라운드 터미널과 에이전트를 계속 실행할지, 종료할지 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La terminaler og agenter i bakgrunnen fortsette etter at cmux lukkes, eller avslutt dem."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozostaw terminale i agentów działających w tle po zamknięciu cmux albo je zakończ."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantenha terminais e agentes em segundo plano ativos depois de fechar o cmux, ou encerre-os."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оставлять фоновые терминалы и агентов работать после закрытия cmux или завершать их."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ให้เทอร์มินัลและเอเจนต์เบื้องหลังทำงานต่อหลังปิด cmux หรือหยุดการทำงาน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux kapandıktan sonra arka plandaki terminalleri ve ajanları çalışır tutun ya da sonlandırın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Залишати фонові термінали й агентів працювати після закриття cmux або завершувати їх."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giữ terminal và tác tử chạy nền sau khi đóng cmux, hoặc kết thúc chúng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 关闭后，让后台终端和智能体继续运行，或将其结束。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 關閉後，讓背景終端機和代理繼續執行，或將其結束。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.background.help" : {
+      "comment" : "Settings > Appearance > Window background: row help",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pick a preset, or browse artworks, live wallpapers, and your own images."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر إعدادًا مسبقًا، أو تصفّح الأعمال الفنية والخلفيات المتحركة وصورك الخاصة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite postavku ili pregledajte djela, pokretne pozadine i vlastite slike."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg et forvalg, eller gennemse kunstværker, levende baggrunde og dine egne billeder."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle eine Vorgabe oder durchsuche Kunstwerke, bewegte Hintergründe und eigene Bilder."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige un ajuste o explora obras de arte, fondos animados y tus propias imágenes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez un préréglage ou parcourez des œuvres, des fonds animés et vos propres images."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli una preimpostazione o sfoglia opere, sfondi animati e le tue immagini."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プリセットを選ぶか、アートワーク、ライブ壁紙、自分のイメージから選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសការកំណត់ជាមុន ឬរុករកស្នាដៃ ផ្ទាំងរូបភាពមានចលនា និងរូបភាពផ្ទាល់ខ្លួន។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사전 설정을 선택하거나 미술품, 라이브 배경화면, 직접 가진 이미지를 둘러보십시오."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg en forhåndsinnstilling, eller bla gjennom kunstverk, levende bakgrunner og egne bilder."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz ustawienie albo przeglądaj dzieła, ruchome tapety i własne obrazy."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha uma predefinição ou explore obras, fundos animados e suas próprias imagens."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите готовый вариант или посмотрите картины, живые обои и свои изображения."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกค่าที่ตั้งไว้ หรือเลือกดูงานศิลปะ ภาพพื้นหลังเคลื่อนไหว และภาพของคุณเอง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hazır bir ayar seçin ya da eserlere, hareketli duvar kâğıtlarına ve kendi görüntülerinize göz atın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть готовий варіант або перегляньте картини, живі шпалери та власні зображення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn thiết lập sẵn, hoặc duyệt tác phẩm, hình nền động và ảnh của riêng bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选取预设，或浏览艺术作品、动态墙纸和你自己的图像。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇預設，或瀏覽藝術作品、動態背景圖片和你自己的影像。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

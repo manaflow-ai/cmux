@@ -5,52 +5,52 @@
       "comment" : "Settings > Accounts > Billing: how many of a team plan's seats are taken ({used} and {total} are whole numbers).",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{used} of {total} seats used"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{used} من {total} مقاعد مستخدمة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iskorišteno {used} od {total} mjesta"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{used} af {total} pladser brugt"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{used} von {total} Plätzen belegt"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "{used} de {total} puestos en uso"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "{used} sièges utilisés sur {total}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "{used} di {total} postazioni in uso"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "បានប្រើ {used} ក្នុងចំណោម {total} កៅអី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "좌석 {total}개 중 {used}개 사용 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "{used} av {total} plasser i bruk"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "Zajęte stanowiska: {used} z {total}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "{used} de {total} assentos em uso"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "Занято мест: {used} из {total}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "ใช้แล้ว {used} จาก {total} ที่นั่ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "{total} koltuğun {used} tanesi kullanılıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "Зайнято місць: {used} з {total}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "Đã dùng {used}/{total} chỗ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "已使用 {used}/{total} 个席位"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {total} seats used"
+            "state" : "translated",
+            "value" : "已使用 {used}/{total} 個席位"
           }
         }
       }

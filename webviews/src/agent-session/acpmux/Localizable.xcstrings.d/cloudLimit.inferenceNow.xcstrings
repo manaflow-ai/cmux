@@ -5,130 +5,130 @@
       "comment" : "Headline of a Cloud limit card: the plan's included model usage for a rolling window of a few hours is used; the line under it says when it resets.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "You've used up your included model usage for now."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استنفدت استخدام النماذج المضمّن حاليًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Za sada ste iskoristili uključenu upotrebu modela."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du har brugt dit inkluderede modelforbrug for nu."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast deine inklusive Modellnutzung vorerst aufgebraucht."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "Por ahora has agotado el uso de modelos incluido."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "Vous avez épuisé l’utilisation des modèles incluse pour le moment."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "Per ora hai esaurito l’utilizzo dei modelli incluso."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "現在、含まれるモデル利用枠を使い切っています。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "សម្រាប់ពេលនេះ អ្នកបានប្រើការប្រើម៉ូដែលដែលរួមបញ្ចូលអស់ហើយ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "지금은 포함된 모델 사용량을 모두 사용했습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "Du har brukt opp den inkluderte modellbruken for nå."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "Na razie wykorzystano użycie modeli w planie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "Por enquanto você esgotou o uso de modelos incluído."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "Пока что вы израсходовали включённое использование моделей."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "ตอนนี้คุณใช้โควตาโมเดลที่รวมอยู่หมดแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "Şimdilik dahil model kullanımınızı bitirdiniz."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "Наразі ви вичерпали включене використання моделей."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "Hiện bạn đã dùng hết mức dùng mô hình kèm gói."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "你目前的包含模型用量已用完。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You've used up your included model usage for now."
+            "state" : "translated",
+            "value" : "你目前的包含模型用量已用完。"
           }
         }
       }

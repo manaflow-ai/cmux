@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.layout.splitSizing.summary" : {
+      "comment" : "Settings > tabs > Panes and Splits: the one-line description under the 'Split sizing' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Give every pane in a column equal space or split the active pane in half."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "امنح كل جزء في العمود مساحة متساوية أو قسّم الجزء النشط إلى نصفين."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dajte svakom oknu u koloni jednak prostor ili podijelite aktivno okno na pola."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giv alle ruder i en kolonne lige meget plads, eller del den aktive rude i to."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Bereiche einer Spalte gleich groß machen oder den aktiven Bereich halbieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Da el mismo espacio a cada panel de una columna o divide el panel activo por la mitad."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Donnez la même place à chaque volet d’une colonne ou divisez le volet actif en deux."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dai lo stesso spazio a ogni riquadro di una colonna o dividi a metà quello attivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列内のすべてのペインを同じ大きさにするか、アクティブなペインを半分に分割します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្តល់ទំហំស្មើគ្នាដល់ផ្ទាំងទាំងអស់ក្នុងជួរឈរ ឬបំបែកផ្ទាំងសកម្មជាពាក់កណ្តាល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "열의 모든 패인을 같은 크기로 하거나 활성 패인을 반으로 나눕니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gi alle ruter i en kolonne like mye plass, eller del den aktive ruten i to."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daj każdemu panelowi w kolumnie tyle samo miejsca albo podziel aktywny panel na pół."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dê o mesmo espaço a cada painel de uma coluna ou divida o painel ativo ao meio."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Делить колонку поровну между панелями или делить активную панель пополам."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ให้ทุกบานหน้าต่างในคอลัมน์มีพื้นที่เท่ากัน หรือแบ่งบานหน้าต่างที่ใช้งานอยู่ครึ่งหนึ่ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir sütundaki her bölmeye eşit alan verin ya da etkin bölmeyi ikiye bölün."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ділити колонку порівну між панелями або ділити активну панель навпіл."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chia đều không gian cho mọi ngăn trong cột hoặc chia đôi ngăn đang dùng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "让同一列中的每个窗格等分空间，或将当前窗格一分为二。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讓同一欄中的每個窗格平分空間，或將目前窗格一分為二。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

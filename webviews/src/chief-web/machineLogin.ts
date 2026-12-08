@@ -17,6 +17,7 @@ export class MachineLoginError extends Error {
     readonly code?: string,
   ) {
     // Provider errors and submitted codes never become displayed or logged error text.
+    // l10n-exempt: error text for logs; MachineSignIn.tsx shows a localized state by status, never this message
     super("Machine sign-in failed");
     this.name = "MachineLoginError";
   }

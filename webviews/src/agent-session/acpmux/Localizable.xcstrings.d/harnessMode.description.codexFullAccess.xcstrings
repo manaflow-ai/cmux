@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "harnessMode.description.codexFullAccess" : {
+      "comment" : "Composer > Mode menu: what Codex's Full access mode does",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unrestricted access to the internet and any file on your computer"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وصول غير مقيد إلى الإنترنت وأي ملف على الكمبيوتر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neograničen pristup internetu i svim datotekama na računaru"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ubegrænset adgang til internettet og alle filer på computeren"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uneingeschränkter Zugriff auf das Internet und alle Dateien auf deinem Computer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acceso sin restricciones a internet y a cualquier archivo del ordenador"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accès sans restriction à Internet et à tous les fichiers de votre ordinateur"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accesso illimitato a internet e a qualsiasi file del computer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インターネットとコンピュータ上のすべてのファイルに制限なくアクセスします"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ចូលប្រើអ៊ីនធឺណិត និងឯកសារណាមួយលើកុំព្យូទ័ររបស់អ្នកដោយគ្មានដែនកំណត់"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "인터넷과 컴퓨터의 모든 파일에 제한 없이 접근합니다"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ubegrenset tilgang til internett og alle filer på datamaskinen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nieograniczony dostęp do internetu i wszystkich plików na komputerze"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acesso irrestrito à internet e a qualquer arquivo do computador"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неограниченный доступ к интернету и любым файлам на компьютере"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เข้าถึงอินเทอร์เน็ตและไฟล์ใดก็ได้ในคอมพิวเตอร์โดยไม่จำกัด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İnternete ve bilgisayardaki tüm dosyalara sınırsız erişim"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Необмежений доступ до інтернету й будь-яких файлів на комп’ютері"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Truy cập không giới hạn internet và mọi tệp trên máy tính"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不受限制地访问互联网和电脑上的任何文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不受限制地取用網際網路和電腦上的任何檔案"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

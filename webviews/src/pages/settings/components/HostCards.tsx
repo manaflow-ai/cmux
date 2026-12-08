@@ -590,7 +590,7 @@ export function AdvancedInfo() {
     <>
       {host?.settings_file && (
         <section className="group" data-card="advanced">
-          <h3 className="group-title">Configuration</h3>
+          <h3 className="group-title">{t("settingsPage.advanced.configuration")}</h3>
           <div className="rows">
             <ActionRow title={t("settingsWindow.settingsFile")} help="">
               <span className="row-help selectable">{host.settings_file}</span>

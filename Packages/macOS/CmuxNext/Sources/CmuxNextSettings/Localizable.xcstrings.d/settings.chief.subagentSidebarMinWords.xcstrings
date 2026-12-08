@@ -11,124 +11,124 @@
             "value" : "Sidebar for Tasks Longer Than"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الشريط الجانبي للمهام الأطول من"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bočna traka za zadatke duže od"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indholdsoversigt til opgaver længere end"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seitenleiste für Aufgaben länger als"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barra lateral para tareas de más de"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barre latérale pour les tâches de plus de"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barra laterale per attività più lunghe di"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "これより長いタスクはサイドバーへ"
           }
         },
-        "ar" : {
+        "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
+            "state" : "translated",
+            "value" : "របារចំហៀងសម្រាប់កិច្ចការដែលវែងជាង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
-          }
-        },
-        "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
+            "state" : "translated",
+            "value" : "다음보다 긴 작업은 사이드바로"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
+            "state" : "translated",
+            "value" : "Sidepanel for oppgaver lengre enn"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
+            "state" : "translated",
+            "value" : "Pasek boczny dla zadań dłuższych niż"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
+            "state" : "translated",
+            "value" : "Barra lateral para tarefas com mais de"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
+            "state" : "translated",
+            "value" : "Боковая панель для задач длиннее"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
+            "state" : "translated",
+            "value" : "แถบด้านข้างสำหรับงานที่ยาวกว่า"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
+            "state" : "translated",
+            "value" : "Şundan uzun görevler için kenar çubuğu"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
+            "state" : "translated",
+            "value" : "Бічна панель для завдань, довших за"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks Longer Than"
+            "state" : "translated",
+            "value" : "Thanh bên cho tác vụ dài hơn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "长于以下长度的任务放入边栏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長於以下長度的工作放入側邊欄"
           }
         }
       }

@@ -1,0 +1,480 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.localStorage.archivedSummary" : {
+      "comment" : "Settings > General > Local storage: the row's description when workspaces are archived; %d is how many",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d archived workspace · Worktree cleanup and build caches."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d archived workspaces · Worktree cleanup and build caches."
+                }
+              }
+            }
+          }
+        },
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d مساحة عمل مؤرشفة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d مساحة عمل مؤرشفة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d مساحتا عمل مؤرشفتان · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d مساحات عمل مؤرشفة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d مساحة عمل مؤرشفة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d مساحة عمل مؤرشفة · تنظيف شجرات العمل وذاكرات التخزين المؤقت للبناء"
+                }
+              }
+            }
+          }
+        },
+        "bs" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d arhivirani radni prostor · Čišćenje radnih stabala i keš buildova"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d arhivirana radna prostora · Čišćenje radnih stabala i keš buildova"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d arhiviranih radnih prostora · Čišćenje radnih stabala i keš buildova"
+                }
+              }
+            }
+          }
+        },
+        "da" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d arkiveret arbejdsområde · Oprydning af arbejdstræer og build-caches"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d arkiverede arbejdsområder · Oprydning af arbejdstræer og build-caches"
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d archivierter Arbeitsbereich · Worktree-Bereinigung und Build-Caches"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d archivierte Arbeitsbereiche · Worktree-Bereinigung und Build-Caches"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d espacio de trabajo archivado · Limpieza de árboles de trabajo y cachés de compilación"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d de espacios de trabajo archivados · Limpieza de árboles de trabajo y cachés de compilación"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d espacios de trabajo archivados · Limpieza de árboles de trabajo y cachés de compilación"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d espace de travail archivé · Nettoyage des arbres de travail et caches de compilation"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d d’espaces de travail archivés · Nettoyage des arbres de travail et caches de compilation"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d espaces de travail archivés · Nettoyage des arbres de travail et caches de compilation"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d area di lavoro archiviata · Pulizia dei worktree e cache di build"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d di aree di lavoro archiviate · Pulizia dei worktree e cache di build"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d aree di lavoro archiviate · Pulizia dei worktree e cache di build"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "アーカイブ済みのワークスペース %d 個 · ワークツリーのクリーンアップとビルドキャッシュ"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "アーカイブ済みのワークスペース %d 個 · ワークツリーのクリーンアップとビルドキャッシュ"
+                }
+              }
+            }
+          }
+        },
+        "km" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "កន្លែងធ្វើការដែលបានទុកក្នុងបណ្ណសារ %d · ការសម្អាតមែកធាងការងារ និងឃ្លាំងសម្ងាត់នៃការស្ថាបនា"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "កន្លែងធ្វើការដែលបានទុកក្នុងបណ្ណសារ %d · ការសម្អាតមែកធាងការងារ និងឃ្លាំងសម្ងាត់នៃការស្ថាបនា"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "보관된 작업 공간 %d개 · 작업 트리 정리 및 빌드 캐시"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "보관된 작업 공간 %d개 · 작업 트리 정리 및 빌드 캐시"
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d arkivert arbeidsområde · Opprydding av arbeidstrær og byggebuffere"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d arkiverte arbeidsområder · Opprydding av arbeidstrær og byggebuffere"
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d zarchiwizowany obszar roboczy · Czyszczenie drzew roboczych i pamięć podręczna kompilacji"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d zarchiwizowane obszary robocze · Czyszczenie drzew roboczych i pamięć podręczna kompilacji"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d zarchiwizowanych obszarów roboczych · Czyszczenie drzew roboczych i pamięć podręczna kompilacji"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d zarchiwizowanego obszaru roboczego · Czyszczenie drzew roboczych i pamięć podręczna kompilacji"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d espaço de trabalho arquivado · Limpeza de worktrees e caches de build"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d de espaços de trabalho arquivados · Limpeza de worktrees e caches de build"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d espaços de trabalho arquivados · Limpeza de worktrees e caches de build"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d архивное рабочее пространство · Очистка рабочих деревьев и кэши сборки"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d архивных рабочих пространства · Очистка рабочих деревьев и кэши сборки"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d архивных рабочих пространств · Очистка рабочих деревьев и кэши сборки"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d архивного рабочего пространства · Очистка рабочих деревьев и кэши сборки"
+                }
+              }
+            }
+          }
+        },
+        "th" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "เวิร์กสเปซที่เก็บถาวร %d รายการ · การล้างเวิร์กทรีและแคชการบิลด์"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "เวิร์กสเปซที่เก็บถาวร %d รายการ · การล้างเวิร์กทรีและแคชการบิลด์"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d arşivlenmiş çalışma alanı · Çalışma ağacı temizliği ve derleme önbellekleri"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d arşivlenmiş çalışma alanı · Çalışma ağacı temizliği ve derleme önbellekleri"
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d архівований робочий простір · Очищення робочих дерев і кеші збирання"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d архівовані робочі простори · Очищення робочих дерев і кеші збирання"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d архівованих робочих просторів · Очищення робочих дерев і кеші збирання"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d архівованого робочого простору · Очищення робочих дерев і кеші збирання"
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d không gian làm việc đã lưu trữ · Dọn dẹp worktree và bộ nhớ đệm bản dựng"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d không gian làm việc đã lưu trữ · Dọn dẹp worktree và bộ nhớ đệm bản dựng"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d 个已归档的工作区 · 工作树清理和构建缓存"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d 个已归档的工作区 · 工作树清理和构建缓存"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d 個已封存的工作區 · 工作樹清理和建置快取"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%d 個已封存的工作區 · 工作樹清理和建置快取"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

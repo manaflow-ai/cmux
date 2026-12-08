@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud can't start from this tab because a chat is already starting or opening in it; New Chat is the way to use Cloud",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هناك محادثة تبدأ بالفعل في علامة التبويب هذه. افتح محادثة جديدة لبدء واحدة في Cloud."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chat se već pokreće u ovoj kartici. Otvorite novi chat da pokrenete jedan u Cloudu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En chat er allerede ved at starte i denne fane. Åbn en ny chat for at starte en i Cloud."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In diesem Tab startet bereits ein Chat. Öffne einen neuen Chat, um einen in Cloud zu starten."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "Ya se está iniciando un chat en esta pestaña. Abre un chat nuevo para iniciar uno en Cloud."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "Une conversation démarre déjà dans cet onglet. Ouvrez une nouvelle conversation pour en démarrer une dans Cloud."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "In questa scheda si sta già avviando una chat. Apri una nuova chat per avviarne una in Cloud."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "このタブではすでにチャットを開始しています。Cloud で開始するには新しいチャットを開いてください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "មានការជជែកកំពុងចាប់ផ្តើមក្នុងផ្ទាំងនេះរួចហើយ។ បើកការជជែកថ្មីដើម្បីចាប់ផ្តើមមួយក្នុង Cloud។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "이 탭에서 이미 채팅을 시작하는 중입니다. Cloud에서 시작하려면 새 채팅을 여세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "En chat starter allerede i denne fanen. Åpne en ny chat for å starte en i Cloud."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "W tej karcie czat już się uruchamia. Otwórz nowy czat, aby uruchomić go w Cloud."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "Uma conversa já está começando nesta aba. Abra uma nova conversa para iniciar uma no Cloud."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "В этой вкладке уже запускается чат. Откройте новый чат, чтобы запустить его в Cloud."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "มีแชทกำลังเริ่มในแท็บนี้อยู่แล้ว เปิดแชทใหม่เพื่อเริ่มใน Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "Bu sekmede zaten bir sohbet başlıyor. Cloud’da başlatmak için yeni bir sohbet açın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "У цій вкладці вже запускається чат. Відкрийте новий чат, щоб запустити його в Cloud."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "Một cuộc trò chuyện đang bắt đầu trong thẻ này. Hãy mở cuộc trò chuyện mới để bắt đầu trên Cloud."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "此标签页中已有聊天正在开始。请打开新聊天以在 Cloud 中开始。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "A chat is already starting in this tab. Open a new chat to start one in Cloud."
+            "state" : "translated",
+            "value" : "此分頁中已有聊天正在開始。請打開新聊天以在 Cloud 中開始。"
           }
         }
       }

@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card headline: what failed (cmux-cloud-start-core surface::What)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The folder is not on the Cloud machine"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المجلد غير موجود على جهاز Cloud"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mapa nije na Cloud mašini"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mappen findes ikke på Cloud-maskinen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Ordner ist nicht auf der Cloud-Maschine"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "La carpeta no está en la máquina de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "Le dossier n’est pas sur la machine Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "La cartella non è sulla macchina Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "フォルダが Cloud マシン上にありません"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "ថតមិននៅលើម៉ាស៊ីន Cloud ទេ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "폴더가 Cloud 머신에 없습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "Mappen er ikke på Cloud-maskinen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "Folderu nie ma na maszynie Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "A pasta não está na máquina do Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "Папки нет на машине Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "ไม่มีโฟลเดอร์บนเครื่อง Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "Klasör Cloud makinesinde değil"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "Папки немає на машині Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "Thư mục không có trên máy Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "该文件夹不在 Cloud 机器上"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The folder is not on the Cloud machine"
+            "state" : "translated",
+            "value" : "該資料夾不在 Cloud 機器上"
           }
         }
       }

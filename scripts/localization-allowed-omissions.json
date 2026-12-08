@@ -1,4 +1,37 @@
 {
+  "settingsPage.compute.reason": {
+    "class": "format",
+    "source": "%@."
+  },
+  "settingsPage.compute.reasonThen": {
+    "class": "format",
+    "source": "%1$@. %2$@."
+  },
+  "settingsPage.compute.sentence.proposal": {
+    "class": "format",
+    "source": "%1$@: %2$@."
+  },
+  "settingsPage.compute.note.separator": {
+    "class": "format",
+    "source": ", "
+  },
+  "settingsPage.compute.holdMinutes": {
+    "source": "%d min",
+    "identityLocales": {
+      "es": {
+        "reason": "min is the standard Spanish abbreviation for minutes.",
+        "values": [
+          "%d min"
+        ]
+      },
+      "fr": {
+        "reason": "min is the standard French abbreviation for minutes.",
+        "values": [
+          "%d min"
+        ]
+      }
+    }
+  },
   "mobile.billing.plan.next_plus": {
     "class": "brand",
     "source": "Plus"
@@ -2509,10 +2542,8 @@
     }
   },
   "home.title": {
-    "source": "Home",
-    "identityLocales": {
-      "de": "Home is the product name of cmux's Home area (the Chief and its conversations), kept in Latin letters in German so it matches the command and setting names that say Home (action.home.show, action.home.switchView)."
-    }
+    "class": "brand",
+    "source": "Chief"
   },
   "argument.home.view.messages": {
     "source": "Home",
@@ -8727,5 +8758,5326 @@
   "pageTab.title.disambiguated": {
     "class": "format",
     "source": "%1$@ — %2$@"
+  },
+  "settingsPage.layout.section.devices.tailscale": {
+    "class": "brand",
+    "source": "Tailscale"
+  },
+  "settingsPage.layout.row.sidebar.workspaceRow.pullRequest.title": {
+    "source": "Pull request",
+    "identityLocales": {
+      "fr": {
+        "reason": "French developer tools keep the English term Pull request; cmux uses it in every French string.",
+        "values": [
+          "Pull request"
+        ]
+      },
+      "es": {
+        "reason": "Spanish developer tools keep the English term Pull request; cmux uses it in every Spanish string.",
+        "values": [
+          "Pull request"
+        ]
+      }
+    }
+  },
+  "settingsPage.layout.row.ui.animationSpeed.title": {
+    "source": "Animations",
+    "identityLocales": {
+      "fr": {
+        "reason": "Animations is the standard French plural noun.",
+        "values": [
+          "Animations"
+        ]
+      }
+    }
+  },
+  "settingsPage.layout.section.browser.browser-agents": {
+    "source": "Agents",
+    "identityLocales": {
+      "fr": {
+        "reason": "Agents is the standard French plural noun.",
+        "values": [
+          "Agents"
+        ]
+      }
+    }
+  },
+  "settingsPage.layout.section.browser.browser-general": {
+    "source": "General",
+    "identityLocales": {
+      "es": {
+        "reason": "General is the standard Spanish label for general settings (macOS uses General).",
+        "values": [
+          "General"
+        ]
+      }
+    }
+  },
+  "settingsPage.layout.section.updates.app-update": {
+    "source": "Application",
+    "identityLocales": {
+      "fr": {
+        "reason": "Application is the standard French noun for an app.",
+        "values": [
+          "Application"
+        ]
+      }
+    }
+  },
+  "settingsPage.layout.sidebar.system": {
+    "source": "System",
+    "identityLocales": {
+      "de": {
+        "reason": "System is the standard German noun.",
+        "values": [
+          "System"
+        ]
+      }
+    }
+  },
+  "settingsPage.agents.kind.acp": {
+    "class": "brand",
+    "source": "ACP"
+  },
+  "settingsPage.agents.kind.claudeStdio": {
+    "class": "brand",
+    "source": "Claude Code"
+  },
+  "settingsPage.agents.protocolAcp": {
+    "class": "brand",
+    "source": "ACP (Agent Client Protocol)"
+  },
+  "settingsWindow.agentConfig.agent.claude": {
+    "class": "brand",
+    "source": "Claude Code"
+  },
+  "settingsWindow.agentConfig.agent.codex": {
+    "class": "brand",
+    "source": "Codex"
+  },
+  "settingsWindow.agentMcp.claude": {
+    "class": "brand",
+    "source": "Claude Code"
+  },
+  "settingsWindow.agentMcp.codex": {
+    "class": "brand",
+    "source": "Codex"
+  },
+  "settingsWindow.agentHooks.owner.cmux": {
+    "class": "brand",
+    "source": "cmux"
+  },
+  "settingsWindow.agentSkills.title": {
+    "class": "brand",
+    "source": "Claude Code & Codex"
+  },
+  "settingsWindow.agentHooks.counts": {
+    "class": "brand",
+    "source": "%@ Claude Code · %@ Codex"
+  },
+  "settingsWindow.autoCloudCap.linux": {
+    "class": "brand",
+    "source": "Linux"
+  },
+  "settingsWindow.autoCloudCap.macos": {
+    "class": "brand",
+    "source": "Mac"
+  },
+  "settingsWindow.autoCloudCap.xcode": {
+    "class": "brand",
+    "source": "Xcode"
+  },
+  "settingsWindow.autoCloudEnroll": {
+    "class": "brand",
+    "source": "AutoCloud"
+  },
+  "settingsWindow.autoCloudCap.gpu-metal": {
+    "class": "brand",
+    "source": "Metal GPU"
+  },
+  "settingsWindow.autoCloudCap.gpu-nvidia": {
+    "class": "brand",
+    "source": "NVIDIA GPU"
+  },
+  "settingsPage.agents.source.acpx": {
+    "class": "technical",
+    "source": "~/.acpx"
+  },
+  "settingsPage.agents.source.cmuxJson": {
+    "class": "technical",
+    "source": "cmux.json"
+  },
+  "settingsWindow.harnesses.source.cmux-json": {
+    "class": "technical",
+    "source": "cmux.json"
+  },
+  "settingsPage.hostPlaceholder": {
+    "class": "technical",
+    "source": "example.com"
+  },
+  "settingsWindow.hostPlaceholder": {
+    "class": "technical",
+    "source": "example.com"
+  },
+  "settingsWindow.agentHooks.scope.user-config": {
+    "class": "technical",
+    "source": "Codex config.toml"
+  },
+  "settingsWindow.folderPlaceholder": {
+    "class": "technical",
+    "source": "~/path/to/folder"
+  },
+  "settingsWindow.hub.keyPlaceholder": {
+    "class": "technical",
+    "source": "rk_test_…"
+  },
+  "settingsPage.history.change": {
+    "class": "format",
+    "source": "%@ → %@"
+  },
+  "settingsWindow.autoCloudHours": {
+    "class": "format",
+    "source": "%1$@–%2$@"
+  },
+  "densityOverlay.zoom": {
+    "source": "Zoom",
+    "identityLocales": {
+      "da": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "de": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "es": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "fr": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "it": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "nb": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      }
+    }
+  },
+  "settingsPage.agents.kind.terminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "bs": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "da": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "de": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "es": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "fr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "nb": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pl": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "tr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      }
+    }
+  },
+  "settingsPage.rowLayout.kind.terminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "bs": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "da": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "de": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "es": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "fr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "nb": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pl": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "tr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      }
+    }
+  },
+  "settingsWindow.menus.area.terminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "bs": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "da": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "de": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "es": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "fr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "nb": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pl": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "tr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      }
+    }
+  },
+  "settingsPage.archived.kindLink": {
+    "source": "Link",
+    "identityLocales": {
+      "da": {
+        "reason": "Link is the standard word for a web link in this language.",
+        "values": [
+          "Link"
+        ]
+      },
+      "de": {
+        "reason": "Link is the standard word for a web link in this language.",
+        "values": [
+          "Link"
+        ]
+      },
+      "it": {
+        "reason": "Link is the standard word for a web link in this language.",
+        "values": [
+          "Link"
+        ]
+      },
+      "pl": {
+        "reason": "Link is the standard word for a web link in this language.",
+        "values": [
+          "Link"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Link is the standard word for a web link in this language.",
+        "values": [
+          "Link"
+        ]
+      }
+    }
+  },
+  "settingsPage.background.link": {
+    "source": "Link",
+    "identityLocales": {
+      "da": {
+        "reason": "Link is the standard word for a web link in this language.",
+        "values": [
+          "Link"
+        ]
+      },
+      "it": {
+        "reason": "Link is the standard word for a web link in this language.",
+        "values": [
+          "Link"
+        ]
+      },
+      "pl": {
+        "reason": "Link is the standard word for a web link in this language.",
+        "values": [
+          "Link"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Link is the standard word for a web link in this language.",
+        "values": [
+          "Link"
+        ]
+      }
+    }
+  },
+  "settingsPage.background.system": {
+    "source": "System",
+    "identityLocales": {
+      "da": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      },
+      "nb": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      },
+      "pl": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      }
+    }
+  },
+  "settingsPage.betaChip": {
+    "source": "Beta",
+    "identityLocales": {
+      "bs": {
+        "reason": "Beta is the standard release-stage label in this language.",
+        "values": [
+          "Beta"
+        ]
+      },
+      "da": {
+        "reason": "Beta is the standard release-stage label in this language.",
+        "values": [
+          "Beta"
+        ]
+      },
+      "de": {
+        "reason": "Beta is the standard release-stage label in this language.",
+        "values": [
+          "Beta"
+        ]
+      },
+      "es": {
+        "reason": "Beta is the standard release-stage label in this language.",
+        "values": [
+          "Beta"
+        ]
+      },
+      "it": {
+        "reason": "Beta is the standard release-stage label in this language.",
+        "values": [
+          "Beta"
+        ]
+      },
+      "nb": {
+        "reason": "Beta is the standard release-stage label in this language.",
+        "values": [
+          "Beta"
+        ]
+      },
+      "pl": {
+        "reason": "Beta is the standard release-stage label in this language.",
+        "values": [
+          "Beta"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Beta is the standard release-stage label in this language.",
+        "values": [
+          "Beta"
+        ]
+      },
+      "tr": {
+        "reason": "Beta is the standard release-stage label in this language.",
+        "values": [
+          "Beta"
+        ]
+      },
+      "vi": {
+        "reason": "Beta is the standard release-stage label in this language.",
+        "values": [
+          "Beta"
+        ]
+      }
+    }
+  },
+  "settingsPage.compute.tierStandard": {
+    "source": "Standard",
+    "identityLocales": {
+      "da": {
+        "reason": "Standard is the standard plan-tier word in this language.",
+        "values": [
+          "Standard"
+        ]
+      },
+      "it": {
+        "reason": "Standard is the standard plan-tier word in this language.",
+        "values": [
+          "Standard"
+        ]
+      },
+      "nb": {
+        "reason": "Standard is the standard plan-tier word in this language.",
+        "values": [
+          "Standard"
+        ]
+      }
+    }
+  },
+  "settingsPage.customizeChecklist.standup": {
+    "source": "Standup",
+    "identityLocales": {
+      "da": {
+        "reason": "Standup is the loanword teams use for the daily meeting in this language.",
+        "values": [
+          "Standup"
+        ]
+      },
+      "nb": {
+        "reason": "Standup is the loanword teams use for the daily meeting in this language.",
+        "values": [
+          "Standup"
+        ]
+      }
+    }
+  },
+  "settingsPage.density.short.ultra": {
+    "source": "Ultra",
+    "identityLocales": {
+      "bs": {
+        "reason": "Ultra is a native prefix-word in this language for the most compact density.",
+        "values": [
+          "Ultra"
+        ]
+      },
+      "da": {
+        "reason": "Ultra is a native prefix-word in this language for the most compact density.",
+        "values": [
+          "Ultra"
+        ]
+      },
+      "it": {
+        "reason": "Ultra is a native prefix-word in this language for the most compact density.",
+        "values": [
+          "Ultra"
+        ]
+      },
+      "nb": {
+        "reason": "Ultra is a native prefix-word in this language for the most compact density.",
+        "values": [
+          "Ultra"
+        ]
+      },
+      "pl": {
+        "reason": "Ultra is a native prefix-word in this language for the most compact density.",
+        "values": [
+          "Ultra"
+        ]
+      },
+      "tr": {
+        "reason": "Ultra is a native prefix-word in this language for the most compact density.",
+        "values": [
+          "Ultra"
+        ]
+      }
+    }
+  },
+  "settingsPage.minutes": {
+    "source": "%@ min",
+    "identityLocales": {
+      "bs": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "es": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "fr": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "it": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "nb": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "pl": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "pt-BR": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      }
+    }
+  },
+  "settingsWindow.minutes": {
+    "source": "%@ min",
+    "identityLocales": {
+      "bs": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "es": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "fr": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "it": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "nb": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "pl": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "pt-BR": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      }
+    }
+  },
+  "settingsPage.slack.awake.minutes": {
+    "source": "%@ min",
+    "identityLocales": {
+      "bs": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "da": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "es": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "fr": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "it": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "nb": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "pl": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "pt-BR": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      }
+    }
+  },
+  "settingsPage.seconds": {
+    "source": "%@ s",
+    "identityLocales": {
+      "bs": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "de": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "es": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "fr": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "it": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "nb": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "pl": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "pt-BR": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      }
+    }
+  },
+  "settingsWindow.seconds": {
+    "source": "%@ s",
+    "identityLocales": {
+      "bs": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "de": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "es": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "fr": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "it": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "nb": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "pl": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "pt-BR": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      }
+    }
+  },
+  "settingsPage.slack.awake.hours": {
+    "source": "%@ h",
+    "identityLocales": {
+      "bs": {
+        "reason": "h is this language's abbreviation for hours.",
+        "values": [
+          "%@ h"
+        ]
+      },
+      "es": {
+        "reason": "h is this language's abbreviation for hours.",
+        "values": [
+          "%@ h"
+        ]
+      },
+      "fr": {
+        "reason": "h is this language's abbreviation for hours.",
+        "values": [
+          "%@ h"
+        ]
+      },
+      "it": {
+        "reason": "h is this language's abbreviation for hours.",
+        "values": [
+          "%@ h"
+        ]
+      },
+      "pt-BR": {
+        "reason": "h is this language's abbreviation for hours.",
+        "values": [
+          "%@ h"
+        ]
+      }
+    }
+  },
+  "settingsPage.slack.awake.hoursMinutes": {
+    "source": "%1$@ h %2$@ min",
+    "identityLocales": {
+      "bs": {
+        "reason": "h and min are this language's abbreviations for hours and minutes.",
+        "values": [
+          "%1$@ h %2$@ min"
+        ]
+      },
+      "es": {
+        "reason": "h and min are this language's abbreviations for hours and minutes.",
+        "values": [
+          "%1$@ h %2$@ min"
+        ]
+      },
+      "fr": {
+        "reason": "h and min are this language's abbreviations for hours and minutes.",
+        "values": [
+          "%1$@ h %2$@ min"
+        ]
+      },
+      "it": {
+        "reason": "h and min are this language's abbreviations for hours and minutes.",
+        "values": [
+          "%1$@ h %2$@ min"
+        ]
+      },
+      "pt-BR": {
+        "reason": "h and min are this language's abbreviations for hours and minutes.",
+        "values": [
+          "%1$@ h %2$@ min"
+        ]
+      }
+    }
+  },
+  "settingsPage.points": {
+    "source": "%@ pt",
+    "identityLocales": {
+      "bs": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "de": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "es": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "fr": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "it": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "ja": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "km": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "pt-BR": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "tr": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "vi": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "zh-Hans": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "zh-Hant": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      }
+    }
+  },
+  "settingsWindow.points": {
+    "source": "%@ pt",
+    "identityLocales": {
+      "bs": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "de": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "es": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "fr": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "it": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "ja": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "km": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "pt-BR": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "tr": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "vi": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "zh-Hans": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "zh-Hant": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      }
+    }
+  },
+  "settingsPage.rowLayout.kind.agent": {
+    "source": "Agent",
+    "identityLocales": {
+      "bs": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "da": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "de": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "fr": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "nb": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "pl": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      }
+    }
+  },
+  "settingsWindow.agentHooks.agent": {
+    "source": "Agent",
+    "identityLocales": {
+      "bs": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "da": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "de": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "fr": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "nb": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "pl": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      }
+    }
+  },
+  "settingsWindow.autocloud.form.harness": {
+    "source": "Agent",
+    "identityLocales": {
+      "bs": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "da": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "de": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "fr": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "nb": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "pl": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      }
+    }
+  },
+  "settingsPage.rowLayout.kind.browser": {
+    "source": "Browser",
+    "identityLocales": {
+      "da": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "de": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "it": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      }
+    }
+  },
+  "settingsWindow.menus.area.browser": {
+    "source": "Browser",
+    "identityLocales": {
+      "da": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "de": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "it": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      }
+    }
+  },
+  "settingsPage.theme.cursor": {
+    "source": "Cursor",
+    "identityLocales": {
+      "de": {
+        "reason": "Cursor is the standard word for the text cursor in this language.",
+        "values": [
+          "Cursor"
+        ]
+      },
+      "es": {
+        "reason": "Cursor is the standard word for the text cursor in this language.",
+        "values": [
+          "Cursor"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Cursor is the standard word for the text cursor in this language.",
+        "values": [
+          "Cursor"
+        ]
+      }
+    }
+  },
+  "settingsPage.theme.edit.chroma": {
+    "source": "Chroma",
+    "identityLocales": {
+      "de": {
+        "reason": "Chroma is the colour-science term (OKLCH) in this language.",
+        "values": [
+          "Chroma"
+        ]
+      },
+      "fr": {
+        "reason": "Chroma is the colour-science term (OKLCH) in this language.",
+        "values": [
+          "Chroma"
+        ]
+      },
+      "pl": {
+        "reason": "Chroma is the colour-science term (OKLCH) in this language.",
+        "values": [
+          "Chroma"
+        ]
+      }
+    }
+  },
+  "settingsPage.theme.normal": {
+    "source": "Normal",
+    "identityLocales": {
+      "da": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "de": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "es": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "fr": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "nb": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "tr": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      }
+    }
+  },
+  "settingsWindow.agentConfig.scope.local": {
+    "source": "Local",
+    "identityLocales": {
+      "es": {
+        "reason": "Local is the standard adjective in this language.",
+        "values": [
+          "Local"
+        ]
+      },
+      "fr": {
+        "reason": "Local is the standard adjective in this language.",
+        "values": [
+          "Local"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Local is the standard adjective in this language.",
+        "values": [
+          "Local"
+        ]
+      }
+    }
+  },
+  "settingsWindow.agentHooks.matcher": {
+    "source": "Matcher",
+    "identityLocales": {
+      "da": {
+        "reason": "Matcher is the hook field's name in Claude Code's settings, which developers read in English.",
+        "values": [
+          "Matcher"
+        ]
+      },
+      "de": {
+        "reason": "Matcher is the hook field's name in Claude Code's settings, which developers read in English.",
+        "values": [
+          "Matcher"
+        ]
+      },
+      "it": {
+        "reason": "Matcher is the hook field's name in Claude Code's settings, which developers read in English.",
+        "values": [
+          "Matcher"
+        ]
+      },
+      "nb": {
+        "reason": "Matcher is the hook field's name in Claude Code's settings, which developers read in English.",
+        "values": [
+          "Matcher"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Matcher is the hook field's name in Claude Code's settings, which developers read in English.",
+        "values": [
+          "Matcher"
+        ]
+      }
+    }
+  },
+  "settingsWindow.agentHooks.owner.plugin": {
+    "source": "Plugin",
+    "identityLocales": {
+      "da": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "de": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "es": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "fr": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "it": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "nb": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "vi": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      }
+    }
+  },
+  "settingsWindow.agentHooks.scope.plugin": {
+    "source": "Plugin",
+    "identityLocales": {
+      "da": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "de": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "es": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "fr": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "it": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "nb": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "vi": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      }
+    }
+  },
+  "settingsWindow.agentSkills.scope.plugin": {
+    "source": "Plugin",
+    "identityLocales": {
+      "da": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "es": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "fr": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "it": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "nb": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      },
+      "vi": {
+        "reason": "Plugin is the standard loanword in this language.",
+        "values": [
+          "Plugin"
+        ]
+      }
+    }
+  },
+  "settingsWindow.agentHooks.title": {
+    "source": "Hooks",
+    "identityLocales": {
+      "da": {
+        "reason": "Hooks is the term Claude Code and Codex use in this language.",
+        "values": [
+          "Hooks"
+        ]
+      },
+      "de": {
+        "reason": "Hooks is the term Claude Code and Codex use in this language.",
+        "values": [
+          "Hooks"
+        ]
+      },
+      "es": {
+        "reason": "Hooks is the term Claude Code and Codex use in this language.",
+        "values": [
+          "Hooks"
+        ]
+      },
+      "fr": {
+        "reason": "Hooks is the term Claude Code and Codex use in this language.",
+        "values": [
+          "Hooks"
+        ]
+      },
+      "nb": {
+        "reason": "Hooks is the term Claude Code and Codex use in this language.",
+        "values": [
+          "Hooks"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Hooks is the term Claude Code and Codex use in this language.",
+        "values": [
+          "Hooks"
+        ]
+      }
+    }
+  },
+  "settingsWindow.agentSkills.newCommand.prompt": {
+    "source": "Prompt",
+    "identityLocales": {
+      "da": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "de": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "es": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "fr": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "it": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "pl": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      }
+    }
+  },
+  "settingsWindow.autocloud.form.prompt": {
+    "source": "Prompt",
+    "identityLocales": {
+      "da": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "de": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "es": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "fr": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "it": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "pl": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Prompt is the loanword this language uses for an AI prompt.",
+        "values": [
+          "Prompt"
+        ]
+      }
+    }
+  },
+  "settingsWindow.agentSkills.scope.admin": {
+    "source": "Administrator",
+    "identityLocales": {
+      "bs": {
+        "reason": "Administrator is the standard noun in this language.",
+        "values": [
+          "Administrator"
+        ]
+      },
+      "da": {
+        "reason": "Administrator is the standard noun in this language.",
+        "values": [
+          "Administrator"
+        ]
+      },
+      "de": {
+        "reason": "Administrator is the standard noun in this language.",
+        "values": [
+          "Administrator"
+        ]
+      },
+      "nb": {
+        "reason": "Administrator is the standard noun in this language.",
+        "values": [
+          "Administrator"
+        ]
+      },
+      "pl": {
+        "reason": "Administrator is the standard noun in this language.",
+        "values": [
+          "Administrator"
+        ]
+      }
+    }
+  },
+  "settingsWindow.autocloud.form.ref": {
+    "source": "Branch",
+    "identityLocales": {
+      "de": {
+        "reason": "Branch is the Git term developers use in this language.",
+        "values": [
+          "Branch"
+        ]
+      },
+      "it": {
+        "reason": "Branch is the Git term developers use in this language.",
+        "values": [
+          "Branch"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Branch is the Git term developers use in this language.",
+        "values": [
+          "Branch"
+        ]
+      }
+    }
+  },
+  "settingsWindow.autocloud.form.repo": {
+    "source": "Repository",
+    "identityLocales": {
+      "da": {
+        "reason": "Repository is the Git term developers use in this language.",
+        "values": [
+          "Repository"
+        ]
+      },
+      "de": {
+        "reason": "Repository is the Git term developers use in this language.",
+        "values": [
+          "Repository"
+        ]
+      },
+      "it": {
+        "reason": "Repository is the Git term developers use in this language.",
+        "values": [
+          "Repository"
+        ]
+      },
+      "nb": {
+        "reason": "Repository is the Git term developers use in this language.",
+        "values": [
+          "Repository"
+        ]
+      }
+    }
+  },
+  "settingsWindow.hub.rule.repo": {
+    "source": "Repository (owner/name)",
+    "identityLocales": {
+      "da": {
+        "reason": "Repository is the Git term developers use in this language; owner/name is a literal format.",
+        "values": [
+          "Repository (owner/name)"
+        ]
+      },
+      "de": {
+        "reason": "Repository is the Git term developers use in this language; owner/name is a literal format.",
+        "values": [
+          "Repository (owner/name)"
+        ]
+      },
+      "it": {
+        "reason": "Repository is the Git term developers use in this language; owner/name is a literal format.",
+        "values": [
+          "Repository (owner/name)"
+        ]
+      },
+      "nb": {
+        "reason": "Repository is the Git term developers use in this language; owner/name is a literal format.",
+        "values": [
+          "Repository (owner/name)"
+        ]
+      }
+    }
+  },
+  "settingsWindow.autocloud.form.webhookUrl": {
+    "source": "Webhook URL",
+    "identityLocales": {
+      "ja": {
+        "reason": "Webhook URL is the technical term this language keeps in Latin script.",
+        "values": [
+          "Webhook URL"
+        ]
+      },
+      "zh-Hans": {
+        "reason": "Webhook URL is the technical term this language keeps in Latin script.",
+        "values": [
+          "Webhook URL"
+        ]
+      },
+      "zh-Hant": {
+        "reason": "Webhook URL is the technical term this language keeps in Latin script.",
+        "values": [
+          "Webhook URL"
+        ]
+      }
+    }
+  },
+  "settingsWindow.autoCloudCap.ios-simulator": {
+    "source": "Simulator",
+    "identityLocales": {
+      "bs": {
+        "reason": "Simulator is Apple's name for the iOS Simulator in this language.",
+        "values": [
+          "Simulator"
+        ]
+      },
+      "da": {
+        "reason": "Simulator is Apple's name for the iOS Simulator in this language.",
+        "values": [
+          "Simulator"
+        ]
+      },
+      "de": {
+        "reason": "Simulator is Apple's name for the iOS Simulator in this language.",
+        "values": [
+          "Simulator"
+        ]
+      },
+      "nb": {
+        "reason": "Simulator is Apple's name for the iOS Simulator in this language.",
+        "values": [
+          "Simulator"
+        ]
+      }
+    }
+  },
+  "settingsWindow.harnesses.version": {
+    "source": "Version %@",
+    "identityLocales": {
+      "da": {
+        "reason": "Version is the standard noun in this language.",
+        "values": [
+          "Version %@"
+        ]
+      },
+      "de": {
+        "reason": "Version is the standard noun in this language.",
+        "values": [
+          "Version %@"
+        ]
+      },
+      "fr": {
+        "reason": "Version is the standard noun in this language.",
+        "values": [
+          "Version %@"
+        ]
+      }
+    }
+  },
+  "settingsPage.tailnet.oauth": {
+    "source": "OAuth client secret",
+    "identityLocales": {
+      "km": {
+        "reason": "Developers in this language read Tailscale's OAuth client secret under its English name.",
+        "values": [
+          "OAuth client secret"
+        ]
+      },
+      "th": {
+        "reason": "Developers in this language read Tailscale's OAuth client secret under its English name.",
+        "values": [
+          "OAuth client secret"
+        ]
+      },
+      "vi": {
+        "reason": "Developers in this language read Tailscale's OAuth client secret under its English name.",
+        "values": [
+          "OAuth client secret"
+        ]
+      }
+    }
+  },
+  "settingsPage.tailnet.offline": {
+    "source": "Offline",
+    "identityLocales": {
+      "da": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "Offline"
+        ]
+      },
+      "de": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "Offline"
+        ]
+      },
+      "it": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "Offline"
+        ]
+      },
+      "pl": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "Offline"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "Offline"
+        ]
+      }
+    }
+  },
+  "settingsPage.tailnet.online": {
+    "source": "Online",
+    "identityLocales": {
+      "da": {
+        "reason": "Online is the standard status word in this language.",
+        "values": [
+          "Online"
+        ]
+      },
+      "de": {
+        "reason": "Online is the standard status word in this language.",
+        "values": [
+          "Online"
+        ]
+      },
+      "it": {
+        "reason": "Online is the standard status word in this language.",
+        "values": [
+          "Online"
+        ]
+      },
+      "pl": {
+        "reason": "Online is the standard status word in this language.",
+        "values": [
+          "Online"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Online is the standard status word in this language.",
+        "values": [
+          "Online"
+        ]
+      }
+    }
+  },
+  "settingsPage.tailnet.tags": {
+    "source": "Tags",
+    "identityLocales": {
+      "da": {
+        "reason": "Tags is the term Tailscale's admin console uses in this language.",
+        "values": [
+          "Tags"
+        ]
+      },
+      "de": {
+        "reason": "Tags is the term Tailscale's admin console uses in this language.",
+        "values": [
+          "Tags"
+        ]
+      },
+      "fr": {
+        "reason": "Tags is the term Tailscale's admin console uses in this language.",
+        "values": [
+          "Tags"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Tags is the term Tailscale's admin console uses in this language.",
+        "values": [
+          "Tags"
+        ]
+      }
+    }
+  },
+  "settings.category.chief": {
+    "class": "brand",
+    "source": "Chief"
+  },
+  "settings.section.home": {
+    "class": "brand",
+    "source": "Chief"
+  },
+  "settings.choice.agentChatUiFontInterTuned": {
+    "class": "brand",
+    "source": "cmux Inter"
+  },
+  "settings.choice.chiefPetMascot.mochi": {
+    "class": "brand",
+    "source": "Mochi"
+  },
+  "settings.choice.cloudGithubAuthModeApp": {
+    "class": "brand",
+    "source": "cmux GitHub App"
+  },
+  "settings.choice.homeServer.hosted": {
+    "class": "brand",
+    "source": "cmux Cloud"
+  },
+  "settings.choice.sidebarLookClaude": {
+    "class": "brand",
+    "source": "Claude"
+  },
+  "settings.choice.sidebarLookCmux": {
+    "class": "brand",
+    "source": "cmux"
+  },
+  "settings.choice.sidebarLookCodex": {
+    "class": "brand",
+    "source": "Codex"
+  },
+  "settings.choice.sidebarLookRex": {
+    "class": "brand",
+    "source": "Rex"
+  },
+  "settings.choice.textModelHaiku": {
+    "class": "brand",
+    "source": "Haiku"
+  },
+  "settings.choice.textModelOpus": {
+    "class": "brand",
+    "source": "Opus"
+  },
+  "settings.choice.textModelSonnet": {
+    "class": "brand",
+    "source": "Sonnet"
+  },
+  "settings.choice.updatesChannelCanary": {
+    "class": "brand",
+    "source": "Canary"
+  },
+  "settings.choice.updatesChannelDev": {
+    "class": "brand",
+    "source": "Dev"
+  },
+  "settings.choice.updatesChannelNightly": {
+    "class": "brand",
+    "source": "Nightly"
+  },
+  "settings.computerUse.enabled": {
+    "class": "brand",
+    "source": "Computer Use"
+  },
+  "settings.group.computerUse": {
+    "class": "brand",
+    "source": "Computer Use"
+  },
+  "settings.group.mobile": {
+    "class": "brand",
+    "source": "iPhone"
+  },
+  "settings.group.tailnet": {
+    "class": "brand",
+    "source": "Tailscale"
+  },
+  "settings.labs.autoCloud": {
+    "class": "brand",
+    "source": "AutoCloud"
+  },
+  "settings.tailnet.join.ssh": {
+    "class": "brand",
+    "source": "Tailscale SSH"
+  },
+  "settings.appearance.colorTransition.bezierX1": {
+    "class": "technical",
+    "source": "Bezier X1"
+  },
+  "settings.appearance.colorTransition.bezierX2": {
+    "class": "technical",
+    "source": "Bezier X2"
+  },
+  "settings.appearance.colorTransition.bezierY1": {
+    "class": "technical",
+    "source": "Bezier Y1"
+  },
+  "settings.appearance.colorTransition.bezierY2": {
+    "class": "technical",
+    "source": "Bezier Y2"
+  },
+  "settings.choice.colorSpaceOklab": {
+    "class": "technical",
+    "source": "OKLab"
+  },
+  "settings.choice.colorSpaceSrgb": {
+    "class": "technical",
+    "source": "sRGB"
+  },
+  "settings.choice.xtermGhostty": {
+    "class": "technical",
+    "source": "xterm-ghostty"
+  },
+  "settings.notifications.source.cli": {
+    "class": "technical",
+    "source": "cmux notify"
+  },
+  "settings.choice.cloudMachineSize2xl": {
+    "class": "technical",
+    "source": "2XL (32 vCPU · 64 GB)"
+  },
+  "settings.choice.cloudMachineSizeXl": {
+    "class": "technical",
+    "source": "XL (16 vCPU · 32 GB)"
+  },
+  "settings.choice.liveWallpaperFrameRate.15": {
+    "class": "technical",
+    "source": "15 fps"
+  },
+  "settings.choice.liveWallpaperFrameRate.30": {
+    "class": "technical",
+    "source": "30 fps"
+  },
+  "settings.choice.liveWallpaperFrameRate.60": {
+    "class": "technical",
+    "source": "60 fps"
+  },
+  "settings.appearance.appFont.system": {
+    "source": "System",
+    "identityLocales": {
+      "da": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      },
+      "de": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      },
+      "nb": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      }
+    }
+  },
+  "settings.choice.markdownFontSystem": {
+    "source": "System",
+    "identityLocales": {
+      "da": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      },
+      "de": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      },
+      "nb": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      }
+    }
+  },
+  "settings.choice.newTabClockFontSystem": {
+    "source": "System",
+    "identityLocales": {
+      "da": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      },
+      "de": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      },
+      "nb": {
+        "reason": "System is the standard noun in this language.",
+        "values": [
+          "System"
+        ]
+      }
+    }
+  },
+  "settings.choice.chiefPanelStyle.panel": {
+    "source": "Panel",
+    "identityLocales": {
+      "bs": {
+        "reason": "Panel is the standard noun in this language.",
+        "values": [
+          "Panel"
+        ]
+      },
+      "da": {
+        "reason": "Panel is the standard noun in this language.",
+        "values": [
+          "Panel"
+        ]
+      },
+      "es": {
+        "reason": "Panel is the standard noun in this language.",
+        "values": [
+          "Panel"
+        ]
+      },
+      "nb": {
+        "reason": "Panel is the standard noun in this language.",
+        "values": [
+          "Panel"
+        ]
+      },
+      "pl": {
+        "reason": "Panel is the standard noun in this language.",
+        "values": [
+          "Panel"
+        ]
+      },
+      "tr": {
+        "reason": "Panel is the standard noun in this language.",
+        "values": [
+          "Panel"
+        ]
+      }
+    }
+  },
+  "settings.choice.groupCardStatus": {
+    "source": "Status",
+    "identityLocales": {
+      "bs": {
+        "reason": "Status is the standard noun in this language.",
+        "values": [
+          "Status"
+        ]
+      },
+      "da": {
+        "reason": "Status is the standard noun in this language.",
+        "values": [
+          "Status"
+        ]
+      },
+      "de": {
+        "reason": "Status is the standard noun in this language.",
+        "values": [
+          "Status"
+        ]
+      },
+      "nb": {
+        "reason": "Status is the standard noun in this language.",
+        "values": [
+          "Status"
+        ]
+      }
+    }
+  },
+  "settings.choice.groupPaletteGradient": {
+    "source": "Gradient",
+    "identityLocales": {
+      "da": {
+        "reason": "Gradient is the standard design term in this language.",
+        "values": [
+          "Gradient"
+        ]
+      },
+      "nb": {
+        "reason": "Gradient is the standard design term in this language.",
+        "values": [
+          "Gradient"
+        ]
+      },
+      "pl": {
+        "reason": "Gradient is the standard design term in this language.",
+        "values": [
+          "Gradient"
+        ]
+      }
+    }
+  },
+  "settings.choice.hoverCardMinimal": {
+    "source": "Minimal",
+    "identityLocales": {
+      "da": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      },
+      "de": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      },
+      "fr": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      },
+      "nb": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      },
+      "tr": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      }
+    }
+  },
+  "settings.choice.minimal": {
+    "source": "Minimal",
+    "identityLocales": {
+      "da": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      },
+      "de": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      },
+      "fr": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      },
+      "nb": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      },
+      "tr": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      }
+    }
+  },
+  "settings.choice.newTabTemplateMinimal": {
+    "source": "Minimal",
+    "identityLocales": {
+      "da": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      },
+      "nb": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      },
+      "tr": {
+        "reason": "Minimal is the standard adjective in this language.",
+        "values": [
+          "Minimal"
+        ]
+      }
+    }
+  },
+  "settings.choice.markdownFontSerif": {
+    "source": "Serif",
+    "identityLocales": {
+      "bs": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "da": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "de": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "es": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "fr": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "it": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "km": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "nb": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "th": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      }
+    }
+  },
+  "settings.choice.newTabClockFontSerif": {
+    "source": "Serif",
+    "identityLocales": {
+      "bs": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "da": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "de": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "es": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "fr": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "it": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "nb": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "tr": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      },
+      "vi": {
+        "reason": "Serif is the typographic term fonts use in this language.",
+        "values": [
+          "Serif"
+        ]
+      }
+    }
+  },
+  "settings.choice.menu": {
+    "source": "Menu",
+    "identityLocales": {
+      "da": {
+        "reason": "Menu is the standard noun in this language.",
+        "values": [
+          "Menu"
+        ]
+      },
+      "fr": {
+        "reason": "Menu is the standard noun in this language.",
+        "values": [
+          "Menu"
+        ]
+      },
+      "it": {
+        "reason": "Menu is the standard noun in this language.",
+        "values": [
+          "Menu"
+        ]
+      },
+      "pl": {
+        "reason": "Menu is the standard noun in this language.",
+        "values": [
+          "Menu"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Menu is the standard noun in this language.",
+        "values": [
+          "Menu"
+        ]
+      },
+      "vi": {
+        "reason": "Menu is the standard noun in this language.",
+        "values": [
+          "Menu"
+        ]
+      }
+    }
+  },
+  "settings.choice.newTabTemplateConsole": {
+    "source": "Console",
+    "identityLocales": {
+      "fr": {
+        "reason": "Console is the standard noun in this language.",
+        "values": [
+          "Console"
+        ]
+      },
+      "it": {
+        "reason": "Console is the standard noun in this language.",
+        "values": [
+          "Console"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Console is the standard noun in this language.",
+        "values": [
+          "Console"
+        ]
+      }
+    }
+  },
+  "settings.choice.newTabTemplateTerminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "bs": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "da": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "de": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "es": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "fr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "nb": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pl": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "tr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      }
+    }
+  },
+  "settings.choice.normal": {
+    "source": "Normal",
+    "identityLocales": {
+      "da": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "de": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "es": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "fr": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "nb": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "tr": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      }
+    }
+  },
+  "settings.choice.transcriptViewNormal": {
+    "source": "Normal",
+    "identityLocales": {
+      "da": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "de": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "es": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "fr": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "nb": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      },
+      "tr": {
+        "reason": "Normal is the standard adjective in this language.",
+        "values": [
+          "Normal"
+        ]
+      }
+    }
+  },
+  "settings.choice.ring": {
+    "source": "Ring",
+    "identityLocales": {
+      "da": {
+        "reason": "Ring is the standard noun in this language.",
+        "values": [
+          "Ring"
+        ]
+      },
+      "de": {
+        "reason": "Ring is the standard noun in this language.",
+        "values": [
+          "Ring"
+        ]
+      },
+      "nb": {
+        "reason": "Ring is the standard noun in this language.",
+        "values": [
+          "Ring"
+        ]
+      }
+    }
+  },
+  "settings.choice.sidebarLookStudio": {
+    "source": "Studio",
+    "identityLocales": {
+      "bs": {
+        "reason": "Studio is the look's name and a standard word in this language.",
+        "values": [
+          "Studio"
+        ]
+      },
+      "de": {
+        "reason": "Studio is the look's name and a standard word in this language.",
+        "values": [
+          "Studio"
+        ]
+      },
+      "fr": {
+        "reason": "Studio is the look's name and a standard word in this language.",
+        "values": [
+          "Studio"
+        ]
+      },
+      "it": {
+        "reason": "Studio is the look's name and a standard word in this language.",
+        "values": [
+          "Studio"
+        ]
+      },
+      "nb": {
+        "reason": "Studio is the look's name and a standard word in this language.",
+        "values": [
+          "Studio"
+        ]
+      },
+      "pl": {
+        "reason": "Studio is the look's name and a standard word in this language.",
+        "values": [
+          "Studio"
+        ]
+      },
+      "vi": {
+        "reason": "Studio is the look's name and a standard word in this language.",
+        "values": [
+          "Studio"
+        ]
+      }
+    }
+  },
+  "settings.choice.sidebarStandard": {
+    "source": "Standard",
+    "identityLocales": {
+      "da": {
+        "reason": "Standard is the standard adjective in this language.",
+        "values": [
+          "Standard"
+        ]
+      },
+      "it": {
+        "reason": "Standard is the standard adjective in this language.",
+        "values": [
+          "Standard"
+        ]
+      },
+      "nb": {
+        "reason": "Standard is the standard adjective in this language.",
+        "values": [
+          "Standard"
+        ]
+      }
+    }
+  },
+  "settings.choice.standard": {
+    "source": "Standard",
+    "identityLocales": {
+      "da": {
+        "reason": "Standard is the standard adjective in this language.",
+        "values": [
+          "Standard"
+        ]
+      },
+      "de": {
+        "reason": "Standard is the standard adjective in this language.",
+        "values": [
+          "Standard"
+        ]
+      },
+      "fr": {
+        "reason": "Standard is the standard adjective in this language.",
+        "values": [
+          "Standard"
+        ]
+      },
+      "it": {
+        "reason": "Standard is the standard adjective in this language.",
+        "values": [
+          "Standard"
+        ]
+      },
+      "nb": {
+        "reason": "Standard is the standard adjective in this language.",
+        "values": [
+          "Standard"
+        ]
+      }
+    }
+  },
+  "settings.default.standard": {
+    "source": "Standard",
+    "identityLocales": {
+      "da": {
+        "reason": "Standard is the standard adjective in this language.",
+        "values": [
+          "Standard"
+        ]
+      },
+      "it": {
+        "reason": "Standard is the standard adjective in this language.",
+        "values": [
+          "Standard"
+        ]
+      },
+      "nb": {
+        "reason": "Standard is the standard adjective in this language.",
+        "values": [
+          "Standard"
+        ]
+      }
+    }
+  },
+  "settings.choice.tonal": {
+    "source": "Tonal",
+    "identityLocales": {
+      "da": {
+        "reason": "Tonal is the standard colour term in this language.",
+        "values": [
+          "Tonal"
+        ]
+      },
+      "de": {
+        "reason": "Tonal is the standard colour term in this language.",
+        "values": [
+          "Tonal"
+        ]
+      },
+      "es": {
+        "reason": "Tonal is the standard colour term in this language.",
+        "values": [
+          "Tonal"
+        ]
+      },
+      "fr": {
+        "reason": "Tonal is the standard colour term in this language.",
+        "values": [
+          "Tonal"
+        ]
+      },
+      "nb": {
+        "reason": "Tonal is the standard colour term in this language.",
+        "values": [
+          "Tonal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Tonal is the standard colour term in this language.",
+        "values": [
+          "Tonal"
+        ]
+      },
+      "tr": {
+        "reason": "Tonal is the standard colour term in this language.",
+        "values": [
+          "Tonal"
+        ]
+      }
+    }
+  },
+  "settings.choice.xterm256color": {
+    "source": "xterm-256color (standard)",
+    "identityLocales": {
+      "da": {
+        "reason": "xterm-256color is a TERM value; standard is the same word in this language.",
+        "values": [
+          "xterm-256color (standard)"
+        ]
+      },
+      "fr": {
+        "reason": "xterm-256color is a TERM value; standard is the same word in this language.",
+        "values": [
+          "xterm-256color (standard)"
+        ]
+      },
+      "it": {
+        "reason": "xterm-256color is a TERM value; standard is the same word in this language.",
+        "values": [
+          "xterm-256color (standard)"
+        ]
+      },
+      "nb": {
+        "reason": "xterm-256color is a TERM value; standard is the same word in this language.",
+        "values": [
+          "xterm-256color (standard)"
+        ]
+      }
+    }
+  },
+  "settings.computerUse.driver.legacy": {
+    "source": "Legacy",
+    "identityLocales": {
+      "de": {
+        "reason": "Legacy is the developer term for the older driver in this language.",
+        "values": [
+          "Legacy"
+        ]
+      },
+      "it": {
+        "reason": "Legacy is the developer term for the older driver in this language.",
+        "values": [
+          "Legacy"
+        ]
+      }
+    }
+  },
+  "settings.computerUse.driver.upstream": {
+    "source": "Upstream",
+    "identityLocales": {
+      "da": {
+        "reason": "Upstream is the developer term for the original project in this language.",
+        "values": [
+          "Upstream"
+        ]
+      },
+      "de": {
+        "reason": "Upstream is the developer term for the original project in this language.",
+        "values": [
+          "Upstream"
+        ]
+      },
+      "es": {
+        "reason": "Upstream is the developer term for the original project in this language.",
+        "values": [
+          "Upstream"
+        ]
+      },
+      "fr": {
+        "reason": "Upstream is the developer term for the original project in this language.",
+        "values": [
+          "Upstream"
+        ]
+      },
+      "it": {
+        "reason": "Upstream is the developer term for the original project in this language.",
+        "values": [
+          "Upstream"
+        ]
+      },
+      "nb": {
+        "reason": "Upstream is the developer term for the original project in this language.",
+        "values": [
+          "Upstream"
+        ]
+      },
+      "pl": {
+        "reason": "Upstream is the developer term for the original project in this language.",
+        "values": [
+          "Upstream"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Upstream is the developer term for the original project in this language.",
+        "values": [
+          "Upstream"
+        ]
+      },
+      "tr": {
+        "reason": "Upstream is the developer term for the original project in this language.",
+        "values": [
+          "Upstream"
+        ]
+      },
+      "vi": {
+        "reason": "Upstream is the developer term for the original project in this language.",
+        "values": [
+          "Upstream"
+        ]
+      }
+    }
+  },
+  "settings.diff.layout": {
+    "source": "Layout",
+    "identityLocales": {
+      "da": {
+        "reason": "Layout is the standard design term in this language.",
+        "values": [
+          "Layout"
+        ]
+      },
+      "de": {
+        "reason": "Layout is the standard design term in this language.",
+        "values": [
+          "Layout"
+        ]
+      },
+      "it": {
+        "reason": "Layout is the standard design term in this language.",
+        "values": [
+          "Layout"
+        ]
+      },
+      "nb": {
+        "reason": "Layout is the standard design term in this language.",
+        "values": [
+          "Layout"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Layout is the standard design term in this language.",
+        "values": [
+          "Layout"
+        ]
+      }
+    }
+  },
+  "settings.experiments.feed": {
+    "source": "Feed",
+    "identityLocales": {
+      "bs": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "da": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "de": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "es": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "it": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "nb": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      }
+    }
+  },
+  "settings.group.feedMirror": {
+    "source": "Feed",
+    "identityLocales": {
+      "bs": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "da": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "de": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "es": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "it": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "nb": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      }
+    }
+  },
+  "settings.group.editorCursor": {
+    "source": "Cursor",
+    "identityLocales": {
+      "de": {
+        "reason": "Cursor is the standard word for the text cursor in this language.",
+        "values": [
+          "Cursor"
+        ]
+      },
+      "es": {
+        "reason": "Cursor is the standard word for the text cursor in this language.",
+        "values": [
+          "Cursor"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Cursor is the standard word for the text cursor in this language.",
+        "values": [
+          "Cursor"
+        ]
+      }
+    }
+  },
+  "settings.group.links": {
+    "source": "Links",
+    "identityLocales": {
+      "da": {
+        "reason": "Links is the standard plural for web links in this language.",
+        "values": [
+          "Links"
+        ]
+      },
+      "de": {
+        "reason": "Links is the standard plural for web links in this language.",
+        "values": [
+          "Links"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Links is the standard plural for web links in this language.",
+        "values": [
+          "Links"
+        ]
+      }
+    }
+  },
+  "settings.home.server": {
+    "source": "Server",
+    "identityLocales": {
+      "bs": {
+        "reason": "Server is the standard noun in this language.",
+        "values": [
+          "Server"
+        ]
+      },
+      "da": {
+        "reason": "Server is the standard noun in this language.",
+        "values": [
+          "Server"
+        ]
+      },
+      "de": {
+        "reason": "Server is the standard noun in this language.",
+        "values": [
+          "Server"
+        ]
+      },
+      "it": {
+        "reason": "Server is the standard noun in this language.",
+        "values": [
+          "Server"
+        ]
+      },
+      "nb": {
+        "reason": "Server is the standard noun in this language.",
+        "values": [
+          "Server"
+        ]
+      }
+    }
+  },
+  "settings.machines.hosts": {
+    "source": "Hosts",
+    "identityLocales": {
+      "de": {
+        "reason": "Hosts is the networking term in this language.",
+        "values": [
+          "Hosts"
+        ]
+      },
+      "es": {
+        "reason": "Hosts is the networking term in this language.",
+        "values": [
+          "Hosts"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Hosts is the networking term in this language.",
+        "values": [
+          "Hosts"
+        ]
+      }
+    }
+  },
+  "settings.sidebarSection.ai": {
+    "source": "AI",
+    "identityLocales": {
+      "bs": {
+        "reason": "AI is the abbreviation this language's UI uses for artificial intelligence.",
+        "values": [
+          "AI"
+        ]
+      },
+      "da": {
+        "reason": "AI is the abbreviation this language's UI uses for artificial intelligence.",
+        "values": [
+          "AI"
+        ]
+      },
+      "ja": {
+        "reason": "AI is the abbreviation this language's UI uses for artificial intelligence.",
+        "values": [
+          "AI"
+        ]
+      },
+      "km": {
+        "reason": "AI is the abbreviation this language's UI uses for artificial intelligence.",
+        "values": [
+          "AI"
+        ]
+      },
+      "ko": {
+        "reason": "AI is the abbreviation this language's UI uses for artificial intelligence.",
+        "values": [
+          "AI"
+        ]
+      },
+      "pl": {
+        "reason": "AI is the abbreviation this language's UI uses for artificial intelligence.",
+        "values": [
+          "AI"
+        ]
+      },
+      "th": {
+        "reason": "AI is the abbreviation this language's UI uses for artificial intelligence.",
+        "values": [
+          "AI"
+        ]
+      },
+      "vi": {
+        "reason": "AI is the abbreviation this language's UI uses for artificial intelligence.",
+        "values": [
+          "AI"
+        ]
+      },
+      "zh-Hans": {
+        "reason": "AI is the abbreviation this language's UI uses for artificial intelligence.",
+        "values": [
+          "AI"
+        ]
+      },
+      "zh-Hant": {
+        "reason": "AI is the abbreviation this language's UI uses for artificial intelligence.",
+        "values": [
+          "AI"
+        ]
+      }
+    }
+  },
+  "settings.value.minutes": {
+    "source": "%@ min",
+    "identityLocales": {
+      "bs": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "da": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "es": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "fr": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "it": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "nb": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "pl": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      },
+      "pt-BR": {
+        "reason": "min is this language's abbreviation for minutes.",
+        "values": [
+          "%@ min"
+        ]
+      }
+    }
+  },
+  "settings.value.seconds": {
+    "source": "%@ s",
+    "identityLocales": {
+      "bs": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "da": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "de": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "es": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "fr": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "it": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "nb": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "pl": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      },
+      "pt-BR": {
+        "reason": "s is this language's SI abbreviation for seconds.",
+        "values": [
+          "%@ s"
+        ]
+      }
+    }
+  },
+  "settings.workspaceRow.log": {
+    "source": "Log",
+    "identityLocales": {
+      "da": {
+        "reason": "Log is the developer term for a log in this language.",
+        "values": [
+          "Log"
+        ]
+      },
+      "it": {
+        "reason": "Log is the developer term for a log in this language.",
+        "values": [
+          "Log"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Log is the developer term for a log in this language.",
+        "values": [
+          "Log"
+        ]
+      }
+    }
+  },
+  "settings.experiments.forum": {
+    "source": "Forum",
+    "identityLocales": {
+      "bs": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "da": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "de": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "fr": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "it": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "nb": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "pl": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "tr": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      }
+    }
+  },
+  "settings.sidebar.cmd9": {
+    "source": "Command-9",
+    "identityLocales": {
+      "ar": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "bs": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "ja": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "km": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "ko": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "pl": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "pt-BR": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "ru": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "th": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "tr": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "uk": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "vi": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "zh-Hans": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      },
+      "zh-Hant": {
+        "reason": "macOS names the Command key Command in this language's keyboard shortcuts.",
+        "values": [
+          "Command-9"
+        ]
+      }
+    }
+  },
+  "settings.tailnet.join.tags": {
+    "source": "Tags",
+    "identityLocales": {
+      "da": {
+        "reason": "Tags is the term Tailscale's admin console uses in this language.",
+        "values": [
+          "Tags"
+        ]
+      },
+      "de": {
+        "reason": "Tags is the term Tailscale's admin console uses in this language.",
+        "values": [
+          "Tags"
+        ]
+      },
+      "fr": {
+        "reason": "Tags is the term Tailscale's admin console uses in this language.",
+        "values": [
+          "Tags"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Tags is the term Tailscale's admin console uses in this language.",
+        "values": [
+          "Tags"
+        ]
+      }
+    }
+  },
+  "settings.value.points": {
+    "source": "%@ pt",
+    "identityLocales": {
+      "bs": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "de": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "es": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "fr": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "it": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "ja": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "km": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "ko": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "pt-BR": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "tr": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "vi": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "zh-Hans": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "zh-Hant": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      },
+      "th": {
+        "reason": "pt is the typographic point unit macOS shows in this language's font sizes.",
+        "values": [
+          "%@ pt"
+        ]
+      }
+    }
+  },
+  "picker.git": {
+    "class": "brand",
+    "source": "Git"
+  },
+  "picker.type.markdown": {
+    "class": "brand",
+    "source": "Markdown"
+  },
+  "palette.kind.markdown": {
+    "class": "brand",
+    "source": "Markdown"
+  },
+  "picker.area.iCloudDrive": {
+    "class": "brand",
+    "source": "iCloud Drive"
+  },
+  "palette.escChip.key": {
+    "class": "technical",
+    "source": "Esc"
+  },
+  "palette.toggle.titleWithState": {
+    "class": "format",
+    "source": "%1$@ · %2$@"
+  },
+  "palette.kind.withState": {
+    "class": "format",
+    "source": "%1$@ · %2$@"
+  },
+  "palette.kind.numbered": {
+    "class": "format",
+    "source": "%1$@ %2$lld"
+  },
+  "palette.footer.actions": {
+    "source": "Actions",
+    "identityLocales": {
+      "fr": {
+        "reason": "Actions is the standard French plural noun.",
+        "values": [
+          "Actions"
+        ]
+      }
+    }
+  },
+  "palette.preview.fact.agent": {
+    "source": "Agent",
+    "identityLocales": {
+      "bs": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "da": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "de": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "fr": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "nb": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "pl": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      }
+    }
+  },
+  "palette.preview.fact.status": {
+    "source": "Status",
+    "identityLocales": {
+      "bs": {
+        "reason": "Status is the standard noun in this language.",
+        "values": [
+          "Status"
+        ]
+      },
+      "da": {
+        "reason": "Status is the standard noun in this language.",
+        "values": [
+          "Status"
+        ]
+      },
+      "de": {
+        "reason": "Status is the standard noun in this language.",
+        "values": [
+          "Status"
+        ]
+      },
+      "nb": {
+        "reason": "Status is the standard noun in this language.",
+        "values": [
+          "Status"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Status is the standard noun in this language.",
+        "values": [
+          "Status"
+        ]
+      }
+    }
+  },
+  "palette.preview.fact.branch": {
+    "source": "Branch",
+    "identityLocales": {
+      "de": {
+        "reason": "Branch is the Git term developers use in this language.",
+        "values": [
+          "Branch"
+        ]
+      },
+      "it": {
+        "reason": "Branch is the Git term developers use in this language.",
+        "values": [
+          "Branch"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Branch is the Git term developers use in this language.",
+        "values": [
+          "Branch"
+        ]
+      }
+    }
+  },
+  "palette.kind.browser": {
+    "source": "Browser",
+    "identityLocales": {
+      "da": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "de": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "it": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      }
+    }
+  },
+  "palette.keyword.tab": {
+    "source": "tab",
+    "identityLocales": {
+      "de": {
+        "reason": "Tab is the standard German word for a browser tab.",
+        "values": [
+          "tab"
+        ]
+      }
+    }
+  },
+  "palette.footer.primaryNamingRow": {
+    "source": "%1$@ “%2$@”",
+    "identityLocales": {
+      "pt-BR": {
+        "reason": "Curly double quotes are this language's quotation marks.",
+        "values": [
+          "%1$@ “%2$@”"
+        ]
+      },
+      "th": {
+        "reason": "Curly double quotes are this language's quotation marks.",
+        "values": [
+          "%1$@ “%2$@”"
+        ]
+      },
+      "tr": {
+        "reason": "Curly double quotes are this language's quotation marks.",
+        "values": [
+          "%1$@ “%2$@”"
+        ]
+      },
+      "vi": {
+        "reason": "Curly double quotes are this language's quotation marks.",
+        "values": [
+          "%1$@ “%2$@”"
+        ]
+      }
+    }
+  },
+  "palette.submitText": {
+    "source": "%1$@ “%2$@”",
+    "identityLocales": {
+      "pt-BR": {
+        "reason": "Curly double quotes are this language's quotation marks.",
+        "values": [
+          "%1$@ “%2$@”"
+        ]
+      },
+      "th": {
+        "reason": "Curly double quotes are this language's quotation marks.",
+        "values": [
+          "%1$@ “%2$@”"
+        ]
+      },
+      "tr": {
+        "reason": "Curly double quotes are this language's quotation marks.",
+        "values": [
+          "%1$@ “%2$@”"
+        ]
+      },
+      "vi": {
+        "reason": "Curly double quotes are this language's quotation marks.",
+        "values": [
+          "%1$@ “%2$@”"
+        ]
+      }
+    }
+  },
+  "palette.tabSearch.kind.terminal": {
+    "source": "terminal",
+    "identityLocales": {
+      "bs": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "terminal"
+        ]
+      },
+      "da": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "terminal"
+        ]
+      },
+      "es": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "terminal"
+        ]
+      },
+      "fr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "terminal"
+        ]
+      },
+      "nb": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "terminal"
+        ]
+      },
+      "pl": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "terminal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "terminal"
+        ]
+      },
+      "tr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "terminal"
+        ]
+      }
+    }
+  },
+  "palette.kind.terminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "bs": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "da": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "de": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "es": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "fr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "nb": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pl": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "tr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      }
+    }
+  },
+  "tabs.machineBadge.cloud": {
+    "class": "brand",
+    "source": "Cloud"
+  },
+  "browser.devtools.windowTitle": {
+    "class": "brand",
+    "source": "DevTools"
+  },
+  "browser.devtools.windowTitleForPage": {
+    "class": "brand",
+    "source": "DevTools - %@"
+  },
+  "editor.openIn.finder": {
+    "class": "brand",
+    "source": "Finder"
+  },
+  "home.teleport.cloud": {
+    "class": "brand",
+    "source": "cmux Cloud"
+  },
+  "sidebar.builtin.home": {
+    "class": "brand",
+    "source": "Chief"
+  },
+  "sidebar.builtin.appStore": {
+    "class": "brand",
+    "source": "App Store"
+  },
+  "agentPane.enableHarness.hash": {
+    "class": "technical",
+    "source": "SHA-256: %@"
+  },
+  "browser.designMode.pickName": {
+    "class": "format",
+    "source": "%1$lld · %2$@"
+  },
+  "browser.designMode.pickNameElement": {
+    "class": "format",
+    "source": "%1$lld · %2$@ · %3$@"
+  },
+  "browser.designMode.pickNameElementNoHost": {
+    "class": "format",
+    "source": "%1$lld · %2$@"
+  },
+  "home.teleport.notice.withTime": {
+    "class": "format",
+    "source": "%1$@ · %2$@"
+  },
+  "sidebar.statesPlayground.column": {
+    "class": "format",
+    "source": "%1$@ · %2$@"
+  },
+  "sidebar.statesPlayground.section": {
+    "class": "format",
+    "source": "%1$@ · %2$@"
+  },
+  "sidebar.item.titleWithShortcut": {
+    "class": "format",
+    "source": "%1$@ (%2$@)"
+  },
+  "sidebar.presence.line": {
+    "class": "format",
+    "source": "%1$@ · %2$@"
+  },
+  "sidebar.presence.activityTarget": {
+    "class": "format",
+    "source": "%1$@ %2$@"
+  },
+  "sidebar.presence.overflow": {
+    "class": "format",
+    "source": "+%lld"
+  },
+  "tabs.playground.kind.terminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "bs": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "da": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "de": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "es": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "fr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "nb": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pl": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "tr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      }
+    }
+  },
+  "agentPane.nativeNewTab.terminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "bs": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "da": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "de": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "es": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "fr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "nb": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pl": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "tr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      }
+    }
+  },
+  "sidebar.hoverCard.tab.kind.terminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "bs": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "da": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "de": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "es": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "fr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "nb": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pl": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "tr": {
+        "reason": "Terminal is the glossary term in this language.",
+        "values": [
+          "Terminal"
+        ]
+      }
+    }
+  },
+  "editor.openIn.terminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "ar": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "bs": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "da": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "de": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "es": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "fr": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "km": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "nb": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pl": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "tr": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "vi": {
+        "reason": "Names the macOS Terminal app, which keeps its name Terminal in this language.",
+        "values": [
+          "Terminal"
+        ]
+      }
+    }
+  },
+  "tabs.playground.kind.browser": {
+    "source": "Browser",
+    "identityLocales": {
+      "da": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "de": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "it": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      }
+    }
+  },
+  "agentPane.nativeNewTab.browser": {
+    "source": "Browser",
+    "identityLocales": {
+      "da": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "de": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "it": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      }
+    }
+  },
+  "sidebar.hoverCard.tab.kind.browser": {
+    "source": "Browser",
+    "identityLocales": {
+      "da": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "de": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      },
+      "it": {
+        "reason": "Browser is the standard word for a web browser in this language.",
+        "values": [
+          "Browser"
+        ]
+      }
+    }
+  },
+  "agentPane.nativeNewTab.agent": {
+    "source": "Agent",
+    "identityLocales": {
+      "bs": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "da": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "de": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "fr": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "nb": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "pl": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      }
+    }
+  },
+  "agentPane.tab.title": {
+    "source": "Agent",
+    "identityLocales": {
+      "bs": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "da": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "de": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "fr": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "nb": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      },
+      "pl": {
+        "reason": "Agent is the glossary term in this language.",
+        "values": [
+          "Agent"
+        ]
+      }
+    }
+  },
+  "tabs.group.color.cyan": {
+    "source": "Cyan",
+    "identityLocales": {
+      "da": {
+        "reason": "Cyan is the standard colour name in this language.",
+        "values": [
+          "Cyan"
+        ]
+      },
+      "de": {
+        "reason": "Cyan is the standard colour name in this language.",
+        "values": [
+          "Cyan"
+        ]
+      },
+      "fr": {
+        "reason": "Cyan is the standard colour name in this language.",
+        "values": [
+          "Cyan"
+        ]
+      }
+    }
+  },
+  "sidebar.groupColor.cyan": {
+    "source": "Cyan",
+    "identityLocales": {
+      "da": {
+        "reason": "Cyan is the standard colour name in this language.",
+        "values": [
+          "Cyan"
+        ]
+      },
+      "de": {
+        "reason": "Cyan is the standard colour name in this language.",
+        "values": [
+          "Cyan"
+        ]
+      },
+      "fr": {
+        "reason": "Cyan is the standard colour name in this language.",
+        "values": [
+          "Cyan"
+        ]
+      },
+      "nb": {
+        "reason": "Cyan is the standard colour name in this language.",
+        "values": [
+          "Cyan"
+        ]
+      }
+    }
+  },
+  "tabs.group.color.orange": {
+    "source": "Orange",
+    "identityLocales": {
+      "da": {
+        "reason": "Orange is the standard colour name in this language.",
+        "values": [
+          "Orange"
+        ]
+      },
+      "de": {
+        "reason": "Orange is the standard colour name in this language.",
+        "values": [
+          "Orange"
+        ]
+      },
+      "fr": {
+        "reason": "Orange is the standard colour name in this language.",
+        "values": [
+          "Orange"
+        ]
+      }
+    }
+  },
+  "sidebar.groupColor.orange": {
+    "source": "Orange",
+    "identityLocales": {
+      "da": {
+        "reason": "Orange is the standard colour name in this language.",
+        "values": [
+          "Orange"
+        ]
+      },
+      "de": {
+        "reason": "Orange is the standard colour name in this language.",
+        "values": [
+          "Orange"
+        ]
+      },
+      "fr": {
+        "reason": "Orange is the standard colour name in this language.",
+        "values": [
+          "Orange"
+        ]
+      }
+    }
+  },
+  "browser.prompt.ok": {
+    "source": "OK",
+    "identityLocales": {
+      "da": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      },
+      "de": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      },
+      "es": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      },
+      "fr": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      },
+      "it": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      },
+      "ja": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      },
+      "nb": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      },
+      "pl": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      },
+      "pt-BR": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      },
+      "ru": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      },
+      "uk": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      },
+      "vi": {
+        "reason": "OK is the button title macOS uses in this language.",
+        "values": [
+          "OK"
+        ]
+      }
+    }
+  },
+  "browser.extensions.webStore": {
+    "source": "Chrome Web Store",
+    "identityLocales": {
+      "bs": {
+        "reason": "Google names the Chrome Web Store in English in this language.",
+        "values": [
+          "Chrome Web Store"
+        ]
+      },
+      "de": {
+        "reason": "Google names the Chrome Web Store in English in this language.",
+        "values": [
+          "Chrome Web Store"
+        ]
+      },
+      "es": {
+        "reason": "Google names the Chrome Web Store in English in this language.",
+        "values": [
+          "Chrome Web Store"
+        ]
+      },
+      "fr": {
+        "reason": "Google names the Chrome Web Store in English in this language.",
+        "values": [
+          "Chrome Web Store"
+        ]
+      },
+      "it": {
+        "reason": "Google names the Chrome Web Store in English in this language.",
+        "values": [
+          "Chrome Web Store"
+        ]
+      },
+      "km": {
+        "reason": "Google names the Chrome Web Store in English in this language.",
+        "values": [
+          "Chrome Web Store"
+        ]
+      },
+      "pl": {
+        "reason": "Google names the Chrome Web Store in English in this language.",
+        "values": [
+          "Chrome Web Store"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Google names the Chrome Web Store in English in this language.",
+        "values": [
+          "Chrome Web Store"
+        ]
+      }
+    }
+  },
+  "browser.toolbar.menu.zoom": {
+    "source": "Zoom",
+    "identityLocales": {
+      "da": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "de": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "es": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "fr": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "it": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "nb": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      }
+    }
+  },
+  "home.engine.cropZoom": {
+    "source": "Zoom",
+    "identityLocales": {
+      "da": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "es": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "fr": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "it": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "nb": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Zoom is the standard word for zoom in this language's macOS.",
+        "values": [
+          "Zoom"
+        ]
+      }
+    }
+  },
+  "agentPane.enableHarness.program": {
+    "source": "Program: %@",
+    "identityLocales": {
+      "bs": {
+        "reason": "Program is the standard noun in this language.",
+        "values": [
+          "Program: %@"
+        ]
+      },
+      "da": {
+        "reason": "Program is the standard noun in this language.",
+        "values": [
+          "Program: %@"
+        ]
+      },
+      "nb": {
+        "reason": "Program is the standard noun in this language.",
+        "values": [
+          "Program: %@"
+        ]
+      },
+      "pl": {
+        "reason": "Program is the standard noun in this language.",
+        "values": [
+          "Program: %@"
+        ]
+      },
+      "tr": {
+        "reason": "Program is the standard noun in this language.",
+        "values": [
+          "Program: %@"
+        ]
+      }
+    }
+  },
+  "chiefMove.offline": {
+    "source": "%@ (offline)",
+    "identityLocales": {
+      "da": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "%@ (offline)"
+        ]
+      },
+      "de": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "%@ (offline)"
+        ]
+      },
+      "it": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "%@ (offline)"
+        ]
+      },
+      "pl": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "%@ (offline)"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "%@ (offline)"
+        ]
+      }
+    }
+  },
+  "home.engine.model": {
+    "source": "Model",
+    "identityLocales": {
+      "bs": {
+        "reason": "Model is the glossary term in this language.",
+        "values": [
+          "Model"
+        ]
+      },
+      "da": {
+        "reason": "Model is the glossary term in this language.",
+        "values": [
+          "Model"
+        ]
+      },
+      "pl": {
+        "reason": "Model is the glossary term in this language.",
+        "values": [
+          "Model"
+        ]
+      },
+      "tr": {
+        "reason": "Model is the glossary term in this language.",
+        "values": [
+          "Model"
+        ]
+      }
+    }
+  },
+  "sidebar.live": {
+    "source": "Live",
+    "identityLocales": {
+      "da": {
+        "reason": "Live is the standard loanword for a live status in this language.",
+        "values": [
+          "Live"
+        ]
+      },
+      "de": {
+        "reason": "Live is the standard loanword for a live status in this language.",
+        "values": [
+          "Live"
+        ]
+      },
+      "it": {
+        "reason": "Live is the standard loanword for a live status in this language.",
+        "values": [
+          "Live"
+        ]
+      },
+      "nb": {
+        "reason": "Live is the standard loanword for a live status in this language.",
+        "values": [
+          "Live"
+        ]
+      }
+    }
+  },
+  "sidebar.pullRequestCard.title": {
+    "source": "Pull requests",
+    "identityLocales": {
+      "da": {
+        "reason": "Developers in this language keep the English term pull request.",
+        "values": [
+          "Pull requests"
+        ]
+      },
+      "fr": {
+        "reason": "Developers in this language keep the English term pull request.",
+        "values": [
+          "Pull requests"
+        ]
+      },
+      "nb": {
+        "reason": "Developers in this language keep the English term pull request.",
+        "values": [
+          "Pull requests"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Developers in this language keep the English term pull request.",
+        "values": [
+          "Pull requests"
+        ]
+      }
+    }
+  },
+  "sidebar.machine.offline": {
+    "source": "Offline",
+    "identityLocales": {
+      "da": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "Offline"
+        ]
+      },
+      "de": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "Offline"
+        ]
+      },
+      "it": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "Offline"
+        ]
+      },
+      "pl": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "Offline"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Offline is the standard status word in this language.",
+        "values": [
+          "Offline"
+        ]
+      }
+    }
+  },
+  "sidebar.builtin.appStore.caption": {
+    "source": "Apps",
+    "identityLocales": {
+      "da": {
+        "reason": "Apps is the standard plural in this language.",
+        "values": [
+          "Apps"
+        ]
+      },
+      "de": {
+        "reason": "Apps is the standard plural in this language.",
+        "values": [
+          "Apps"
+        ]
+      },
+      "es": {
+        "reason": "Apps is the standard plural in this language.",
+        "values": [
+          "Apps"
+        ]
+      },
+      "fr": {
+        "reason": "Apps is the standard plural in this language.",
+        "values": [
+          "Apps"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Apps is the standard plural in this language.",
+        "values": [
+          "Apps"
+        ]
+      }
+    }
+  },
+  "sidebar.hoverCard.statsPrompts": {
+    "source": "Prompts: %d",
+    "identityLocales": {
+      "da": {
+        "reason": "Prompts is the loanword this language uses for AI prompts.",
+        "values": [
+          "Prompts: %d"
+        ]
+      },
+      "de": {
+        "reason": "Prompts is the loanword this language uses for AI prompts.",
+        "values": [
+          "Prompts: %d"
+        ]
+      },
+      "nb": {
+        "reason": "Prompts is the loanword this language uses for AI prompts.",
+        "values": [
+          "Prompts: %d"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Prompts is the loanword this language uses for AI prompts.",
+        "values": [
+          "Prompts: %d"
+        ]
+      }
+    }
+  },
+  "sidebar.hoverCard.cloud": {
+    "source": "Cloud",
+    "identityLocales": {
+      "bs": {
+        "reason": "Cloud is the cmux Cloud product name.",
+        "values": [
+          "Cloud"
+        ]
+      },
+      "da": {
+        "reason": "Cloud is the cmux Cloud product name.",
+        "values": [
+          "Cloud"
+        ]
+      },
+      "de": {
+        "reason": "Cloud is the cmux Cloud product name.",
+        "values": [
+          "Cloud"
+        ]
+      },
+      "fr": {
+        "reason": "Cloud is the cmux Cloud product name.",
+        "values": [
+          "Cloud"
+        ]
+      },
+      "it": {
+        "reason": "Cloud is the cmux Cloud product name.",
+        "values": [
+          "Cloud"
+        ]
+      },
+      "ja": {
+        "reason": "Cloud is the cmux Cloud product name.",
+        "values": [
+          "Cloud"
+        ]
+      },
+      "km": {
+        "reason": "Cloud is the cmux Cloud product name.",
+        "values": [
+          "Cloud"
+        ]
+      },
+      "ko": {
+        "reason": "Cloud is the cmux Cloud product name.",
+        "values": [
+          "Cloud"
+        ]
+      },
+      "nb": {
+        "reason": "Cloud is the cmux Cloud product name.",
+        "values": [
+          "Cloud"
+        ]
+      }
+    }
+  },
+  "sidebar.builtin.feed": {
+    "source": "Feed",
+    "identityLocales": {
+      "bs": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "da": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "de": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "es": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "it": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "nb": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      },
+      "pt-BR": {
+        "reason": "Feed is the loanword this language uses for an activity feed.",
+        "values": [
+          "Feed"
+        ]
+      }
+    }
+  },
+  "sidebar.builtin.forum": {
+    "source": "Forum",
+    "identityLocales": {
+      "bs": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "da": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "de": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "fr": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "it": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "nb": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "pl": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      },
+      "tr": {
+        "reason": "Forum is the standard noun in this language.",
+        "values": [
+          "Forum"
+        ]
+      }
+    }
   }
 }

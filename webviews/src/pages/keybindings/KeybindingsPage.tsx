@@ -290,7 +290,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
     const control = next ? tabbables(next).at(back ? -1 : 0) : undefined;
     if (!next || !control) return false;
     next.scrollIntoView?.({ block: "nearest" });
-    return focusRoute(control, "person", "Tab to the next binding's control");
+    return focusRoute(control, "person", "Tab to the next binding's control"); // l10n-exempt: focus log reason
   };
 
   const tableKeys = (event: KeyboardEvent<HTMLElement>) => {

@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "أزل الجهاز المنضم من tailnet عندما يصبح غير متصل."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Ukloni pridruženu mašinu iz tailneta kada ode van mreže."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Fjern en tilsluttet maskine fra tailnettet, når den går offline."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Entfernt eine hinzugefügte Maschine aus dem Tailnet, sobald sie offline geht."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Quita una máquina unida del tailnet cuando se desconecta."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Retire une machine connectée du tailnet lorsqu’elle passe hors ligne."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Rimuove una macchina aggiunta dalla tailnet quando va offline."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "参加したマシンがオフラインになると tailnet から削除します。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "ដកម៉ាស៊ីនដែលបានចូលរួមចេញពី tailnet នៅពេលវាគ្មានអ៊ីនធឺណិត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "참여한 머신이 오프라인이 되면 tailnet에서 제거합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Fjerner en tilkoblet maskin fra tailnettet når den går frakoblet."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Usuwa dołączoną maszynę z tailnetu, gdy przejdzie w tryb offline."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Remove uma máquina adicionada da tailnet quando ela fica offline."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Удаляет подключённую машину из tailnet, когда она уходит в офлайн."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "นำเครื่องที่เข้าร่วมออกจาก tailnet เมื่อเครื่องออฟไลน์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Katılan bir makine çevrimdışı olduğunda onu tailnet'ten kaldırır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Вилучає приєднану машину з tailnet, коли вона виходить з мережі."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "Xóa máy đã tham gia khỏi tailnet khi máy ngoại tuyến."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "已加入的机器离线后，将其从 tailnet 中移除。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove a joined machine from the tailnet when it goes offline."
+            "state" : "translated",
+            "value" : "已加入的機器離線後，將其從 tailnet 中移除。"
           }
         }
       }

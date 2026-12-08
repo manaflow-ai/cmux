@@ -96,7 +96,7 @@ export const TRANSCRIPT_SPACING: readonly SpacingRow[] = [
       "two consecutive one-line rows (an opened run's commands, received message lines, inbox rows), centre to centre",
     value: TRANSCRIPT_LINE_ROW,
     tolerance: 0.5,
-    source: "Claude Code desktop verbose rows 22; Codex desktop 26; chat-transcript.md one-line row pitch (#29965)",
+    source: "Claude Code desktop verbose rows 22; Codex desktop 26; chat-transcript.md one-line row pitch (#29965)", // l10n-exempt: design note, never drawn
   },
   {
     id: "call-pitch",

@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "يحصل App Store على علامة تبويب «الميزات» لتشغيل الميزات المضمّنة وإيقافها."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store dobija karticu Funkcije u kojoj se ugrađene funkcije uključuju i isključuju."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store får en fane med funktioner, hvor indbyggede funktioner slås til og fra."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "Der App Store erhält einen Tab „Funktionen“, in dem integrierte Funktionen ein- und ausgeschaltet werden."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "La App Store obtiene una pestaña Funciones donde se activan y desactivan las funciones integradas."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "L’App Store reçoit un onglet Fonctionnalités pour activer ou désactiver les fonctionnalités intégrées."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "L’App Store riceve una scheda Funzioni in cui attivare e disattivare le funzioni integrate."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store に「機能」タブが追加され、内蔵機能のオン／オフを切り替えられます。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store នឹងមានផ្ទាំង មុខងារ ដែលបើក និងបិទមុខងារដែលភ្ជាប់មកជាមួយ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store에 기능 탭이 추가되어 내장 기능을 켜고 끌 수 있습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store får en Funksjoner-fane der innebygde funksjoner slås av og på."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store dostaje kartę Funkcje, w której włącza się i wyłącza wbudowane funkcje."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "A App Store ganha uma aba Recursos para ativar e desativar os recursos integrados."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "В App Store появляется вкладка «Функции», где встроенные функции включаются и выключаются."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store จะมีแท็บฟีเจอร์สำหรับเปิดและปิดฟีเจอร์ในตัว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store'a yerleşik özelliklerin açılıp kapatıldığı bir Özellikler sekmesi eklenir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "В App Store з’являється вкладка «Функції», де вбудовані функції вмикаються й вимикаються."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store có thêm thẻ Tính năng để bật và tắt các tính năng tích hợp."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store 会新增“功能”标签页，可在其中开启或关闭内建功能。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The App Store gets a Features tab where built-in features turn on and off."
+            "state" : "translated",
+            "value" : "App Store 會新增「功能」分頁，可在其中開啟或關閉內建功能。"
           }
         }
       }

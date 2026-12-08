@@ -10,22 +10,28 @@
             "value" : "macOS system wallpaper"
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS-Systembild"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fond d’écran macOS"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "خلفية نظام macOS"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sistemska pozadinska slika macOS-a"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS-systemets skrivebordsbaggrund"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS-Systembild"
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Fondo de macOS"
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 系統桌布"
+            "value" : "Fond d’écran macOS"
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 系统墙纸"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 시스템 배경화면"
+            "value" : "Sfondo di sistema di macOS"
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "macOS システム壁紙"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
+            "state" : "translated",
+            "value" : "ផ្ទាំងរូបភាពប្រព័ន្ធ macOS"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 시스템 배경화면"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
+            "state" : "translated",
+            "value" : "macOS-systemets bakgrunnsbilde"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
+            "state" : "translated",
+            "value" : "Tapeta systemowa macOS"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
+            "state" : "translated",
+            "value" : "Papel de parede do sistema macOS"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
+            "state" : "translated",
+            "value" : "Системные обои macOS"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
+            "state" : "translated",
+            "value" : "ภาพพื้นหลังระบบ macOS"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
+            "state" : "translated",
+            "value" : "macOS sistem duvar kâğıdı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
+            "state" : "translated",
+            "value" : "Системні шпалери macOS"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "macOS system wallpaper"
+            "state" : "translated",
+            "value" : "Hình nền hệ thống macOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 系统墙纸"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 系統桌布"
           }
         }
       }

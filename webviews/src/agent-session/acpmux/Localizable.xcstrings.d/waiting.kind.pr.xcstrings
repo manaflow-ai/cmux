@@ -5,6 +5,12 @@
       "comment" : "Agent pane: Waiting on you, tag of a pull request item waiting on review",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pull request"
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
@@ -27,12 +33,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pull Request"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pull request"
           }
         },
         "es" : {
@@ -92,25 +92,25 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pull request"
+            "value" : "Пул-реквест"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pull request"
+            "value" : "พูลรีเควสต์"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pull request"
+            "value" : "Çekme isteği"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pull request"
+            "value" : "Пул-реквест"
           }
         },
         "vi" : {

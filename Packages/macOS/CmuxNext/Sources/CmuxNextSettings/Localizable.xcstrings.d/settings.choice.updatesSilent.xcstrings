@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "التثبيت بصمت عند الإنهاء"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Tiho instaliraj pri izlasku"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Installer lydløst ved afslutning"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Beim Beenden still installieren"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Instalar sin avisar al salir"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Installer discrètement en quittant"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Installa senza avvisi all’uscita"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "ដំឡើងដោយស្ងាត់ ពេលចាកចេញ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "종료 시 알림 없이 설치"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Installer stille ved avslutning"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Instaluj po cichu przy zamykaniu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Instalar silenciosamente ao encerrar"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Тихо устанавливать при выходе"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "ติดตั้งแบบเงียบเมื่อออก"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Çıkarken sessizce yükle"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Тихо встановлювати під час виходу"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "Cài âm thầm khi thoát"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "退出时静默安装"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Install Silently on Quit"
+            "state" : "translated",
+            "value" : "結束時靜默安裝"
           }
         }
       }

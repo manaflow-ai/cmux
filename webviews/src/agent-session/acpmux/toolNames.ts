@@ -129,17 +129,17 @@ export function toolForName(name: string): CanonicalTool | undefined {
 /// The verb a canonical call's row starts with, as acpmux titles Claude Code's calls; a search reads
 /// "Search", as Codex and plain English say it.
 export const CANONICAL_VERB: Record<CanonicalTool, string> = {
-  read: "Read",
-  search: "Search",
-  glob: "Glob",
-  list: "List",
-  fetch: "Fetch",
-  websearch: "Search",
-  shell: "Run",
-  edit: "Edit",
-  write: "Write",
-  todo: "Update todos",
-  task: "Agent",
+  read: "Read", // l10n-exempt: English rows only; other languages read toolRow.* keys (toolPaths.ts)
+  search: "Search", // l10n-exempt: English rows only; other languages read toolRow.* keys (toolPaths.ts)
+  glob: "Glob", // l10n-exempt: English rows only; other languages read toolRow.* keys (toolPaths.ts)
+  list: "List", // l10n-exempt: English rows only; other languages read toolRow.* keys (toolPaths.ts)
+  fetch: "Fetch", // l10n-exempt: English rows only; other languages read toolRow.* keys (toolPaths.ts)
+  websearch: "Search", // l10n-exempt: English rows only; other languages read toolRow.* keys (toolPaths.ts)
+  shell: "Run", // l10n-exempt: English rows only; other languages read toolRow.* keys (toolPaths.ts)
+  edit: "Edit", // l10n-exempt: English rows only; other languages read toolRow.* keys (toolPaths.ts)
+  write: "Write", // l10n-exempt: English rows only; other languages read toolRow.* keys (toolPaths.ts)
+  todo: "Update todos", // l10n-exempt: English rows only; other languages read toolRow.* keys (toolPaths.ts)
+  task: "Agent", // l10n-exempt: English rows only; other languages read toolRow.* keys (toolPaths.ts)
 };
 
 /// The ACP kind a canonical tool has, so every harness's call groups, counts and draws its glyph by

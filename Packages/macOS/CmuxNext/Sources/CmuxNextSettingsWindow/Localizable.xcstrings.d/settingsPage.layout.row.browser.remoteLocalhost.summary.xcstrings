@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.remoteLocalhost.summary" : {
+      "comment" : "Settings > browser > General: the one-line description under the 'Open localhost on workspace machine' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Route localhost links to the remote machine running the workspace."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يوجّه روابط localhost إلى الجهاز البعيد الذي يشغّل مساحة العمل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usmjerava localhost linkove na udaljenu mašinu koja pokreće radni prostor."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender localhost-links til den eksterne maskine, der kører arbejdsområdet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leitet localhost-Links an den entfernten Rechner, auf dem der Arbeitsbereich läuft."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirige los enlaces de localhost a la máquina remota donde se ejecuta el espacio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redirige les liens localhost vers la machine distante qui exécute l’espace."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instrada i link localhost alla macchina remota che esegue l’area."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "localhost のリンクを、ワークスペースが動いているリモートマシンに転送します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បញ្ជូនតំណ localhost ទៅម៉ាស៊ីនពីចម្ងាយដែលដំណើរការកន្លែងធ្វើការ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "localhost 링크를 작업 공간이 실행 중인 원격 머신으로 보냅니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender localhost-lenker til den eksterne maskinen som kjører arbeidsområdet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kieruje linki localhost do zdalnej maszyny, na której działa obszar."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encaminha links localhost para a máquina remota que executa o espaço."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перенаправляет ссылки localhost на удалённую машину пространства."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ส่งลิงก์ localhost ไปยังเครื่องระยะไกลที่รันเวิร์กสเปซ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "localhost bağlantılarını çalışma alanını çalıştıran uzak makineye yönlendirir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перенаправляє посилання localhost на віддалену машину простору."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuyển liên kết localhost tới máy từ xa đang chạy không gian làm việc."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 localhost 链接转到运行该工作区的远程机器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將 localhost 連結轉到執行該工作區的遠端機器。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

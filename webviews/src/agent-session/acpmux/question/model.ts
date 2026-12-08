@@ -403,7 +403,7 @@ export function questionFromPermission(record: PermissionRecord): AgentQuestion 
     at(toolCall, "_meta/codex") !== undefined || questions.some((value) => text(field(value, "id")) !== undefined);
   if (claudeTool === "AskUserQuestion" || (questions.length > 0 && !isCodex)) {
     const items = questions.flatMap((value, index) => claudeItem(value, index) ?? []);
-    return items.length > 0 ? question("claude", "Claude Code", items) : undefined;
+    return items.length > 0 ? question("claude", "Claude Code", items) : undefined; // l10n-exempt: harness brand name
   }
   if (isCodex) {
     const items = questions.flatMap((value, index) => codexItem(value, index) ?? []);

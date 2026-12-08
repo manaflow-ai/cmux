@@ -2,9 +2,8 @@ import { Button } from "../../../ui/Button";
 import { memo, useEffect, useRef } from "react";
 import { categoryById, homes, type Category } from "../categories";
 import { Icon } from "../icons";
-import { PHASE1_TITLES } from "../phase1Overhaul";
+import { rowTitle as shownRowTitle } from "../phase1Overhaul";
 import { CLOUD_MODELS_FOCUS } from "../router";
-import type { SchemaRow } from "../schema";
 import {
   exactPlace,
   exactSettingsDestination,
@@ -19,7 +18,7 @@ import {
 } from "../search";
 import type { SettingsState } from "../store";
 import { valueOf } from "../store";
-import { locale, stringsTable, t, text } from "../strings";
+import { stringsTable, t, text } from "../strings";
 
 const CATEGORY_ICON_OVERRIDES: Readonly<Record<string, string>> = {
   developer: "key",
@@ -73,10 +72,6 @@ function sectionSymbol(category: Category): string {
   return CATEGORY_ICON_OVERRIDES[category.id] ?? category.symbol;
 }
 
-function rowTitle(row: SchemaRow, isEnglish: boolean): string {
-  return (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
-}
-
 /** How many recent queries' results the sidebar keeps. */
 const RECENT_QUERIES = 64;
 
@@ -120,7 +115,6 @@ export function buildSidebarSearch(query: string, state: SettingsState): Sidebar
 
 function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchModel {
   const devBuild = state.host?.dev_build === true;
-  const isEnglish = locale() === "en";
 
   type Bucket = {
     header: SidebarSearchPageItem;
@@ -236,7 +230,7 @@ function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchMode
           kind: "row",
           id: `row:${row.key}`,
           key: row.key,
-          title: rowTitle(row, isEnglish),
+          title: shownRowTitle(row),
           section: homeCatId,
         });
       }

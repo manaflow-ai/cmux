@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agents.chats.sessionRecap.summary" : {
+      "comment" : "Settings > chat > Activity and Alerts: the one-line description under the 'Session Recap' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A line on where a Claude chat stands when you come back."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سطر يوضح أين وصلت محادثة Claude عند عودتك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Red o tome gdje je Claude chat stao kada se vratite."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En linje om, hvor en Claude-chat står, når du kommer tilbage."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine Zeile dazu, wo ein Claude-Chat steht, wenn du zurückkommst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una línea sobre el estado de un chat de Claude cuando vuelves."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une ligne sur l’état d’une conversation Claude à votre retour."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una riga sullo stato di una chat di Claude quando torni."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "戻ってきたときに、Claude のチャットがどこまで進んでいるかを1行で表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បន្ទាត់មួយអំពីស្ថានភាពការជជែក Claude ពេលអ្នកត្រឡប់មកវិញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "돌아왔을 때 Claude 채팅의 진행 상황을 한 줄로 보여 줍니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En linje om hvor en Claude-chat står når du kommer tilbake."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jedna linijka o stanie czatu Claude po powrocie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma linha sobre onde um chat do Claude parou quando você volta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Строка о том, на чём остановился чат Claude, когда вы возвращаетесь."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บรรทัดสรุปว่าแชท Claude ไปถึงไหนแล้วเมื่อคุณกลับมา"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geri döndüğünüzde bir Claude sohbetinin nerede olduğunu anlatan bir satır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рядок про те, на чому зупинився чат Claude, коли ви повертаєтеся."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Một dòng cho biết cuộc trò chuyện Claude đang ở đâu khi bạn quay lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回来时用一行说明 Claude 聊天进展到哪里。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回來時用一行說明 Claude 聊天進展到哪裡。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

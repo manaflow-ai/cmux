@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.webapp.thought2.step3" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Run `bun test` to verify token bindings and WCAG AA contrast assertions."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. تشغيل `bun test` للتحقق من ربط الرموز وتأكيدات تباين WCAG AA."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Pokrenuti `bun test` za provjeru povezivanja tokena i WCAG AA provjera kontrasta."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Kør `bun test` for at bekræfte tokenbindinger og WCAG AA-kontrastkrav."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. `bun test` ausführen, um Token-Bindungen und WCAG-AA-Kontrastprüfungen zu verifizieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Ejecutar `bun test` para verificar los enlaces de tokens y las comprobaciones de contraste WCAG AA."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Lancer `bun test` pour vérifier les liaisons de jetons et les assertions de contraste WCAG AA."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Eseguire `bun test` per verificare i collegamenti dei token e le asserzioni di contrasto WCAG AA."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. `bun test` を実行して、トークンの紐付けと WCAG AA のコントラスト検証を確認。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. ដំណើរការ `bun test` ដើម្បីផ្ទៀងផ្ទាត់ការភ្ជាប់ token និងការអះអាងកម្រិតពណ៌ WCAG AA។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. `bun test`를 실행해 토큰 연결과 WCAG AA 대비 검증 확인."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Kjør `bun test` for å bekrefte tokenkoblinger og WCAG AA-kontrastkrav."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Uruchomić `bun test`, aby sprawdzić powiązania tokenów i asercje kontrastu WCAG AA."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Executar `bun test` para verificar as ligações de tokens e as verificações de contraste WCAG AA."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Запустить `bun test`, чтобы проверить привязки токенов и проверки контраста WCAG AA."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. รัน `bun test` เพื่อยืนยันการผูกโทเค็นและการตรวจคอนทราสต์ WCAG AA"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Belirteç bağlamalarını ve WCAG AA kontrast doğrulamalarını denetlemek için `bun test` çalıştır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Запустити `bun test`, щоб перевірити прив’язки токенів і перевірки контрасту WCAG AA."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. Chạy `bun test` để xác minh liên kết token và kiểm tra tương phản WCAG AA."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. 运行 `bun test`，验证令牌绑定和 WCAG AA 对比度断言。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. 執行 `bun test`，驗證權杖綁定和 WCAG AA 對比度斷言。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

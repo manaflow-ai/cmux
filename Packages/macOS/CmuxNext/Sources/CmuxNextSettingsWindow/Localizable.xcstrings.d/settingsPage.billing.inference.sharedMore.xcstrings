@@ -5,6 +5,12 @@
       "comment" : "Billing: with the Zero data retention switch off, the plan gives %@ times the included model usage at no cost.",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Without zero data retention: %@× more included usage, free"
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
@@ -13,26 +19,20 @@
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "Bez nultog zadržavanja podataka: %@× više uključenog korištenja, besplatno"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "Uden nul datalagring: %@× mere inkluderet forbrug, gratis"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ohne Null-Datenspeicherung: %@× mehr enthaltene Nutzung, kostenlos"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Without zero data retention: %@× more included usage, free"
           }
         },
         "es" : {
@@ -49,8 +49,8 @@
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "Senza conservazione zero dei dati: %@× di uso incluso in più, gratis"
           }
         },
         "ja" : {
@@ -61,8 +61,8 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "បើគ្មានការមិនរក្សាទុកទិន្នន័យ៖ ការប្រើប្រាស់រួមបញ្ចូលច្រើនជាង %@× ដោយឥតគិតថ្លៃ"
           }
         },
         "ko" : {
@@ -73,50 +73,50 @@
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "Uten null datalagring: %@× mer inkludert bruk, gratis"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "Bez zerowego przechowywania danych: %@× więcej wliczonego użycia, za darmo"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "Sem retenção zero de dados: %@× mais uso incluído, grátis"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "Без нулевого хранения данных: в %@× больше включённого использования, бесплатно"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "หากไม่ใช้การไม่เก็บข้อมูล: ได้การใช้งานที่รวมไว้มากขึ้น %@× ฟรี"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "Sıfır veri saklama olmadan: %@× daha fazla dahil kullanım, ücretsiz"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "Без нульового зберігання даних: у %@× більше включеного використання, безкоштовно"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Without zero data retention: %@× more included usage, free"
+            "state" : "translated",
+            "value" : "Không dùng tính năng không lưu giữ dữ liệu: gấp %@× lượt dùng kèm gói, miễn phí"
           }
         },
         "zh-Hans" : {

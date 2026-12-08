@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "الانتظار في وضع البيانات المنخفضة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Čekaj u režimu niske potrošnje podataka"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Vent i Lavt dataforbrug"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Im Datensparmodus warten"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Esperar en modo de datos reducidos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Attendre en mode données réduites"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Attendi in modalità Dati ridotti"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "រង់ចាំក្នុងរបៀបទិន្នន័យទាប"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "저데이터 모드에서는 대기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Vent i Lav datamodus"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Czekaj w trybie niskiego zużycia danych"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Aguardar no Modo Pouco Uso de Dados"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Ждать в режиме экономии данных"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "รอในโหมดข้อมูลน้อย"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Düşük Veri Modu'nda bekle"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Чекати в режимі економії даних"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "Chờ ở Chế độ dữ liệu thấp"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "低数据模式下等待"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wait in Low Data Mode"
+            "state" : "translated",
+            "value" : "低數據模式下等待"
           }
         }
       }

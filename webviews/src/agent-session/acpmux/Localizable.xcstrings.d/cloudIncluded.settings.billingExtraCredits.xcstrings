@@ -5,130 +5,130 @@
       "comment" : "Settings > Accounts > Billing: under Model usage, the credits bought on top of the plan. {credits} is a number.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{credits} extra credits"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{credits} رصيد إضافي"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{credits} dodatnih kredita"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{credits} ekstra kreditter"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{credits} zusätzliches Guthaben"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "{credits} créditos extra"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "{credits} crédits supplémentaires"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "{credits} crediti extra"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "追加クレジット {credits}"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "ក្រេឌីតបន្ថែម {credits}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "추가 크레딧 {credits}"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "{credits} ekstra kreditter"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "Dodatkowe kredyty: {credits}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "{credits} créditos extras"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "Доп. кредиты: {credits}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "เครดิตเพิ่มเติม {credits}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "{credits} ek kredi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "Дод. кредити: {credits}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "{credits} tín dụng thêm"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "额外 {credits} 点"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{credits} extra credits"
+            "state" : "translated",
+            "value" : "額外 {credits} 點"
           }
         }
       }

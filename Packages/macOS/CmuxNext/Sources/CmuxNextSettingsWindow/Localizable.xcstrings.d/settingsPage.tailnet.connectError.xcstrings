@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "تعذّر الاتصال: %@"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Povezivanje nije uspjelo: %@"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Forbindelsen mislykkedes: %@"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Verbinden fehlgeschlagen: %@"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "No se pudo conectar: %@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Échec de la connexion : %@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Connessione non riuscita: %@"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "接続できませんでした: %@"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "ការភ្ជាប់បានបរាជ័យ៖ %@"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "연결 실패: %@"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Tilkoblingen mislyktes: %@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Nie udało się połączyć: %@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Falha ao conectar: %@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Не удалось подключиться: %@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "เชื่อมต่อไม่สำเร็จ: %@"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Bağlanılamadı: %@"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Не вдалося під’єднатися: %@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "Kết nối không thành công: %@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "连接失败：%@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect failed: %@"
+            "state" : "translated",
+            "value" : "連線失敗：%@"
           }
         }
       }

@@ -1,0 +1,480 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.compute.holdLineOn" : {
+      "comment" : "Settings > Cloud > Compute (Labs team compute allotment): what the keep-ready time does; %d is minutes (5, 15 or 30)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "A machine someone is chatting on stays ready for %d minute after each reply. Agents' machines still pause when idle."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "A machine someone is chatting on stays ready for %d minutes after each reply. Agents' machines still pause when idle."
+                }
+              }
+            }
+          }
+        },
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى الجهاز الذي يُجري عليه شخص محادثة جاهزًا لمدة %d دقيقة بعد كل رد. أما أجهزة الوكلاء فتتوقف مؤقتًا عند الخمول."
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى الجهاز الذي يُجري عليه شخص محادثة جاهزًا لمدة %d دقيقة بعد كل رد. أما أجهزة الوكلاء فتتوقف مؤقتًا عند الخمول."
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى الجهاز الذي يُجري عليه شخص محادثة جاهزًا لمدة %d دقيقة بعد كل رد. أما أجهزة الوكلاء فتتوقف مؤقتًا عند الخمول."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى الجهاز الذي يُجري عليه شخص محادثة جاهزًا لمدة %d دقيقة بعد كل رد. أما أجهزة الوكلاء فتتوقف مؤقتًا عند الخمول."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى الجهاز الذي يُجري عليه شخص محادثة جاهزًا لمدة %d دقيقة بعد كل رد. أما أجهزة الوكلاء فتتوقف مؤقتًا عند الخمول."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يبقى الجهاز الذي يُجري عليه شخص محادثة جاهزًا لمدة %d دقيقة بعد كل رد. أما أجهزة الوكلاء فتتوقف مؤقتًا عند الخمول."
+                }
+              }
+            }
+          }
+        },
+        "bs" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Mašina na kojoj neko razgovara ostaje spremna %d minutu nakon svakog odgovora. Mašine agenata se i dalje pauziraju kada miruju."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Mašina na kojoj neko razgovara ostaje spremna %d minute nakon svakog odgovora. Mašine agenata se i dalje pauziraju kada miruju."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Mašina na kojoj neko razgovara ostaje spremna %d minuta nakon svakog odgovora. Mašine agenata se i dalje pauziraju kada miruju."
+                }
+              }
+            }
+          }
+        },
+        "da" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En maskine, som nogen chatter på, holdes klar i %d minut efter hvert svar. Agenters maskiner sættes stadig på pause, når de ikke bruges."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En maskine, som nogen chatter på, holdes klar i %d minutter efter hvert svar. Agenters maskiner sættes stadig på pause, når de ikke bruges."
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ein Rechner, auf dem jemand chattet, bleibt nach jeder Antwort %d Minute bereit. Rechner von Agenten pausieren im Leerlauf weiterhin."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ein Rechner, auf dem jemand chattet, bleibt nach jeder Antwort %d Minuten bereit. Rechner von Agenten pausieren im Leerlauf weiterhin."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Una máquina en la que alguien chatea sigue lista %d minuto después de cada respuesta. Las máquinas de los agentes se siguen pausando cuando están inactivas."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Una máquina en la que alguien chatea sigue lista %d minutos después de cada respuesta. Las máquinas de los agentes se siguen pausando cuando están inactivas."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Una máquina en la que alguien chatea sigue lista %d minutos después de cada respuesta. Las máquinas de los agentes se siguen pausando cuando están inactivas."
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Une machine sur laquelle quelqu’un discute reste prête %d minute après chaque réponse. Les machines des agents se mettent toujours en pause quand elles sont inactives."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Une machine sur laquelle quelqu’un discute reste prête %d minutes après chaque réponse. Les machines des agents se mettent toujours en pause quand elles sont inactives."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Une machine sur laquelle quelqu’un discute reste prête %d minutes après chaque réponse. Les machines des agents se mettent toujours en pause quand elles sont inactives."
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Una macchina su cui qualcuno sta chattando resta pronta per %d minuto dopo ogni risposta. Le macchine degli agenti si mettono comunque in pausa quando sono inattive."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Una macchina su cui qualcuno sta chattando resta pronta per %d minuti dopo ogni risposta. Le macchine degli agenti si mettono comunque in pausa quando sono inattive."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Una macchina su cui qualcuno sta chattando resta pronta per %d minuti dopo ogni risposta. Le macchine degli agenti si mettono comunque in pausa quando sono inattive."
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "チャット中のマシンは、返信のたびに %d 分間待機します。エージェントのマシンはアイドル時に一時停止します。"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "チャット中のマシンは、返信のたびに %d 分間待機します。エージェントのマシンはアイドル時に一時停止します。"
+                }
+              }
+            }
+          }
+        },
+        "km" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ម៉ាស៊ីនដែលមាននរណាម្នាក់កំពុងជជែក នៅរួចរាល់រយៈពេល %d នាទីក្រោយការឆ្លើយតបនីមួយៗ។ ម៉ាស៊ីនរបស់ភ្នាក់ងារនៅតែផ្អាកពេលទំនេរ។"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ម៉ាស៊ីនដែលមាននរណាម្នាក់កំពុងជជែក នៅរួចរាល់រយៈពេល %d នាទីក្រោយការឆ្លើយតបនីមួយៗ។ ម៉ាស៊ីនរបស់ភ្នាក់ងារនៅតែផ្អាកពេលទំនេរ។"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "채팅 중인 머신은 답변할 때마다 %d분 동안 대기 상태로 유지됩니다. 에이전트의 머신은 유휴 상태일 때 계속 일시 정지됩니다."
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "채팅 중인 머신은 답변할 때마다 %d분 동안 대기 상태로 유지됩니다. 에이전트의 머신은 유휴 상태일 때 계속 일시 정지됩니다."
+                }
+              }
+            }
+          }
+        },
+        "nb" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En maskin noen chatter på, holdes klar i %d minutt etter hvert svar. Agenters maskiner settes fortsatt på pause når de er ledige."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En maskin noen chatter på, holdes klar i %d minutter etter hvert svar. Agenters maskiner settes fortsatt på pause når de er ledige."
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Maszyna, na której ktoś czatuje, pozostaje gotowa przez %d minutę po każdej odpowiedzi. Maszyny agentów nadal wstrzymują się w bezczynności."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Maszyna, na której ktoś czatuje, pozostaje gotowa przez %d minuty po każdej odpowiedzi. Maszyny agentów nadal wstrzymują się w bezczynności."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Maszyna, na której ktoś czatuje, pozostaje gotowa przez %d minut po każdej odpowiedzi. Maszyny agentów nadal wstrzymują się w bezczynności."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Maszyna, na której ktoś czatuje, pozostaje gotowa przez %d minuty po każdej odpowiedzi. Maszyny agentów nadal wstrzymują się w bezczynności."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Uma máquina em que alguém está conversando fica pronta por %d minuto após cada resposta. As máquinas dos agentes continuam pausando quando ociosas."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Uma máquina em que alguém está conversando fica pronta por %d minutos após cada resposta. As máquinas dos agentes continuam pausando quando ociosas."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Uma máquina em que alguém está conversando fica pronta por %d minutos após cada resposta. As máquinas dos agentes continuam pausando quando ociosas."
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина, на которой кто-то общается, остаётся наготове %d минуту после каждого ответа. Машины агентов по-прежнему приостанавливаются при простое."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина, на которой кто-то общается, остаётся наготове %d минуты после каждого ответа. Машины агентов по-прежнему приостанавливаются при простое."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина, на которой кто-то общается, остаётся наготове %d минут после каждого ответа. Машины агентов по-прежнему приостанавливаются при простое."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина, на которой кто-то общается, остаётся наготове %d минуты после каждого ответа. Машины агентов по-прежнему приостанавливаются при простое."
+                }
+              }
+            }
+          }
+        },
+        "th" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "เครื่องที่มีคนแชทอยู่จะพร้อมใช้งานต่อ %d นาทีหลังการตอบกลับแต่ละครั้ง เครื่องของเอเจนต์ยังคงหยุดชั่วคราวเมื่อไม่ได้ใช้งาน"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "เครื่องที่มีคนแชทอยู่จะพร้อมใช้งานต่อ %d นาทีหลังการตอบกลับแต่ละครั้ง เครื่องของเอเจนต์ยังคงหยุดชั่วคราวเมื่อไม่ได้ใช้งาน"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Birinin sohbet ettiği makine her yanıttan sonra %d dakika hazır kalır. Ajanların makineleri boştayken yine de duraklar."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Birinin sohbet ettiği makine her yanıttan sonra %d dakika hazır kalır. Ajanların makineleri boştayken yine de duraklar."
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина, на якій хтось спілкується, залишається напоготові %d хвилину після кожної відповіді. Машини агентів і далі призупиняються під час простою."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина, на якій хтось спілкується, залишається напоготові %d хвилини після кожної відповіді. Машини агентів і далі призупиняються під час простою."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина, на якій хтось спілкується, залишається напоготові %d хвилин після кожної відповіді. Машини агентів і далі призупиняються під час простою."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Машина, на якій хтось спілкується, залишається напоготові %d хвилини після кожної відповіді. Машини агентів і далі призупиняються під час простою."
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Máy đang có người trò chuyện sẽ sẵn sàng %d phút sau mỗi câu trả lời. Máy của tác tử vẫn tạm dừng khi rảnh."
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Máy đang có người trò chuyện sẽ sẵn sàng %d phút sau mỗi câu trả lời. Máy của tác tử vẫn tạm dừng khi rảnh."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "有人正在聊天的机器会在每次回复后保持就绪 %d 分钟。智能体的机器空闲时仍会暂停。"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "有人正在聊天的机器会在每次回复后保持就绪 %d 分钟。智能体的机器空闲时仍会暂停。"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "有人正在聊天的機器會在每次回覆後保持就緒 %d 分鐘。代理的機器閒置時仍會暫停。"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "有人正在聊天的機器會在每次回覆後保持就緒 %d 分鐘。代理的機器閒置時仍會暫停。"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

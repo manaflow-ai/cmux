@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.macScreen.systemShortcuts.summary" : {
+      "comment" : "Settings > keyboard > Command Palette and Remote: the one-line description under the 'Forward system shortcuts on Mac Screen' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send macOS shortcuts like ⌘Tab to the remote Mac while viewing it."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يرسل اختصارات macOS مثل ⌘Tab إلى Mac البعيد أثناء عرضه."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šalje macOS prečice poput ⌘Tab na udaljeni Mac dok ga gledate."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender macOS-genveje som ⌘Tab til den eksterne Mac, mens du ser den."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sendet macOS-Kurzbefehle wie ⌘Tab an den entfernten Mac, während du ihn ansiehst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envía atajos de macOS como ⌘Tab al Mac remoto mientras lo ves."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoie les raccourcis macOS comme ⌘Tab au Mac distant pendant que vous l’affichez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invia scorciatoie macOS come ⌘Tab al Mac remoto mentre lo visualizzi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモートの Mac を表示中は、⌘Tab などの macOS ショートカットをそちらに送ります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្ញើផ្លូវកាត់ macOS ដូចជា ⌘Tab ទៅ Mac ពីចម្ងាយ ពេលកំពុងមើល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "원격 Mac을 보는 동안 ⌘Tab 같은 macOS 단축키를 그쪽으로 보냅니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender macOS-snarveier som ⌘Tab til den eksterne Macen mens du ser på den."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wysyła skróty macOS, np. ⌘Tab, do zdalnego Maca podczas jego oglądania."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envia atalhos do macOS como ⌘Tab ao Mac remoto enquanto você o vê."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправляет сочетания macOS, например ⌘Tab, на удалённый Mac при просмотре."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ส่งทางลัด macOS เช่น ⌘Tab ไปยัง Mac ระยะไกลขณะดูอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uzak Mac’i görüntülerken ⌘Tab gibi macOS kısayollarını ona gönderir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Надсилає сполучення macOS, як-от ⌘Tab, на віддалений Mac під час перегляду."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gửi phím tắt macOS như ⌘Tab tới Mac từ xa khi đang xem."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看远程 Mac 时，将 ⌘Tab 等 macOS 快捷键发送给它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檢視遠端 Mac 時，將 ⌘Tab 等 macOS 快速鍵傳送給它。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

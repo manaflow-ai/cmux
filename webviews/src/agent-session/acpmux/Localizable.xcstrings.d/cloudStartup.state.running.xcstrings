@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "قيد التنفيذ"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "U toku"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "I gang"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "Läuft"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "En curso"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "En cours"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "In corso"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "進行中"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "កំពុងដំណើរការ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "진행 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "Pågår"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "W toku"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "Em andamento"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "Выполняется"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "กำลังดำเนินการ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "Devam ediyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "Виконується"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "Đang thực hiện"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "进行中"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In progress"
+            "state" : "translated",
+            "value" : "進行中"
           }
         }
       }

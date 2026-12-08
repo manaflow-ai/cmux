@@ -13,122 +13,122 @@
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "متوسط (4 vCPU · 8 GB)"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Srednja (4 vCPU · 8 GB)"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Mellem (4 vCPU · 8 GB)"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Mittel (4 vCPU · 8 GB)"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Mediana (4 vCPU · 8 GB)"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Moyenne (4 vCPU · 8 Go)"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Media (4 vCPU · 8 GB)"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "中（4 vCPU · 8 GB）"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "មធ្យម (4 vCPU · 8 GB)"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "중형(4 vCPU · 8GB)"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Middels (4 vCPU · 8 GB)"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Średnia (4 vCPU · 8 GB)"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Média (4 vCPU · 8 GB)"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Средняя (4 vCPU · 8 ГБ)"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "กลาง (4 vCPU · 8 GB)"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Orta (4 vCPU · 8 GB)"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Середня (4 vCPU · 8 ГБ)"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "Vừa (4 vCPU · 8 GB)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "中（4 vCPU · 8 GB）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Medium (4 vCPU · 8 GB)"
+            "state": "translated",
+            "value": "中（4 vCPU · 8 GB）"
           }
         }
       }

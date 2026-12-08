@@ -3,6 +3,8 @@
 // Settings Lab (via dev-server/phase1LabHost.ts). Editing either surface updates both immediately.
 import type { CategoryCard } from "./categories";
 import rawLayout from "./phase1Layout.json";
+import type { LocalizedText, SchemaRow } from "./schema";
+import { text } from "./strings";
 
 export type Phase1LeadWidget = "updateHero" | "textSize" | "backgroundShelf";
 export type Phase1CustomRowKey = "general.storage" | "general.resetAll" | "updates.changelog" | "keyboard.shortcuts";
@@ -67,9 +69,19 @@ export function phase1CustomRowSection(key: string): string | null {
   return customRowSections[key] ?? null;
 }
 
+// The layout's own words (sidebar headings, section titles, row titles and summaries) are English in
+// phase1Layout.json and translated in the CmuxNextSettingsWindow catalog under keys derived from their
+// ids, so the JSON stays the one place to edit the English and every language follows it. A key whose
+// catalog English differs from the JSON's, or that misses a language, fails
+// scripts/cmux-next/check-web-literals.mjs (the Settings layout check).
+export const phase1SidebarKey = (id: string) => `settingsPage.layout.sidebar.${id}`;
+export const phase1SectionKey = (page: string, section: string) => `settingsPage.layout.section.${page}.${section}`;
+export const phase1RowTitleKey = (row: string) => `settingsPage.layout.row.${row}.title`;
+export const phase1RowSummaryKey = (row: string) => `settingsPage.layout.row.${row}.summary`;
+
 export type Phase1SectionSpec = {
   id: string;
-  title: string;
+  title: LocalizedText;
   leadWidget?: Phase1LeadWidget;
   rows: readonly string[];
 };
@@ -81,7 +93,7 @@ const summariesMap: Record<string, string> = {};
 for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
   pagesMap[pageId] = page.sections.map((section) => ({
     id: section.id,
-    title: section.title,
+    title: { text: section.title, key: phase1SectionKey(pageId, section.id) },
     leadWidget: section.leadWidget,
     rows: section.rows.map((row) => row.key),
   }));
@@ -96,6 +108,19 @@ for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
 export const PHASE1_PAGES: Readonly<Record<string, readonly Phase1SectionSpec[]>> = pagesMap;
 export const PHASE1_TITLES: Readonly<Record<string, string>> = titlesMap;
 export const PHASE1_SUMMARIES: Readonly<Record<string, string>> = summariesMap;
+
+/** A row's shown title in the page's language: the layout's own when it names one, else the schema's. */
+export function rowTitle(row: SchemaRow): string {
+  const own = PHASE1_TITLES[row.key];
+  return own ? text({ text: own, key: phase1RowTitleKey(row.key) }) : text(row.title);
+}
+
+/** A row's shown one-line summary in the page's language: the layout's own, else the schema's, else none. */
+export function rowSummary(row: SchemaRow): string | null {
+  const own = PHASE1_SUMMARIES[row.key];
+  if (own) return text({ text: own, key: phase1RowSummaryKey(row.key) });
+  return row.summary ? text(row.summary) : null;
+}
 
 export const PHASE1_CARDS: Readonly<
   Record<

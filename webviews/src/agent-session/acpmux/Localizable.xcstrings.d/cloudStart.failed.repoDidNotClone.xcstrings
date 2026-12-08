@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card headline: what failed (cmux-cloud-start-core surface::What)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The repository did not clone"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُستنسخ المستودع"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repozitorij nije kloniran"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositoryet blev ikke klonet"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Repository wurde nicht geklont"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "El repositorio no se clonó"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "Le dépôt n’a pas été cloné"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "Il repository non è stato clonato"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "リポジトリをクローンできませんでした"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "ឃ្លាំងមិនត្រូវបាន clone ទេ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "저장소가 복제되지 않았습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "Repoet ble ikke klonet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "Repozytorium nie zostało sklonowane"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "O repositório não foi clonado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "Репозиторий не клонировался"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "ไม่ได้โคลนที่เก็บ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "Depo klonlanmadı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "Репозиторій не клоновано"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "Chưa clone được kho"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "仓库未克隆"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The repository did not clone"
+            "state" : "translated",
+            "value" : "儲存庫未複製"
           }
         }
       }

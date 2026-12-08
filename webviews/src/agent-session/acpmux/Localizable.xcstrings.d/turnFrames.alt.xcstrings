@@ -5,130 +5,130 @@
       "comment" : "Agent pane: alt text of one captured frame, n is its position",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Frame {n}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الإطار {n}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Okvir {n}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Billede {n}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bild {n}"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "Fotograma {n}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "Image {n}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "Fotogramma {n}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "フレーム {n}"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "ស៊ុម {n}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "프레임 {n}"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "Bilde {n}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "Klatka {n}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "Quadro {n}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "Кадр {n}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "เฟรม {n}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "Kare {n}"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "Кадр {n}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "Khung hình {n}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "第 {n} 帧"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Frame {n}"
+            "state" : "translated",
+            "value" : "第 {n} 格"
           }
         }
       }

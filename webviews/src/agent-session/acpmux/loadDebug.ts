@@ -385,7 +385,7 @@ export async function loadTick(
   const scroller = panelTarget ? panel?.querySelector<HTMLElement>(".acpmux-session-info__body") : transcript;
   if (!scroller) return { error: "no Session Info body to scroll" };
   if (panelTarget && scroller.scrollHeight <= scroller.clientHeight)
-    return { error: "Session Info's body does not scroll (open more sections)" };
+    return { error: "Session Info's body does not scroll (open more sections)" }; // l10n-exempt: debug probe text
   acpmuxPerf.enable();
   const seconds = Math.max(1, options.seconds ?? 6);
   const speed = Math.max(0, options.scroll_speed ?? 2400);

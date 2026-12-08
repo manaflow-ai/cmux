@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.sidebar.minimalMode.summary" : {
+      "comment" : "Settings > sidebar > Layout and Style: the one-line description under the 'Hide sections until hover' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hides the chosen sections until hovering over the sidebar."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُخفي الأقسام المختارة حتى تمرّر المؤشر فوق الشريط الجانبي."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriva odabrane odjeljke dok miš ne pređe preko bočne trake."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skjuler de valgte sektioner, indtil markøren er over indholdsoversigten."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blendet die gewählten Bereiche aus, bis der Zeiger über der Seitenleiste ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oculta las secciones elegidas hasta que pasas el puntero por la barra lateral."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masque les sections choisies jusqu’au survol de la barre latérale."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nasconde le sezioni scelte finché non passi il puntatore sulla barra laterale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択したセクションを、サイドバーにポインタを置くまで隠します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "លាក់ផ្នែកដែលបានជ្រើស រហូតដល់ដាក់ព្រួញលើរបារចំហៀង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사이드바를 가리킬 때까지 선택한 섹션을 숨깁니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skjuler de valgte seksjonene til pekeren er over sidepanelet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukrywa wybrane sekcje, dopóki wskaźnik nie znajdzie się nad paskiem bocznym."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oculta as seções escolhidas até você passar o ponteiro na barra lateral."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скрывает выбранные разделы, пока указатель не наведён на боковую панель."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ซ่อนส่วนที่เลือกไว้จนกว่าจะวางเมาส์เหนือแถบด้านข้าง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seçilen bölümleri kenar çubuğunun üzerine gelinene kadar gizler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приховує вибрані розділи, доки вказівник не наведено на бічну панель."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ẩn các mục đã chọn cho đến khi di chuột lên thanh bên."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在鼠标悬停于边栏前隐藏所选分区。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在游標停留於側邊欄前隱藏所選區段。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

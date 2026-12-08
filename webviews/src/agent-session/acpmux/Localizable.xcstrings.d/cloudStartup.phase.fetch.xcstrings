@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "جارٍ الجلب من GitHub"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Preuzimanje s GitHuba"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Henter fra GitHub"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Wird von GitHub abgerufen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Obteniendo desde GitHub"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Récupération depuis GitHub"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Recupero da GitHub"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "GitHub からフェッチしています"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "កំពុងទាញយកពី GitHub"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "GitHub에서 가져오는 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Henter fra GitHub"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Pobieranie z GitHuba"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Buscando do GitHub"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Получаем с GitHub"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "กำลังดึงจาก GitHub"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "GitHub’dan alınıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Отримуємо з GitHub"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "Đang fetch từ GitHub"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "正在从 GitHub 获取"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fetching from GitHub"
+            "state" : "translated",
+            "value" : "正在從 GitHub 擷取"
           }
         }
       }

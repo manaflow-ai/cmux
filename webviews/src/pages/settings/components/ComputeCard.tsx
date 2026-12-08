@@ -20,7 +20,7 @@ import {
 import { useStore } from "../context";
 import type { AllotmentPosition, AllotmentSet, AllotmentView } from "../ops";
 import { settingsKeys } from "../queries";
-import { locale } from "../strings";
+import { locale, t } from "../strings";
 
 export type ComputeLayout = "ledger" | "meter" | "inbox";
 
@@ -112,11 +112,11 @@ export function ComputeCardDemo({
 function ComputeUnavailable() {
   return (
     <section className="group" data-card="compute" data-compute-unavailable="">
-      <h3 className="group-title">Compute</h3>
+      <h3 className="group-title">{t("settingsPage.compute.title")}</h3>
       <div className="rows">
         <div className="row">
           <p className="row-help m-0" style={{ whiteSpace: "normal" }}>
-            Your team's compute allotment isn't available. Sign in to Cloud, or check again later.
+            {t("settingsPage.compute.unavailable")}
           </p>
         </div>
       </div>
@@ -143,7 +143,7 @@ export function ComputeCardView({
       data-compute-read-only={readOnly ? "" : undefined}
       aria-busy={busy}
     >
-      <h3 className="group-title">Compute</h3>
+      <h3 className="group-title">{t("settingsPage.compute.title")}</h3>
       <div className="rows">
         {layout === "inbox" ? (
           <Inbox model={model} busy={busy} readOnly={readOnly} onSet={onSet} />
@@ -159,7 +159,7 @@ export function ComputeCardView({
             ) : readOnly ? (
               <div className="row">
                 <p className="row-help m-0" data-compute-allotment="">
-                  {model.meter.allotLabel} a month
+                  {t("settingsPage.compute.perMonth", model.meter.allotLabel)}
                 </p>
               </div>
             ) : (
@@ -174,7 +174,7 @@ export function ComputeCardView({
         {hold === "choices" && (
           <div className="row flex flex-col gap-2" data-compute-hold="choices">
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <span>Keep people's machines ready</span>
+              <span>{t("settingsPage.compute.keepReady")}</span>
               <HoldChoices model={model} busy={busy} onSet={onSet} />
             </div>
             <HoldLine model={model} />
@@ -194,14 +194,14 @@ export function ComputeCardView({
           </div>
         )}
         <div className="row">
-          <Disclosure label="Advanced">
+          <Disclosure label={t("settings.section.advanced")}>
             <p className="row-help m-0 pt-2" data-compute-hard-cap="">
               {model.hardCap}
             </p>
             {hold === "advanced" && (
               <div className="flex flex-col gap-2 pt-3" data-compute-hold="advanced">
                 <div className="flex flex-wrap items-center justify-between gap-4">
-                  <span>Keep people's machines ready</span>
+                  <span>{t("settingsPage.compute.keepReady")}</span>
                   <HoldChoices model={model} busy={busy} onSet={onSet} />
                 </div>
                 <HoldLine model={model} />
@@ -220,7 +220,7 @@ type PartProps = { model: ComputeModel; busy: boolean; readOnly?: boolean; onSet
 function Dial({ model, busy, onSet }: PartProps) {
   return (
     <fieldset
-      aria-label="Allotment"
+      aria-label={t("settingsPage.compute.allotment")}
       className="m-0 grid auto-cols-fr grid-flow-col gap-3 border-0 p-0"
       data-compute-dial=""
     >
@@ -263,7 +263,7 @@ function AutoSwitch({ model, busy, onSet }: PartProps) {
   const label = useId();
   return (
     <span className="flex items-center gap-2" data-compute-auto="">
-      <span id={label}>Auto</span>
+      <span id={label}>{t("settings.choice.chiefEngine.auto")}</span>
       <Switch
         aria-labelledby={label}
         checked={model.auto}
@@ -289,7 +289,7 @@ function HoldLine({ model }: { model: ComputeModel }) {
 /** Every hold in a row; the chosen one is solid. One click sends one set. */
 function HoldChoices({ model, busy, onSet }: PartProps) {
   return (
-    <fieldset aria-label="Keep people's machines ready" className="m-0 flex gap-1 border-0 p-0">
+    <fieldset aria-label={t("settingsPage.compute.keepReady")} className="m-0 flex gap-1 border-0 p-0">
       {model.hold.options.map((option) => (
         <Button
           key={option.seconds ?? "off"}
@@ -312,7 +312,7 @@ function HoldSwitch({ model, busy, onSet }: PartProps) {
   const label = useId();
   return (
     <span className="flex items-center justify-between gap-4">
-      <span id={label}>Keep people's machines ready</span>
+      <span id={label}>{t("settingsPage.compute.keepReady")}</span>
       <Switch
         aria-labelledby={label}
         checked={model.hold.seconds !== null}
@@ -338,16 +338,16 @@ function MemberTable({ model }: { model: ComputeModel }) {
         <thead>
           <tr className="row-help" style={WRAP}>
             <th className={cell} scope="col">
-              Member
+              {t("settingsPage.compute.member")}
             </th>
             <th className={cell} scope="col">
-              This month
+              {t("settingsPage.compute.thisMonth")}
             </th>
             <th className={cell} scope="col">
-              Share of allotment
+              {t("settingsPage.compute.share")}
             </th>
             <th className={cell} scope="col">
-              Note
+              {t("settingsPage.compute.note")}
             </th>
           </tr>
         </thead>
@@ -435,9 +435,9 @@ function Meter({ model, busy, readOnly = false, onSet }: PartProps) {
           style={{ left: `${Math.min(meter.allot, 0.85) * 100}%` }}
           data-compute-dial=""
         >
-          {!readOnly && step("down", "-", "Scale down")}
+          {!readOnly && step("down", "-", t("settingsPage.compute.scaleDown"))}
           <span className="row-help whitespace-nowrap">{meter.allotLabel}</span>
-          {!readOnly && step("up", "+", "Scale up")}
+          {!readOnly && step("up", "+", t("settingsPage.compute.scaleUp"))}
           {!readOnly && !option("hold").proposed && (
             <Button
               size="sm"
@@ -510,11 +510,11 @@ function Inbox({ model, busy, readOnly = false, onSet }: PartProps) {
                   data-compute-accept={reason.accept}
                   onClick={() => onSet({ action: reason.accept! })}
                 >
-                  Accept
+                  {t("settingsPage.compute.accept")}
                 </Button>
               )}
               <Button size="sm" disabled={busy} data-compute-not-now="" onClick={() => onSet({ action: "hold" })}>
-                Not now
+                {t("settingsPage.compute.notNow")}
               </Button>
             </div>
           )}
@@ -530,7 +530,7 @@ function Inbox({ model, busy, readOnly = false, onSet }: PartProps) {
       </div>
       {!model.empty && (
         <div className="row">
-          <Disclosure label="Who uses what">
+          <Disclosure label={t("settingsPage.compute.whoUsesWhat")}>
             <div className="pt-2">
               <MemberTable model={model} />
             </div>

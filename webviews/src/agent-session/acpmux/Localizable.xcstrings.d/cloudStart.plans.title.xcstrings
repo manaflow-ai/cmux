@@ -5,52 +5,52 @@
       "comment" : "Agent pane: title of the Cloud pricing card, shown when Cloud is picked and the account has no Cloud plan",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cloud needs a plan"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحتاج Cloud إلى خطة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud zahtijeva plan"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud kræver et abonnement"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud braucht einen Tarif"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud necesita un plan"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud nécessite un forfait"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud richiede un piano"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud ត្រូវការគម្រោង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud에는 요금제가 필요합니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud krever et abonnement"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud wymaga planu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "O Cloud precisa de um plano"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Для Cloud нужен тариф"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud ต้องมีแพ็กเกจ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud için bir plan gerekir"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Для Cloud потрібен тариф"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud cần một gói"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud 需要套餐"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud needs a plan"
+            "state" : "translated",
+            "value" : "Cloud 需要方案"
           }
         }
       }

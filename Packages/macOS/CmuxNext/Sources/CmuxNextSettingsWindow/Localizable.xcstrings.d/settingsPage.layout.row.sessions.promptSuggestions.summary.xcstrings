@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.sessions.promptSuggestions.summary" : {
+      "comment" : "Settings > agents > Sub-sessions and Skills: the one-line description under the 'Suggest follow-up tasks' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show suggested next tasks you can launch as child chats."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض المهام التالية المقترحة التي يمكنك بدؤها كمحادثات فرعية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje predložene naredne zadatke koje možete pokrenuti kao podređene chatove."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser forslag til næste opgaver, som du kan starte som underchats."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt vorgeschlagene nächste Aufgaben, die du als Unter-Chats starten kannst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra tareas siguientes que puedes iniciar como chats hijos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche des tâches suivantes à lancer comme conversations enfants."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra attività successive che puoi avviare come chat figlie."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "子チャットとして開始できる、次のタスクの候補を表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញកិច្ចការបន្ទាប់ដែលអាចចាប់ផ្តើមជាការជជែកកូន។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "하위 채팅으로 시작할 수 있는 다음 작업 제안을 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser forslag til neste oppgaver som du kan starte som underchatter."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokazuje kolejne zadania do uruchomienia jako czaty podrzędne."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra próximas tarefas que você pode iniciar como chats filhos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывает следующие задачи, которые можно запустить дочерними чатами."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงงานถัดไปที่แนะนำซึ่งเริ่มเป็นแชทย่อยได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alt sohbet olarak başlatabileceğiniz önerilen sonraki görevleri gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показує наступні завдання, які можна запустити дочірніми чатами."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện các việc tiếp theo bạn có thể bắt đầu thành cuộc trò chuyện con."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示可作为子聊天启动的后续任务建议。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示可作為子聊天啟動的後續任務建議。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

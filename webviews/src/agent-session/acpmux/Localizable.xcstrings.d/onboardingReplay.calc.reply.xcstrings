@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.calc.reply" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calculated `1,283 × 213` in Calculator with Computer Use: result is **273,279**."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم حساب `1,283 × 213` في الآلة الحاسبة باستخدام Computer Use: الناتج **273,279**."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izračunato `1,283 × 213` u Kalkulatoru uz Computer Use: rezultat je **273,279**."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beregnede `1,283 × 213` i Lommeregner med Computer Use: resultatet er **273,279**."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`1,283 × 213` im Rechner mit Computer Use berechnet: Ergebnis ist **273,279**."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calculé `1,283 × 213` en la Calculadora con Computer Use: el resultado es **273,279**."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`1,283 × 213` calculé dans la Calculette avec Computer Use : le résultat est **273,279**."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calcolato `1,283 × 213` nella Calcolatrice con Computer Use: il risultato è **273,279**."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Computer Use で計算機を使い `1,283 × 213` を計算しました。結果は **273,279** です。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បានគណនា `1,283 × 213` ក្នុងម៉ាស៊ីនគិតលេខជាមួយ Computer Use៖ លទ្ធផលគឺ **273,279**។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Computer Use로 계산기에서 `1,283 × 213`을 계산했습니다. 결과는 **273,279**입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regnet ut `1,283 × 213` i Kalkulator med Computer Use: resultatet er **273,279**."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obliczono `1,283 × 213` w Kalkulatorze za pomocą Computer Use: wynik to **273,279**."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calculei `1,283 × 213` na Calculadora com o Computer Use: o resultado é **273,279**."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вычислил `1,283 × 213` в Калькуляторе через Computer Use: результат **273,279**."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คำนวณ `1,283 × 213` ในเครื่องคิดเลขด้วย Computer Use แล้ว ผลลัพธ์คือ **273,279**"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Computer Use ile Hesap Makinesi’nde `1,283 × 213` hesaplandı: sonuç **273,279**."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обчислив `1,283 × 213` у Калькуляторі через Computer Use: результат **273,279**."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã tính `1,283 × 213` trong Máy tính bằng Computer Use: kết quả là **273,279**."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已通过 Computer Use 在计算器中计算 `1,283 × 213`：结果是 **273,279**。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已透過 Computer Use 在計算機中計算 `1,283 × 213`：結果是 **273,279**。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

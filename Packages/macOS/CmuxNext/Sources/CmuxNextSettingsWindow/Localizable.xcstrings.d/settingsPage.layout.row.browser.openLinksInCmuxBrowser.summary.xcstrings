@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.openLinksInCmuxBrowser.summary" : {
+      "comment" : "Settings > browser > General: the one-line description under the 'Open links in cmux' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open clicked links inside cmux; ⇧⌘-click uses your system browser."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يفتح الروابط المنقورة داخل cmux؛ والنقر مع ⇧⌘ يستخدم متصفح النظام."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvara kliknute linkove u cmuxu; ⇧⌘-klik koristi sistemski preglednik."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åbner links, du klikker på, i cmux; ⇧⌘-klik bruger systemets browser."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Angeklickte Links in cmux öffnen; ⇧⌘-Klick nutzt den Systembrowser."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre los enlaces en cmux; ⇧⌘-clic usa el navegador del sistema."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvre les liens cliqués dans cmux ; ⇧⌘-clic utilise le navigateur du système."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apre i link cliccati in cmux; ⇧⌘-clic usa il browser di sistema."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリックしたリンクを cmux の中で開きます。⇧⌘クリックするとシステムのブラウザを使います。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បើកតំណដែលបានចុចក្នុង cmux ចំណែក ⇧⌘-ចុច ប្រើកម្មវិធីរុករកប្រព័ន្ធ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클릭한 링크를 cmux 안에서 열며, ⇧⌘-클릭하면 시스템 브라우저를 사용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpner lenker du klikker på, i cmux; ⇧⌘-klikk bruker systemets nettleser."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwiera kliknięte linki w cmux; ⇧⌘-kliknięcie używa przeglądarki systemowej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre links clicados no cmux; ⇧⌘-clique usa o navegador do sistema."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открывает ссылки в cmux; ⇧⌘-щелчок — в системном браузере."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดลิงก์ที่คลิกใน cmux ส่วน ⇧⌘-คลิก จะใช้เบราว์เซอร์ของระบบ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tıklanan bağlantıları cmux içinde açar; ⇧⌘-tıklama sistem tarayıcısını kullanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкриває посилання в cmux; ⇧⌘-клацання — у системному браузері."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở liên kết đã nhấp trong cmux; ⇧⌘-nhấp sẽ dùng trình duyệt hệ thống."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 cmux 中打开点按的链接；按住 ⇧⌘ 点按则使用系统浏览器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 cmux 中打開點按的連結；按住 ⇧⌘ 點按則使用系統瀏覽器。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

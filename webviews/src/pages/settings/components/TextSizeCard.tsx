@@ -24,20 +24,21 @@ import {
 } from "../density";
 import { t } from "../strings";
 
+/** Each density's short label (the step rail's), a catalog key read at render. */
 const DENSITY_SHORT_LABELS: Record<AllPickerDensity, string> = {
-  ultraCompact: "Ultra",
-  compact: "Compact",
-  cozy: "Default",
-  comfortable: "Comfy",
-  spacious: "Spacious",
+  ultraCompact: "settingsPage.density.short.ultra",
+  compact: "settingsPage.density.short.compact",
+  cozy: "settings.choice.default",
+  comfortable: "settingsPage.density.short.comfy",
+  spacious: "settings.choice.spacious",
 };
 
 export function textSizeLabels(embedded = false): TextSizePickerLabels {
   return {
-    size: embedded ? "Text size" : t("settingsPage.textSize.size"),
-    sizeHelp: embedded ? "Applies to sidebar, tabs, menus and chat. Terminals keep their own size." : undefined,
+    size: t("settingsPage.textSize.size"),
+    sizeHelp: embedded ? t("settingsPage.textSize.sizeHelp") : undefined,
     density: t("settings.appearance.density"),
-    densityHelp: embedded ? "Row height and breathing room across workspace chrome." : undefined,
+    densityHelp: embedded ? t("settingsPage.textSize.densityHelp") : undefined,
     steps: {
       smaller: t("settingsPage.textSize.smaller"),
       default: t("settings.choice.default"),
@@ -87,7 +88,7 @@ export function TextSizeCard({ embedded = false }: { embedded?: boolean }) {
           <div className="row-main">
             <div className="row-label">
               <div className="row-title">{labels.size}</div>
-              <div className="row-help">Applies to sidebar, tabs, menus and chat.</div>
+              <div className="row-help">{t("settingsPage.textSize.rowHelp")}</div>
             </div>
             <div className="row-control">
               <div className="crafted-step-rail" role="radiogroup" aria-label={labels.size}>
@@ -165,7 +166,7 @@ export function TextSizeCard({ embedded = false }: { embedded?: boolean }) {
                           disabled={densityDisabled}
                           onChange={() => void store.set(DENSITY_KEY, id)}
                         />
-                        <span>{DENSITY_SHORT_LABELS[id]}</span>
+                        <span>{t(DENSITY_SHORT_LABELS[id])}</span>
                       </label>
                     </Tooltip>
                   );

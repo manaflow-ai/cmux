@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.workspaces.autoArchive.idleDays.summary" : {
+      "comment" : "Settings > general > Idle Workspaces: the one-line description under the 'Archive workspaces idle for' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How long with no agent or terminal activity before archiving."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المدة دون نشاط للوكلاء أو الطرفيات قبل الأرشفة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koliko dugo bez aktivnosti agenata ili terminala prije arhiviranja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvor længe uden agent- eller terminalaktivitet før arkivering."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie lange ohne Agent- oder Terminalaktivität, bevor archiviert wird."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiempo sin actividad de agentes ni terminales antes de archivar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durée sans activité d’agent ou de terminal avant l’archivage."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quanto tempo senza attività di agenti o terminali prima di archiviare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントやターミナルの動きがないまま、どれくらい経ったらアーカイブするか。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រយៈពេលដោយគ្មានសកម្មភាពភ្នាក់ងារ ឬទែមីណាល់ មុនពេលរក្សាទុក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트나 터미널 활동 없이 얼마나 지나면 보관할지 정합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvor lenge uten agent- eller terminalaktivitet før arkivering."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jak długo bez aktywności agentów i terminali przed archiwizacją."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tempo sem atividade de agentes ou terminais antes de arquivar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сколько времени без активности агентов и терминалов до архивации."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ระยะเวลาที่ไม่มีกิจกรรมของเอเจนต์หรือเทอร์มินัลก่อนเก็บถาวร"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arşivlemeden önce ajan veya terminal etkinliği olmadan geçecek süre."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скільки часу без активності агентів і терміналів до архівування."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thời gian không có hoạt động của tác tử hay terminal trước khi lưu trữ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在没有智能体或终端活动多久后归档。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在沒有代理或終端機活動多久後封存。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

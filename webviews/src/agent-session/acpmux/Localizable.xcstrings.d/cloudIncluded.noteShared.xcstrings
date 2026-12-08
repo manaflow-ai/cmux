@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "مجاني · بدون ZDR"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Besplatno · bez ZDR"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Gratis · uden ZDR"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Kostenlos · ohne ZDR"
           }
         },
         "en" : {
@@ -37,20 +37,20 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Gratis · sin ZDR"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Gratuit · sans ZDR"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Gratis · senza ZDR"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "ឥតគិតថ្លៃ · គ្មាន ZDR"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "무료 · ZDR 아님"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Gratis · uten ZDR"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Bezpłatnie · bez ZDR"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Grátis · sem ZDR"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Бесплатно · без ZDR"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "ฟรี · ไม่มี ZDR"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Ücretsiz · ZDR yok"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Безкоштовно · без ZDR"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "Miễn phí · không ZDR"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "免费 · 非 ZDR"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Free · Non-ZDR"
+            "state" : "translated",
+            "value" : "免費 · 非 ZDR"
           }
         }
       }

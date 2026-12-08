@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the Connect GitHub card under a turn whose GitHub call found no GitHub connection for this chat (conversation/GitHubConnectCard.tsx): the card sent the chat's Continue after the person came back",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Back from GitHub. Continuing…"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عدت من GitHub. جارٍ المتابعة…"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vraćeni s GitHuba. Nastavlja se…"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilbage fra GitHub. Fortsætter…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zurück von GitHub. Es geht weiter …"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "De vuelta de GitHub. Continuando…"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "Retour de GitHub. Reprise…"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "Tornato da GitHub. Si continua…"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "GitHub から戻りました。続行しています…"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "ត្រឡប់មកពី GitHub។ កំពុងបន្ត…"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "GitHub에서 돌아왔습니다. 계속하는 중…"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "Tilbake fra GitHub. Fortsetter …"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "Powrót z GitHuba. Kontynuowanie…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "De volta do GitHub. Continuando…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "Вы вернулись с GitHub. Продолжаем…"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "กลับมาจาก GitHub แล้ว กำลังดำเนินการต่อ…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "GitHub’dan dönüldü. Devam ediliyor…"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "Ви повернулися з GitHub. Продовжуємо…"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "Đã quay lại từ GitHub. Đang tiếp tục…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "已从 GitHub 返回，正在继续…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Back from GitHub. Continuing…"
+            "state" : "translated",
+            "value" : "已從 GitHub 返回，正在繼續…"
           }
         }
       }

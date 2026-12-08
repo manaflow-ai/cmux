@@ -5,52 +5,52 @@
       "comment" : "Agent pane model picker refresh",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Refresh models"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحديث النماذج"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osvježi modele"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opdater modeller"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modelle aktualisieren"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "Actualizar modelos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "Actualiser les modèles"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "Aggiorna modelli"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "ផ្ទុកម៉ូដែលឡើងវិញ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "모델 새로 고침"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "Oppdater modeller"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "Odśwież modele"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "Atualizar modelos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "Обновить модели"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "รีเฟรชโมเดล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "Modelleri yenile"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "Оновити моделі"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "Làm mới mô hình"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "刷新模型"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Refresh models"
+            "state" : "translated",
+            "value" : "重新整理模型"
           }
         }
       }

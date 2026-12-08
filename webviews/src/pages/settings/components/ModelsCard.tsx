@@ -449,7 +449,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               <EmptyCallout
                 icon="models"
                 body={t("settingsWindow.cloud.models.empty")}
-                hint="Connect a provider below to run Cloud chats."
+                hint={t("settingsPage.models.emptyHint")}
               />
             </div>
           )}

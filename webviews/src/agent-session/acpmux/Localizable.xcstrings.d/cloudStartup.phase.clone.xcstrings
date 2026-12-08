@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "جارٍ الاستنساخ من GitHub"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Kloniranje s GitHuba"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Kloner fra GitHub"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Wird von GitHub geklont"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Clonando desde GitHub"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Clonage depuis GitHub"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Clonazione da GitHub"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "GitHub からクローンしています"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "កំពុង clone ពី GitHub"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "GitHub에서 복제하는 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Kloner fra GitHub"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Klonowanie z GitHuba"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Clonando do GitHub"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Клонируем с GitHub"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "กำลังโคลนจาก GitHub"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "GitHub’dan klonlanıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Клонуємо з GitHub"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "Đang clone từ GitHub"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "正在从 GitHub 克隆"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloning from GitHub"
+            "state" : "translated",
+            "value" : "正在從 GitHub 複製"
           }
         }
       }

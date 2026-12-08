@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card: the next step (cmux-cloud-start-core surface::Next)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open or unlock the cmux app on your Mac, then retry."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتح تطبيق cmux على الـ Mac أو ألغِ قفله، ثم أعد المحاولة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvorite ili otključajte aplikaciju cmux na Macu, zatim pokušajte ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åbn eller lås cmux-appen op på din Mac, og prøv så igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffne oder entsperre die cmux-App auf deinem Mac und versuche es dann erneut."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Abre o desbloquea la app cmux en tu Mac y vuelve a intentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Ouvrez ou déverrouillez l’app cmux sur votre Mac, puis réessayez."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Apri o sblocca l’app cmux sul Mac, poi riprova."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Mac で cmux アプリを開くかロックを解除してから再試行してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "បើក ឬដោះសោកម្មវិធី cmux នៅលើ Mac របស់អ្នក រួចព្យាយាមម្តងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Mac에서 cmux 앱을 열거나 잠금 해제한 후 다시 시도하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Åpne eller lås opp cmux-appen på Macen, og prøv igjen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Otwórz lub odblokuj aplikację cmux na Macu, a potem ponów."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Abra ou desbloqueie o app cmux no seu Mac e tente novamente."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Откройте или разблокируйте приложение cmux на Mac, затем повторите."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "เปิดหรือปลดล็อกแอป cmux บน Mac แล้วลองอีกครั้ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Mac’inizde cmux uygulamasını açın veya kilidini açın, sonra yeniden deneyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Відкрийте або розблокуйте програму cmux на Mac, потім повторіть."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "Mở hoặc mở khóa ứng dụng cmux trên máy Mac rồi thử lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "在 Mac 上打开或解锁 cmux App，然后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open or unlock the cmux app on your Mac, then retry."
+            "state" : "translated",
+            "value" : "在 Mac 上打開或解鎖 cmux App，然後重試。"
           }
         }
       }

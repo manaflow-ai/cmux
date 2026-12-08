@@ -5,130 +5,130 @@
       "comment" : "Agent pane: generated output tokens for the running turn, after its time (Thinking 5m 54s · 2.1M out).",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{tokens} out"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{tokens} مُخرَجة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{tokens} izlaz"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{tokens} ud"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{tokens} aus"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "{tokens} de salida"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "{tokens} en sortie"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "{tokens} in uscita"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "出力 {tokens}"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "ចេញ {tokens}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "출력 {tokens}"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "{tokens} ut"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "{tokens} wyj."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "{tokens} de saída"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "{tokens} на выходе"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "ขาออก {tokens}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "{tokens} çıkış"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "{tokens} на виході"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "{tokens} đầu ra"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "输出 {tokens}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{tokens} out"
+            "state" : "translated",
+            "value" : "輸出 {tokens}"
           }
         }
       }

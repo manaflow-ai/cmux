@@ -5,52 +5,52 @@
       "comment" : "Settings > Cloud > Included models: under the Zero data retention switch while it is on, with what turning it off gives ({times} is a number like 7.5).",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مفعّل. لا يحتفظ مزوّدو النماذج بمطالباتك أو مخرجاتك. إيقافه يشارك البيانات مع المزوّد ويمنحك استخدامًا مضمّنًا أكثر بـ{times}×."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uključeno. Pružaoci modela ne čuvaju vaše upite ni izlaze. Isključivanje dijeli podatke s pružaocem i daje {times}× više uključene upotrebe."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Til. Modeludbydere gemmer ikke dine prompts eller svar. Slår du det fra, deles data med udbyderen, og du får {times}× mere inkluderet forbrug."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein. Modellanbieter speichern deine Prompts und Ausgaben nicht. Wenn du es ausschaltest, werden Daten mit dem Anbieter geteilt und du erhältst {times}× mehr inklusive Nutzung."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "Activado. Los proveedores de modelos no conservan tus prompts ni resultados. Si lo desactivas, se comparten datos con el proveedor y obtienes {times}× más uso incluido."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "Activé. Les fournisseurs de modèles ne conservent pas vos prompts ni vos réponses. Le désactiver partage des données avec le fournisseur et donne {times}× plus d’utilisation incluse."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "Attivato. I fornitori dei modelli non conservano prompt né output. Disattivandolo condividi i dati con il fornitore e ottieni {times}× utilizzo incluso in più."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "បើក។ អ្នកផ្តល់ម៉ូដែលមិនរក្សាទុកសំណើ ឬលទ្ធផលរបស់អ្នកទេ។ ការបិទវានឹងចែករំលែកទិន្នន័យជាមួយអ្នកផ្តល់ ហើយផ្តល់ការប្រើប្រាស់ច្រើនជាង {times}×។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "켜짐. 모델 제공업체가 프롬프트나 출력을 보관하지 않습니다. 끄면 제공업체와 데이터를 공유하고 포함 사용량이 {times}배가 됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "På. Modelleverandører beholder ikke prompter eller svar. Slår du det av, deles data med leverandøren, og du får {times}× mer inkludert bruk."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "Włączone. Dostawcy modeli nie przechowują Twoich promptów ani odpowiedzi. Wyłączenie udostępnia dane dostawcy i daje {times}× więcej użycia w planie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "Ativado. Os provedores de modelos não guardam seus prompts nem respostas. Desativar compartilha dados com o provedor e dá {times}× mais uso incluído."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "Включено. Поставщики моделей не хранят ваши запросы и ответы. Если выключить, данные будут передаваться поставщику, а включённое использование вырастет в {times}×."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "เปิด ผู้ให้บริการโมเดลจะไม่เก็บพรอมต์หรือเอาต์พุตของคุณ การปิดจะแชร์ข้อมูลกับผู้ให้บริการและได้การใช้งานเพิ่มขึ้น {times} เท่า"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "Açık. Model sağlayıcıları istemlerinizi veya çıktılarınızı saklamaz. Kapatırsanız veriler sağlayıcıyla paylaşılır ve {times}× daha fazla dahil kullanım elde edersiniz."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "Увімкнено. Постачальники моделей не зберігають ваші запити й відповіді. Якщо вимкнути, дані передаватимуться постачальнику, а включене використання зросте в {times}×."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "Bật. Nhà cung cấp mô hình không lưu lời nhắc hay đầu ra của bạn. Tắt đi sẽ chia sẻ dữ liệu với nhà cung cấp và được gấp {times}× mức dùng kèm gói."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "开启。模型提供方不会保留你的提示词或输出。关闭后会与提供方共享数据，包含用量变为 {times} 倍。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+            "state" : "translated",
+            "value" : "開啟。模型提供者不會保留你的提示詞或輸出。關閉後會與提供者共享資料，包含用量變為 {times} 倍。"
           }
         }
       }

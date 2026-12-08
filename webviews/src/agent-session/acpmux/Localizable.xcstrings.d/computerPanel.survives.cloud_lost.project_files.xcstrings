@@ -5,130 +5,130 @@
       "comment" : "Survives table note.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Anything not pushed since then is lost."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُفقد كل ما لم يُدفع منذ ذلك الحين."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sve što od tada nije poslano (push) gubi se."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alt, der ikke er pushet siden, går tabt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alles, was seitdem nicht gepusht wurde, geht verloren."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "Se pierde todo lo que no se haya enviado desde entonces."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "Tout ce qui n’a pas été poussé depuis est perdu."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "Tutto ciò che non è stato inviato con push da allora va perso."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "それ以降にプッシュしていない変更は失われます。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "អ្វីដែលមិនទាន់ push តាំងពីពេលនោះនឹងបាត់។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "그 이후 푸시하지 않은 내용은 사라집니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "Alt som ikke er pushet siden, går tapt."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "Wszystko, czego od tego czasu nie wypchnięto, przepada."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "Tudo o que não foi enviado por push desde então se perde."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "Всё, что не отправлено (push) с тех пор, теряется."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "สิ่งที่ยังไม่ได้ push ตั้งแต่ตอนนั้นจะหายไป"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "O zamandan beri push edilmeyen her şey kaybolur."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "Усе, що не надіслано (push) відтоді, втрачається."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "Mọi thứ chưa push từ lúc đó sẽ bị mất."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "此后未推送的内容都会丢失。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Anything not pushed since then is lost."
+            "state" : "translated",
+            "value" : "此後未推送的內容都會遺失。"
           }
         }
       }

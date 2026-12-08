@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn’t load repositories"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر تحميل المستودعات"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nije moguće učitati repozitorije"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositories kunne ikke indlæses"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositorys konnten nicht geladen werden"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "No se pudieron cargar los repositorios"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "Impossible de charger les dépôts"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "Impossibile caricare i repository"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "リポジトリを読み込めませんでした"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "មិនអាចផ្ទុកឃ្លាំងបាន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "저장소를 불러올 수 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "Kunne ikke laste inn repoer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "Nie można wczytać repozytoriów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "Não foi possível carregar os repositórios"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "Не удалось загрузить репозитории"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "โหลดที่เก็บไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "Depolar yüklenemedi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "Не вдалося завантажити репозиторії"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "Không tải được kho"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "无法载入仓库"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn’t load repositories"
+            "state" : "translated",
+            "value" : "無法載入儲存庫"
           }
         }
       }

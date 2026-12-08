@@ -5,52 +5,52 @@
       "comment" : "Tooltip of the short note beside an included model in the Cloud model picker for a person in shared-data mode; {times} is how many times more included usage that mode gives.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Included with your plan · shared-data mode · {times}× more included usage"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مضمّن في خطتك · وضع البيانات المشتركة · استخدام مضمّن أكثر بـ{times}×"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uključeno u vaš plan · način dijeljenih podataka · {times}× više uključene upotrebe"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inkluderet i dit abonnement · delte data · {times}× mere inkluderet forbrug"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In deinem Tarif enthalten · geteilte Daten · {times}× mehr inklusive Nutzung"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "Incluido en tu plan · modo de datos compartidos · {times}× más uso incluido"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "Inclus dans votre forfait · mode données partagées · {times}× plus d’utilisation incluse"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "Incluso nel tuo piano · modalità dati condivisi · {times}× utilizzo incluso in più"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "រួមបញ្ចូលក្នុងគម្រោង · របៀបចែករំលែកទិន្នន័យ · ការប្រើប្រាស់ច្រើនជាង {times}×"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "요금제에 포함 · 데이터 공유 모드 · 포함 사용량 {times}배"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "Inkludert i abonnementet · delte data · {times}× mer inkludert bruk"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "W ramach planu · tryb udostępniania danych · {times}× więcej użycia w planie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "Incluído no seu plano · modo de dados compartilhados · {times}× mais uso incluído"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "Входит в тариф · режим общих данных · в {times}× больше включённого использования"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "รวมอยู่ในแพ็กเกจ · โหมดแชร์ข้อมูล · ใช้งานได้มากขึ้น {times} เท่า"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "Planınıza dahil · paylaşılan veri modu · {times}× daha fazla dahil kullanım"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "Входить у тариф · режим спільних даних · у {times}× більше включеного використання"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "Có trong gói · chế độ chia sẻ dữ liệu · gấp {times}× mức dùng kèm gói"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "包含在套餐中 · 数据共享模式 · 包含用量 {times} 倍"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+            "state" : "translated",
+            "value" : "包含在方案中 · 資料共享模式 · 包含用量 {times} 倍"
           }
         }
       }

@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "مغادرة tailnet"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Napusti tailnet"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Forlad tailnet"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Tailnet verlassen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Salir del tailnet"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Quitter le tailnet"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Esci dalla tailnet"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "tailnet から退出"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "ចាកចេញពី tailnet"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "tailnet 나가기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Forlat tailnet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Opuść tailnet"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Sair da tailnet"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Покинуть tailnet"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "ออกจาก tailnet"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Tailnet'ten ayrıl"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Покинути tailnet"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "Rời tailnet"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "退出 tailnet"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "退出 tailnet"
           }
         }
       }

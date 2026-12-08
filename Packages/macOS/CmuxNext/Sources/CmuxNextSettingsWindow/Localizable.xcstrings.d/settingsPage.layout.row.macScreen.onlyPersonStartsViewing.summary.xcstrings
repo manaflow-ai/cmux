@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.macScreen.onlyPersonStartsViewing.summary" : {
+      "comment" : "Settings > devices > Screen Sharing: the one-line description under the 'Require your click to view screens' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prevent agents from opening remote Mac screens on their own."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمنع الوكلاء من فتح شاشات Mac البعيدة من تلقاء أنفسهم."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprječava agente da sami otvaraju ekrane udaljenih Macova."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forhindrer agenter i selv at åbne eksterne Mac-skærme."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verhindert, dass Agents entfernte Mac-Bildschirme selbst öffnen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impide que los agentes abran pantallas de Mac remotos por su cuenta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empêche les agents d’ouvrir d’eux-mêmes les écrans des Mac distants."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impedisce agli agenti di aprire da soli gli schermi dei Mac remoti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが勝手にリモートの Mac の画面を開けないようにします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការពារភ្នាក់ងារមិនឱ្យបើកអេក្រង់ Mac ពីចម្ងាយដោយខ្លួនឯង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 스스로 원격 Mac 화면을 열지 못하게 합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hindrer agenter i å åpne eksterne Mac-skjermer på egen hånd."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenci nie mogą sami otwierać ekranów zdalnych Maców."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impede que agentes abram telas de Macs remotos por conta própria."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенты не смогут сами открывать экраны удалённых Mac."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ป้องกันไม่ให้เอเจนต์เปิดหน้าจอ Mac ระยะไกลเอง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajanların uzak Mac ekranlarını kendi başına açmasını önler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенти не зможуть самі відкривати екрани віддалених Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ngăn tác tử tự mở màn hình Mac từ xa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "防止智能体自行打开远程 Mac 屏幕。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "防止代理自行打開遠端 Mac 螢幕。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

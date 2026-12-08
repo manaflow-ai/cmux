@@ -4073,12 +4073,6 @@
             "value": "Actions"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アクション"
-          }
-        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -4088,13 +4082,13 @@
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actions"
+            "value": "Radnje"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actions"
+            "value": "Handlinger"
           }
         },
         "de": {
@@ -4106,78 +4100,84 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Comportamiento"
+            "value": "Acciones"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actes"
+            "value": "Actions"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actions"
+            "value": "Azioni"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アクション"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "សកម្មភាព"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "행위"
+            "value": "작업"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actions"
+            "value": "Handlinger"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actions"
+            "value": "Akcje"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actions"
+            "value": "Ações"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actions"
+            "value": "Действия"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actions"
+            "value": "การทำงาน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actions"
+            "value": "Eylemler"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actions"
+            "value": "Дії"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Thao tác"
           }
         },
@@ -4190,7 +4190,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "行動"
+            "value": "動作"
           }
         }
       }
@@ -6955,123 +6955,123 @@
             "value": "tab"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "علامة تبويب"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kartica"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "fane"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tab"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pestaña"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "onglet"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "scheda"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "タブ"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "علامة تبويب"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "tab"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "fane"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "tab"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "pestaña"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "onglet"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "scheda"
-          }
-        },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "ថេប"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "탭"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "fane"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "karta"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "aba"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "вкладка"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "แท็บ"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "sekme"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "вкладка"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "tab"
+            "state": "translated",
+            "value": "thẻ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "标签页"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "標籤頁"
           }
         }
@@ -10231,12 +10231,6 @@
             "value": "Recent"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近使った項目"
-          }
-        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -10246,96 +10240,102 @@
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent"
+            "value": "Nedavno"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent"
+            "value": "Seneste"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jüngste"
+            "value": "Zuletzt verwendet"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reciente"
+            "value": "Recientes"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Récent"
+            "value": "Récents"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent"
+            "value": "Recenti"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近使った項目"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent"
+            "value": "ថ្មីៗ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "최근의"
+            "value": "최근 항목"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent"
+            "value": "Nylig"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent"
+            "value": "Ostatnie"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent"
+            "value": "Recentes"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent"
+            "value": "Недавние"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent"
+            "value": "ล่าสุด"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent"
+            "value": "Son kullanılanlar"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent"
+            "value": "Нещодавні"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Gần đây"
           }
         },
@@ -10348,7 +10348,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "最近的"
+            "value": "最近使用"
           }
         }
       }
@@ -11017,123 +11017,123 @@
             "value": "%1$@ “%2$@”"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ «%2$@»"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ „%2$@”"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ »%2$@«"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ „%2$@“"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ «%2$@»"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ « %2$@ »"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ «%2$@»"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "%1$@「%2$@」"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$@ “%2$@”"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$@ „%2$@”"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$@ “%2$@”"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$@ „%2$@“"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$@ “%2$@”"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$@ « %2$@ »"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$@ “%2$@”"
-          }
-        },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$@ “%2$@”"
+            "state": "translated",
+            "value": "%1$@ «%2$@»"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$@ “%2$@”"
+            "state": "translated",
+            "value": "%1$@ ‘%2$@’"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "%1$@ «%2$@»"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "%1$@ „%2$@”"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "%1$@ “%2$@”"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "%1$@ «%2$@»"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "%1$@ “%2$@”"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "%1$@ “%2$@”"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "%1$@ «%2$@»"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "%1$@ “%2$@”"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "%1$@“%2$@”"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "%1$@「%2$@」"
           }
         }
@@ -11412,43 +11412,43 @@
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "طرفية"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "terminal"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "terminal"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Terminal"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "terminal"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "terminal"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "terminale"
           }
         },
@@ -11460,73 +11460,73 @@
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "ទែមីណល"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "터미널"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "terminal"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "terminal"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "terminal"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "терминал"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "เทอร์มินัล"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "terminal"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "термінал"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "terminal"
+            "state": "translated",
+            "value": "thiết bị đầu cuối"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "终端"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "終端機"
           }
         }
@@ -21759,12 +21759,6 @@
             "value": "Terminal"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ターミナル"
-          }
-        },
         "ar": {
           "stringUnit": {
             "state": "translated",
@@ -21805,6 +21799,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Terminale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル"
           }
         },
         "km": {
@@ -21864,7 +21864,7 @@
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal"
+            "value": "Thiết bị đầu cuối"
           }
         },
         "zh-Hans": {

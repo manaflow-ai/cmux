@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.api.user" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fix the tax rounding bug in checkout-api and add regression tests."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أصلح خطأ تقريب الضريبة في checkout-api وأضف اختبارات انحدار."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ispravi grešku zaokruživanja poreza u checkout-api i dodaj regresijske testove."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ret momsafrundingsfejlen i checkout-api, og tilføj regressionstests."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behebe den Rundungsfehler bei der Steuer in checkout-api und füge Regressionstests hinzu."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrige el error de redondeo de impuestos en checkout-api y añade pruebas de regresión."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrige le bug d’arrondi de taxe dans checkout-api et ajoute des tests de régression."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Correggi il bug di arrotondamento delle tasse in checkout-api e aggiungi test di regressione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "checkout-api の税金の丸めバグを修正して、回帰テストを追加して。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជួសជុលកំហុសបង្គត់ពន្ធក្នុង checkout-api ហើយបន្ថែមតេស្ត regression។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "checkout-api의 세금 반올림 버그를 고치고 회귀 테스트를 추가해 줘."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fiks avrundingsfeilen for avgift i checkout-api, og legg til regresjonstester."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Napraw błąd zaokrąglania podatku w checkout-api i dodaj testy regresji."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrija o bug de arredondamento de imposto no checkout-api e adicione testes de regressão."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Исправь ошибку округления налога в checkout-api и добавь регрессионные тесты."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แก้บั๊กการปัดเศษภาษีใน checkout-api และเพิ่มการทดสอบ regression"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "checkout-api’deki vergi yuvarlama hatasını düzelt ve regresyon testleri ekle."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виправ помилку округлення податку в checkout-api і додай регресійні тести."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sửa lỗi làm tròn thuế trong checkout-api và thêm kiểm thử hồi quy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修复 checkout-api 中的税费舍入错误，并添加回归测试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修正 checkout-api 中的稅費捨入錯誤，並加入回歸測試。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

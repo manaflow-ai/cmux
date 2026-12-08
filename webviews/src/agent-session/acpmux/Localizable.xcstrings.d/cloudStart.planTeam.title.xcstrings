@@ -5,52 +5,52 @@
       "comment" : "Agent pane: a Cloud first send the platform refused because the team picked in the team menu has no Cloud plan (a final state, no retry)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This team has no Cloud plan"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ليس لدى هذا الفريق خطة Cloud"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovaj tim nema Cloud plan"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dette team har intet Cloud-abonnement"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Team hat keinen Cloud-Tarif"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "Este equipo no tiene un plan de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "Cette équipe n’a pas de forfait Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "Questo team non ha un piano Cloud"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "ក្រុមនេះគ្មានគម្រោង Cloud ទេ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "이 팀에는 Cloud 요금제가 없습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "Dette teamet har ikke et Cloud-abonnement"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "Ten zespół nie ma planu Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "Esta equipe não tem um plano do Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "У этой команды нет тарифа Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "ทีมนี้ไม่มีแพ็กเกจ Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "Bu ekibin Cloud planı yok"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "У цієї команди немає тарифу Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "Nhóm này chưa có gói Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "此团队没有 Cloud 套餐"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This team has no Cloud plan"
+            "state" : "translated",
+            "value" : "此團隊沒有 Cloud 方案"
           }
         }
       }

@@ -5,130 +5,130 @@
       "comment" : "Survives table note.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copied to a new, smaller computer."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُنسخ إلى كمبيوتر جديد أصغر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopiraju se na novi, manji računar."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopieres til en ny, mindre computer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf einen neuen, kleineren Computer kopiert."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "Se copian a una computadora nueva y más pequeña."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "Copiés vers un nouvel ordinateur plus petit."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "Copiati su un nuovo computer più piccolo."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "新しい小さなコンピュータにコピーされます。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "ចម្លងទៅកុំព្យូទ័រថ្មីដែលតូចជាង។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "더 작은 새 컴퓨터로 복사됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "Kopieres til en ny, mindre datamaskin."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "Kopiowane na nowy, mniejszy komputer."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "Copiados para um computador novo e menor."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "Копируются на новый компьютер поменьше."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "คัดลอกไปยังคอมพิวเตอร์เครื่องใหม่ที่เล็กกว่า"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "Daha küçük yeni bir bilgisayara kopyalanır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "Копіюються на новий, менший комп’ютер."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "Được sao chép sang máy tính mới nhỏ hơn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "复制到一台新的较小计算机。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied to a new, smaller computer."
+            "state" : "translated",
+            "value" : "拷貝到一台新的較小電腦。"
           }
         }
       }

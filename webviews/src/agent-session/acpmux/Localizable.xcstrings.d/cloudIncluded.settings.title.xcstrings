@@ -5,52 +5,52 @@
       "comment" : "Settings > Cloud: the heading of the section listing the models the plan covers on Cloud machines.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Included models"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "النماذج المضمّنة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uključeni modeli"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inkluderede modeller"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enthaltene Modelle"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "Modelos incluidos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "Modèles inclus"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "Modelli inclusi"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "ម៉ូដែលដែលរួមបញ្ចូល"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "포함된 모델"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "Inkluderte modeller"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "Modele w planie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "Modelos incluídos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "Включённые модели"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "โมเดลที่รวมอยู่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "Dahil modeller"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "Включені моделі"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "Mô hình đi kèm"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "包含的模型"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included models"
+            "state" : "translated",
+            "value" : "包含的模型"
           }
         }
       }

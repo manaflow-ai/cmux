@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "نسخ"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Kopiraj"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Kopiér"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Kopieren"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Copiar"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Copier"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Copia"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "コピー"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "ចម្លង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "복사"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Kopier"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Kopiuj"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Copiar"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Копировать"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "คัดลอก"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Kopyala"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Копіювати"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "Sao chép"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "拷贝"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "拷貝"
           }
         }
       }

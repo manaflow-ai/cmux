@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "جارٍ الانضمام…"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Pridruživanje…"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Tilslutter…"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Beitreten …"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Uniendo…"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Connexion au tailnet…"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Adesione…"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "参加中…"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "កំពុងចូលរួម…"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "참여 중…"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Blir med …"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Dołączanie…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Entrando…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Присоединение…"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "กำลังเข้าร่วม…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Katılınıyor…"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Приєднання…"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "Đang tham gia…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "正在加入…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Joining…"
+            "state" : "translated",
+            "value" : "正在加入…"
           }
         }
       }

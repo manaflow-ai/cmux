@@ -5,6 +5,12 @@
       "comment" : "Billing: the title of the quota bar for models run with zero data retention turned off.",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model usage, zero data retention off"
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
@@ -13,26 +19,20 @@
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "Korištenje modela, nulto zadržavanje podataka isključeno"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "Modelbrug, nul datalagring slået fra"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Modellnutzung, ohne Null-Datenspeicherung"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Model usage, zero data retention off"
           }
         },
         "es" : {
@@ -49,8 +49,8 @@
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "Uso dei modelli, conservazione zero dei dati disattivata"
           }
         },
         "ja" : {
@@ -61,8 +61,8 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "ការប្រើម៉ូដែល ដោយបិទការមិនរក្សាទុកទិន្នន័យ"
           }
         },
         "ko" : {
@@ -73,50 +73,50 @@
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "Modellbruk, null datalagring av"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "Użycie modeli, zerowe przechowywanie danych wyłączone"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "Uso de modelos, retenção zero de dados desativada"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "Использование моделей, нулевое хранение данных выключено"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "การใช้โมเดล ปิดการไม่เก็บข้อมูล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "Model kullanımı, sıfır veri saklama kapalı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "Використання моделей, нульове зберігання даних вимкнено"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage, zero data retention off"
+            "state" : "translated",
+            "value" : "Dùng mô hình, đã tắt không lưu giữ dữ liệu"
           }
         },
         "zh-Hans" : {

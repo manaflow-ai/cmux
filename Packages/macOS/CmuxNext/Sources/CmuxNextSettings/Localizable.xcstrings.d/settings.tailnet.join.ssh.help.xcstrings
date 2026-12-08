@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "فعّل Tailscale SSH على أجهزة Cloud المنضمة، وفقًا لقائمة ACL الخاصة بك."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Uključi Tailscale SSH na pridruženim Cloud mašinama, u skladu s vašim ACL-om."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Slå Tailscale SSH til på tilsluttede Cloud-maskiner i henhold til din ACL."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Aktiviert Tailscale SSH auf hinzugefügten Cloud-Maschinen, gemäß deiner ACL."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Activa Tailscale SSH en las máquinas de Cloud unidas, según tu ACL."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Active Tailscale SSH sur les machines Cloud connectées, selon votre ACL."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Attiva Tailscale SSH sulle macchine Cloud aggiunte, nel rispetto della tua ACL."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "参加した Cloud マシンで Tailscale SSH を有効にします（ACL に従います）。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "បើក Tailscale SSH លើម៉ាស៊ីន Cloud ដែលបានចូលរួម តាម ACL របស់អ្នក។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "참여한 Cloud 머신에서 ACL에 따라 Tailscale SSH를 켭니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Slår på Tailscale SSH på tilkoblede Cloud-maskiner, i henhold til ACL-en din."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Włącza Tailscale SSH na dołączonych maszynach Cloud zgodnie z Twoją listą ACL."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Ativa o Tailscale SSH nas máquinas Cloud adicionadas, conforme sua ACL."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Включает Tailscale SSH на подключённых машинах Cloud в соответствии с вашим ACL."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "เปิด Tailscale SSH บนเครื่อง Cloud ที่เข้าร่วม ตาม ACL ของคุณ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Katılan Cloud makinelerinde, ACL'nize bağlı olarak Tailscale SSH'yi etkinleştirir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Вмикає Tailscale SSH на приєднаних машинах Cloud відповідно до вашого ACL."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "Bật Tailscale SSH trên các máy Cloud đã tham gia, theo ACL của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "在已加入的 Cloud 机器上启用 Tailscale SSH，受你的 ACL 约束。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "在已加入的 Cloud 機器上啟用 Tailscale SSH，受你的 ACL 約束。"
           }
         }
       }

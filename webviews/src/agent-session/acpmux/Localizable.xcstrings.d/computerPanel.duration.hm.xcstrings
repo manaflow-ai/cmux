@@ -5,130 +5,130 @@
       "comment" : "Duration in hours and minutes.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{h} h {m} min"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{h} س {m} د"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{h} h {m} min"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{h} t. {m} min."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{h} Std. {m} Min."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "{h} h {m} min"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "{h} h {m} min"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "{h} h {m} min"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h} 時間 {m} 分"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h} ម៉ោង {m} នាទី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h}시간 {m}분"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h} t {m} min"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h} godz. {m} min"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "{h} h {m} min"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h} ч {m} мин"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h} ชม. {m} นาที"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h} sa {m} dk"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h} год {m} хв"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h} giờ {m} phút"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h} 小时 {m} 分钟"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{h} h {m} min"
+            "state" : "translated",
+            "value" : "{h} 小時 {m} 分鐘"
           }
         }
       }

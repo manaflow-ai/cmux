@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.diff.showBulkActions.summary" : {
+      "comment" : "Settings > editor > Diff and Markdown: the one-line description under the 'Stage All and Revert All Bar' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show a Stage All and Revert All action bar above diffs."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض فوق الفروق شريطًا بإجراءَي «تجهيز الكل» و«التراجع عن الكل»."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje traku „Stage sve” i „Vrati sve” iznad diffova."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser en handlingslinje med “Stage alle” og “Fortryd alle” over diffs."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt über Diffs eine Leiste mit „Alle vormerken“ und „Alle zurücksetzen“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra sobre los diffs una barra con «Preparar todo» y «Revertir todo»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche au-dessus des diffs une barre « Tout indexer » et « Tout annuler »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra sopra i diff una barra con «Prepara tutto» e «Ripristina tutto»."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "差分の上に「すべてステージ」と「すべて元に戻す」の操作バーを表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញរបារសកម្មភាព Stage ទាំងអស់ និងត្រឡប់ទាំងអស់ នៅខាងលើ Diff។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diff 위에 모두 스테이지 및 모두 되돌리기 동작 막대를 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser en handlingslinje med «Stage alle» og «Tilbakestill alle» over diffene."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokazuje nad diffami pasek „Dodaj wszystko” i „Cofnij wszystko”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra acima dos diffs uma barra com “Preparar tudo” e “Reverter tudo”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывает над diff панель «Индексировать всё» и «Откатить всё»."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงแถบคำสั่ง Stage ทั้งหมด และย้อนกลับทั้งหมด เหนือ Diff"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diff’lerin üstünde Tümünü Hazırla ve Tümünü Geri Al çubuğunu gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показує над diff панель «Індексувати все» та «Відкотити все»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện thanh thao tác Stage tất cả và Hoàn tác tất cả phía trên diff."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在差异上方显示“全部暂存”和“全部还原”操作栏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在差異上方顯示「全部暫存」和「全部還原」操作列。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

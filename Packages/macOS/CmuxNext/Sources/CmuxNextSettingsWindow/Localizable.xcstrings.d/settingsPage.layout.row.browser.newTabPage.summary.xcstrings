@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.newTabPage.summary" : {
+      "comment" : "Settings > browser > Address Bar and Navigation: the one-line description under the 'New tab page' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL loaded when opening a new browser tab; empty opens a blank page."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عنوان URL الذي يُحمَّل عند فتح علامة تبويب جديدة؛ تركه فارغًا يفتح صفحة فارغة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL koji se učitava pri otvaranju nove kartice; prazno otvara praznu stranicu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL, der indlæses, når du åbner en ny fane; tom åbner en tom side."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL für neue Browser-Tabs; leer öffnet eine leere Seite."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL que se carga al abrir una pestaña nueva; vacío abre una página en blanco."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL chargée à l’ouverture d’un nouvel onglet ; vide ouvre une page blanche."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL caricato all’apertura di una nuova scheda; se vuoto apre una pagina bianca."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいブラウザタブを開いたときに読み込む URL。空欄のときは空白ページを開きます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL ដែលផ្ទុកពេលបើកផ្ទាំងថ្មី ទុកទទេនឹងបើកទំព័រទទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 브라우저 탭을 열 때 불러올 URL이며, 비워 두면 빈 페이지를 엽니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL som lastes når du åpner en ny fane; tom åpner en blank side."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adres URL nowej karty; puste pole otwiera pustą stronę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL carregado ao abrir uma nova aba; vazio abre uma página em branco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL при открытии новой вкладки; пусто — пустая страница."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL ที่โหลดเมื่อเปิดแท็บเบราว์เซอร์ใหม่ เว้นว่างไว้เพื่อเปิดหน้าว่าง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni tarayıcı sekmesi açılırken yüklenen URL; boşsa boş sayfa açılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL під час відкриття нової вкладки; порожньо — порожня сторінка."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL tải khi mở thẻ mới; để trống sẽ mở trang trắng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开新浏览器标签页时载入的 URL；留空则打开空白页。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開新瀏覽器分頁時載入的 URL；留空則打開空白頁面。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

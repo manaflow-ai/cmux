@@ -207,6 +207,7 @@ function MorphControl({
       event.stopPropagation();
       setOpen(false);
       focusRoute(trigger.current, "person", "Escape closed the morph set: back to its control", {
+        // l10n-exempt: focus-route reason for the log
         preventScroll: true,
       });
     };

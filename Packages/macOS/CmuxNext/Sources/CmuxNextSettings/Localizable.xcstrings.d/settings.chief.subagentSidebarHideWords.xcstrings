@@ -11,124 +11,124 @@
             "value" : "Chief's Workspaces for Tasks That Mention"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مساحات عمل Chief للمهام التي تذكر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiefovi radni prostori za zadatke koji spominju"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiefs arbejdsområder til opgaver, der nævner"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arbeitsbereiche von Chief für Aufgaben mit"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Espacios de trabajo de Chief para tareas que mencionen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Espaces de travail de Chief pour les tâches qui mentionnent"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aree di lavoro di Chief per attività che citano"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "次を含むタスクは Chief's workspaces へ"
           }
         },
-        "ar" : {
+        "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
+            "state" : "translated",
+            "value" : "កន្លែងធ្វើការរបស់ Chief សម្រាប់កិច្ចការដែលនិយាយពី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
-          }
-        },
-        "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
+            "state" : "translated",
+            "value" : "다음을 언급하는 작업은 Chief의 작업 공간으로"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Chiefs arbeidsområder for oppgaver som nevner"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Obszary robocze Chiefa dla zadań zawierających"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Espaços de trabalho do Chief para tarefas que mencionam"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Рабочие пространства Chief для задач со словами"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
+            "state" : "translated",
+            "value" : "เวิร์กสเปซของ Chief สำหรับงานที่กล่าวถึง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Şunlardan bahseden görevler için Chief'in çalışma alanları"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Робочі простори Chief для завдань зі словами"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chief's Workspaces for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Không gian làm việc của Chief cho tác vụ nhắc đến"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提及以下内容的任务放入 Chief 的工作区"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提及以下內容的工作放入 Chief 的工作區"
           }
         }
       }

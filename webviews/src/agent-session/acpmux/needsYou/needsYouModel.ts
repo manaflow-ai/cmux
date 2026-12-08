@@ -80,7 +80,7 @@ export function sideQuestionPrompt(item: NeedsYouItem, question: string): string
       ? [`Choices: ${item.question.items[0].options.map((option) => option.label).join(" / ")}`]
       : []),
     `My question: ${question}`,
-    "Answer briefly from what this chat has done: what the agent is doing, why it asks, and what each answer would lead to.",
+    "Answer briefly from what this chat has done: what the agent is doing, why it asks, and what each answer would lead to.", // l10n-exempt: sent to the agent
   ];
   return lines.join("\n");
 }

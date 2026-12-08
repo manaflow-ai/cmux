@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "خادم التحكم في Tailscale أو Headscale"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Kontrolni server za Tailscale ili Headscale"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Kontrolserver til Tailscale eller Headscale"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Steuerserver für Tailscale oder Headscale"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Servidor de control de Tailscale o Headscale"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Serveur de contrôle Tailscale ou Headscale"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Server di controllo Tailscale o Headscale"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Tailscale または Headscale のコントロールサーバ"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីនមេគ្រប់គ្រង Tailscale ឬ Headscale"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Tailscale 또는 Headscale 제어 서버"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Kontrollserver for Tailscale eller Headscale"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Serwer sterujący Tailscale lub Headscale"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Servidor de controle do Tailscale ou Headscale"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Управляющий сервер Tailscale или Headscale"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "เซิร์ฟเวอร์ควบคุม Tailscale หรือ Headscale"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Tailscale veya Headscale denetim sunucusu"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Керувальний сервер Tailscale або Headscale"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Máy chủ điều khiển Tailscale hoặc Headscale"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Tailscale 或 Headscale 控制服务器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Tailscale 或 Headscale 控制伺服器"
           }
         }
       }

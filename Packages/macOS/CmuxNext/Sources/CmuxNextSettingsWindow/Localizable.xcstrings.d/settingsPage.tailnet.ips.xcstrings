@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "عناوين IP"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP adrese"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP-adresser"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP-Adressen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "Direcciones IP"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "Adresses IP"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "Indirizzi IP"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP アドレス"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "អាសយដ្ឋាន IP"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP 주소"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP-adresser"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "Adresy IP"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "Endereços IP"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP-адреса"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "ที่อยู่ IP"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP adresleri"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP-адреси"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "Địa chỉ IP"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP 地址"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP 位址"
           }
         }
       }

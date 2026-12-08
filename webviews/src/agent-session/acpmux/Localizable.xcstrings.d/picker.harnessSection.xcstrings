@@ -5,6 +5,12 @@
       "comment" : "Model picker, account card: the heading over the tab's harnesses (Claude Code, Claude Code (sr2 internal)), the one in use checked. Not accounts.",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Harness"
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
@@ -24,12 +30,6 @@
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
-          }
-        },
-        "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Harness"
@@ -98,7 +98,7 @@
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Harness"
+            "value" : "ฮาร์เนส"
           }
         },
         "tr" : {

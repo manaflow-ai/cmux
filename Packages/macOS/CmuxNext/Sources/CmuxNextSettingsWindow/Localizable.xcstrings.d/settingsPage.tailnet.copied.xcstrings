@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "تم النسخ"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Kopirano"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Kopieret"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Kopiert"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Copiado"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Copié"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Copiato"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "コピーしました"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "បានចម្លង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "복사됨"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Kopiert"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Skopiowano"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Copiado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Скопировано"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "คัดลอกแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Kopyalandı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Скопійовано"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "Đã sao chép"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "已拷贝"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copied"
+            "state" : "translated",
+            "value" : "已拷貝"
           }
         }
       }

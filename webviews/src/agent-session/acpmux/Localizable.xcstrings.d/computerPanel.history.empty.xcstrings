@@ -5,130 +5,130 @@
       "comment" : "Computer panel history when nothing has changed.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "No changes yet"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تغييرات بعد"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Još nema izmjena"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen ændringer endnu"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch keine Änderungen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "Aún no hay cambios"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "Aucune modification pour l’instant"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "Ancora nessuna modifica"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "まだ変更はありません"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "មិនទាន់មានការផ្លាស់ប្តូរ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "아직 변경 사항 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "Ingen endringer ennå"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "Brak zmian"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "Nenhuma alteração ainda"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "Изменений пока нет"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "ยังไม่มีการเปลี่ยนแปลง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "Henüz değişiklik yok"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "Змін поки немає"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "Chưa có thay đổi"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "暂无更改"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No changes yet"
+            "state" : "translated",
+            "value" : "尚無變更"
           }
         }
       }

@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "تنزيل الإعلانات"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Preuzmi obavijesti"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Hent meddelelser"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Mitteilungen laden"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Descargar avisos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Télécharger les annonces"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Scarica annunci"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "ទាញយកប្រកាស"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "공지 다운로드"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Last ned kunngjøringer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Pobieraj ogłoszenia"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Baixar avisos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Загружать объявления"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "ดาวน์โหลดประกาศ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Duyuruları indir"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Завантажувати оголошення"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "Tải thông báo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "下载公告"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Download Announcements"
+            "state" : "translated",
+            "value" : "下載公告"
           }
         }
       }

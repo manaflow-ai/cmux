@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "يُحتفظ بالإصدارات السابقة لتتمكن من الرجوع إليها. لا تستهلك تقريبًا أي مساحة حتى تتغير الملفات."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Ranije verzije se čuvaju da biste se mogli vratiti. Gotovo ne zauzimaju disk dok se datoteke ne promijene."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Tidligere versioner gemmes, så du kan gå tilbage. De fylder næsten intet på disken, før filerne ændres."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Frühere Builds werden aufbewahrt, damit du zurückwechseln kannst. Sie belegen kaum Speicher, bis sich Dateien ändern."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Se conservan las compilaciones anteriores para que puedas volver atrás. Casi no ocupan disco hasta que cambian los archivos."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Les versions précédentes sont conservées pour revenir en arrière. Elles n’occupent presque pas d’espace tant que les fichiers ne changent pas."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Le build precedenti vengono conservate per poter tornare indietro. Non occupano quasi spazio finché i file non cambiano."
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "រក្សាកំណែមុនៗទុក ដើម្បីអ្នកអាចត្រឡប់ក្រោយបាន។ ស្ទើរតែមិនប្រើថាសទេ រហូតដល់ឯកសារផ្លាស់ប្តូរ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "이전 빌드를 보관해 되돌릴 수 있습니다. 파일이 바뀌기 전까지는 디스크를 거의 사용하지 않습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Tidligere bygg beholdes så du kan gå tilbake. De bruker nesten ingen diskplass før filer endres."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Wcześniejsze kompilacje są zachowywane, aby można było wrócić. Prawie nie zajmują miejsca, dopóki pliki się nie zmienią."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Builds anteriores são mantidas para você poder voltar. Quase não usam disco até os arquivos mudarem."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Предыдущие сборки сохраняются, чтобы можно было откатиться. Почти не занимают места, пока файлы не изменятся."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "เก็บบิลด์ก่อนหน้าไว้เพื่อให้ย้อนกลับได้ แทบไม่ใช้พื้นที่ดิสก์จนกว่าไฟล์จะเปลี่ยน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Geri dönebilmeniz için önceki sürümler saklanır. Dosyalar değişene kadar neredeyse hiç disk kullanmaz."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Попередні збірки зберігаються, щоб можна було повернутися. Майже не займають місця, доки файли не зміняться."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "Các bản dựng trước được giữ lại để bạn có thể quay lại. Hầu như không tốn dung lượng cho đến khi tệp thay đổi."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "保留先前的版本以便回退。文件变化之前几乎不占用磁盘空间。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Earlier builds kept so you can roll back. Uses almost no disk until files change."
+            "state" : "translated",
+            "value" : "保留先前的版本以便回復。檔案變更之前幾乎不佔用磁碟空間。"
           }
         }
       }

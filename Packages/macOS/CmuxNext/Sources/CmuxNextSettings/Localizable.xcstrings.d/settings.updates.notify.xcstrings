@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "عندما يكون التحديث جاهزًا"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Kada je ažuriranje spremno"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Når en opdatering er klar"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Wenn ein Update bereit ist"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Cuando haya una actualización lista"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Lorsqu’une mise à jour est prête"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Quando un aggiornamento è pronto"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "នៅពេលបច្ចុប្បន្នភាពរួចរាល់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "업데이트가 준비되면"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Når en oppdatering er klar"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Gdy uaktualnienie jest gotowe"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Quando uma atualização estiver pronta"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Когда обновление готово"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "เมื่อรายการอัปเดตพร้อม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Bir güncelleme hazır olduğunda"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Коли оновлення готове"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "Khi có bản cập nhật sẵn sàng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "更新就绪时"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "When an Update Is Ready"
+            "state" : "translated",
+            "value" : "更新就緒時"
           }
         }
       }

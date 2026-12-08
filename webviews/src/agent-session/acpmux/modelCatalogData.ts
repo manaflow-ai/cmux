@@ -181,7 +181,7 @@ const providerHarnesses: CatalogHarness[] = [
     models: [
       // l10n-allow: a product's name
       { id: "grok-build-0.1", name: "Grok Build", shortName: "Grok Build" },
-      { id: "grok-4.7", name: "Grok 4.7", shortName: "4.7" },
+      { id: "grok-4.7", name: "Grok 4.7", shortName: "4.7" }, // l10n-exempt: model names
     ],
   },
   {
@@ -206,7 +206,7 @@ const providerHarnesses: CatalogHarness[] = [
     defaultModel: "openrouter/openai/gpt-5.4-mini",
     models: [
       { id: "openrouter/openai/gpt-5.4-mini", name: "GPT-5.4 mini", shortName: "GPT-5.4 mini" },
-      { id: "openrouter/google/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro", shortName: "3.1 Pro" },
+      { id: "openrouter/google/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro", shortName: "3.1 Pro" }, // l10n-exempt: model names
     ],
   },
 ];

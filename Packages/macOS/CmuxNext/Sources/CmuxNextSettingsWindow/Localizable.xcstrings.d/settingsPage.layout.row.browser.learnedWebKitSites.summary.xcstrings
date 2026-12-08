@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.learnedWebKitSites.summary" : {
+      "comment" : "Settings > browser > General: the one-line description under the 'Sites moved to WebKit' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "They open in WebKit, where their protected media plays."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُفتح في WebKit حيث تعمل وسائطها المحمية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvaraju se u WebKitu, gdje se reproducira njihov zaštićeni sadržaj."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De åbnes i WebKit, hvor deres beskyttede medier kan afspilles."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sie öffnen in WebKit, wo ihre geschützten Medien abgespielt werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se abren en WebKit, donde se reproduce su contenido protegido."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ils s’ouvrent dans WebKit, où leurs médias protégés sont lus."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si aprono in WebKit, dove i loro contenuti protetti vengono riprodotti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらのサイトは、保護されたメディアを再生できる WebKit で開きます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "វាបើកក្នុង WebKit ដែលមេឌៀការពាររបស់វាអាចចាក់បាន។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 사이트는 보호된 미디어가 재생되는 WebKit에서 열립니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De åpnes i WebKit, der beskyttet innhold kan spilles av."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwierają się w WebKit, gdzie odtwarzane są ich chronione multimedia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eles abrem no WebKit, onde a mídia protegida é reproduzida."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Они открываются в WebKit, где воспроизводятся их защищённые медиа."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เว็บไซต์เหล่านี้จะเปิดใน WebKit ซึ่งเล่นสื่อที่มีการป้องกันได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Korunan medyalarının oynatıldığı WebKit’te açılırlar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вони відкриваються в WebKit, де відтворюються їхні захищені медіа."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chúng mở trong WebKit, nơi phát được nội dung được bảo vệ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些网站会在 WebKit 中打开，以便播放受保护的媒体。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這些網站會在 WebKit 中打開，以便播放受保護的媒體。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

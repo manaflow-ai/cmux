@@ -5,52 +5,52 @@
       "comment" : "Agent pane: under 'This team has no Cloud plan', names the team picked in the team menu. {team} is the team's name",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{team} is the team selected in the team menu."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{team} هو الفريق المحدد في قائمة الفرق."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{team} je tim odabran u meniju timova."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{team} er det team, der er valgt i teammenuen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{team} ist im Teammenü ausgewählt."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "{team} es el equipo seleccionado en el menú de equipos."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "{team} est l’équipe sélectionnée dans le menu des équipes."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "{team} è il team selezionato nel menu dei team."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "{team} គឺជាក្រុមដែលបានជ្រើសក្នុងម៉ឺនុយក្រុម។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "팀 메뉴에서 {team} 팀이 선택되어 있습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "{team} er teamet som er valgt i teammenyen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "W menu zespołów wybrano {team}."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "{team} é a equipe selecionada no menu de equipes."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "В меню команд выбрана команда {team}."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "{team} คือทีมที่เลือกในเมนูทีม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "Ekip menüsünde {team} seçili."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "У меню команд вибрано команду {team}."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "{team} là nhóm đang chọn trong menu nhóm."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "团队菜单中选择的是 {team}。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{team} is the team selected in the team menu."
+            "state" : "translated",
+            "value" : "團隊選單中選擇的是 {team}。"
           }
         }
       }

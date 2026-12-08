@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.agentTools.insideNote" : {
+      "comment" : "Settings > Agents > cmux Tools: note under the card title",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents started inside cmux receive cmux tools automatically."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحصل الوكلاء التي تبدأ داخل cmux على أدوات cmux تلقائيًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenti pokrenuti unutar cmuxa automatski dobijaju cmux alate."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenter, der startes i cmux, får automatisk cmux-værktøjer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In cmux gestartete Agenten erhalten die cmux-Werkzeuge automatisch."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los agentes que se inician en cmux reciben automáticamente las herramientas de cmux."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les agents lancés dans cmux reçoivent automatiquement les outils cmux."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gli agenti avviati in cmux ricevono automaticamente gli strumenti di cmux."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 内で起動したエージェントには cmux ツールが自動で追加されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ភ្នាក់ងារដែលចាប់ផ្ដើមក្នុង cmux ទទួលបានឧបករណ៍ cmux ដោយស្វ័យប្រវត្តិ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 안에서 시작한 에이전트는 cmux 도구를 자동으로 사용할 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenter som startes i cmux, får cmux-verktøy automatisk."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agenci uruchomieni w cmux automatycznie otrzymują narzędzia cmux."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentes iniciados no cmux recebem as ferramentas do cmux automaticamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенты, запущенные в cmux, получают инструменты cmux автоматически."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เอเจนต์ที่เริ่มใน cmux จะได้รับเครื่องมือ cmux โดยอัตโนมัติ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux içinde başlatılan ajanlar cmux araçlarını otomatik olarak alır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенти, запущені в cmux, отримують інструменти cmux автоматично."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tác tử khởi chạy trong cmux tự động nhận công cụ cmux."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 cmux 中启动的智能体会自动获得 cmux 工具。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 cmux 中啟動的代理會自動取得 cmux 工具。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

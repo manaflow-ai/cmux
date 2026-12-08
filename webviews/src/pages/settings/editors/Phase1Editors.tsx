@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Select as UiSelect, type SelectOption } from "../../../ui/Select";
 import { useStore } from "../context";
+import { t } from "../strings";
 import type { EditorProps } from "./types";
 
 /** Visual Solid vs Liquid Glass thumbnail picker for `appearance.liquidGlass` (Lab parity). */
@@ -27,7 +28,7 @@ export function TransparencyThumbsEditor({ row, value, disabled, labelId }: Edit
         <span className="thumb-box thumb-box-solid" aria-hidden="true">
           <span className="thumb-bar thumb-bar-solid" />
         </span>
-        <span>Solid</span>
+        <span>{t("settingsPage.presets.solid")}</span>
       </Button>
       <Button
         bare
@@ -71,15 +72,16 @@ export function ThemeFileButtonEditor({ disabled, labelId }: EditorProps) {
       disabled={disabled || busy}
       onClick={() => void openFile()}
     >
-      Open Ghostty config
+      {t("settingsPage.theme.openGhosttyConfig")}
     </Button>
   );
 }
 
-const MODE_META: readonly { value: "system" | "light" | "dark"; label: string; swatchClass: string }[] = [
-  { value: "system", label: "System preference", swatchClass: "swatch-mini-sys" },
-  { value: "light", label: "Light", swatchClass: "swatch-mini-light" },
-  { value: "dark", label: "Dark", swatchClass: "swatch-mini-dark" },
+/** `labelKey`: the mode's catalog key, read at render so a language change redraws it. */
+const MODE_META: readonly { value: "system" | "light" | "dark"; labelKey: string; swatchClass: string }[] = [
+  { value: "system", labelKey: "settingsPage.theme.systemPreference", swatchClass: "swatch-mini-sys" },
+  { value: "light", labelKey: "settings.choice.appearanceMode.light", swatchClass: "swatch-mini-light" },
+  { value: "dark", labelKey: "settings.choice.appearanceMode.dark", swatchClass: "swatch-mini-dark" },
 ];
 
 /** Interface theme (`appearance.mode`) dropdown with crisp mini Aa appearance swatches. */
@@ -100,7 +102,7 @@ export function InterfaceThemeEditor({ row, value, disabled, labelId }: EditorPr
             "Aa"
           )}
         </span>
-        <span>{item.label}</span>
+        <span>{t(item.labelKey)}</span>
       </span>
     ),
   }));
@@ -123,7 +125,7 @@ export function InterfaceThemeEditor({ row, value, disabled, labelId }: EditorPr
       >
         {MODE_META.map((item) => (
           <option key={item.value} value={item.value}>
-            {item.label}
+            {t(item.labelKey)}
           </option>
         ))}
       </select>

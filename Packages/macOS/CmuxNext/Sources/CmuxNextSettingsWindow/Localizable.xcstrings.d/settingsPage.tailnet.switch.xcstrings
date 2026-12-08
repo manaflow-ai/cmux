@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "التبديل من tailnet أخرى"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Prebaci s drugog tailneta"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Skift fra et andet tailnet"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Von einem anderen Tailnet wechseln"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Cambiar desde otro tailnet"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Basculer depuis un autre tailnet"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Passa da un’altra tailnet"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "別の tailnet から切り替える"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "ប្ដូរពី tailnet ផ្សេង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "다른 tailnet에서 전환"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Bytt fra et annet tailnet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Przełącz z innego tailnetu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Trocar de outra tailnet"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Переключиться с другого tailnet"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "สลับจาก tailnet อื่น"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Başka bir tailnet'ten geç"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Перейти з іншого tailnet"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "Chuyển từ tailnet khác"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "从另一个 tailnet 切换"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "從另一個 tailnet 切換"
           }
         }
       }

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.notifications.delivery.permissionRequest.summary" : {
+      "comment" : "Settings > notifications > Delivery by Event: the one-line description under the 'Permission request' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How cmux alerts you when an agent asks approval to run a tool."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كيف ينبّهك cmux عندما يطلب وكيل الموافقة على تشغيل أداة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kako vas cmux upozorava kada agent traži odobrenje za pokretanje alata."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvordan cmux giver besked, når en agent beder om godkendelse til at køre et værktøj."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie cmux dich benachrichtigt, wenn ein Agent um Freigabe für ein Werkzeug bittet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cómo te avisa cmux cuando un agente pide aprobación para usar una herramienta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comment cmux vous alerte quand un agent demande l’autorisation d’exécuter un outil."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come cmux ti avvisa quando un agente chiede l’approvazione per usare uno strumento."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントがツールの実行の承認を求めたときに、cmux がどう知らせるかを設定します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "របៀបដែល cmux ជូនដំណឹងពេលភ្នាក់ងារសុំការយល់ព្រមដើម្បីដំណើរការឧបករណ៍។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 도구 실행 승인을 요청할 때 cmux가 알리는 방식입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvordan cmux varsler deg når en agent ber om godkjenning til å kjøre et verktøy."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jak cmux powiadamia, gdy agent prosi o zgodę na użycie narzędzia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Como o cmux avisa quando um agente pede aprovação para usar uma ferramenta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Как cmux оповещает, когда агент просит разрешения запустить инструмент."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วิธีที่ cmux แจ้งเตือนเมื่อเอเจนต์ขออนุมัติการใช้เครื่องมือ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir ajan araç çalıştırmak için onay istediğinde cmux’un sizi nasıl uyaracağı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Як cmux сповіщає, коли агент просить дозволу запустити інструмент."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cách cmux báo khi tác tử xin phép chạy một công cụ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体请求批准运行工具时 cmux 如何提醒你。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理請求核准執行工具時 cmux 如何提醒你。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

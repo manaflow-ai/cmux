@@ -5,130 +5,130 @@
       "comment" : "Agent pane: status while a customization try-on is running",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Trying it on..."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ التجربة…"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isprobava se…"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prøver det…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird ausprobiert …"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "Probando…"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "Essai en cours…"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "Prova in corso…"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "試しています…"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "កំពុងសាកល្បង…"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "적용해 보는 중…"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "Prøver …"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "Wypróbowywanie…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "Experimentando…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "Примеряем…"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "กำลังลองใช้…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "Deneniyor…"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "Приміряємо…"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "Đang dùng thử…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "正在试用…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trying it on..."
+            "state" : "translated",
+            "value" : "正在試用…"
           }
         }
       }

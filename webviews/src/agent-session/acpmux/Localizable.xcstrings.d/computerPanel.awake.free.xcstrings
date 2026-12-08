@@ -5,130 +5,130 @@
       "comment" : "Computer panel: time on this Mac costs nothing.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "on your Mac · free"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على الـ Mac · مجانًا"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "na vašem Macu · besplatno"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "på din Mac · gratis"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "auf deinem Mac · kostenlos"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "en tu Mac · gratis"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "sur votre Mac · gratuit"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "sul tuo Mac · gratis"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "Mac 上 · 無料"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "នៅលើ Mac · ឥតគិតថ្លៃ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "Mac에서 · 무료"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "på Macen · gratis"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "na Macu · za darmo"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "no seu Mac · grátis"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "на вашем Mac · бесплатно"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "บน Mac · ฟรี"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "Mac’inizde · ücretsiz"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "на вашому Mac · безкоштовно"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "trên máy Mac · miễn phí"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "在你的 Mac 上 · 免费"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on your Mac · free"
+            "state" : "translated",
+            "value" : "在你的 Mac 上 · 免費"
           }
         }
       }

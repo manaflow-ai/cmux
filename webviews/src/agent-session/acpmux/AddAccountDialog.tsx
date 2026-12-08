@@ -296,7 +296,7 @@ export function AddAccountDialog({
                 name="secret"
                 aria-label={t("picker.accountSecret")}
                 value={secret}
-                placeholder="keychain:NAME"
+                placeholder="keychain:NAME" // l10n-exempt: syntax example (keychain:NAME)
                 required
                 maxLength={4096}
                 disabled={pending}

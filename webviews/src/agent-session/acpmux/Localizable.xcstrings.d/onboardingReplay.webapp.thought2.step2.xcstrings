@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.webapp.thought2.step2" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Pass `theme` into `Header.tsx`, attach {attr} on the root header, and render {indicator}."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. تمرير `theme` إلى `Header.tsx`، وإضافة {attr} على الترويسة الجذرية، وعرض {indicator}."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Proslijediti `theme` u `Header.tsx`, dodati {attr} na korijenski header i prikazati {indicator}."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Send `theme` ind i `Header.tsx`, sæt {attr} på rod-headeren, og vis {indicator}."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. `theme` an `Header.tsx` übergeben, {attr} am Root-Header setzen und {indicator} rendern."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Pasar `theme` a `Header.tsx`, añadir {attr} en el header raíz y renderizar {indicator}."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Passer `theme` à `Header.tsx`, ajouter {attr} sur le header racine et afficher {indicator}."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Passare `theme` a `Header.tsx`, aggiungere {attr} all’header radice e mostrare {indicator}."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. `theme` を `Header.tsx` に渡し、ルートのヘッダーに {attr} を付けて {indicator} を描画。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. បញ្ជូន `theme` ទៅ `Header.tsx` ភ្ជាប់ {attr} លើ header ឫស ហើយបង្ហាញ {indicator}។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. `theme`을 `Header.tsx`에 전달하고 루트 헤더에 {attr}을 붙인 뒤 {indicator} 렌더링."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Send `theme` inn i `Header.tsx`, legg {attr} på rot-headeren og vis {indicator}."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Przekazać `theme` do `Header.tsx`, dodać {attr} do głównego nagłówka i wyrenderować {indicator}."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Passar `theme` para `Header.tsx`, adicionar {attr} no header raiz e renderizar {indicator}."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Передать `theme` в `Header.tsx`, добавить {attr} на корневой header и отрисовать {indicator}."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. ส่ง `theme` เข้า `Header.tsx` ใส่ {attr} บน header หลัก แล้วแสดง {indicator}"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. `theme` değerini `Header.tsx` içine aktar, kök başlığa {attr} ekle ve {indicator} oluştur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Передати `theme` у `Header.tsx`, додати {attr} на кореневий header і відобразити {indicator}."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. Truyền `theme` vào `Header.tsx`, gắn {attr} lên header gốc và hiển thị {indicator}."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. 把 `theme` 传入 `Header.tsx`，在根 header 上加上 {attr}，并渲染 {indicator}。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. 把 `theme` 傳入 `Header.tsx`，在根 header 上加上 {attr}，並繪製 {indicator}。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

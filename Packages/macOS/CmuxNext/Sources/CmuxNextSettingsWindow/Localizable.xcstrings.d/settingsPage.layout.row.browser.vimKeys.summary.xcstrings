@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.vimKeys.summary" : {
+      "comment" : "Settings > browser > Address Bar and Navigation: the one-line description under the 'Vim navigation keys' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use f for link hints and j/k/gg/G for scrolling outside text fields."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "خارج حقول النص، استخدم f لتلميحات الروابط وj/k/gg/G للتمرير."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izvan tekstualnih polja: f za nagovještaje linkova i j/k/gg/G za pomjeranje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uden for tekstfelter: f for linkhints og j/k/gg/G for rulning."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Außerhalb von Textfeldern f für Link-Hinweise und j/k/gg/G zum Scrollen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fuera de los campos de texto, usa f para pistas de enlaces y j/k/gg/G para desplazarte."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hors des champs de texte, f affiche les liens et j/k/gg/G fait défiler."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fuori dai campi di testo, f per i suggerimenti dei link e j/k/gg/G per scorrere."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキストフィールドの外で、f でリンクヒント、j/k/gg/G でスクロールします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ក្រៅប្រអប់អត្ថបទ ប្រើ f សម្រាប់ការណែនាំតំណ និង j/k/gg/G សម្រាប់រំកិល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트 필드 밖에서 f로 링크 힌트를, j/k/gg/G로 스크롤을 사용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utenfor tekstfelt: f for lenkehint og j/k/gg/G for rulling."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poza polami tekstowymi: f pokazuje podpowiedzi linków, j/k/gg/G przewija."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fora de campos de texto, use f para dicas de links e j/k/gg/G para rolar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вне текстовых полей: f — подсказки ссылок, j/k/gg/G — прокрутка."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "นอกช่องข้อความ ใช้ f เพื่อแสดงคำใบ้ลิงก์ และ j/k/gg/G เพื่อเลื่อน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metin alanları dışında bağlantı ipuçları için f, kaydırma için j/k/gg/G kullanın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поза текстовими полями: f — підказки посилань, j/k/gg/G — прокручування."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ngoài ô văn bản, dùng f để gợi ý liên kết và j/k/gg/G để cuộn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在文本框外，用 f 显示链接提示，用 j/k/gg/G 滚动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在文字欄位外，用 f 顯示連結提示，用 j/k/gg/G 捲動。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

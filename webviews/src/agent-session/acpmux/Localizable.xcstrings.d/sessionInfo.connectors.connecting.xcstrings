@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} قيد الاتصال"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} se povezuje"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} forbinder"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} verbinden sich"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} conectándose"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} en cours de connexion"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} in connessione"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} 件を接続中"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} កំពុងភ្ជាប់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count}개 연결 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} kobler til"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "Łączenie: {count}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} conectando"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "Подключается: {count}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "กำลังเชื่อมต่อ {count}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} bağlanıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "Підключається: {count}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} đang kết nối"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} 个正在连接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{count} connecting"
+            "state" : "translated",
+            "value" : "{count} 個正在連線"
           }
         }
       }

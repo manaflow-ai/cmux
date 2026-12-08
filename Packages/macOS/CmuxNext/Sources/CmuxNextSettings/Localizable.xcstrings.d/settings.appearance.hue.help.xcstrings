@@ -10,22 +10,28 @@
             "value" : "Shift the tint color around the hue wheel."
           }
         },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verschiebt die Tönungsfarbe auf dem Farbkreis."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Décalez la teinte autour de la roue chromatique."
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "غيّر لون الصبغة حول عجلة الألوان."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pomjera boju nijanse po krugu boja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flytter tonefarven rundt i farvehjulet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verschiebt die Tönungsfarbe auf dem Farbkreis."
           }
         },
         "es" : {
@@ -34,22 +40,16 @@
             "value" : "Desplaza el color del tinte en la rueda de tonos."
           }
         },
-        "zh-Hant" : {
+        "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "沿色相環調整色調。"
+            "value" : "Décalez la teinte autour de la roue chromatique."
           }
         },
-        "zh-Hans" : {
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "沿色相环调整色调。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "색상환에서 색조를 이동합니다."
+            "value" : "Sposta il colore della tinta lungo la ruota dei colori."
           }
         },
         "ja" : {
@@ -58,76 +58,76 @@
             "value" : "色相環に沿って色合いを移動します。"
           }
         },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
+            "state" : "translated",
+            "value" : "ប្ដូរពណ៌លាំជុំវិញរង្វង់ពណ៌។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "색상환에서 색조를 이동합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
+            "state" : "translated",
+            "value" : "Flytter tonefargen rundt fargehjulet."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
+            "state" : "translated",
+            "value" : "Przesuwa kolor zabarwienia po kole barw."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
+            "state" : "translated",
+            "value" : "Desloca a cor do tom pela roda de matizes."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
+            "state" : "translated",
+            "value" : "Смещает цвет оттенка по цветовому кругу."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
+            "state" : "translated",
+            "value" : "เลื่อนสีโทนไปรอบวงล้อสี"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
+            "state" : "translated",
+            "value" : "Renk tonunu renk çarkı üzerinde kaydırır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
+            "state" : "translated",
+            "value" : "Зсуває колір відтінку по колу кольорів."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shift the tint color around the hue wheel."
+            "state" : "translated",
+            "value" : "Xoay màu phủ quanh bánh xe sắc độ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沿色相环调整色调。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沿色相環調整色調。"
           }
         }
       }

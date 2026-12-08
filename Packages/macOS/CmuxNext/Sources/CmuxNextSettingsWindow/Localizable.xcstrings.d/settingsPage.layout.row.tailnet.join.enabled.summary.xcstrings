@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.tailnet.join.enabled.summary" : {
+      "comment" : "Settings > devices > Tailscale: the one-line description under the 'Join Cloud machines to Tailscale' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect new Cloud machines directly to your Tailscale network."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يوصل الأجهزة السحابية الجديدة مباشرة بشبكة Tailscale لديك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povezuje nove mašine u oblaku direktno s vašom Tailscale mrežom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forbinder nye cloudmaskiner direkte til dit Tailscale-netværk."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbindet neue Cloud-Rechner direkt mit deinem Tailscale-Netzwerk."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conecta las máquinas en la nube nuevas directamente a tu red de Tailscale."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecte directement les nouvelles machines cloud à votre réseau Tailscale."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collega le nuove macchine cloud direttamente alla tua rete Tailscale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいクラウドのマシンを、Tailscale ネットワークに直接接続します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "តភ្ជាប់ម៉ាស៊ីនពពកថ្មីដោយផ្ទាល់ទៅបណ្តាញ Tailscale របស់អ្នក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 클라우드 머신을 Tailscale 네트워크에 바로 연결합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kobler nye skymaskiner direkte til Tailscale-nettverket ditt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Łączy nowe maszyny w chmurze bezpośrednio z siecią Tailscale."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conecta novas máquinas na nuvem diretamente à sua rede Tailscale."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключает новые облачные машины напрямую к вашей сети Tailscale."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เชื่อมต่อเครื่องคลาวด์ใหม่เข้ากับเครือข่าย Tailscale ของคุณโดยตรง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni bulut makinelerini doğrudan Tailscale ağınıza bağlar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Під’єднує нові хмарні машини напряму до вашої мережі Tailscale."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối máy đám mây mới trực tiếp vào mạng Tailscale của bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将新的云端机器直接连接到你的 Tailscale 网络。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將新的雲端機器直接連線到你的 Tailscale 網路。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

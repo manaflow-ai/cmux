@@ -5,52 +5,52 @@
       "comment" : "Settings > Accounts > Billing: the team's pooled machine time used ({used} and {limit} are whole numbers of minutes).",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{used} of {limit} min"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{used} من {limit} دقيقة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{used} od {limit} min"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{used} af {limit} min."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{used} von {limit} Min."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} de {limit} min"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} sur {limit} min"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} di {limit} min"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} ក្នុងចំណោម {limit} នាទី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{limit}분 중 {used}분"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} av {limit} min"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} z {limit} min"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} de {limit} min"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} из {limit} мин"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} จาก {limit} นาที"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{limit} dk’nın {used} dk’sı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} з {limit} хв"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} / {limit} phút"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} / {limit} 分钟"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{used} of {limit} min"
+            "state" : "translated",
+            "value" : "{used} / {limit} 分鐘"
           }
         }
       }

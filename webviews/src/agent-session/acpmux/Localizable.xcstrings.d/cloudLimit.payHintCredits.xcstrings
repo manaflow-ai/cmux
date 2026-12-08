@@ -5,130 +5,130 @@
       "comment" : "Under the title of a Cloud plan limit's dialog when only usage credits are offered.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Buy usage credits to keep going."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اشترِ أرصدة استخدام للمتابعة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kupite kredite za upotrebu da nastavite."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Køb forbrugskreditter for at fortsætte."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaufe Nutzungsguthaben, um weiterzumachen."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Compra créditos de uso para continuar."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Achetez des crédits d’utilisation pour continuer."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Acquista crediti di utilizzo per continuare."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "続けるには利用クレジットを購入してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "ទិញក្រេឌីតប្រើប្រាស់ ដើម្បីបន្ត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "계속하려면 사용량 크레딧을 구입하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Kjøp brukskreditter for å fortsette."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Kup kredyty na użycie, aby kontynuować."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Compre créditos de uso para continuar."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Чтобы продолжить, купите кредиты использования."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "ซื้อเครดิตการใช้งานเพื่อดำเนินการต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Devam etmek için kullanım kredisi satın alın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Щоб продовжити, купіть кредити використання."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "Mua tín dụng sử dụng để tiếp tục."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "购买用量点数以继续。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buy usage credits to keep going."
+            "state" : "translated",
+            "value" : "購買用量點數以繼續。"
           }
         }
       }

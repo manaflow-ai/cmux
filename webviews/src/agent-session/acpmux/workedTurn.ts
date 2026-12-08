@@ -165,7 +165,7 @@ const edit = (id: string, path: string, oldText: string, newText: string) => ({
 /// The prompt, the turn's edits and its summary, starting at `at`.
 export function workedTurnRows(at: number): AcpmuxRow[] {
   return [
-    { id: "worked-user", version: 1, at, kind: "user", text: "Add retries with backoff to the fetch helper" },
+    { id: "worked-user", version: 1, at, kind: "user", text: "Add retries with backoff to the fetch helper" }, // l10n-exempt: sample transcript for the gallery
     {
       id: "worked-activity",
       version: 1,

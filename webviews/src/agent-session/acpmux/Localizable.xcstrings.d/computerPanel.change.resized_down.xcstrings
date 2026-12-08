@@ -5,130 +5,130 @@
       "comment" : "Computer panel history.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Made smaller"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "صار أصغر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smanjeno"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gjort mindre"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verkleinert"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "Reducido"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "Réduit"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "Ridotto"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "小さくしました"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "បានធ្វើឱ្យតូចជាងមុន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "축소함"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "Gjort mindre"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "Zmniejszono"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "Reduzido"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "Уменьшено"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "ปรับให้เล็กลงแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "Küçültüldü"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "Зменшено"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "Đã thu nhỏ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "已调小"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Made smaller"
+            "state" : "translated",
+            "value" : "已調小"
           }
         }
       }

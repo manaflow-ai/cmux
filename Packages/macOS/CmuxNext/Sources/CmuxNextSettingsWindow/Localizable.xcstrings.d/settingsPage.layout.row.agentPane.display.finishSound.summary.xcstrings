@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.display.finishSound.summary" : {
+      "comment" : "Settings > chat > Activity and Alerts: the one-line description under the 'Play sound when finished' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Play a subtle chime when a long turn ends, checks pass, or a PR merges."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يشغّل نغمة خفيفة عند انتهاء دور طويل أو نجاح الفحوص أو دمج طلب دمج."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pušta diskretan zvuk kada se dugi potez završi, provjere prođu ili se PR spoji."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afspiller en diskret lyd, når en lang tur slutter, tjek består eller en PR flettes."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dezenter Ton, wenn ein langer Durchgang endet, Prüfungen bestehen oder ein PR gemergt wird."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suena un aviso sutil cuando termina un turno largo, pasan las comprobaciones o se fusiona un PR."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Léger carillon à la fin d’un long tour, quand les vérifications passent ou qu’une PR est fusionnée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riproduce un leggero suono quando termina un turno lungo, passano i controlli o una PR viene unita."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長いターンが終わったとき、チェックに合格したとき、PR がマージされたときに控えめな音を鳴らします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ចាក់សំឡេងស្រាល នៅពេលវេនវែងបញ្ចប់ ការពិនិត្យជាប់ ឬ PR ត្រូវបានបញ្ចូល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "긴 턴이 끝나거나 검사를 통과하거나 PR이 병합되면 은은한 알림음을 재생합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spiller en diskret lyd når en lang runde slutter, kontroller består eller en PR flettes."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cichy dźwięk po zakończeniu długiej tury, zaliczeniu testów lub scaleniu PR."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toca um aviso sutil quando um turno longo termina, verificações passam ou um PR é mesclado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тихий сигнал, когда завершается долгий ход, проходят проверки или сливается PR."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เล่นเสียงเบาๆ เมื่อรอบที่ยาวจบลง การตรวจสอบผ่าน หรือ PR ถูกผสาน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uzun bir tur bittiğinde, denetimler geçtiğinde veya bir PR birleştirildiğinde hafif bir ses çalar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тихий сигнал, коли завершується довгий хід, проходять перевірки або зливається PR."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phát tiếng chuông nhẹ khi một lượt dài kết thúc, kiểm tra đạt hoặc PR được hợp nhất."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "长回合结束、检查通过或 PR 合并时播放轻柔提示音。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長回合結束、檢查通過或 PR 合併時播放輕柔提示音。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

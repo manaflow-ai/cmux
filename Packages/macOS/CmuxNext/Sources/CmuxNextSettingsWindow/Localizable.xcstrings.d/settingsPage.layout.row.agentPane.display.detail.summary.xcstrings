@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agentPane.display.detail.summary" : {
+      "comment" : "Settings > chat > Display and Layout: the one-line description under the 'Chat detail' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose how much detail chats show: messages only, tool rows, thoughts, or full outputs."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر مقدار التفاصيل في المحادثات: الرسائل فقط، أو صفوف الأدوات، أو الأفكار، أو المخرجات الكاملة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite koliko detalja chat prikazuje: samo poruke, redove alata, razmišljanja ili cijeli izlaz."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, hvor meget chats viser: kun beskeder, værktøjsrækker, tanker eller fuldt output."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie viel Chats zeigen: nur Nachrichten, Werkzeugzeilen, Gedanken oder vollständige Ausgaben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige cuánto detalle ves: solo mensajes, filas de herramientas, razonamientos o salidas completas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez le niveau de détail : messages seuls, lignes d’outils, réflexions ou sorties complètes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli quanto dettaglio vedere: solo messaggi, righe strumenti, ragionamenti o output completi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットにどこまで表示するかを選びます：メッセージのみ、ツールの行、思考、出力全体。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសកម្រិតលម្អិតដែលការជជែកបង្ហាញ៖ តែសារ ជួរឧបករណ៍ គំនិត ឬលទ្ធផលពេញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅에 표시할 세부 정보를 선택합니다: 메시지만, 도구 행, 생각, 전체 출력."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg hvor mye chatter viser: bare meldinger, verktøyrader, tanker eller hele utdata."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, ile pokazują czaty: same wiadomości, wiersze narzędzi, przemyślenia lub pełne wyniki."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha quanto detalhe ver: só mensagens, linhas de ferramentas, raciocínios ou saídas completas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Что показывать в чатах: только сообщения, строки инструментов, размышления или полный вывод."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกระดับรายละเอียดของแชท: เฉพาะข้อความ แถวเครื่องมือ ความคิด หรือเอาต์พุตทั้งหมด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ne kadar ayrıntı görüneceğini seçin: yalnız iletiler, araç satırları, düşünceler ya da tam çıktı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Що показувати в чатах: лише повідомлення, рядки інструментів, міркування чи повний вивід."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn mức chi tiết hiển thị: chỉ tin nhắn, hàng công cụ, suy nghĩ hoặc toàn bộ đầu ra."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择聊天显示的详细程度：仅消息、工具行、思考过程或完整输出。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇聊天顯示的詳細程度：僅訊息、工具列、思考過程或完整輸出。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

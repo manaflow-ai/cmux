@@ -5,130 +5,130 @@
       "comment" : "Computer panel sleep row, kept awake until a clock time.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Keep awake until {time}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يبقى نشطًا حتى {time}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ostaje budan do {time}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold vågen indtil {time}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wach halten bis {time}"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "Mantener activo hasta las {time}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "Rester actif jusqu’à {time}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "Mantieni attivo fino alle {time}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "{time} までスリープしない"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "រក្សាឱ្យភ្ញាក់រហូតដល់ {time}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "{time}까지 깨어 있음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "Hold våken til {time}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "Nie usypiaj do {time}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "Manter ativo até {time}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "Не засыпать до {time}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "ไม่พักเครื่องจนถึง {time}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "{time} saatine kadar uyanık tut"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "Не засинати до {time}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "Giữ thức đến {time}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "保持唤醒至 {time}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep awake until {time}"
+            "state" : "translated",
+            "value" : "保持喚醒至 {time}"
           }
         }
       }

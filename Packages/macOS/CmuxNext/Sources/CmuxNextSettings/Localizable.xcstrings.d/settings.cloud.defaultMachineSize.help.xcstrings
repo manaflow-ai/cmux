@@ -13,122 +13,122 @@
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "الحجم الافتراضي لأجهزة Cloud الجديدة والأجهزة الاحتياطية المُجهّزة مسبقًا. تتطلب الأحجام الأكبر خطة Pro أو Max."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "Zadana veličina za nove Cloud mašine i unaprijed pripremljene rezervne. Veće veličine zahtijevaju Pro ili Max."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "Standardstørrelsen for nye Cloud-maskiner og forvarmede reserver. Større størrelser kræver Pro eller Max."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "Die Standardgröße für neue Cloud-Maschinen und vorgewärmte Reserven. Größere Varianten erfordern Pro oder Max."
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "El tamaño predeterminado de las nuevas máquinas de Cloud y de las de reserva precalentadas. Los tamaños mayores requieren Pro o Max."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "La taille par défaut des nouvelles machines Cloud et des machines de réserve préchauffées. Les tailles supérieures nécessitent Pro ou Max."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "La dimensione predefinita per le nuove macchine Cloud e per quelle di riserva pre-avviate. Le dimensioni maggiori richiedono Pro o Max."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "新しい Cloud マシンと事前に起動しておく予備マシンのデフォルトサイズです。大きいサイズには Pro または Max が必要です。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "ទំហំលំនាំដើមសម្រាប់ម៉ាស៊ីន Cloud ថ្មី និងម៉ាស៊ីនបម្រុងដែលរៀបចំជាមុន។ ទំហំធំជាងនេះត្រូវការ Pro ឬ Max។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "새 Cloud 머신과 미리 준비해 두는 예비 머신의 기본 크기입니다. 더 큰 크기는 Pro 또는 Max가 필요합니다."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "Standardstørrelsen for nye Cloud-maskiner og forhåndsstartede reserver. Større størrelser krever Pro eller Max."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "Domyślny rozmiar nowych maszyn Cloud i wstępnie uruchomionych maszyn zapasowych. Większe rozmiary wymagają planu Pro lub Max."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "O tamanho padrão para novas máquinas Cloud e reservas pré-aquecidas. Tamanhos maiores exigem Pro ou Max."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "Размер по умолчанию для новых машин Cloud и заранее подготовленных резервных. Для бо́льших размеров нужен Pro или Max."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "ขนาดเริ่มต้นของเครื่อง Cloud ใหม่และเครื่องสำรองที่เตรียมไว้ล่วงหน้า ขนาดที่ใหญ่กว่าต้องใช้ Pro หรือ Max"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "Yeni Cloud makineleri ve önceden hazırlanan yedekler için varsayılan boyut. Daha büyük boyutlar Pro veya Max gerektirir."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "Типовий розмір для нових машин Cloud і заздалегідь підготовлених резервних. Для більших розмірів потрібен Pro або Max."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "Kích thước mặc định cho máy Cloud mới và máy dự phòng khởi động sẵn. Kích thước lớn hơn cần gói Pro hoặc Max."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "新 Cloud 机器和预热备用机器的默认规格。更大的规格需要 Pro 或 Max。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+            "state": "translated",
+            "value": "新 Cloud 機器和預熱備用機器的預設規格。更大的規格需要 Pro 或 Max。"
           }
         }
       }

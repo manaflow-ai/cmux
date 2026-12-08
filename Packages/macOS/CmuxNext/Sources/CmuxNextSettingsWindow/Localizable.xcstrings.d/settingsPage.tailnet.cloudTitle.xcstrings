@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "أجهزة Cloud على tailnet الخاصة بك"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Cloud mašine na vašem tailnetu"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Cloud-maskiner på dit tailnet"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Cloud-Maschinen in deinem Tailnet"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Máquinas de Cloud en tu tailnet"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Machines Cloud sur votre tailnet"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Macchine Cloud nella tua tailnet"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "tailnet 上の Cloud マシン"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីន Cloud នៅលើ tailnet របស់អ្នក"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "내 tailnet의 Cloud 머신"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Cloud-maskiner på tailnettet ditt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Maszyny Cloud w Twoim tailnecie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Máquinas Cloud na sua tailnet"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Машины Cloud в вашем tailnet"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "เครื่อง Cloud บน tailnet ของคุณ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Tailnet'inizdeki Cloud makineleri"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Машини Cloud у вашому tailnet"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "Máy Cloud trên tailnet của bạn"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "你的 tailnet 中的 Cloud 机器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "你的 tailnet 中的 Cloud 機器"
           }
         }
       }

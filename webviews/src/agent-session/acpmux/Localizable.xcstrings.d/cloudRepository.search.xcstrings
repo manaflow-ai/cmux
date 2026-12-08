@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Search repositories"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "البحث في المستودعات"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pretraži repozitorije"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Søg i repositories"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositorys durchsuchen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "Buscar repositorios"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "Rechercher des dépôts"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "Cerca repository"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "リポジトリを検索"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "ស្វែងរកឃ្លាំង"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "저장소 검색"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "Søk i repoer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "Szukaj repozytoriów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "Pesquisar repositórios"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "Поиск репозиториев"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "ค้นหาที่เก็บ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "Depolarda ara"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "Пошук репозиторіїв"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "Tìm kho"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "搜索仓库"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search repositories"
+            "state" : "translated",
+            "value" : "搜尋儲存庫"
           }
         }
       }

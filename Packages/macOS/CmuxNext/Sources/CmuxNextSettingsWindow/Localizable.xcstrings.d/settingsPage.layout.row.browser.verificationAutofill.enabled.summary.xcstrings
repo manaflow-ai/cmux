@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.verificationAutofill.enabled.summary" : {
+      "comment" : "Settings > browser > Passwords and Autofill: the one-line description under the 'Fill email verification codes' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offer one-click autofill for verification codes sent to your email."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض تعبئة رموز التحقق المرسلة إلى بريدك بنقرة واحدة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nudi popunjavanje jednim klikom za kodove poslane na vašu e-poštu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilbyder udfyldning med ét klik af bekræftelseskoder sendt til din e-mail."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bietet das Ausfüllen per Klick für per E-Mail gesendete Bestätigungscodes an."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ofrece rellenar con un clic los códigos de verificación enviados a tu correo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Propose de remplir en un clic les codes de vérification envoyés par e-mail."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Propone di compilare con un clic i codici di verifica inviati alla tua email."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メールに届いた確認コードを、ワンクリックで自動入力できるようにします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្តល់ការបំពេញស្វ័យប្រវត្តិមួយចុចសម្រាប់លេខកូដផ្ទៀងផ្ទាត់ដែលផ្ញើទៅអ៊ីមែលរបស់អ្នក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이메일로 받은 인증 코드를 한 번의 클릭으로 자동 완성합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilbyr utfylling med ett klikk for bekreftelseskoder sendt til e-posten din."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proponuje wstawienie jednym kliknięciem kodów wysłanych na e-mail."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oferece preenchimento com um clique para códigos enviados ao seu e-mail."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Предлагает вставить в один щелчок коды, пришедшие на почту."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เสนอการกรอกอัตโนมัติในคลิกเดียวสำหรับรหัสยืนยันที่ส่งไปยังอีเมลของคุณ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "E-postanıza gelen doğrulama kodları için tek tıkla otomatik doldurma sunar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропонує вставити одним клацанням коди, що надійшли на пошту."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép tự điền bằng một lần nhấp mã xác minh gửi tới email."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为发送到你邮箱的验证码提供一键自动填充。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為傳送到你信箱的驗證碼提供一鍵自動填寫。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

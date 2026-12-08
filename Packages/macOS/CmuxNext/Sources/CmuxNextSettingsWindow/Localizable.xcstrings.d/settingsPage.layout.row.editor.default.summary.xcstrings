@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.editor.default.summary" : {
+      "comment" : "Settings > editor > External Editor: the one-line description under the 'Open in editor' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default external app used when opening a file or project folder."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التطبيق الخارجي الافتراضي لفتح ملف أو مجلد مشروع."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zadana vanjska aplikacija za otvaranje datoteke ili mape projekta."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standardapp til at åbne en fil eller projektmappe."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard-App zum Öffnen einer Datei oder eines Projektordners."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App externa predeterminada para abrir un archivo o una carpeta de proyecto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App externe utilisée par défaut pour ouvrir un fichier ou un dossier de projet."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App esterna predefinita per aprire un file o una cartella di progetto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルやプロジェクトフォルダを開くときに使う、標準の外部アプリ。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កម្មវិធីខាងក្រៅលំនាំដើមសម្រាប់បើកឯកសារ ឬថតគម្រោង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일이나 프로젝트 폴더를 열 때 사용하는 기본 외부 앱입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard ekstern app for å åpne en fil eller prosjektmappe."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Domyślna aplikacja zewnętrzna do otwierania pliku lub folderu projektu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App externo padrão para abrir um arquivo ou pasta de projeto."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Внешнее приложение по умолчанию для открытия файла или папки проекта."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แอปภายนอกเริ่มต้นที่ใช้เปิดไฟล์หรือโฟลเดอร์โปรเจกต์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir dosyayı veya proje klasörünü açarken kullanılan varsayılan harici uygulama."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Типова зовнішня програма для відкриття файлу чи папки проєкту."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ứng dụng ngoài mặc định để mở tệp hoặc thư mục dự án."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开文件或项目文件夹时使用的默认外部应用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開檔案或專案資料夾時使用的預設外部 App。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

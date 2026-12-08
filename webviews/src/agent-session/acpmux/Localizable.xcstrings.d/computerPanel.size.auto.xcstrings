@@ -5,130 +5,130 @@
       "comment" : "Computer panel size row, size chosen automatically.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auto · now {shape}, grows as it works"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تلقائي · الآن {shape}، ويكبر أثناء العمل"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatski · sada {shape}, raste dok radi"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk · nu {shape}, vokser mens den arbejder"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch · jetzt {shape}, wächst bei Bedarf"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "Automático · ahora {shape}, crece mientras trabaja"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "Automatique · actuellement {shape}, grandit selon le travail"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "Automatica · ora {shape}, cresce mentre lavora"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "自動 · 現在 {shape}、作業に応じて拡大"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "ស្វ័យប្រវត្តិ · ឥឡូវ {shape} ធំឡើងពេលធ្វើការ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "자동 · 현재 {shape}, 작업에 따라 커짐"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "Automatisk · nå {shape}, vokser mens den jobber"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "Automatycznie · teraz {shape}, rośnie w trakcie pracy"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "Automático · agora {shape}, cresce conforme trabalha"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "Авто · сейчас {shape}, растёт по ходу работы"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "อัตโนมัติ · ตอนนี้ {shape} ขยายขึ้นตามงาน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "Otomatik · şu an {shape}, çalıştıkça büyür"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "Авто · зараз {shape}, зростає під час роботи"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "Tự động · hiện {shape}, tăng dần khi làm việc"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "自动 · 当前 {shape}，随工作增大"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto · now {shape}, grows as it works"
+            "state" : "translated",
+            "value" : "自動 · 目前 {shape}，隨工作增大"
           }
         }
       }

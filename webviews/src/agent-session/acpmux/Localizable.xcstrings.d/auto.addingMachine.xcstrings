@@ -5,130 +5,130 @@
       "comment" : "Agent chat: the Auto line while the daemon is adding a machine after an over-cap admission.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auto is adding a machine"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto يضيف جهازًا"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto dodaje mašinu"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto tilføjer en maskine"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto fügt eine Maschine hinzu"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto está añadiendo una máquina"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto ajoute une machine"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto sta aggiungendo una macchina"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto がマシンを追加しています"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto កំពុងបន្ថែមម៉ាស៊ីន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto가 머신을 추가하는 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto legger til en maskin"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto dodaje maszynę"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "O Auto está adicionando uma máquina"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto добавляет машину"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto กำลังเพิ่มเครื่อง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto bir makine ekliyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto додає машину"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto đang thêm một máy"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto 正在添加机器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto is adding a machine"
+            "state" : "translated",
+            "value" : "Auto 正在加入機器"
           }
         }
       }

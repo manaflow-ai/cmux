@@ -1401,7 +1401,7 @@ export function drawPaneComposer({
                       .filter(Boolean)
                       .slice(0, 40) ?? [];
                   const question = [
-                    guest.question || "Review this chat and its current working changes.",
+                    guest.question || "Review this chat and its current working changes.", // l10n-exempt: sent to the agent
                     changedFiles.length > 0 ? `Current changed files: ${changedFiles.join(", ")}` : undefined,
                   ]
                     .filter(Boolean)

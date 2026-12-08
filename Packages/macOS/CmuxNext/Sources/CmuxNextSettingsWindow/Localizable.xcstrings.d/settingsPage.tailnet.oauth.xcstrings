@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "سر عميل OAuth"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "Tajna OAuth klijenta"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "OAuth-klienthemmelighed"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "OAuth-Client-Secret"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "Secreto de cliente de OAuth"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "Secret client OAuth"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "Segreto client OAuth"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "OAuth クライアントシークレット"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "OAuth client secret"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "OAuth 클라이언트 시크릿"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "OAuth-klienthemmelighet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "Sekret klienta OAuth"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "Segredo do cliente OAuth"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "Секрет клиента OAuth"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "OAuth client secret"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "OAuth istemci gizli anahtarı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "Секрет клієнта OAuth"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "OAuth client secret"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "OAuth 客户端密钥"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "OAuth client secret"
+            "state" : "translated",
+            "value" : "OAuth 用戶端密鑰"
           }
         }
       }

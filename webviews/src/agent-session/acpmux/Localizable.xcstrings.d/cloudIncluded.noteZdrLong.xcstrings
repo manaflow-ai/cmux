@@ -5,52 +5,52 @@
       "comment" : "Tooltip of the short note beside an included model in the Cloud model picker: the plan covers it and the provider keeps no prompts.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Included with your plan · zero data retention"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مضمّن في خطتك · عدم الاحتفاظ بالبيانات"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uključeno u vaš plan · bez zadržavanja podataka"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inkluderet i dit abonnement · ingen datalagring"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In deinem Tarif enthalten · keine Datenspeicherung"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "Incluido en tu plan · sin retención de datos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "Inclus dans votre forfait · aucune conservation des données"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "Incluso nel tuo piano · nessuna conservazione dei dati"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "រួមបញ្ចូលក្នុងគម្រោង · មិនរក្សាទុកទិន្នន័យ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "요금제에 포함 · 데이터 보존 안 함"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "Inkludert i abonnementet · ingen datalagring"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "W ramach planu · brak przechowywania danych"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "Incluído no seu plano · retenção zero de dados"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "Входит в тариф · без хранения данных"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "รวมอยู่ในแพ็กเกจ · ไม่เก็บรักษาข้อมูล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "Planınıza dahil · sıfır veri saklama"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "Входить у тариф · без зберігання даних"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "Có trong gói · không lưu giữ dữ liệu"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "包含在套餐中 · 零数据保留"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan · zero data retention"
+            "state" : "translated",
+            "value" : "包含在方案中 · 零資料保留"
           }
         }
       }

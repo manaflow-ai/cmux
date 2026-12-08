@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudStartup.copyInstead.noRemote" : {
+      "comment" : "Cloud start checklist, clone row: the folder is copied, not cloned, and why",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copying the folder instead, because its repository has no remote to clone from"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يجري نسخ المجلد بدلًا من ذلك لأن مستودعه لا يحتوي على مصدر بعيد للاستنساخ منه"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umjesto toga se kopira mapa jer njen repozitorij nema udaljeni izvor za kloniranje"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopierer mappen i stedet, fordi dens repository ikke har et remote at klone fra"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stattdessen wird der Ordner kopiert, da sein Repository kein Remote zum Klonen hat"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se copiará la carpeta en su lugar porque su repositorio no tiene un remoto desde el que clonar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copie du dossier à la place, car son dépôt n’a aucun distant à cloner"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viene copiata la cartella perché il suo repository non ha un remote da cui clonare"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リポジトリにクローン元のリモートがないため、代わりにフォルダをコピーしています"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំពុងចម្លងថតជំនួសវិញ ព្រោះឃ្លាំងរបស់វាគ្មាន remote សម្រាប់ clone"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장소에 복제할 원격이 없으므로 대신 폴더를 복사하는 중"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopierer mappen i stedet, fordi repoet ikke har noe fjernlager å klone fra"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zamiast tego kopiowany jest folder, bo jego repozytorium nie ma zdalnego źródła do sklonowania"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiando a pasta, pois o repositório dela não tem um remoto para clonar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вместо этого копируется папка: у репозитория нет удалённого источника для клонирования"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กำลังคัดลอกโฟลเดอร์แทน เพราะที่เก็บไม่มีรีโมตให้โคลน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deposunda klonlanacak bir uzak depo olmadığı için klasör kopyalanıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Натомість копіюється папка: у репозиторію немає віддаленого джерела для клонування"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang sao chép thư mục thay thế vì kho không có remote để clone"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仓库没有可克隆的远程，改为复制文件夹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存庫沒有可複製的遠端，改為拷貝資料夾"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

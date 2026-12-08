@@ -252,7 +252,7 @@ export function CloudRepositoryPicker({
     if (next < 0 || next >= setSize) return false;
     flushSync(() => setFocusedIndex(next));
     const row = document.getElementById(listId)?.querySelector<HTMLElement>(`[aria-posinset="${next + 1}"] button`);
-    return focusRoute(row, "person", "Tab to the next repository");
+    return focusRoute(row, "person", "Tab to the next repository"); // l10n-exempt: focus-route reason for the log
   };
   const [connectUrl, setConnectUrl] = useState<string>();
   const [replySetup, setReplySetup] = useState<GitHubCloudSetupState | undefined>(githubSetup);

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.searchEngine.summary" : {
+      "comment" : "Settings > browser > Address Bar and Navigation: the one-line description under the 'Search engine' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default search provider for address bar queries and suggestions."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "موفّر البحث الافتراضي لاستعلامات شريط العنوان واقتراحاته."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zadani pretraživač za adresnu traku i prijedloge."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standardsøgetjeneste til adresselinjen og forslag."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standardsuchanbieter für Suchen und Vorschläge in der Adressleiste."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proveedor de búsqueda predeterminado para la barra de direcciones y sus sugerencias."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fournisseur de recherche par défaut pour la barre d’adresse et ses suggestions."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fornitore di ricerca predefinito per la barra degli indirizzi e i suggerimenti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アドレスバーでの検索と候補に使う標準の検索プロバイダ。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អ្នកផ្តល់ការស្វែងរកលំនាំដើមសម្រាប់របារអាសយដ្ឋាន និងការណែនាំ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주소 막대 검색과 제안에 쓰이는 기본 검색 제공자입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard søkeleverandør for adresselinjen og forslag."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Domyślny dostawca wyszukiwania dla paska adresu i podpowiedzi."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provedor de busca padrão para a barra de endereço e sugestões."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поисковая система по умолчанию для адресной строки и подсказок."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ผู้ให้บริการค้นหาเริ่มต้นสำหรับการค้นหาและคำแนะนำในแถบที่อยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adres çubuğu sorguları ve önerileri için varsayılan arama sağlayıcısı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Типова пошукова система для адресного рядка й підказок."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhà cung cấp tìm kiếm mặc định cho thanh địa chỉ và gợi ý."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "地址栏搜索和建议使用的默认搜索服务。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "網址列搜尋和建議使用的預設搜尋服務。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

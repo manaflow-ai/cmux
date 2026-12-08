@@ -5,130 +5,130 @@
       "comment" : "Survives table column: running programs and their memory.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Running processes"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "العمليات الجارية"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokrenuti procesi"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kørende processer"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laufende Prozesse"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "Procesos en ejecución"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "Processus en cours"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "Processi in esecuzione"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "実行中のプロセス"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "ដំណើរការដែលកំពុងរត់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "실행 중인 프로세스"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "Kjørende prosesser"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "Uruchomione procesy"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "Processos em execução"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "Запущенные процессы"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "โปรเซสที่กำลังทำงาน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "Çalışan işlemler"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "Запущені процеси"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "Tiến trình đang chạy"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "正在运行的进程"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Running processes"
+            "state" : "translated",
+            "value" : "正在執行的程序"
           }
         }
       }

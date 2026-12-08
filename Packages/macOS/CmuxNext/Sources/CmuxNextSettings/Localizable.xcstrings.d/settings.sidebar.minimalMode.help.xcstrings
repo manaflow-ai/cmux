@@ -10,124 +10,124 @@
             "value" : "Hides the chosen sections until the pointer is over the sidebar."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُخفي الأقسام المختارة حتى يمر المؤشر فوق الشريط الجانبي."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriva odabrane odjeljke dok pokazivač ne pređe preko bočne trake."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skjuler de valgte sektioner, indtil markøren er over indholdsoversigten."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blendet die gewählten Bereiche aus, bis der Zeiger über der Seitenleiste ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oculta las secciones elegidas hasta que el puntero pasa por la barra lateral."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masque les sections choisies jusqu’à ce que le pointeur survole la barre latérale."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nasconde le sezioni scelte finché il puntatore non è sulla barra laterale."
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "ポインタがサイドバーに乗るまで、選んだセクションを隠します。"
           }
         },
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
-          }
-        },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "លាក់ផ្នែកដែលបានជ្រើស រហូតដល់ទស្សន៍ទ្រនិចនៅលើរបារចំហៀង។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "포인터가 사이드바 위에 올 때까지 선택한 섹션을 숨깁니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Skjuler de valgte delene til pekeren er over sidepanelet."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Ukrywa wybrane sekcje, dopóki wskaźnik nie znajdzie się nad paskiem bocznym."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Oculta as seções escolhidas até o ponteiro passar sobre a barra lateral."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Скрывает выбранные разделы, пока указатель не окажется над боковой панелью."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "ซ่อนส่วนที่เลือกไว้จนกว่าตัวชี้จะอยู่เหนือแถบด้านข้าง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Seçilen bölümleri, işaretçi kenar çubuğunun üzerine gelene kadar gizler."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Приховує вибрані розділи, доки вказівник не опиниться над бічною панеллю."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Ẩn các mục đã chọn cho đến khi con trỏ ở trên thanh bên."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "隐藏所选部分，直到指针移到边栏上。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "隱藏所選區塊，直到指標移到側邊欄上。"
           }
         }
       }

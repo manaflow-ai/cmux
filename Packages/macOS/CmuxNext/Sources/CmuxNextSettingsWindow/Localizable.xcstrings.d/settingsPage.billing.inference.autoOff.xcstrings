@@ -5,52 +5,52 @@
       "comment" : "Billing: auto top-up is off.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auto top-up is off"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة الشحن التلقائية متوقفة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatska dopuna je isključena"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk optankning er slået fra"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisches Aufladen ist aus"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "La recarga automática está desactivada"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "Le rechargement automatique est désactivé"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "La ricarica automatica è disattivata"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "ការបញ្ចូលទឹកប្រាក់ស្វ័យប្រវត្តិត្រូវបានបិទ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "자동 충전 꺼짐"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "Automatisk påfylling er av"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "Automatyczne doładowanie jest wyłączone"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "A recarga automática está desativada"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "Автопополнение выключено"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "การเติมเงินอัตโนมัติปิดอยู่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "Otomatik yükleme kapalı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "Автопоповнення вимкнено"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "Tự động nạp đang tắt"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "自动充值已关闭"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Auto top-up is off"
+            "state" : "translated",
+            "value" : "自動儲值已關閉"
           }
         }
       }

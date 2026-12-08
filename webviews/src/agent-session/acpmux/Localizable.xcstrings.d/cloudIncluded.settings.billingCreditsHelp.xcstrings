@@ -5,52 +5,52 @@
       "comment" : "Settings > Accounts > Billing: under the credits label, what credits are for.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Used for machine time or model usage past what your plan includes."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُستخدم لوقت الجهاز أو استخدام النماذج بما يتجاوز ما تتضمنه خطتك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koriste se za vrijeme mašine ili upotrebu modela iznad onoga što vaš plan uključuje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruges til maskintid eller modelforbrug ud over det, dit abonnement inkluderer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für Maschinenzeit oder Modellnutzung über das hinaus, was dein Tarif enthält."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "Se usan para tiempo de máquina o uso de modelos más allá de lo que incluye tu plan."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "Utilisés pour le temps machine ou l’utilisation des modèles au-delà de ce qu’inclut votre forfait."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "Usati per il tempo macchina o l’utilizzo dei modelli oltre quanto incluso nel piano."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "ប្រើសម្រាប់ពេលម៉ាស៊ីន ឬការប្រើម៉ូដែលលើសពីអ្វីដែលគម្រោងរបស់អ្នករួមបញ្ចូល។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "요금제에 포함된 양을 넘는 머신 시간이나 모델 사용량에 쓰입니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "Brukes til maskintid eller modellbruk utover det abonnementet inkluderer."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "Używane na czas maszyny lub użycie modeli ponad to, co obejmuje plan."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "Usados para tempo de máquina ou uso de modelos além do que seu plano inclui."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "Расходуются на машинное время или использование моделей сверх тарифа."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "ใช้สำหรับเวลาเครื่องหรือการใช้โมเดลที่เกินจากแพ็กเกจ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "Planınızın kapsamını aşan makine süresi veya model kullanımı için kullanılır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "Витрачаються на машинний час або використання моделей понад тариф."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "Dùng cho thời gian máy hoặc mức dùng mô hình vượt quá gói."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "用于超出套餐范围的机器时间或模型用量。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used for machine time or model usage past what your plan includes."
+            "state" : "translated",
+            "value" : "用於超出方案範圍的機器時間或模型用量。"
           }
         }
       }

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.focusRing.showWhenSinglePane.summary" : {
+      "comment" : "Settings > tabs > Focus and Style: the one-line description under the 'Show with one pane' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep the focus ring visible even when a workspace has only one pane."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يبقي حلقة التركيز ظاهرة حتى إذا كانت مساحة العمل تحتوي على جزء واحد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prsten fokusa ostaje vidljiv i kada radni prostor ima samo jedno okno."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behold fokusringen synlig, selv når arbejdsområdet kun har én rude."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fokusring auch anzeigen, wenn ein Arbeitsbereich nur einen Bereich hat."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantiene visible el anillo de foco aunque el espacio tenga un solo panel."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garde le contour de focus même si l’espace n’a qu’un volet."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantiene visibile l’anello di focus anche se l’area ha un solo riquadro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ワークスペースのペインが1つだけでも、フォーカスリングを表示したままにします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រក្សារង្វង់ផ្ដោតឱ្យមើលឃើញ ទោះកន្លែងធ្វើការមានផ្ទាំងតែមួយ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업 공간에 패인이 하나뿐이어도 포커스 링을 계속 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behold fokusringen synlig selv når arbeidsområdet bare har én rute."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pierścień fokusu jest widoczny, nawet gdy obszar ma jeden panel."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantém o anel de foco visível mesmo com um só painel no espaço."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кольцо фокуса видно, даже если в пространстве одна панель."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คงวงโฟกัสไว้แม้เวิร์กสเปซจะมีบานหน้าต่างเดียว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalışma alanında tek bölme olsa bile odak halkasını görünür tutar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кільце фокуса видно, навіть якщо в просторі одна панель."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giữ vòng tiêu điểm hiển thị ngay cả khi không gian làm việc chỉ có một ngăn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "即使工作区只有一个窗格，也保持显示焦点环。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "即使工作區只有一個窗格，也保持顯示焦點環。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

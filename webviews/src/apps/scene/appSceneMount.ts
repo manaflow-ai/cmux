@@ -36,7 +36,7 @@ export class AppSceneMount {
     this.active = true;
     const lifetime = ++this.lifetime;
     if (!this.client) {
-      this.store.setStatus("failed", "No app host on this page");
+      this.store.setStatus("failed", "No app host on this page"); // l10n-exempt: raw failure reason; SceneFailure shows a localized title and this only as Details
       return;
     }
     void this.mount(this.client, lifetime);
@@ -78,6 +78,7 @@ export class AppSceneMount {
         context: this.context,
       });
       if (typeof result?.mount_id !== "string" || !result.mount_id) {
+        // l10n-exempt: raw failure reason; SceneFailure shows a localized title and this only as Details
         if (this.live(lifetime)) this.store.setStatus("failed", "The app host answered with no mount");
         return;
       }

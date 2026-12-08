@@ -11,11 +11,13 @@ import { FileSidebar, type CreateTarget } from "./FileSidebar";
 import { FilesToolbar } from "./FilesToolbar";
 import { MarkdownFilePane, type ReadingPrefs } from "./MarkdownFilePane";
 import { MonacoFilePane } from "./MonacoFilePane";
+import { FilesStringsContext, useFilesStrings } from "./filesStrings";
 import type { ActiveFileState, FilesStore, SearchHit } from "./store";
 import { formatByteSize, isImagePath, isMarkdownPath } from "./types";
 
 function ImageViewerPane({ file, onOpenTab }: { file: ActiveFileState; onOpenTab(): void }) {
   const [zoom, setZoom] = useState(1);
+  const strings = useFilesStrings();
   const src = file.dataUrl;
 
   if (!src) {
@@ -23,9 +25,9 @@ function ImageViewerPane({ file, onOpenTab }: { file: ActiveFileState; onOpenTab
       <div className="fv-binary">
         <FileIcon path={file.name} />
         <strong>{file.name}</strong>
-        <span>Image preview · {formatByteSize(file.size)}</span>
+        <span>{strings.format("files.image.preview", formatByteSize(file.size))}</span>
         <button type="button" className="fv-btn" onClick={onOpenTab}>
-          Open in Tab
+          {strings.t("files.action.openInTab")}
         </button>
       </div>
     );
@@ -42,11 +44,11 @@ function ImageViewerPane({ file, onOpenTab }: { file: ActiveFileState; onOpenTab
           draggable={false}
         />
       </div>
-      <div className="fv-image-pill" role="toolbar" aria-label="Image zoom">
+      <div className="fv-image-pill" role="toolbar" aria-label={strings.t("files.image.zoom")}>
         <button
           type="button"
           className="fv-image-pill-btn"
-          aria-label="Zoom out"
+          aria-label={strings.t("files.image.zoomOut")}
           onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.25).toFixed(2))))}
         >
           <ZoomOutIcon />
@@ -54,13 +56,13 @@ function ImageViewerPane({ file, onOpenTab }: { file: ActiveFileState; onOpenTab
         <button
           type="button"
           className="fv-image-pill-btn"
-          aria-label="Zoom in"
+          aria-label={strings.t("files.image.zoomIn")}
           onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
         >
           <ZoomInIcon />
         </button>
         <button type="button" className="fv-image-pill-fit" onClick={() => setZoom(1)}>
-          {zoom === 1 ? "Fit (100%)" : `${Math.round(zoom * 100)}%`}
+          {zoom === 1 ? strings.t("files.image.fit") : `${Math.round(zoom * 100)}%`}
         </button>
       </div>
     </div>
@@ -86,22 +88,21 @@ function FileStageViewer({
   onSave(): void;
   onOpenTab(): void;
 }) {
-  if (file.loading) return <div className="fv-empty-pane">Loading {file.name}…</div>;
+  const strings = useFilesStrings();
+  if (file.loading) return <div className="fv-empty-pane">{strings.format("files.stage.loadingFile", file.name)}</div>;
   if (file.error) return <div className="fv-empty-pane is-error">{file.error}</div>;
   if (isImagePath(file.path) && (file.dataUrl || file.binary)) {
     return <ImageViewerPane key={file.path} file={file} onOpenTab={onOpenTab} />;
   }
   if (file.binary) {
-    const label = file.readOnlyReason === "too_large" ? "Large file" : "Binary file";
+    const label = file.readOnlyReason === "too_large" ? "files.stage.large" : "files.stage.binary";
     return (
       <div className="fv-binary">
         <FileIcon path={file.name} />
         <strong>{file.name}</strong>
-        <span>
-          {label} · {formatByteSize(file.size)}
-        </span>
+        <span>{strings.format(label, formatByteSize(file.size))}</span>
         <button type="button" className="fv-btn" onClick={onOpenTab}>
-          Open in Tab
+          {strings.t("files.action.openInTab")}
         </button>
       </div>
     );
@@ -228,7 +229,16 @@ function useFilesSearch(
   };
 }
 
+/** The Files page; its components read `strings` from FilesStringsContext. */
 export function FilesPage({ store, strings }: { store: FilesStore; strings: Strings }) {
+  return (
+    <FilesStringsContext.Provider value={strings}>
+      <FilesPageBody store={store} strings={strings} />
+    </FilesStringsContext.Provider>
+  );
+}
+
+function FilesPageBody({ store, strings }: { store: FilesStore; strings: Strings }) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const {
     loaded,
@@ -387,7 +397,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
       />
 
       <div className="fv-workspace">
-        <section className="fv-stage" aria-label={activeFile ? activeFile.name : "Files home"}>
+        <section className="fv-stage" aria-label={activeFile ? activeFile.name : strings.t("files.stage.home")}>
           {activeFile ? (
             <FileStageViewer
               file={activeFile}
@@ -453,7 +463,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
         <div className="fv-notice-bar">
           <span>{snapshot.notice}</span>
           <button type="button" className="fv-notice-close" onClick={() => store.clearNotice()}>
-            Dismiss
+            {strings.t("files.notice.dismiss")}
           </button>
         </div>
       ) : null}

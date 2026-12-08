@@ -19,8 +19,8 @@ export type StreamOptions = {
 };
 
 const SAMPLE = [
-  "Here is what I found after reading the transcript code and the pacing module. ",
-  "The reply streams in small deltas, and each one used to re-render the whole message.\n\n",
+  "Here is what I found after reading the transcript code and the pacing module. ", // l10n-exempt: debug sample text
+  "The reply streams in small deltas, and each one used to re-render the whole message.\n\n", // l10n-exempt: debug sample text
   "- The model keeps one row per message segment.\n- Tool calls split a message into segments.\n",
   "- The height estimate re-lexes the row's Markdown.\n\n",
   "```ts\nfunction reveal(text: string, now: number) {\n  return text.slice(0, shown(now));\n}\n```\n\n",

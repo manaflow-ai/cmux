@@ -5,52 +5,52 @@
       "comment" : "On a Cloud limit card: the limit is the whole team's, not only this person's.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Shared by your team."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مشترك مع فريقك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dijeli se s vašim timom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deles med dit team."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit deinem Team geteilt."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "Compartido con tu equipo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "Partagé avec votre équipe."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "Condiviso con il team."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "ចែករំលែកដោយក្រុមរបស់អ្នក។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "팀과 공유됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "Delt med teamet ditt."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "Wspólne dla zespołu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "Compartilhado pela sua equipe."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "Общее для команды."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "ใช้ร่วมกันในทีม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "Ekibinizle paylaşılır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "Спільне для команди."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "Dùng chung với nhóm."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "由你的团队共享。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Shared by your team."
+            "state" : "translated",
+            "value" : "由你的團隊共享。"
           }
         }
       }

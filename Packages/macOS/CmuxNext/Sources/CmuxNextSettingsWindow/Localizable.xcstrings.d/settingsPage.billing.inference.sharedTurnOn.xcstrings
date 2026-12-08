@@ -5,6 +5,12 @@
       "comment" : "Billing: a button that opens Settings > Cloud, where the Zero data retention switch is.",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Cloud Settings"
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
@@ -13,26 +19,20 @@
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "Otvori postavke za Cloud"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "Åbn Cloud-indstillinger"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cloud-Einstellungen öffnen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Cloud Settings"
           }
         },
         "es" : {
@@ -49,8 +49,8 @@
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "Apri le impostazioni di Cloud"
           }
         },
         "ja" : {
@@ -61,8 +61,8 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "បើកការកំណត់ Cloud"
           }
         },
         "ko" : {
@@ -73,50 +73,50 @@
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "Åpne Cloud-innstillinger"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "Otwórz ustawienia Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "Abrir ajustes do Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "Открыть настройки Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "เปิดการตั้งค่า Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "Cloud Ayarlarını Aç"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "Відкрити налаштування Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Cloud Settings"
+            "state" : "translated",
+            "value" : "Mở cài đặt Cloud"
           }
         },
         "zh-Hans" : {

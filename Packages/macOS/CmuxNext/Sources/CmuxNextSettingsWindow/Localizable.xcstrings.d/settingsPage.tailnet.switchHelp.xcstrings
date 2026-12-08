@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "الجهاز موجود بالفعل على tailnet أخرى. أضف tailnet الخاصة بك كملف تعريف ثانٍ."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "Mašina je već na drugom tailnetu. Dodajte svoj kao drugi profil."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "Maskinen er allerede på et andet tailnet. Tilføj dit som en ekstra profil."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "Die Maschine ist bereits in einem anderen Tailnet. Füge deins als zweites Profil hinzu."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "La máquina ya está en otro tailnet. Añade el tuyo como segundo perfil."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "La machine est déjà sur un autre tailnet. Ajoutez le vôtre comme second profil."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "La macchina è già in un’altra tailnet. Aggiungi la tua come secondo profilo."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "このマシンはすでに別の tailnet に参加しています。自分の tailnet を 2 つ目のプロファイルとして追加してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីននេះនៅលើ tailnet ផ្សេងរួចហើយ។ សូមបន្ថែម tailnet របស់អ្នកជាប្រូហ្វាយទីពីរ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "이 머신은 이미 다른 tailnet에 있습니다. 내 tailnet을 두 번째 프로필로 추가하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "Maskinen er allerede på et annet tailnet. Legg til ditt som en ekstra profil."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "Maszyna jest już w innym tailnecie. Dodaj swój jako drugi profil."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "A máquina já está em outra tailnet. Adicione a sua como um segundo perfil."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "Машина уже находится в другом tailnet. Добавьте свой как второй профиль."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "เครื่องนี้อยู่ใน tailnet อื่นอยู่แล้ว เพิ่ม tailnet ของคุณเป็นโปรไฟล์ที่สอง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "Makine zaten başka bir tailnet'te. Kendinizinkini ikinci profil olarak ekleyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "Машина вже в іншому tailnet. Додайте свій як другий профіль."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "Máy này đã ở trên một tailnet khác. Hãy thêm tailnet của bạn làm hồ sơ thứ hai."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "这台机器已在另一个 tailnet 中。请将你的 tailnet 添加为第二个配置文件。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The machine is already on another tailnet. Add yours as a second profile."
+            "state" : "translated",
+            "value" : "這台機器已在另一個 tailnet 中。請將你的 tailnet 加入為第二個設定檔。"
           }
         }
       }

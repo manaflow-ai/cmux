@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.browser.enabled.summary" : {
+      "comment" : "Settings > browser > General: the one-line description under the 'Enable built-in browser' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open web links inside cmux instead of sending every link to your default browser."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتح روابط الويب داخل cmux بدلًا من إرسالها إلى متصفحك الافتراضي."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvarajte web linkove u cmuxu umjesto u zadanom pregledniku."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åbn weblinks i cmux i stedet for i din standardbrowser."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weblinks in cmux öffnen, statt jeden Link an den Standardbrowser zu senden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre los enlaces web en cmux en lugar de enviarlos a tu navegador predeterminado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrez les liens web dans cmux plutôt que dans votre navigateur par défaut."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri i link web in cmux invece di inviarli al browser predefinito."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web のリンクを標準のブラウザに送らず、cmux の中で開きます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បើកតំណគេហទំព័រក្នុង cmux ជំនួសឱ្យការផ្ញើទៅកម្មវិធីរុករកលំនាំដើម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "웹 링크를 기본 브라우저로 보내지 않고 cmux 안에서 엽니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpne nettlenker i cmux i stedet for i standardnettleseren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwieraj linki w cmux zamiast w domyślnej przeglądarce."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abra links da web no cmux em vez de enviá-los ao navegador padrão."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открывать веб-ссылки в cmux, а не в браузере по умолчанию."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดลิงก์เว็บใน cmux แทนการส่งไปยังเบราว์เซอร์เริ่มต้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web bağlantılarını varsayılan tarayıcınıza göndermek yerine cmux içinde açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкривати вебпосилання в cmux, а не в типовому браузері."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở liên kết web trong cmux thay vì gửi sang trình duyệt mặc định."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 cmux 中打开网页链接，而不是全部交给默认浏览器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 cmux 中打開網頁連結，而非全部交給預設瀏覽器。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

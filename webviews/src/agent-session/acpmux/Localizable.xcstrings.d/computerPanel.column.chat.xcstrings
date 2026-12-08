@@ -5,130 +5,130 @@
       "comment" : "Survives table column.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Chat, queue, open questions"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المحادثة وقائمة الانتظار والأسئلة المفتوحة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chat, red čekanja, otvorena pitanja"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chat, kø, åbne spørgsmål"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chat, Warteschlange, offene Fragen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "Chat, cola, preguntas abiertas"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "Conversation, file d’attente, questions ouvertes"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "Chat, coda, domande aperte"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "チャット、キュー、未回答の質問"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "ការជជែក ជួរ សំណួរដែលនៅបើក"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "채팅, 대기열, 열린 질문"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "Chat, kø, åpne spørsmål"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "Czat, kolejka, otwarte pytania"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "Conversa, fila, perguntas em aberto"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "Чат, очередь, открытые вопросы"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "แชท คิว คำถามที่ยังเปิดอยู่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "Sohbet, kuyruk, açık sorular"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "Чат, черга, відкриті запитання"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "Trò chuyện, hàng đợi, câu hỏi đang mở"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "聊天、队列、待回答问题"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Chat, queue, open questions"
+            "state" : "translated",
+            "value" : "聊天、佇列、待回答問題"
           }
         }
       }

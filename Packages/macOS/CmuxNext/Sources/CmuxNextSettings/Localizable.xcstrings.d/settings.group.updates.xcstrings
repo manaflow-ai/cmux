@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "التحديثات"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Ažuriranja"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Opdateringer"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Updates"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Actualizaciones"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Mises à jour"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Aggiornamenti"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "បច្ចុប្បន្នភាព"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "업데이트"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Oppdateringer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Aktualizacje"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Atualizações"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Обновления"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "อัปเดต"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Güncellemeler"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Оновлення"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "Bản cập nhật"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "更新"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Updates"
+            "state" : "translated",
+            "value" : "更新"
           }
         }
       }

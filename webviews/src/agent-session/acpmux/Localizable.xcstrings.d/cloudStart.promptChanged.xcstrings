@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudStart.promptChanged" : {
+      "comment" : "Cloud start card: the draft was edited while the person was signing in, so the old prompt was not sent",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your prompt changed while you were signing in. Send the updated prompt to Cloud."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تغيّرت مطالبتك أثناء تسجيل الدخول. أرسل المطالبة المحدّثة إلى Cloud."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaš upit se promijenio dok ste se prijavljivali. Pošaljite ažurirani upit u Cloud."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Din prompt blev ændret, mens du loggede ind. Send den opdaterede prompt til Cloud."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Prompt hat sich während der Anmeldung geändert. Sende den aktualisierten Prompt an Cloud."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu prompt cambió mientras iniciabas sesión. Envía el prompt actualizado a Cloud."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre prompt a changé pendant la connexion. Envoyez le prompt mis à jour à Cloud."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il prompt è cambiato mentre accedevi. Invia il prompt aggiornato a Cloud."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サインイン中にプロンプトが変更されました。更新したプロンプトを Cloud に送信してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "សំណើរបស់អ្នកបានផ្លាស់ប្តូរ ពេលអ្នកកំពុងចូល។ ផ្ញើសំណើដែលបានធ្វើបច្ចុប្បន្នភាពទៅ Cloud។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로그인하는 동안 프롬프트가 변경되었습니다. 업데이트된 프롬프트를 Cloud로 보내세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prompten din ble endret mens du logget på. Send den oppdaterte prompten til Cloud."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prompt zmienił się podczas logowania. Wyślij zaktualizowany prompt do Cloud."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seu prompt mudou enquanto você entrava. Envie o prompt atualizado para o Cloud."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запрос изменился, пока вы входили. Отправьте обновлённый запрос в Cloud."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "พรอมต์ของคุณเปลี่ยนไประหว่างที่ลงชื่อเข้าใช้ ส่งพรอมต์ที่อัปเดตแล้วไปยัง Cloud"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oturum açarken isteminiz değişti. Güncellenmiş istemi Cloud’a gönderin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запит змінився, поки ви входили. Надішліть оновлений запит у Cloud."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lời nhắc đã thay đổi trong lúc bạn đăng nhập. Hãy gửi lời nhắc mới tới Cloud."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在登录时修改了提示词。请将更新后的提示词发送到 Cloud。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在登入時修改了提示詞。請將更新後的提示詞傳送到 Cloud。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

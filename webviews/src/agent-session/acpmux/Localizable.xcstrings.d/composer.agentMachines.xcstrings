@@ -5,130 +5,130 @@
       "comment" : "Agent pane: a new chat's environment picker row (after Cloud and its options) whose list opens to the side, with search at its top: the agent machines (a fleet of numbered VMs), with how many can take a chat now",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Agent machines"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أجهزة الوكلاء"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mašine agenata"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentmaskiner"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent-Maschinen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "Máquinas de agentes"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "Machines des agents"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "Macchine degli agenti"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "エージェントのマシン"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីនភ្នាក់ងារ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "에이전트 머신"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "Agentmaskiner"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "Maszyny agentów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "Máquinas de agentes"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "Машины агентов"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "เครื่องของเอเจนต์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "Ajan makineleri"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "Машини агентів"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "Máy của tác tử"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "智能体机器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent machines"
+            "state" : "translated",
+            "value" : "代理機器"
           }
         }
       }

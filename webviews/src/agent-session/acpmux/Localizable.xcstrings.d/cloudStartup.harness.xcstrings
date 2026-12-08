@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "بدأ {harness}"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "Pokrenut {harness}"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "Startede {harness}"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "{harness} gestartet"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "{harness} iniciado"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "{harness} démarré"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "{harness} avviato"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "{harness} を開始しました"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "បានចាប់ផ្តើម {harness}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "{harness} 시작됨"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "Startet {harness}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "Uruchomiono {harness}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "{harness} iniciado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "{harness} запущен"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "เริ่ม {harness} แล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "{harness} başlatıldı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "{harness} запущено"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "Đã khởi động {harness}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "已启动 {harness}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Started {harness}"
+            "state" : "translated",
+            "value" : "已啟動 {harness}"
           }
         }
       }

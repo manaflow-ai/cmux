@@ -5,52 +5,52 @@
       "comment" : "Agent pane: button on 'This team has no Cloud plan' that switches to the person's own team and sends again. {team} is that team's name",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Switch to {team}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التبديل إلى {team}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pređi na {team}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skift til {team}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu {team} wechseln"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "Cambiar a {team}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "Passer à {team}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "Passa a {team}"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "ប្តូរទៅ {team}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "{team}(으)로 전환"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "Bytt til {team}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "Przełącz na {team}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "Mudar para {team}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "Переключиться на {team}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "เปลี่ยนเป็น {team}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "{team} ekibine geç"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "Перемкнутися на {team}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "Chuyển sang {team}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "切换到 {team}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch to {team}"
+            "state" : "translated",
+            "value" : "切換到 {team}"
           }
         }
       }

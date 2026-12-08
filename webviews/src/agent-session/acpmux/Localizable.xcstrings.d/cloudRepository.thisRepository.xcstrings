@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "this repository"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا المستودع"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ovaj repozitorij"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "dette repository"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "dieses Repository"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "este repositorio"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "ce dépôt"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "questo repository"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "このリポジトリ"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "ឃ្លាំងនេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "이 저장소"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "dette repoet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "to repozytorium"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "este repositório"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "этот репозиторий"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "ที่เก็บนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "bu depo"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "цей репозиторій"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "kho này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "此仓库"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "this repository"
+            "state" : "translated",
+            "value" : "此儲存庫"
           }
         }
       }

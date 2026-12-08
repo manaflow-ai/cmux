@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Repository could not be attached"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر إرفاق المستودع"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repozitorij nije moguće priložiti"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositoryet kunne ikke tilknyttes"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repository konnte nicht verknüpft werden"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "No se pudo adjuntar el repositorio"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "Impossible d’associer le dépôt"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "Impossibile collegare il repository"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "リポジトリを接続できませんでした"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "មិនអាចភ្ជាប់ឃ្លាំងបាន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "저장소를 연결할 수 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "Kunne ikke knytte til repoet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "Nie można dołączyć repozytorium"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "Não foi possível anexar o repositório"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "Не удалось подключить репозиторий"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "แนบที่เก็บไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "Depo eklenemedi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "Не вдалося під’єднати репозиторій"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "Không gắn được kho"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "无法关联仓库"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Repository could not be attached"
+            "state" : "translated",
+            "value" : "無法連結儲存庫"
           }
         }
       }

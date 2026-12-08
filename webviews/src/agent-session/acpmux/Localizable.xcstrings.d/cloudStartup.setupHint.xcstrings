@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "أضف سكربت إعداد لتثبيت الاعتماديات وتهيئة بيئتك."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Dodajte skriptu za podešavanje da instalirate zavisnosti i konfigurišete okruženje."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Tilføj et opsætningsscript for at installere afhængigheder og konfigurere dit miljø."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Füge ein Setup-Skript hinzu, um Abhängigkeiten zu installieren und deine Umgebung einzurichten."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Añade un script de configuración para instalar dependencias y configurar tu entorno."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Ajoutez un script de configuration pour installer les dépendances et configurer votre environnement."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Aggiungi uno script di configurazione per installare le dipendenze e configurare l’ambiente."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "セットアップスクリプトを追加して、依存関係のインストールと環境の設定を行います。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "បន្ថែមស្គ្រីបរៀបចំ ដើម្បីដំឡើង dependency និងកំណត់បរិស្ថានរបស់អ្នក។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "설정 스크립트를 추가해 의존성을 설치하고 환경을 구성하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Legg til et oppsettskript for å installere avhengigheter og konfigurere miljøet."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Dodaj skrypt konfiguracji, aby instalować zależności i konfigurować środowisko."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Adicione um script de configuração para instalar dependências e configurar seu ambiente."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Добавьте скрипт настройки, чтобы устанавливать зависимости и настраивать окружение."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "เพิ่มสคริปต์ตั้งค่าเพื่อติดตั้ง dependency และกำหนดค่าสภาพแวดล้อม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Bağımlılıkları yüklemek ve ortamınızı yapılandırmak için bir kurulum betiği ekleyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Додайте скрипт налаштування, щоб установлювати залежності й налаштовувати середовище."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "Thêm tập lệnh thiết lập để cài phụ thuộc và cấu hình môi trường."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "添加设置脚本以安装依赖并配置环境。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add a setup script to install dependencies and configure your environment."
+            "state" : "translated",
+            "value" : "加入設定指令碼以安裝相依項目並設定環境。"
           }
         }
       }

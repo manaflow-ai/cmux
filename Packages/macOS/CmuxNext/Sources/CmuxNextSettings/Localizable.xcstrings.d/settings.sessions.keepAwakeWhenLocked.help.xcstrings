@@ -5,130 +5,130 @@
       "comment" : "Settings > Sessions > Keep Agents Running While Locked help: how long and when the Mac stays awake.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عندما يكون Mac مقفلًا، يبقى مستيقظًا لوكيل يعمل، حتى على البطارية، لمدة تصل إلى ساعتين. إغلاق الغطاء على البطارية لا يزال يضعه في وضع السكون."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dok je vaš Mac zaključan, ostaje budan za agenta koji radi, čak i na bateriji, do 2 sata. Zatvaranje poklopca na bateriji ga i dalje uspavljuje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mens din Mac er låst, holder den sig vågen for en agent, der arbejder, også på batteri, i op til 2 timer. Hvis du lukker låget på batteri, går den stadig på vågeblus."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Während dein Mac gesperrt ist, bleibt er für einen arbeitenden Agenten bis zu 2 Stunden wach, auch im Batteriebetrieb. Zuklappen im Batteriebetrieb versetzt ihn weiterhin in den Ruhezustand."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Mientras tu Mac está bloqueado, permanece activo para un agente que esté trabajando, incluso con batería, hasta 2 horas. Cerrar la tapa con batería lo pone en reposo igualmente."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Lorsque votre Mac est verrouillé, il reste éveillé pour un agent en cours de travail, même sur batterie, jusqu’à 2 heures. Fermer l’écran sur batterie le met toujours en veille."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Mentre il Mac è bloccato, resta attivo per un agente al lavoro, anche a batteria, fino a 2 ore. Chiudere il coperchio a batteria lo mette comunque in stop."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Mac がロックされている間も、作業中のエージェントのためにバッテリー駆動時でも最大 2 時間スリープしません。バッテリー駆動時に蓋を閉じた場合はスリープします。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "ពេល Mac របស់អ្នកត្រូវបានចាក់សោ វានៅភ្ញាក់សម្រាប់ភ្នាក់ងារដែលកំពុងធ្វើការ ទោះប្រើថ្មក៏ដោយ រហូតដល់ 2 ម៉ោង។ ការបិទគម្របពេលប្រើថ្មនៅតែធ្វើឱ្យវាដេក។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Mac이 잠겨 있는 동안 작업 중인 에이전트를 위해 배터리 사용 중에도 최대 2시간 동안 잠자기 상태로 전환되지 않습니다. 배터리 사용 중 덮개를 닫으면 잠자기 상태로 전환됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Mens Macen er låst, holder den seg våken for en agent som arbeider, også på batteri, i opptil 2 timer. Lukker du lokket på batteri, går den fortsatt i dvale."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Gdy Mac jest zablokowany, nie usypia się dla pracującego agenta, nawet na baterii, przez maksymalnie 2 godziny. Zamknięcie pokrywy na baterii nadal go usypia."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Enquanto o Mac está bloqueado, ele permanece ativo para um agente em funcionamento, mesmo na bateria, por até 2 horas. Fechar a tampa na bateria ainda o coloca em repouso."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Пока Mac заблокирован, он не уходит в сон ради работающего агента, даже от аккумулятора, до 2 часов. Если закрыть крышку при работе от аккумулятора, Mac всё равно уснёт."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "ขณะที่ Mac ล็อกอยู่ เครื่องจะไม่พักเครื่องสำหรับเอเจนต์ที่กำลังทำงาน แม้ใช้แบตเตอรี่ นานสูงสุด 2 ชั่วโมง การปิดฝาขณะใช้แบตเตอรี่จะยังทำให้เครื่องพัก"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Mac'iniz kilitliyken, çalışan bir ajan için pildeyken bile en fazla 2 saat uyanık kalır. Pildeyken kapağı kapatmak onu yine de uyutur."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Поки Mac заблоковано, він не засинає заради агента, що працює, навіть від акумулятора, до 2 годин. Якщо закрити кришку під час роботи від акумулятора, Mac однаково засне."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Khi máy Mac bị khóa, máy vẫn thức cho tác tử đang làm việc, kể cả khi dùng pin, tối đa 2 giờ. Gập máy khi dùng pin vẫn sẽ cho máy ngủ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Mac 锁定时，即使使用电池，也会为正在工作的智能体保持唤醒最多 2 小时。使用电池时合上屏幕仍会进入睡眠。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+            "state" : "translated",
+            "value" : "Mac 鎖定時，即使使用電池，也會為正在工作的代理保持喚醒最多 2 小時。使用電池時闔上螢幕仍會進入睡眠。"
           }
         }
       }

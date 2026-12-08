@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "قيد الانتظار"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "Na čekanju"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "Venter"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "Wartet"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "En espera"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "En attente"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "In attesa"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "待機中"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "កំពុងរង់ចាំ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "대기 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "Venter"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "Oczekuje"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "Aguardando"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "Ожидание"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "กำลังรอ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "Bekliyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "Очікування"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "Đang chờ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "等待中"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Waiting"
+            "state" : "translated",
+            "value" : "等待中"
           }
         }
       }

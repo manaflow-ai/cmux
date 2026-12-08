@@ -5,52 +5,52 @@
       "comment" : "Settings > Accounts > Billing: the heading of the model usage and credits rows.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Inference & Credits"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاستدلال والرصيد"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inferencija i krediti"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inferens og kreditter"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inferenz & Credits"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "Inferencia y créditos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "Inférence et crédits"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "Inferenza e crediti"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "ការសន្និដ្ឋាន និងក្រេឌីត"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "추론 및 크레딧"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "Inferens og kreditter"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "Inferencja i kredyty"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "Inferência e créditos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "Инференс и кредиты"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "การอนุมานและเครดิต"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "Çıkarım ve krediler"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "Інференс і кредити"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "Suy luận và tín dụng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "推理与额度"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Inference & Credits"
+            "state" : "translated",
+            "value" : "推論與額度"
           }
         }
       }

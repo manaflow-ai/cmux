@@ -5,52 +5,52 @@
       "comment" : "Settings > Cloud > Included models: why a team member cannot turn shared-data mode on.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your team admin has not enabled this."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يفعّل مسؤول فريقك هذا الخيار."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrator vašeg tima ovo nije omogućio."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Din teamadministrator har ikke aktiveret dette."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Team-Admin hat das nicht aktiviert."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "El administrador de tu equipo no lo ha activado."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "L’administrateur de votre équipe ne l’a pas activé."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "L’amministratore del team non l’ha attivato."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "អ្នកគ្រប់គ្រងក្រុមរបស់អ្នកមិនទាន់បើកវាទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "팀 관리자가 이 기능을 켜지 않았습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "Teamadministratoren har ikke slått på dette."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "Administrator zespołu tego nie włączył."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "O administrador da sua equipe não ativou isso."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "Администратор команды это не включил."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "ผู้ดูแลทีมยังไม่ได้เปิดใช้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "Ekip yöneticiniz bunu etkinleştirmedi."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "Адміністратор команди це не ввімкнув."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "Quản trị viên nhóm chưa bật tính năng này."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "团队管理员尚未启用此功能。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your team admin has not enabled this."
+            "state" : "translated",
+            "value" : "團隊管理員尚未啟用此功能。"
           }
         }
       }

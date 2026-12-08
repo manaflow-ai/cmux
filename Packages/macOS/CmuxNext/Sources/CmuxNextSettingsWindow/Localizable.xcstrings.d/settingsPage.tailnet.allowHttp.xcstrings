@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "السماح بـ HTTP غير المشفّر إلى %@. يعبر المفتاح الشبكة دون تشفير."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Dozvoli običan HTTP prema %@. Ključ prolazi mrežom nešifriran."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Tillad almindelig HTTP til %@. Nøglen sendes ukrypteret over netværket."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Unverschlüsseltes HTTP zu %@ erlauben. Der Schlüssel wird unverschlüsselt über das Netzwerk gesendet."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Permitir HTTP sin cifrar a %@. La clave viaja por la red sin cifrar."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Autoriser le HTTP non chiffré vers %@. La clé transite sur le réseau sans chiffrement."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Consenti HTTP non cifrato verso %@. La chiave attraversa la rete senza cifratura."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "%@ への暗号化されていない HTTP を許可します。キーは暗号化されずにネットワークを通過します。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "អនុញ្ញាត HTTP ធម្មតាទៅ %@។ សោនឹងឆ្លងកាត់បណ្ដាញដោយមិនបានអ៊ិនគ្រីប។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "%@에 대한 암호화되지 않은 HTTP 허용. 키가 암호화되지 않은 채로 네트워크를 통과합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Tillat ukryptert HTTP til %@. Nøkkelen sendes ukryptert over nettverket."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Zezwól na nieszyfrowany HTTP do %@. Klucz przechodzi przez sieć bez szyfrowania."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Permitir HTTP sem criptografia para %@. A chave atravessa a rede sem criptografia."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Разрешить незашифрованный HTTP к %@. Ключ передаётся по сети без шифрования."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "อนุญาต HTTP แบบไม่เข้ารหัสไปยัง %@ คีย์จะถูกส่งผ่านเครือข่ายโดยไม่เข้ารหัส"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "%@ adresine şifrelenmemiş HTTP'ye izin ver. Anahtar ağdan şifrelenmeden geçer."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Дозволити незашифрований HTTP до %@. Ключ передається мережею без шифрування."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "Cho phép HTTP không mã hóa tới %@. Khóa sẽ đi qua mạng mà không được mã hóa."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "允许以未加密的 HTTP 连接 %@。密钥将以明文经过网络。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "允許以未加密的 HTTP 連線 %@。金鑰將以明文經過網路。"
           }
         }
       }

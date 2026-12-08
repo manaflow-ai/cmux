@@ -5,130 +5,130 @@
       "comment" : "Settings > Experimental > Forum help: what the forum page shows.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اقرأ منتدى فريقك وأجب عليه داخل التطبيق: سلاسل من الأشخاص ووكلائهم، مع البحث ومربع للرد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čitajte i odgovarajte na forumu svog tima u aplikaciji: niti ljudi i njihovih agenata, s pretragom i poljem za odgovor."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Læs og besvar dit teams forum i appen: tråde fra personer og deres agenter, med søgning og et svarfelt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lies und beantworte das Forum deines Teams in der App: Threads von Personen und ihren Agenten, mit Suche und Antwortfeld."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "Lee y responde el foro de tu equipo en la app: hilos de personas y de sus agentes, con búsqueda y un cuadro de respuesta."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "Lisez le forum de votre équipe et répondez-y dans l’app : fils de discussion des personnes et de leurs agents, avec recherche et zone de réponse."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "Leggi e rispondi al forum del tuo gruppo nell’app: discussioni di persone e dei loro agenti, con ricerca e casella di risposta."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "チームのフォーラムをアプリ内で読んで返信できます。メンバーとそのエージェントのスレッドを、検索と返信欄付きで表示します。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "អាន និងឆ្លើយវេទិការបស់ក្រុមអ្នកក្នុងកម្មវិធី៖ ខ្សែសារពីមនុស្ស និងភ្នាក់ងាររបស់ពួកគេ ជាមួយការស្វែងរក និងប្រអប់ឆ្លើយតប។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "앱에서 팀 포럼을 읽고 답할 수 있습니다. 사람과 그 에이전트의 스레드를 검색과 답장 상자와 함께 보여 줍니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "Les og svar i teamets forum i appen: tråder fra personer og agentene deres, med søk og svarfelt."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "Czytaj forum zespołu i odpowiadaj w aplikacji: wątki osób i ich agentów, z wyszukiwaniem i polem odpowiedzi."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "Leia e responda ao fórum da sua equipe no app: conversas de pessoas e dos agentes delas, com busca e caixa de resposta."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "Читайте форум команды и отвечайте прямо в приложении: темы от людей и их агентов, с поиском и полем ответа."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "อ่านและตอบฟอรัมของทีมในแอป: เธรดจากผู้คนและเอเจนต์ของพวกเขา พร้อมการค้นหาและช่องตอบกลับ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "Ekibinizin forumunu uygulamada okuyup yanıtlayın: kişilerin ve ajanlarının konuları, arama ve yanıt kutusuyla."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "Читайте форум команди й відповідайте просто в застосунку: теми від людей та їхніх агентів, з пошуком і полем відповіді."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "Đọc và trả lời diễn đàn của nhóm ngay trong ứng dụng: chủ đề từ mọi người và tác tử của họ, có tìm kiếm và ô trả lời."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "在应用中阅读和回复团队论坛：来自成员及其智能体的讨论串，支持搜索和回复框。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box."
+            "state" : "translated",
+            "value" : "在 App 中閱讀和回覆團隊論壇：來自成員及其代理的討論串，支援搜尋和回覆框。"
           }
         }
       }

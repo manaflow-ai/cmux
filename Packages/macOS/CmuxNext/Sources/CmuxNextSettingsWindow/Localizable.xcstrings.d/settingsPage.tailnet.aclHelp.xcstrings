@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "إذا كانت سياسة tailnet لديك لا تسمح بهذه الأسطر بعد، فالصقها فيها. لا يعدّل cmux سياستك أبدًا."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Ako ih pravila vašeg tailneta još ne dozvoljavaju, zalijepite ih u njih. cmux nikad ne mijenja vaša pravila."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Hvis din tailnet-politik ikke tillader dem endnu, så indsæt dem i den. cmux ændrer aldrig din politik."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Wenn deine Tailnet-Richtlinie diese noch nicht erlaubt, füge sie dort ein. cmux ändert deine Richtlinie nie."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Si la política de tu tailnet aún no las permite, pégalas en ella. cmux nunca modifica tu política."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Si la stratégie de votre tailnet ne les autorise pas encore, collez-les-y. cmux ne modifie jamais votre stratégie."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Se la policy della tua tailnet non le consente ancora, incollale lì. cmux non modifica mai la tua policy."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "tailnet のポリシーでまだ許可されていない場合は、ポリシーに貼り付けてください。cmux がポリシーを編集することはありません。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "ប្រសិនបើគោលការណ៍ tailnet របស់អ្នកមិនទាន់អនុញ្ញាតបន្ទាត់ទាំងនេះ សូមបិទភ្ជាប់វាទៅក្នុងគោលការណ៍។ cmux មិនដែលកែគោលការណ៍របស់អ្នកទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "tailnet 정책에서 아직 허용하지 않는다면 정책에 붙여 넣으세요. cmux는 정책을 수정하지 않습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Hvis tailnet-policyen din ikke tillater disse ennå, limer du dem inn i den. cmux endrer aldri policyen din."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Jeśli zasady Twojego tailnetu jeszcze na to nie pozwalają, wklej te wiersze do zasad. cmux nigdy nie zmienia Twoich zasad."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Se a política da sua tailnet ainda não permite estas linhas, cole-as nela. O cmux nunca edita sua política."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Если политика вашего tailnet ещё не разрешает эти строки, вставьте их в неё. cmux никогда не изменяет вашу политику."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "หากนโยบาย tailnet ของคุณยังไม่อนุญาตบรรทัดเหล่านี้ ให้วางลงในนโยบาย cmux จะไม่แก้ไขนโยบายของคุณ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Tailnet politikanız bunlara henüz izin vermiyorsa satırları politikaya yapıştırın. cmux politikanızı hiçbir zaman düzenlemez."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Якщо політика вашого tailnet ще не дозволяє ці рядки, вставте їх у неї. cmux ніколи не змінює вашу політику."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "Nếu chính sách tailnet của bạn chưa cho phép các dòng này, hãy dán chúng vào chính sách. cmux không bao giờ sửa chính sách của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "如果你的 tailnet 策略尚未允许这些规则，请将它们粘贴到策略中。cmux 绝不会修改你的策略。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "If your tailnet policy does not allow these yet, paste them into it. cmux never edits your policy."
+            "state" : "translated",
+            "value" : "如果你的 tailnet 原則尚未允許這些規則，請將它們貼到原則中。cmux 絕不會修改你的原則。"
           }
         }
       }

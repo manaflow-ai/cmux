@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.app.shortcutLayout.summary" : {
+      "comment" : "Settings > keyboard > Shortcuts and Layout: the one-line description under the 'Shortcut keyboard layout' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep QWERTY physical positions on Dvorak, Colemak, AZERTY, or QWERTZ."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحافظ على مواضع QWERTY الفعلية في Dvorak أو Colemak أو AZERTY أو QWERTZ."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zadržava fizičke QWERTY položaje na Dvorak, Colemak, AZERTY ili QWERTZ."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bevarer de fysiske QWERTY-placeringer på Dvorak, Colemak, AZERTY eller QWERTZ."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behält auf Dvorak, Colemak, AZERTY oder QWERTZ die physischen QWERTY-Positionen bei."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantiene las posiciones físicas de QWERTY en Dvorak, Colemak, AZERTY o QWERTZ."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conserve les positions physiques QWERTY sur Dvorak, Colemak, AZERTY ou QWERTZ."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantiene le posizioni fisiche QWERTY su Dvorak, Colemak, AZERTY o QWERTZ."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dvorak、Colemak、AZERTY、QWERTZ でも QWERTY の物理的なキー位置を保ちます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រក្សាទីតាំងគ្រាប់ចុច QWERTY ពិតលើ Dvorak, Colemak, AZERTY ឬ QWERTZ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dvorak, Colemak, AZERTY, QWERTZ에서도 QWERTY의 물리적 키 위치를 유지합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beholder de fysiske QWERTY-posisjonene på Dvorak, Colemak, AZERTY eller QWERTZ."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zachowuje fizyczne położenie klawiszy QWERTY na Dvorak, Colemak, AZERTY i QWERTZ."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantém as posições físicas do QWERTY em Dvorak, Colemak, AZERTY ou QWERTZ."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохраняет физическое расположение QWERTY на Dvorak, Colemak, AZERTY или QWERTZ."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คงตำแหน่งปุ่มจริงแบบ QWERTY บน Dvorak, Colemak, AZERTY หรือ QWERTZ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dvorak, Colemak, AZERTY veya QWERTZ’de fiziksel QWERTY konumlarını korur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зберігає фізичне розташування QWERTY на Dvorak, Colemak, AZERTY або QWERTZ."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giữ vị trí phím QWERTY vật lý trên Dvorak, Colemak, AZERTY hoặc QWERTZ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Dvorak、Colemak、AZERTY 或 QWERTZ 上保留 QWERTY 的物理键位。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Dvorak、Colemak、AZERTY 或 QWERTZ 上保留 QWERTY 的實體鍵位。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

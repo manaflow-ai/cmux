@@ -346,7 +346,7 @@ export function beginCloudSendWith(
       const answer: CloudStartAnswer = {
         ok: false,
         code: "cloud_prompt_changed",
-        message: "Your prompt changed while you were signing in. Send the updated prompt to Cloud.",
+        message: translate("cloudStart.promptChanged"),
       };
       setCloudStart((current) => cloudStartEnded(current, key, answer));
       return Promise.resolve(answer);

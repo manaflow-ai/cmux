@@ -669,8 +669,8 @@ export function DeveloperTokensCard() {
             <div className="row row-callout" data-tokens-problem={state.listError?.code ?? "failed"}>
               <EmptyCallout
                 icon="token"
-                body="Sign in to cmux to manage API tokens."
-                hint="Create personal or team tokens to call cmux from scripts and CI."
+                body={t("settingsPage.tokens.signedOut")}
+                hint={t("settingsPage.tokens.signedOutHint")}
               />
             </div>
           </div>

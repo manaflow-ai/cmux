@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "جهاز Cloud"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud mašina"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud-maskine"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud-Maschine"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Máquina de Cloud"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Machine Cloud"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Macchina Cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud マシン"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីន Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud 머신"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud-maskin"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Maszyna Cloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Máquina Cloud"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Машина Cloud"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "เครื่อง Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud makinesi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Машина Cloud"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Máy Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud 机器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud 機器"
           }
         }
       }

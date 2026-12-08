@@ -5,130 +5,130 @@
       "comment" : "Survives table note.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Today the chat is lost with the computer."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حاليًا تُفقد المحادثة مع الكمبيوتر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Za sada se chat gubi zajedno s računarom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I dag går chatten tabt sammen med computeren."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Derzeit geht der Chat mit dem Computer verloren."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "Por ahora, el chat se pierde con la computadora."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "Pour l’instant, la conversation est perdue avec l’ordinateur."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "Per ora la chat va persa insieme al computer."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "現在は、コンピュータと一緒にチャットも失われます。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "បច្ចុប្បន្ន ការជជែកបាត់ជាមួយកុំព្យូទ័រ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "현재는 컴퓨터와 함께 채팅도 사라집니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "I dag går chatten tapt sammen med datamaskinen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "Obecnie czat przepada razem z komputerem."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "Hoje a conversa se perde junto com o computador."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "Сейчас чат теряется вместе с компьютером."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "ตอนนี้แชทจะหายไปพร้อมกับคอมพิวเตอร์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "Şu an sohbet bilgisayarla birlikte kaybolur."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "Наразі чат втрачається разом із комп’ютером."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "Hiện tại cuộc trò chuyện mất cùng máy tính."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "目前聊天会随计算机一起丢失。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Today the chat is lost with the computer."
+            "state" : "translated",
+            "value" : "目前聊天會隨電腦一起遺失。"
           }
         }
       }

@@ -5,52 +5,52 @@
       "comment" : "Agent pane: button on a Cloud start refused for its machine size. {plan} is the plan's name, such as Max",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Upgrade to {plan}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الترقية إلى {plan}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadogradi na {plan}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opgrader til {plan}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf {plan} upgraden"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "Mejorar a {plan}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "Passer à {plan}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "Passa a {plan}"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "ដំឡើងទៅ {plan}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "{plan}(으)로 업그레이드"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "Oppgrader til {plan}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "Przejdź na {plan}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "Fazer upgrade para {plan}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "Перейти на {plan}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "อัปเกรดเป็น {plan}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "{plan} planına yükselt"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "Перейти на {plan}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "Nâng cấp lên {plan}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "升级到 {plan}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Upgrade to {plan}"
+            "state" : "translated",
+            "value" : "升級到 {plan}"
           }
         }
       }

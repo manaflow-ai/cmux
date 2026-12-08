@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agents.mcpServers.enabled.summary" : {
+      "comment" : "Settings > mcpServers > Agent Chats: the one-line description under the 'Enable saved servers in chats' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow new agent chats to use the MCP servers configured above."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسمح لمحادثات الوكلاء الجديدة باستخدام خوادم MCP المهيأة أعلاه."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dozvoljava novim chatovima agenata da koriste MCP servere podešene iznad."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lader nye agentchats bruge de MCP-servere, der er konfigureret ovenfor."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neue Agent-Chats dürfen die oben konfigurierten MCP-Server verwenden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que los chats de agente nuevos usen los servidores MCP configurados arriba."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet aux nouvelles conversations d’agent d’utiliser les serveurs MCP configurés ci-dessus."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente alle nuove chat degli agenti di usare i server MCP configurati sopra."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいエージェントのチャットで、上で設定した MCP サーバを使えるようにします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អនុញ្ញាតឱ្យការជជែកភ្នាក់ងារថ្មីប្រើម៉ាស៊ីនមេ MCP ដែលបានកំណត់ខាងលើ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 에이전트 채팅에서 위에 구성한 MCP 서버를 사용할 수 있게 합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lar nye agentchatter bruke MCP-serverne som er satt opp ovenfor."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nowe czaty agentów mogą używać serwerów MCP skonfigurowanych powyżej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que novos chats de agentes usem os servidores MCP configurados acima."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новые чаты агентов смогут использовать MCP-серверы, настроенные выше."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อนุญาตให้แชทเอเจนต์ใหม่ใช้เซิร์ฟเวอร์ MCP ที่ตั้งค่าไว้ด้านบน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni ajan sohbetlerinin yukarıda yapılandırılan MCP sunucularını kullanmasına izin verir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нові чати агентів зможуть використовувати MCP-сервери, налаштовані вище."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho cuộc trò chuyện tác tử mới dùng các máy chủ MCP đã cấu hình ở trên."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许新的智能体聊天使用上方配置的 MCP 服务器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許新的代理聊天使用上方設定的 MCP 伺服器。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

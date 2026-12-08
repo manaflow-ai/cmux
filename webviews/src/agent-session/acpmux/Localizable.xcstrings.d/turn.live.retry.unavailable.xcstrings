@@ -5,130 +5,130 @@
       "comment" : "Agent pane: the live line while the harness retries a model request that failed for longer than a few seconds; what failed, the retry count and the raw error are in its tooltip",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Model API unavailable, retrying…"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "واجهة النموذج غير متاحة، جارٍ إعادة المحاولة…"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API modela nije dostupan, ponovni pokušaj…"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model-API utilgængeligt, prøver igen…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modell-API nicht verfügbar, neuer Versuch …"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "API del modelo no disponible, reintentando…"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "API du modèle indisponible, nouvelle tentative…"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "API del modello non disponibile, nuovo tentativo…"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "モデル API を利用できません。再試行しています…"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "API ម៉ូដែលមិនអាចប្រើបាន កំពុងព្យាយាមម្តងទៀត…"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "모델 API를 사용할 수 없음, 다시 시도하는 중…"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "Modell-API utilgjengelig, prøver igjen …"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "API modelu niedostępne, ponawianie…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "API do modelo indisponível, tentando de novo…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "API модели недоступен, повтор…"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "API ของโมเดลไม่พร้อมใช้งาน กำลังลองใหม่…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "Model API’si kullanılamıyor, yeniden deneniyor…"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "API моделі недоступний, повтор…"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "API mô hình không khả dụng, đang thử lại…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "模型 API 不可用，正在重试…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model API unavailable, retrying…"
+            "state" : "translated",
+            "value" : "模型 API 無法使用，正在重試…"
           }
         }
       }

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agents.appControl.summary" : {
+      "comment" : "Settings > agents > cmux Tools: the one-line description under the 'Agents can control cmux' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose whether agents may drive and modify cmux panes and workspaces."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر ما إذا كان يمكن للوكلاء تشغيل أجزاء cmux ومساحات العمل وتعديلها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite mogu li agenti upravljati i mijenjati okna i radne prostore u cmux."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, om agenter må styre og ændre ruder og arbejdsområder i cmux."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege fest, ob Agents Bereiche und Arbeitsbereiche von cmux steuern und ändern dürfen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige si los agentes pueden manejar y modificar paneles y espacios de trabajo de cmux."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez si les agents peuvent piloter et modifier les volets et espaces de travail de cmux."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli se gli agenti possono gestire e modificare riquadri e aree di lavoro di cmux."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが cmux のペインやワークスペースを操作・変更できるかどうかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសថាតើភ្នាក់ងារអាចបញ្ជា និងកែផ្ទាំង និងកន្លែងធ្វើការ cmux ឬអត់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 cmux 패인과 작업 공간을 조작하고 변경할 수 있는지 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg om agenter kan styre og endre ruter og arbeidsområder i cmux."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, czy agenci mogą sterować panelami i obszarami roboczymi cmux oraz je zmieniać."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha se agentes podem operar e alterar painéis e espaços de trabalho do cmux."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Могут ли агенты управлять панелями и рабочими пространствами cmux и менять их."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกว่าเอเจนต์จะควบคุมและแก้ไขบานหน้าต่างและเวิร์กสเปซของ cmux ได้หรือไม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajanların cmux bölmelerini ve çalışma alanlarını yönetip değiştirebilmesini seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чи можуть агенти керувати панелями й робочими просторами cmux і змінювати їх."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn tác tử có được điều khiển và sửa ngăn, không gian làm việc của cmux không."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择智能体能否操作和修改 cmux 的窗格与工作区。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇代理能否操作和修改 cmux 的窗格與工作區。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

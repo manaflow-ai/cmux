@@ -476,7 +476,7 @@ const ATTACHED_FILE_NOTE = /^Attached file: .+ \([^\s(),]+, \d+ bytes\)\. Read t
 
 /// `text` minus the notes `promptText` added; bubble, Copy and editor show what the person typed.
 export function withoutAttachedFileNotes(text: string): string {
-  if (!text.includes("Attached file: ")) return text;
+  if (!text.includes("Attached file: ")) return text; // l10n-exempt: sent to the agent
   const lines = text.split("\n");
   const kept = lines.filter((line) => !ATTACHED_FILE_NOTE.test(line));
   if (kept.length === lines.length) return text;

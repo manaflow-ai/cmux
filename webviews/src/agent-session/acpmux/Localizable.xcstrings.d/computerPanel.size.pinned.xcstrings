@@ -5,130 +5,130 @@
       "comment" : "Computer panel size row, size pinned by the person.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pinned at {shape}"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مثبّت على {shape}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fiksirano na {shape}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fastlåst til {shape}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fest auf {shape}"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "Fijado en {shape}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "Fixé à {shape}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "Fissato a {shape}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "{shape} に固定"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "ខ្ទាស់នៅ {shape}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "{shape}(으)로 고정"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "Låst til {shape}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "Przypięty do {shape}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "Fixado em {shape}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "Закреплено: {shape}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "ปักหมุดไว้ที่ {shape}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "{shape} olarak sabitlendi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "Закріплено: {shape}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "Ghim ở {shape}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "固定为 {shape}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pinned at {shape}"
+            "state" : "translated",
+            "value" : "固定為 {shape}"
           }
         }
       }

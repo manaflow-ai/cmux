@@ -11,124 +11,124 @@
             "value" : "Sidebar for Tasks That Mention"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الشريط الجانبي للمهام التي تذكر"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bočna traka za zadatke koji spominju"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indholdsoversigt til opgaver, der nævner"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seitenleiste für Aufgaben mit"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barra lateral para tareas que mencionen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barre latérale pour les tâches qui mentionnent"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barra laterale per attività che citano"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "次を含むタスクはサイドバーへ"
           }
         },
-        "ar" : {
+        "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
+            "state" : "translated",
+            "value" : "របារចំហៀងសម្រាប់កិច្ចការដែលនិយាយពី"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
-          }
-        },
-        "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
+            "state" : "translated",
+            "value" : "다음을 언급하는 작업은 사이드바로"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Sidepanel for oppgaver som nevner"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Pasek boczny dla zadań zawierających"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Barra lateral para tarefas que mencionam"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Боковая панель для задач со словами"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
+            "state" : "translated",
+            "value" : "แถบด้านข้างสำหรับงานที่กล่าวถึง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Şunlardan bahseden görevler için kenar çubuğu"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Бічна панель для завдань зі словами"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sidebar for Tasks That Mention"
+            "state" : "translated",
+            "value" : "Thanh bên cho tác vụ nhắc đến"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提及以下内容的任务放入边栏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提及以下內容的工作放入側邊欄"
           }
         }
       }

@@ -5,52 +5,52 @@
       "comment" : "Billing: the wallet of bought credits that pay for model usage past the plan.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Model usage credits"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رصيد استخدام النماذج"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Krediti za korištenje modela"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kreditter til modelbrug"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credits für Modellnutzung"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "Créditos de uso de modelos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "Crédits d’utilisation des modèles"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "Crediti per l’uso dei modelli"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "ក្រេឌីតប្រើប្រាស់ម៉ូដែល"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "모델 사용 크레딧"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "Kreditter for modellbruk"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "Kredyty na użycie modeli"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "Créditos de uso de modelos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "Кредиты на использование моделей"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "เครดิตการใช้โมเดล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "Model kullanım kredileri"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "Кредити на використання моделей"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "Tín dụng dùng mô hình"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "模型用量额度"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage credits"
+            "state" : "translated",
+            "value" : "模型用量額度"
           }
         }
       }

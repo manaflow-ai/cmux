@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "جارٍ إرسال تغييراتك ({size})"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Slanje vaših izmjena ({size})"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Sender dine ændringer ({size})"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Deine Änderungen werden gesendet ({size})"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Enviando tus cambios ({size})"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Envoi de vos modifications ({size})"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Invio delle modifiche ({size})"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "変更を送信しています ({size})"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "កំពុងផ្ញើការផ្លាស់ប្តូររបស់អ្នក ({size})"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "변경 사항 보내는 중 ({size})"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Sender endringene dine ({size})"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Wysyłanie zmian ({size})"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Enviando suas alterações ({size})"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Отправляем ваши изменения ({size})"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "กำลังส่งการเปลี่ยนแปลงของคุณ ({size})"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Değişiklikleriniz gönderiliyor ({size})"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Надсилаємо ваші зміни ({size})"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "Đang gửi thay đổi của bạn ({size})"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "正在发送你的更改（{size}）"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sending your changes ({size})"
+            "state" : "translated",
+            "value" : "正在傳送你的變更（{size}）"
           }
         }
       }

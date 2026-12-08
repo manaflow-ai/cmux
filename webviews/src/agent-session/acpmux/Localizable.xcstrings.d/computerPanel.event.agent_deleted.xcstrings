@@ -5,130 +5,130 @@
       "comment" : "Survives table event.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Agent deleted"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حُذف الوكيل"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent izbrisan"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent slettet"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent gelöscht"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "Agente eliminado"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "Agent supprimé"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "Agente eliminato"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "エージェントを削除"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "បានលុបភ្នាក់ងារ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "에이전트 삭제됨"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "Agent slettet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "Usunięto agenta"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "Agente excluído"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "Агент удалён"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "ลบเอเจนต์แล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "Ajan silindi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "Агента видалено"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "Đã xóa tác tử"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "智能体已删除"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agent deleted"
+            "state" : "translated",
+            "value" : "代理已刪除"
           }
         }
       }

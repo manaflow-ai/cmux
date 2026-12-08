@@ -5,52 +5,52 @@
       "comment" : "Agent pane: a Cloud start refused because the machine size the person picked is not in their plan. {size} is a machine size such as '16 vCPU and 32 GB memory'",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your plan does not include machines with {size}."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تتضمن خطتك أجهزة بمواصفات {size}."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaš plan ne uključuje mašine sa {size}."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit abonnement inkluderer ikke maskiner med {size}."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Tarif enthält keine Maschinen mit {size}."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "Tu plan no incluye máquinas con {size}."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "Votre forfait n’inclut pas de machines avec {size}."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "Il tuo piano non include macchine con {size}."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "គម្រោងរបស់អ្នកមិនរួមបញ្ចូលម៉ាស៊ីនដែលមាន {size} ទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "요금제에 {size} 머신이 포함되어 있지 않습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "Abonnementet inkluderer ikke maskiner med {size}."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "Plan nie obejmuje maszyn z {size}."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "Seu plano não inclui máquinas com {size}."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "Ваш тариф не включает машины с {size}."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "แพ็กเกจของคุณไม่รวมเครื่องที่มี {size}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "Planınız {size} özellikli makineleri içermiyor."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "Ваш тариф не включає машини з {size}."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "Gói của bạn không bao gồm máy có {size}."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "你的套餐不包括 {size} 的机器。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your plan does not include machines with {size}."
+            "state" : "translated",
+            "value" : "你的方案不包括 {size} 的機器。"
           }
         }
       }

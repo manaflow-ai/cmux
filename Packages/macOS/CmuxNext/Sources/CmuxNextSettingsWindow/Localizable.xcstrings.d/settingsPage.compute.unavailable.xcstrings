@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.compute.unavailable" : {
+      "comment" : "Settings > Cloud > Compute (Labs team compute allotment): shown when the allotment could not be read",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your team's compute allotment isn't available. Sign in to Cloud, or check again later."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حصة الحوسبة لفريقك غير متاحة. سجّل الدخول إلى السحابة أو تحقّق لاحقًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kvota računanja vašeg tima nije dostupna. Prijavite se u Cloud ili provjerite kasnije."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit teams beregningskvote er ikke tilgængelig. Log ind på Cloud, eller tjek igen senere."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Rechenzeitkontingent deines Teams ist nicht verfügbar. Melde dich bei Cloud an oder versuche es später erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La asignación de cómputo de tu equipo no está disponible. Inicia sesión en Cloud o vuelve a comprobarlo más tarde."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’allocation de calcul de votre équipe n’est pas disponible. Connectez-vous à Cloud ou réessayez plus tard."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La quota di calcolo del tuo gruppo non è disponibile. Accedi a Cloud o riprova più tardi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チームのコンピュート割り当てを取得できません。クラウドにサインインするか、あとでもう一度確認してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "មិនអាចប្រើកូតាគណនារបស់ក្រុមអ្នកបានទេ។ ចូល Cloud ឬពិនិត្យម្ដងទៀតពេលក្រោយ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "팀의 컴퓨팅 할당량을 확인할 수 없습니다. Cloud에 로그인하거나 나중에 다시 확인하십시오."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teamets beregningskvote er ikke tilgjengelig. Logg på Cloud, eller sjekk igjen senere."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przydział mocy obliczeniowej zespołu jest niedostępny. Zaloguj się do Cloud lub sprawdź ponownie później."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A cota de computação da sua equipe não está disponível. Entre no Cloud ou verifique novamente mais tarde."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Квота вычислений вашей команды недоступна. Войдите в Cloud или проверьте позже."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ไม่สามารถดูโควตาการประมวลผลของทีมได้ ลงชื่อเข้าใช้ Cloud หรือตรวจสอบอีกครั้งภายหลัง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekibinizin işlem gücü kotası kullanılamıyor. Cloud'da oturum açın veya daha sonra tekrar kontrol edin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Квота обчислень вашої команди недоступна. Увійдіть у Cloud або перевірте пізніше."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không xem được hạn mức tính toán của nhóm. Hãy đăng nhập Cloud hoặc kiểm tra lại sau."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法获取你团队的计算配额。请登录云端，或稍后再查看。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法取得你團隊的運算配額。請登入雲端，或稍後再查看。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

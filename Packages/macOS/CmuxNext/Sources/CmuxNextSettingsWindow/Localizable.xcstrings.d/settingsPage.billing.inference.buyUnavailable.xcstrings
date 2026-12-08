@@ -5,52 +5,52 @@
       "comment" : "Billing: credits cannot be bought on this backend.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Buying credits is not available here yet."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن شراء الرصيد هنا بعد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kupovina kredita ovdje još nije dostupna."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det er endnu ikke muligt at købe kreditter her."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credits können hier noch nicht gekauft werden."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "Aún no se pueden comprar créditos aquí."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "L’achat de crédits n’est pas encore disponible ici."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "Qui non è ancora possibile acquistare crediti."
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "មិនទាន់អាចទិញក្រេឌីតនៅទីនេះបានទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "여기서는 아직 크레딧을 구매할 수 없습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "Du kan ikke kjøpe kreditter her ennå."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "Zakup kredytów nie jest tu jeszcze dostępny."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "Ainda não é possível comprar créditos aqui."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "Покупка кредитов здесь пока недоступна."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "ยังไม่สามารถซื้อเครดิตที่นี่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "Burada henüz kredi satın alınamıyor."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "Купівля кредитів тут поки недоступна."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "Chưa thể mua tín dụng tại đây."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "此处暂不支持购买额度。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Buying credits is not available here yet."
+            "state" : "translated",
+            "value" : "此處暫不支援購買額度。"
           }
         }
       }

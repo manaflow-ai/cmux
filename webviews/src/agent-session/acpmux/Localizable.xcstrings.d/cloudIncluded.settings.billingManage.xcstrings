@@ -5,130 +5,130 @@
       "comment" : "Settings > Accounts > Billing: the card's one button. It opens the billing page on cmux.com, where the plan, the card and the invoices are.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Manage subscription"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إدارة الاشتراك"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upravljaj pretplatom"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrer abonnement"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abo verwalten"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "Gestionar suscripción"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "Gérer l’abonnement"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "Gestisci abbonamento"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "サブスクリプションを管理"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "គ្រប់គ្រងការជាវ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "구독 관리"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "Administrer abonnement"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "Zarządzaj subskrypcją"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "Gerenciar assinatura"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "Управление подпиской"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "จัดการการสมัครใช้งาน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "Aboneliği yönet"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "Керувати підпискою"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "Quản lý gói đăng ký"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "管理订阅"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Manage subscription"
+            "state" : "translated",
+            "value" : "管理訂閱"
           }
         }
       }

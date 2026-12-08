@@ -5,130 +5,130 @@
       "comment" : "Settings > Accounts > Billing: the row that shows how much of the plan's included AI model usage is used.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Model usage"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدام النماذج"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upotreba modela"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modelforbrug"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellnutzung"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "Uso de modelos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "Utilisation des modèles"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "Utilizzo dei modelli"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "モデル使用量"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "ការប្រើម៉ូដែល"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "모델 사용량"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "Modellbruk"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "Użycie modeli"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "Uso de modelos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "Использование моделей"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "การใช้โมเดล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "Model kullanımı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "Використання моделей"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "Mức dùng mô hình"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "模型用量"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Model usage"
+            "state" : "translated",
+            "value" : "模型用量"
           }
         }
       }

@@ -5,52 +5,52 @@
       "comment" : "Agent pane: a Cloud plan's price on the pricing card. {price} is the amount with its currency, such as $50",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "{price} / month"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{price} / شهريًا"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{price} / mjesečno"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{price} / md."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{price} / Monat"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / mes"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / mois"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / mese"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / ខែ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / 월"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / mnd."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / mies."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / mês"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / мес."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / เดือน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / ay"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / міс."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / tháng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / 月"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{price} / month"
+            "state" : "translated",
+            "value" : "{price} / 月"
           }
         }
       }

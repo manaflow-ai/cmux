@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.workspaces.freeing.runningCommands.summary" : {
+      "comment" : "Settings > general > Idle Workspaces: the one-line description under the 'Running commands' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose what happens when a command is still running in a workspace being freed."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر ما يحدث إذا كان أمر لا يزال قيد التشغيل في مساحة العمل التي يجري تحريرها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite šta se dešava kada naredba još radi u radnom prostoru koji se oslobađa."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, hvad der sker, når en kommando stadig kører i et arbejdsområde, der frigøres."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege fest, was passiert, wenn in einem freizugebenden Arbeitsbereich noch ein Befehl läuft."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige qué ocurre si aún hay un comando en ejecución en el espacio que se va a liberar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez ce qui se passe si une commande s’exécute encore dans l’espace à libérer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli cosa succede se nell’area da liberare è ancora in esecuzione un comando."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解放するワークスペースでコマンドがまだ実行中のときの動作を選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសអ្វីដែលកើតឡើង នៅពេលពាក្យបញ្ជានៅតែដំណើរការក្នុងកន្លែងធ្វើការដែលកំពុងដោះលែង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해제할 작업 공간에서 명령이 아직 실행 중일 때의 동작을 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg hva som skjer når en kommando fortsatt kjører i et arbeidsområde som frigjøres."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, co się dzieje, gdy w zwalnianym obszarze roboczym nadal działa polecenie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha o que acontece se um comando ainda estiver em execução no espaço a ser liberado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите, что делать, если в освобождаемом пространстве ещё выполняется команда."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกสิ่งที่จะเกิดขึ้นเมื่อยังมีคำสั่งทำงานอยู่ในเวิร์กสเปซที่กำลังจะปล่อย"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serbest bırakılan çalışma alanında hâlâ bir komut çalışıyorsa ne olacağını seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть, що робити, якщо у звільнюваному просторі ще виконується команда."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn cách xử lý khi một lệnh vẫn đang chạy trong không gian làm việc sắp được giải phóng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择要释放的工作区中仍有命令运行时如何处理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇要釋放的工作區中仍有指令執行時如何處理。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

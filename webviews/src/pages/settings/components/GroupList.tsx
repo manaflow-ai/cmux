@@ -18,9 +18,9 @@ import { useColorScheme } from "../colorScheme";
 import { useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import { managedOf, valueOf } from "../store";
-import { locale, text } from "../strings";
+import { locale, t, text } from "../strings";
 import { parseThemeSpec, themeFor } from "../themeSpec";
-import { PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
+import { rowSummary, rowTitle } from "../phase1Overhaul";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
 import { SettingRow } from "./SettingRow";
 import { MoreOptions } from "./MoreOptions";
@@ -177,12 +177,7 @@ export function GroupList({
 
 /** What a search result shows of its row, as SettingRow draws it: title, summary and key. */
 const shownText = (row: SchemaRow) => {
-  const isEnglish = locale() === "en";
-  return [
-    (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title),
-    (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : ""),
-    row.key,
-  ];
+  return [rowTitle(row), rowSummary(row) ?? "", row.key];
 };
 
 /** Characters of a row's summary on one line, about: what a sketch counts its summary's lines by. */
@@ -449,7 +444,7 @@ function AppThemeConflictRow() {
   return (
     <div className="row row-note" data-override="appTheme">
       <Icon name="layers" />
-      <span className="row-note-text">App chrome uses {shown} separately from terminals.</span>
+      <span className="row-note-text">{t("settingsPage.theme.appChromeSeparate", shown)}</span>
       <Button
         type="button"
         variant="ghost"
@@ -458,7 +453,7 @@ function AppThemeConflictRow() {
         disabled={!connected || managed !== null}
         onClick={() => void store.set(APP_THEME_KEY, "followTerminal")}
       >
-        Match terminals
+        {t("settingsPage.theme.matchTerminals")}
       </Button>
     </div>
   );

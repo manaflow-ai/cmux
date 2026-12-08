@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.layout.newPanePlacement.summary" : {
+      "comment" : "Settings > tabs > Panes and Splits: the one-line description under the 'New panes' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose whether new terminals and browsers open as tabs or automatic splits."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر ما إذا كانت الطرفيات والمتصفحات الجديدة تُفتح كعلامات تبويب أو كتقسيمات تلقائية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite da li se novi terminali i preglednici otvaraju kao kartice ili automatske podjele."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg, om nye terminaler og browsere åbnes som faner eller automatiske opdelinger."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege fest, ob neue Terminals und Browser als Tabs oder als automatische Teilung öffnen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige si los nuevos terminales y navegadores se abren como pestañas o divisiones automáticas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez si les nouveaux terminaux et navigateurs s’ouvrent en onglets ou en partage automatique."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli se i nuovi terminali e browser si aprono come schede o divisioni automatiche."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいターミナルやブラウザをタブで開くか、自動で分割して開くかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសថាតើទែមីណាល់ និងកម្មវិធីរុករកថ្មីបើកជាផ្ទាំង ឬបំបែកដោយស្វ័យប្រវត្តិ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 터미널과 브라우저를 탭으로 열지 자동 분할로 열지 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg om nye terminaler og nettlesere åpnes som faner eller automatiske delinger."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, czy nowe terminale i przeglądarki otwierają się jako karty, czy automatyczne podziały."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha se novos terminais e navegadores abrem como abas ou divisões automáticas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открывать новые терминалы и браузеры вкладками или автоматическим разделением."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกว่าจะเปิดเทอร์มินัลและเบราว์เซอร์ใหม่เป็นแท็บหรือแยกอัตโนมัติ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni terminal ve tarayıcıların sekme olarak mı, otomatik bölünme olarak mı açılacağını seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкривати нові термінали й браузери вкладками або автоматичним поділом."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn mở terminal và trình duyệt mới dạng thẻ hay tự động chia đôi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择新终端和浏览器以标签页打开还是自动拆分。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇新終端機和瀏覽器以分頁打開還是自動分割。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

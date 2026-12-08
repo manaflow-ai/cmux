@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "قالب اسم المضيف"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Šablon naziva hosta"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Skabelon til værtsnavn"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Vorlage für Hostnamen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Plantilla de nombre de host"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Modèle de nom d’hôte"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Modello del nome host"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "ホスト名のテンプレート"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "គំរូឈ្មោះម៉ាស៊ីន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "호스트 이름 템플릿"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Mal for vertsnavn"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Szablon nazwy hosta"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Modelo de nome de host"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Шаблон имени хоста"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "เทมเพลตชื่อโฮสต์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Ana bilgisayar adı şablonu"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Шаблон імені хоста"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "Mẫu tên máy chủ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "主机名模板"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "主機名稱範本"
           }
         }
       }

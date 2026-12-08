@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "جارٍ فحص الملفات"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Provjera datoteka"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Tjekker filer"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Dateien werden geprüft"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Comprobando archivos"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Vérification des fichiers"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Controllo dei file"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "ファイルを確認しています"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "កំពុងពិនិត្យឯកសារ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "파일 확인하는 중"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Sjekker filer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Sprawdzanie plików"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Verificando arquivos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Проверяем файлы"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "กำลังตรวจสอบไฟล์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Dosyalar denetleniyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Перевіряємо файли"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "Đang kiểm tra tệp"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "正在检查文件"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking files"
+            "state" : "translated",
+            "value" : "正在檢查檔案"
           }
         }
       }

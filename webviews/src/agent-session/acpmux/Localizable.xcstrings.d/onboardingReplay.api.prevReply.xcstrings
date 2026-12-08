@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "onboardingReplay.api.prevReply" : {
+      "comment" : "Onboarding tour: the scripted demo chat a new person watches (onboardingReplay.ts). Keep code spans, paths, numbers and product names (Browser Use, Computer Use) as they are.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviewed the Stripe webhook signature check and idempotency store — both pass. One issue found: tax calculation in `src/cart/totals.ts` truncates half-cents instead of rounding half-up."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "راجعت التحقق من توقيع Stripe webhook ومخزن idempotency، وكلاهما سليم. وُجدت مشكلة واحدة: حساب الضريبة في `src/cart/totals.ts` يقتطع أنصاف السنتات بدل التقريب لأعلى عند النصف."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pregledao sam provjeru Stripe webhook potpisa i idempotency spremište — oboje prolazi. Pronađen je jedan problem: obračun poreza u `src/cart/totals.ts` odsijeca pola centa umjesto zaokruživanja naviše."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gennemgik Stripe-webhookens signaturtjek og idempotency-lageret — begge består. Ét problem fundet: momsberegningen i `src/cart/totals.ts` afkorter halve cent i stedet for at runde op."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signaturprüfung des Stripe-Webhooks und Idempotenz-Speicher geprüft – beide in Ordnung. Ein Problem gefunden: Die Steuerberechnung in `src/cart/totals.ts` schneidet halbe Cent ab, statt kaufmännisch zu runden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisé la verificación de firma del webhook de Stripe y el almacén de idempotencia: ambos pasan. Encontré un problema: el cálculo de impuestos en `src/cart/totals.ts` trunca los medios centavos en lugar de redondear hacia arriba."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérification de la signature du webhook Stripe et du magasin d’idempotence : tout est bon. Un problème trouvé : le calcul de taxe dans `src/cart/totals.ts` tronque les demi-centimes au lieu d’arrondir au supérieur."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificati il controllo della firma del webhook Stripe e l’archivio di idempotenza: entrambi ok. Trovato un problema: il calcolo delle tasse in `src/cart/totals.ts` tronca i mezzi centesimi invece di arrotondare per eccesso."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe webhook の署名チェックと冪等性ストアを確認しました。どちらも問題ありません。1 件の問題: `src/cart/totals.ts` の税計算が半セントを四捨五入せず切り捨てています。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បានពិនិត្យការផ្ទៀងផ្ទាត់ហត្ថលេខា Stripe webhook និងឃ្លាំង idempotency — ទាំងពីរល្អ។ រកឃើញបញ្ហាមួយ៖ ការគណនាពន្ធក្នុង `src/cart/totals.ts` កាត់ចោលកន្លះសេន ជំនួសឱ្យការបង្គត់ឡើង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe webhook 서명 검사와 멱등성 저장소를 검토했습니다. 둘 다 통과합니다. 문제 1건: `src/cart/totals.ts`의 세금 계산이 반 센트를 반올림하지 않고 버립니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gikk gjennom signatursjekken for Stripe-webhooken og idempotens-lageret – begge består. Ett problem funnet: avgiftsberegningen i `src/cart/totals.ts` kutter halve øre i stedet for å runde opp."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprawdziłem weryfikację podpisu webhooka Stripe i magazyn idempotencji — oba w porządku. Znaleziono jeden problem: obliczanie podatku w `src/cart/totals.ts` obcina połówki centów zamiast zaokrąglać w górę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisei a verificação de assinatura do webhook do Stripe e o armazenamento de idempotência — ambos passam. Encontrei um problema: o cálculo de imposto em `src/cart/totals.ts` trunca meios centavos em vez de arredondar para cima."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверил подпись Stripe webhook и хранилище идемпотентности — всё в порядке. Найдена одна проблема: расчёт налога в `src/cart/totals.ts` отбрасывает полцента вместо округления вверх."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตรวจการยืนยันลายเซ็น Stripe webhook และที่เก็บ idempotency แล้ว ผ่านทั้งคู่ พบปัญหาหนึ่งข้อ: การคำนวณภาษีใน `src/cart/totals.ts` ตัดเศษครึ่งเซนต์ทิ้งแทนที่จะปัดขึ้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe webhook imza denetimi ve idempotency deposu incelendi; ikisi de geçiyor. Bir sorun bulundu: `src/cart/totals.ts` içindeki vergi hesabı yarım sentleri yukarı yuvarlamak yerine kesiyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перевірив підпис Stripe webhook і сховище ідемпотентності — усе гаразд. Знайдено одну проблему: розрахунок податку в `src/cart/totals.ts` відкидає пів цента замість округлення вгору."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã rà soát kiểm tra chữ ký Stripe webhook và kho idempotency — cả hai đều đạt. Phát hiện một lỗi: phép tính thuế trong `src/cart/totals.ts` cắt bỏ nửa xu thay vì làm tròn lên."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已检查 Stripe webhook 签名校验和幂等存储，均通过。发现一个问题：`src/cart/totals.ts` 中的税费计算会截断半分，而不是四舍五入。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已檢查 Stripe webhook 簽章驗證和冪等儲存，皆通過。發現一個問題：`src/cart/totals.ts` 中的稅費計算會截斷半分，而不是四捨五入。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -15,9 +15,17 @@ import { quoteMarkdown } from "./selectionReplyModel";
 /// card made the answer up (Yes and Not now for a yes-or-no question), which it draws instead.
 /// An answer the agent's wrap-up gave as `{label, run}` carries its `run`: a click runs
 /// `cmux customize` (customizeRun.ts) instead of sending the label.
+/// The pane string a button draws instead of its (English, agent-bound) label.
+export type NextStepKey =
+  | "recap.yes"
+  | "recap.notNow"
+  | "nextStep.tryItOn"
+  | "liveCustomize.keep"
+  | "liveCustomize.revert";
+
 export type NextStepOption = {
   label: string;
-  key?: "recap.yes" | "recap.notNow";
+  key?: NextStepKey;
   run?: CustomizeRun;
   /// The target the button shares instead of answering (Share, after Try it on: customizeRun.ts `shareTarget`).
   share?: string;

@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "اسم DNS"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS naziv"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS-navn"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS-Name"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "Nombre DNS"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "Nom DNS"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "Nome DNS"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS 名"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "ឈ្មោះ DNS"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS 이름"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS-navn"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "Nazwa DNS"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "Nome DNS"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS-имя"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "ชื่อ DNS"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS adı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS-ім’я"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "Tên DNS"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS 名称"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS 名稱"
           }
         }
       }

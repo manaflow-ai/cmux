@@ -105,7 +105,7 @@ function AccountsBody() {
   return (
     <>
       <section className="group" data-card="cmux-account">
-        <h3 className="group-title">Account</h3>
+        <h3 className="group-title">{t("connect.all.kind.account")}</h3>
         <div className="rows">
           <CmuxAccountRow cmux={accounts.cmux} />
         </div>
@@ -167,7 +167,7 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
   const showStatus = cmux.busy && !signedOut;
   const displayTitle = signedOut
     ? cmux.busy
-      ? cmux.status || "Signing in…"
+      ? cmux.status || t("settingsPage.accounts.signingIn")
       : t("settingsWindow.harnesses.notAuthenticated")
     : name || detail || cmux.title;
   const detailLine = !signedOut && name && detail && detail !== name ? detail : null;

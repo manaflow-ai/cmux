@@ -5,130 +5,130 @@
       "comment" : "Settings > Experimental row title: an agent in a terminal tab draws its mark on a rounded square.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Terminal Agent Marks"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "علامات وكلاء الطرفية"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oznake agenata u terminalu"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminalagent-mærker"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentenmarken im Terminal"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "Marcas de agentes en terminal"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "Repères d’agents dans le terminal"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "Contrassegni degli agenti nel terminale"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "ターミナルエージェントのマーク"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "សញ្ញាភ្នាក់ងារក្នុងទែមីណាល់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "터미널 에이전트 표시"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "Terminalagent-merker"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "Oznaczenia agentów w terminalu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "Marcas de agentes no terminal"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "Значки агентов в терминале"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "เครื่องหมายเอเจนต์ในเทอร์มินัล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "Terminal ajanı işaretleri"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "Значки агентів у терміналі"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "Dấu tác tử trong thiết bị đầu cuối"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "终端智能体标记"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Terminal Agent Marks"
+            "state" : "translated",
+            "value" : "終端機代理標記"
           }
         }
       }

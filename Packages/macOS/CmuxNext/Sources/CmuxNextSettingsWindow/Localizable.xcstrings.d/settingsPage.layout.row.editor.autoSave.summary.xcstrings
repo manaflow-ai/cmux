@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.editor.autoSave.summary" : {
+      "comment" : "Settings > editor > Editing and Saving: the one-line description under the 'Auto save' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically save modified files after a delay or on focus change."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحفظ الملفات المعدّلة تلقائيًا بعد مهلة أو عند تغيير التركيز."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatski sprema izmijenjene datoteke nakon kašnjenja ili pri promjeni fokusa."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arkiverer ændrede filer automatisk efter en forsinkelse eller ved fokusskift."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geänderte Dateien nach einer Verzögerung oder beim Fokuswechsel automatisch sichern."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guarda automáticamente los archivos modificados tras un tiempo o al cambiar el foco."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistre automatiquement les fichiers modifiés après un délai ou au changement de focus."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salva automaticamente i file modificati dopo un ritardo o al cambio di focus."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更したファイルを、一定時間後またはフォーカスが移ったときに自動で保存します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រក្សាទុកឯកសារដែលបានកែដោយស្វ័យប្រវត្តិ បន្ទាប់ពីពន្យារពេល ឬពេលប្តូរការផ្ដោត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "수정한 파일을 일정 시간 후나 포커스가 바뀔 때 자동으로 저장합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lagrer endrede filer automatisk etter en forsinkelse eller ved fokusbytte."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatycznie zapisuje zmienione pliki po chwili lub przy zmianie fokusu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salva automaticamente arquivos modificados após um tempo ou ao mudar o foco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматически сохраняет изменённые файлы с задержкой или при смене фокуса."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บันทึกไฟล์ที่แก้ไขโดยอัตโนมัติหลังหน่วงเวลาหรือเมื่อเปลี่ยนโฟกัส"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Değiştirilmiş dosyaları bir gecikmeden sonra ya da odak değiştiğinde otomatik kaydeder."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматично зберігає змінені файли із затримкою або під час зміни фокуса."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tự động lưu tệp đã sửa sau một khoảng thời gian hoặc khi đổi tiêu điểm."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在延迟后或焦点切换时自动保存已修改的文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在延遲後或焦點切換時自動儲存已修改的檔案。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

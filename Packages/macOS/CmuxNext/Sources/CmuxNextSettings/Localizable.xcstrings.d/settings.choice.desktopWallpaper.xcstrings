@@ -4,6 +4,12 @@
     "settings.choice.desktopWallpaper" : {
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desktop Wallpaper"
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
@@ -12,26 +18,20 @@
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "Pozadinska slika radne površine"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "Skrivebordsbaggrund"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Schreibtischhintergrund"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Desktop Wallpaper"
           }
         },
         "es" : {
@@ -48,8 +48,8 @@
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "Sfondo della scrivania"
           }
         },
         "ja" : {
@@ -60,8 +60,8 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "ផ្ទាំងរូបភាពផ្ទៃតុ"
           }
         },
         "ko" : {
@@ -72,50 +72,50 @@
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "Skrivebordsbakgrunn"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "Tapeta biurka"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "Papel de parede da mesa"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "Обои рабочего стола"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "ภาพพื้นหลังเดสก์ท็อป"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "Masaüstü duvar kâğıdı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "Шпалери робочого столу"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desktop Wallpaper"
+            "state" : "translated",
+            "value" : "Hình nền màn hình"
           }
         },
         "zh-Hans" : {

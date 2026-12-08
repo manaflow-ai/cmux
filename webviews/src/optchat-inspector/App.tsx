@@ -7,18 +7,16 @@ import { TreeView } from "./TreeView";
 import { nextPath } from "./model";
 import type { Status, TurnPrompt, TurnRow } from "./types";
 import { useApi } from "./useApi";
+import { useStrings } from "./strings";
 
 export type Tab = "prompt" | "tree" | "timeline" | "live";
 
-const TABS: { id: Tab; label: string; hint: string }[] = [
-  { id: "prompt", label: "Prompt", hint: "What the model saw at a turn" },
-  { id: "tree", label: "Tree", hint: "Zoom through the memory like the agent does" },
-  { id: "timeline", label: "Timeline", hint: "Every turn: time, cache, tools, compactor" },
-  { id: "live", label: "Live", hint: "Settle progress, running turn, errors" },
-];
+// Each tab's label is `inspector.tab.<id>`, its tooltip `inspector.tab.<id>.hint`.
+const TABS: readonly Tab[] = ["prompt", "tree", "timeline", "live"];
 
 /** The Chief memory inspector: four tabs over one shared turn choice and zoom path. */
 export function App({ initialTab = "prompt" }: { initialTab?: Tab }) {
+  const str = useStrings();
   const [tab, setTab] = useState<Tab>(initialTab);
   const [turn, setTurn] = useState("now");
   const [path, setPath] = useState<string[]>([]);
@@ -33,20 +31,27 @@ export function App({ initialTab = "prompt" }: { initialTab?: Tab }) {
   return (
     <div className="app">
       <header className="top">
-        <h1>Chief memory</h1>
+        <h1>{str.t("title")}</h1>
         {s && (
           <p className="summary">
-            {s.messages} messages · {s.view_lines} <Term id="view">view</Term> lines ·{" "}
-            {s.settled ? "settled" : `${s.unbuilt} unsummarized`}
-            {s.running_turn ? " · a turn is running" : ""}
+            {str.f("summary.messages", s.messages)} ·{" "}
+            {str.r("summary.viewLines", s.view_lines, <Term id="view">{str.t("term.view")}</Term>)} ·{" "}
+            {s.settled ? str.t("summary.settled") : str.f("summary.unsummarized", s.unbuilt)}
+            {s.running_turn ? ` · ${str.t("summary.running")}` : ""}
           </p>
         )}
         {status.error && <p className="error">{status.error}</p>}
       </header>
       <div className="tabs" role="tablist">
-        {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} title={t.hint} onClick={() => setTab(t.id)}>
-            {t.label}
+        {TABS.map((id) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={tab === id}
+            title={str.t(`tab.${id}.hint`)}
+            onClick={() => setTab(id)}
+          >
+            {str.t(`tab.${id}`)}
           </button>
         ))}
       </div>

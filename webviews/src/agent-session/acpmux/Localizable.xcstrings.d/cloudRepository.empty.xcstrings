@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "No repositories found"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُعثر على مستودعات"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nema pronađenih repozitorija"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen repositories fundet"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Repositorys gefunden"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "No se encontraron repositorios"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "Aucun dépôt trouvé"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "Nessun repository trovato"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "リポジトリが見つかりません"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "រកមិនឃើញឃ្លាំងទេ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "저장소 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "Fant ingen repoer"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "Nie znaleziono repozytoriów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "Nenhum repositório encontrado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "Репозитории не найдены"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "ไม่พบที่เก็บ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "Depo bulunamadı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "Репозиторії не знайдено"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "Không tìm thấy kho"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "未找到仓库"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No repositories found"
+            "state" : "translated",
+            "value" : "找不到儲存庫"
           }
         }
       }

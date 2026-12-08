@@ -5,52 +5,52 @@
       "comment" : "Beside the plan's included model in the Cloud model picker: the plan covers it and it runs in shared-data mode (the provider may keep prompts).",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Included with your plan"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مضمّن في خطتك"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uključeno u vaš plan"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inkluderet i dit abonnement"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In deinem Tarif enthalten"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "Incluido en tu plan"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "Inclus dans votre forfait"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "Incluso nel tuo piano"
           }
         },
         "ja" : {
@@ -61,74 +61,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "រួមបញ្ចូលក្នុងគម្រោងរបស់អ្នក"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "요금제에 포함"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "Inkludert i abonnementet ditt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "W ramach Twojego planu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "Incluído no seu plano"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "Входит в ваш тариф"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "รวมอยู่ในแพ็กเกจของคุณ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "Planınıza dahil"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "Входить у ваш тариф"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "Có trong gói của bạn"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "包含在你的套餐中"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Included with your plan"
+            "state" : "translated",
+            "value" : "包含在你的方案中"
           }
         }
       }

@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud repository picker and recovery",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Connect GitHub to attach this repository"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اربط GitHub لإرفاق هذا المستودع"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povežite GitHub da priložite ovaj repozitorij"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forbind GitHub for at tilknytte dette repository"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbinde GitHub, um dieses Repository zu verknüpfen"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "Conecta GitHub para adjuntar este repositorio"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "Connectez GitHub pour associer ce dépôt"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "Collega GitHub per collegare questo repository"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "このリポジトリを接続するには GitHub を連携してください"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "ភ្ជាប់ GitHub ដើម្បីភ្ជាប់ឃ្លាំងនេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "이 저장소를 연결하려면 GitHub를 연결하세요"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "Koble til GitHub for å knytte til dette repoet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "Połącz GitHuba, aby dołączyć to repozytorium"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "Conecte o GitHub para anexar este repositório"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "Подключите GitHub, чтобы подключить этот репозиторий"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "เชื่อมต่อ GitHub เพื่อแนบที่เก็บนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "Bu depoyu eklemek için GitHub’ı bağlayın"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "Під’єднайте GitHub, щоб під’єднати цей репозиторій"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "Kết nối GitHub để gắn kho này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "连接 GitHub 以关联此仓库"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect GitHub to attach this repository"
+            "state" : "translated",
+            "value" : "連接 GitHub 以連結此儲存庫"
           }
         }
       }

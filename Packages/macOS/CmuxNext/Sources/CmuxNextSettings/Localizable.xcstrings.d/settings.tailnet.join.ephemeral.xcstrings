@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "أجهزة مؤقتة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Privremeni uređaji"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Midlertidige enheder"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Kurzlebige Geräte"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Dispositivos efímeros"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Appareils éphémères"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Dispositivi effimeri"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "一時デバイス"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "ឧបករណ៍បណ្ដោះអាសន្ន"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "임시 기기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Midlertidige enheter"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Urządzenia tymczasowe"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Dispositivos efêmeros"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Временные устройства"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "อุปกรณ์ชั่วคราว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Geçici cihazlar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Тимчасові пристрої"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "Thiết bị tạm thời"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "临时设备"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ephemeral Devices"
+            "state" : "translated",
+            "value" : "臨時裝置"
           }
         }
       }

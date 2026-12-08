@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.tabs.verticalTabsExpandOnHover.summary" : {
+      "comment" : "Settings > tabs > Tab Bar: the one-line description under the 'Expand vertical tabs on hover' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reveal full tab titles when hovering over a collapsed vertical list."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يكشف عناوين علامات التبويب كاملةً عند التمرير فوق القائمة العمودية المطوية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikazuje pune naslove kartica pri prelasku preko skupljene liste."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser hele fanetitler, når markøren er over den sammenklappede liste."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt vollständige Tabtitel beim Darüberfahren über die eingeklappte Liste."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra los títulos completos al pasar el puntero por la lista contraída."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche les titres complets en survolant la liste verticale réduite."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra i titoli completi passando il puntatore sull’elenco compresso."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "折りたたんだ縦のリストにポインタを置くと、タブのタイトルを全部表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញចំណងជើងផ្ទាំងពេញ នៅពេលដាក់ព្រួញលើបញ្ជីបញ្ឈរដែលបង្រួម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "접힌 세로 목록을 가리키면 탭 제목 전체를 보여 줍니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser hele fanetitler når pekeren er over den skjulte listen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokazuje pełne tytuły kart po najechaniu na zwiniętą listę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra os títulos completos ao passar o ponteiro na lista recolhida."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывает полные названия при наведении на свёрнутый список."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงชื่อแท็บเต็มเมื่อวางเมาส์บนรายการแนวตั้งที่ยุบไว้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daraltılmış dikey listenin üzerine gelince sekme başlıklarının tamamını gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показує повні назви під час наведення на згорнутий список."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện đầy đủ tiêu đề thẻ khi di chuột lên danh sách dọc đã thu gọn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "悬停在折叠的竖排列表上时显示完整标签页标题。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游標停留在收合的直式列表上時顯示完整分頁標題。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,6 +1,7 @@
 // Settings > Team > Compute's view-model: the proposal sentence, each dial position's figure, the
 // member rows (order, detail, notes), the meter and the inbox's reason cards, from the backend's view.
 import { expect, test } from "bun:test";
+import "./testCatalog";
 import { commitFor, computeModel, money, proposalSentence } from "./computeAllotment";
 import { MOCK_AS_OF, mockAllotments, runMockAllotment } from "./mockAllotments";
 

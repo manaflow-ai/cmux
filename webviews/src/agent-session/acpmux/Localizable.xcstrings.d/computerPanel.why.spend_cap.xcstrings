@@ -5,130 +5,130 @@
       "comment" : "AUTO's reason, one sentence.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "You reached your spend limit."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وصلت إلى حد الإنفاق."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dostigli ste ograničenje potrošnje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du nåede dit forbrugsloft."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast dein Ausgabenlimit erreicht."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "Alcanzaste tu límite de gasto."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "Vous avez atteint votre plafond de dépenses."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "Hai raggiunto il limite di spesa."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "支出上限に達しました。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "អ្នកដល់ដែនកំណត់ចំណាយ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "지출 한도에 도달했습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "Du nådde utgiftsgrensen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "Osiągnięto limit wydatków."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "Você atingiu seu limite de gastos."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "Достигнут лимит расходов."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "คุณใช้จ่ายถึงขีดจำกัดแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "Harcama sınırınıza ulaştınız."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "Досягнуто ліміту витрат."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "Bạn đã đạt hạn mức chi tiêu."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "你已达到支出上限。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You reached your spend limit."
+            "state" : "translated",
+            "value" : "你已達到支出上限。"
           }
         }
       }

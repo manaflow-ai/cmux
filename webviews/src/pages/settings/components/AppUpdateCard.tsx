@@ -12,6 +12,7 @@ import { ActionRow } from "./ActionRow";
 import { PreviousBuildRow } from "./PreviousBuildRow";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { useColorScheme } from "../colorScheme";
+import { t } from "../strings";
 import iconDebug from "../assets/app-icon-debug.png";
 import iconNightly from "../assets/app-icon-nightly.png";
 import iconRC from "../assets/app-icon-rc.png";
@@ -87,7 +88,7 @@ export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
   if (embedded) {
     const channel = detectChannel(state.status, channelSetting, host?.dev_build);
     const hero = parseHeroHeading(state.status, channel);
-    const statusDetail = state.detail || (hero.upToDate ? "Up to date" : null);
+    const statusDetail = state.detail || (hero.upToDate ? t("settingsPage.updates.upToDate") : null);
     const appIconSrc = appIconFor(channel, colorScheme);
     return (
       <div

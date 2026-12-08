@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.compute.sentence.snoozed" : {
+      "comment" : "Settings > Cloud > Compute (Labs team compute allotment): the allotment is held until a date: %1$@ amount, %2$@ date",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Holding at %1$@ until %2$@. Nothing to decide."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الإبقاء على %1$@ حتى %2$@. لا شيء لتقرّره."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zadržano na %1$@ do %2$@. Nema šta da se odluči."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Holdes på %1$@ indtil %2$@. Intet at beslutte."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bleibt bis %2$@ bei %1$@. Nichts zu entscheiden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se mantiene en %1$@ hasta el %2$@. No hay nada que decidir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenu à %1$@ jusqu’au %2$@. Rien à décider."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantenuto a %1$@ fino al %2$@. Niente da decidere."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@ まで %1$@ を維持します。決めることはありません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រក្សានៅ %1$@ រហូតដល់ %2$@។ គ្មានអ្វីត្រូវសម្រេចទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@까지 %1$@로 유지합니다. 결정할 사항이 없습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Holdes på %1$@ til %2$@. Ingenting å bestemme."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utrzymywane na %1$@ do %2$@. Nie ma nic do zdecydowania."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantido em %1$@ até %2$@. Nada a decidir."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохраняется на уровне %1$@ до %2$@. Решать нечего."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คงไว้ที่ %1$@ จนถึง %2$@ ไม่มีอะไรต้องตัดสินใจ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@ tarihine kadar %1$@ seviyesinde. Karar verilecek bir şey yok."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Залишається на рівні %1$@ до %2$@. Вирішувати нічого."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giữ ở mức %1$@ đến %2$@. Không cần quyết định gì."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持在 %1$@，直到 %2$@。无需决定。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "維持在 %1$@，直到 %2$@。無需決定。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.sessions.allowFullAccess.summary" : {
+      "comment" : "Settings > agents > Defaults and Permissions: the one-line description under the 'Allow full-access modes' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow switching an agent into a mode that skips command approvals."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسمح بتحويل الوكيل إلى وضع يتخطى الموافقة على الأوامر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dozvoljava prebacivanje agenta u režim koji preskače odobravanje naredbi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillader at skifte en agent til en tilstand, der springer godkendelse af kommandoer over."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlaubt, einen Agent in einen Modus ohne Befehlsfreigaben zu schalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite cambiar un agente a un modo que omite la aprobación de comandos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet de passer un agent dans un mode qui ignore l’approbation des commandes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente di passare un agente a una modalità che salta l’approvazione dei comandi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドの承認を省略するモードにエージェントを切り替えられるようにします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អនុញ្ញាតឱ្យប្តូរភ្នាក់ងារទៅរបៀបដែលរំលងការយល់ព្រមពាក្យបញ្ជា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트를 명령 승인을 건너뛰는 모드로 전환할 수 있게 합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillater å sette en agent i en modus som hopper over godkjenning av kommandoer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozwala przełączyć agenta w tryb bez zatwierdzania poleceń."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite mudar um agente para um modo que dispensa aprovação de comandos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Позволяет переводить агента в режим без подтверждения команд."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อนุญาตให้สลับเอเจนต์ไปยังโหมดที่ข้ามการอนุมัติคำสั่ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir ajanı komut onaylarını atlayan bir moda geçirmeye izin verir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволяє переводити агента в режим без підтвердження команд."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép chuyển tác tử sang chế độ bỏ qua phê duyệt lệnh."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许将智能体切换到跳过命令批准的模式。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許將代理切換到略過指令核准的模式。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

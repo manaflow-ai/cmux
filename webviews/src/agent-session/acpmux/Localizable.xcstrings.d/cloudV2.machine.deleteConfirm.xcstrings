@@ -5,130 +5,130 @@
       "comment" : "Chat menu, Delete Machine… on a Cloud v2 machine: the question asked before it is deleted; {name} is the machine's name",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد حذف جهاز Cloud ‏{name}؟ ستُحذف ملفاته والمحادثات الموجودة عليه. لا يمكن التراجع عن ذلك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izbrisati Cloud mašinu {name}? Njene datoteke i chatovi na njoj bit će izbrisani. Ovo se ne može poništiti."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vil du slette Cloud-maskinen {name}? Dens filer og chats slettes. Det kan ikke fortrydes."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-Maschine {name} löschen? Ihre Dateien und Chats darauf werden gelöscht. Dies kann nicht widerrufen werden."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "¿Eliminar la máquina de Cloud {name}? Se eliminarán sus archivos y chats. Esta acción no se puede deshacer."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "Supprimer la machine Cloud {name} ? Ses fichiers et conversations seront supprimés. Cette action est irréversible."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "Eliminare la macchina Cloud {name}? I suoi file e le chat su di essa verranno eliminati. L’operazione non può essere annullata."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "Cloud マシン {name} を削除しますか? マシン上のファイルとチャットも削除されます。この操作は取り消せません。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "លុបម៉ាស៊ីន Cloud {name}? ឯកសារ និងការជជែកនៅលើវានឹងត្រូវលុប។ សកម្មភាពនេះមិនអាចមិនធ្វើវិញបានទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "Cloud 머신 {name}을(를) 삭제하시겠습니까? 머신의 파일과 채팅이 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "Vil du slette Cloud-maskinen {name}? Filene og chattene på den slettes. Dette kan ikke angres."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "Usunąć maszynę Cloud {name}? Jej pliki i czaty zostaną usunięte. Tej operacji nie można cofnąć."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "Excluir a máquina do Cloud {name}? Os arquivos e conversas nela serão excluídos. Essa ação não pode ser desfeita."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "Удалить машину Cloud {name}? Её файлы и чаты будут удалены. Это действие нельзя отменить."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "ลบเครื่อง Cloud {name} หรือไม่ ไฟล์และแชทบนเครื่องจะถูกลบ ไม่สามารถเลิกทำได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "{name} Cloud makinesi silinsin mi? Üzerindeki dosyalar ve sohbetler silinir. Bu işlem geri alınamaz."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "Видалити машину Cloud {name}? Її файли й чати буде видалено. Цю дію не можна скасувати."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "Xóa máy Cloud {name}? Tệp và cuộc trò chuyện trên máy sẽ bị xóa. Không thể hoàn tác."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "要删除 Cloud 机器“{name}”吗？其中的文件和聊天也会被删除。此操作无法撤销。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+            "state" : "translated",
+            "value" : "要刪除 Cloud 機器「{name}」嗎？其中的檔案和聊天也會被刪除。此操作無法還原。"
           }
         }
       }

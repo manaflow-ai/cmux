@@ -13,122 +13,122 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "المنافذ المنشورة عبر Tailscale Serve"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Portovi objavljeni kroz Tailscale Serve"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Porte udgivet via Tailscale Serve"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Über Tailscale Serve veröffentlichte Ports"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Puertos publicados a través de Tailscale Serve"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Ports publiés via Tailscale Serve"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Porte pubblicate tramite Tailscale Serve"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Tailscale Serve で公開するポート"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "ច្រកដែលផ្សាយតាម Tailscale Serve"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Tailscale Serve로 공개되는 포트"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Porter publisert via Tailscale Serve"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Porty publikowane przez Tailscale Serve"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Portas publicadas pelo Tailscale Serve"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Порты, опубликованные через Tailscale Serve"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "พอร์ตที่เผยแพร่ผ่าน Tailscale Serve"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Tailscale Serve ile yayımlanan bağlantı noktaları"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Порти, опубліковані через Tailscale Serve"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Cổng được công khai qua Tailscale Serve"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "通过 Tailscale Serve 发布的端口"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "透過 Tailscale Serve 發布的連接埠"
           }
         }
       }

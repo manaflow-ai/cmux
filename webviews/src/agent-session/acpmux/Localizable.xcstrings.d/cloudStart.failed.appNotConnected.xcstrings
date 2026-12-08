@@ -5,130 +5,130 @@
       "comment" : "Agent pane: Cloud start failure card headline: what failed (cmux-cloud-start-core surface::What)",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The cmux app is not connected"
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تطبيق cmux غير متصل"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplikacija cmux nije povezana"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux-appen er ikke forbundet"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die cmux-App ist nicht verbunden"
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "La app cmux no está conectada"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "L’app cmux n’est pas connectée"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "L’app cmux non è collegata"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "cmux アプリが接続されていません"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "កម្មវិធី cmux មិនបានភ្ជាប់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "cmux 앱이 연결되어 있지 않습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "cmux-appen er ikke tilkoblet"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "Aplikacja cmux nie jest połączona"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "O app cmux não está conectado"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "Приложение cmux не подключено"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "แอป cmux ไม่ได้เชื่อมต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "cmux uygulaması bağlı değil"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "Програма cmux не під’єднана"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "Ứng dụng cmux chưa kết nối"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "cmux App 未连接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The cmux app is not connected"
+            "state" : "translated",
+            "value" : "cmux App 未連接"
           }
         }
       }

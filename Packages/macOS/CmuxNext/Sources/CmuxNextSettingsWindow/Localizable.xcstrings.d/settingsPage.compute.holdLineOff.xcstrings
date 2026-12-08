@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.compute.holdLineOff" : {
+      "comment" : "Settings > Cloud > Compute (Labs team compute allotment): what happens with no keep-ready time",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Machines pause when idle and wake on the next message."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تتوقف الأجهزة مؤقتًا عند الخمول وتستيقظ مع الرسالة التالية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mašine se pauziraju kada miruju i bude se uz sljedeću poruku."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maskiner sættes på pause, når de ikke bruges, og vågner ved næste besked."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechner pausieren im Leerlauf und starten bei der nächsten Nachricht wieder."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las máquinas se pausan cuando están inactivas y se reactivan con el siguiente mensaje."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les machines se mettent en pause quand elles sont inactives et se réveillent au message suivant."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le macchine si mettono in pausa quando sono inattive e si riattivano al messaggio successivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンはアイドル時に一時停止し、次のメッセージで再開します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីនផ្អាកពេលទំនេរ ហើយភ្ញាក់នៅសារបន្ទាប់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신은 유휴 상태일 때 일시 정지되고 다음 메시지에서 다시 시작됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maskiner settes på pause når de er ledige, og våkner ved neste melding."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maszyny wstrzymują się w bezczynności i wznawiają przy następnej wiadomości."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As máquinas pausam quando ociosas e retomam na próxima mensagem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Машины приостанавливаются при простое и возобновляются со следующим сообщением."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เครื่องจะหยุดชั่วคราวเมื่อไม่ได้ใช้งานและทำงานต่อเมื่อมีข้อความถัดไป"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Makineler boştayken duraklar ve bir sonraki iletiyle uyanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Машини призупиняються під час простою й відновлюються з наступним повідомленням."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy tạm dừng khi rảnh và hoạt động lại khi có tin nhắn tiếp theo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "机器空闲时会暂停，收到下一条消息时恢复。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "機器閒置時會暫停，收到下一則訊息時恢復。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

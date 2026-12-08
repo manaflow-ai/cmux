@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.agents.guidance.userSkills.summary" : {
+      "comment" : "Settings > agents > Sub-sessions and Skills: the one-line description under the 'Load user skills' row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Include skills from ~/.config/cmux/skills in every new chat."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تضمين المهارات من ~/.config/cmux/skills في كل محادثة جديدة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uključi vještine iz ~/.config/cmux/skills u svaki novi chat."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Medtag færdigheder fra ~/.config/cmux/skills i alle nye chats."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skills aus ~/.config/cmux/skills in jeden neuen Chat aufnehmen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incluye las habilidades de ~/.config/cmux/skills en cada chat nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inclut les compétences de ~/.config/cmux/skills dans chaque nouvelle conversation."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Include le skill di ~/.config/cmux/skills in ogni nuova chat."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "~/.config/cmux/skills のスキルを新しいチャットすべてに含めます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "រួមបញ្ចូលជំនាញពី ~/.config/cmux/skills ក្នុងការជជែកថ្មីនីមួយៗ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 새 채팅에 ~/.config/cmux/skills의 스킬을 포함합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta med ferdigheter fra ~/.config/cmux/skills i alle nye chatter."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dołączaj umiejętności z ~/.config/cmux/skills do każdego nowego czatu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inclui as habilidades de ~/.config/cmux/skills em todo chat novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавлять навыки из ~/.config/cmux/skills в каждый новый чат."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รวมทักษะจาก ~/.config/cmux/skills ในทุกแชทใหม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "~/.config/cmux/skills içindeki becerileri her yeni sohbete ekler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додавати навички з ~/.config/cmux/skills до кожного нового чату."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đưa kỹ năng trong ~/.config/cmux/skills vào mọi cuộc trò chuyện mới."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在每个新聊天中包含 ~/.config/cmux/skills 中的技能。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在每個新聊天中包含 ~/.config/cmux/skills 中的技能。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -12,44 +12,44 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "الاحتفاظ بالإصدارات السابقة"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Zadrži prethodne verzije"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Behold tidligere versioner"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Frühere Versionen behalten"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Conservar versiones anteriores"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Conserver les versions précédentes"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Conserva le versioni precedenti"
           }
         },
         "ja" : {
@@ -60,74 +60,74 @@
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "រក្សាកំណែមុនៗ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "이전 버전 유지"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Behold tidligere versjoner"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Zachowuj poprzednie wersje"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Manter versões anteriores"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Сохранять предыдущие версии"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "เก็บเวอร์ชันก่อนหน้าไว้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Önceki sürümleri sakla"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Зберігати попередні версії"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "Giữ các phiên bản trước"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "保留先前的版本"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keep Previous Versions"
+            "state" : "translated",
+            "value" : "保留先前的版本"
           }
         }
       }

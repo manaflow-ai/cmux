@@ -5,130 +5,130 @@
       "comment" : "Survives table note.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your project folder syncs across."
           }
         },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تتم مزامنة مجلد مشروعك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mapa projekta se sinhronizuje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Din projektmappe synkroniseres med."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Projektordner wird mit synchronisiert."
+          }
+        },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "La carpeta del proyecto se sincroniza."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "Le dossier du projet est synchronisé."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "La cartella del progetto viene sincronizzata."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "プロジェクトフォルダは同期されます。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "ថតគម្រោងរបស់អ្នកធ្វើសមកាលកម្មទៅជាមួយ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "프로젝트 폴더가 함께 동기화됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "Prosjektmappen synkroniseres med."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "Folder projektu jest synchronizowany."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "A pasta do projeto é sincronizada."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "Папка проекта синхронизируется."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "โฟลเดอร์โปรเจกต์จะซิงค์ตามไป"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "Proje klasörünüz eşzamanlanır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "Папка проєкту синхронізується."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "Thư mục dự án được đồng bộ theo."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "项目文件夹会同步过去。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Your project folder syncs across."
+            "state" : "translated",
+            "value" : "專案資料夾會同步過去。"
           }
         }
       }
