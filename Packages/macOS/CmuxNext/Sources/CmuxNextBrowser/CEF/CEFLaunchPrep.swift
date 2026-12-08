@@ -37,12 +37,7 @@ nonisolated struct CEFLaunchPrep: Equatable, Sendable {
 
     /// True when `root` holds `Local State` or any profile directory (`Default` or `Profile-*`) with a `Cookies` database.
     static func detectExistingProfile(in root: URL, fileManager: FileManager = .default) -> Bool {
-        if CEFKeychainMigration.hasProfile(root: root, fileManager: fileManager) { return true }
-        guard let entries = try? fileManager.contentsOfDirectory(atPath: root.path) else { return false }
-        return entries.contains { name in
-            (name == "Default" || name.hasPrefix("Profile-"))
-                && fileManager.fileExists(atPath: root.appending(path: name).appending(path: "Cookies").path)
-        }
+        CEFKeychainMigration.hasProfile(root: root, fileManager: fileManager)
     }
 
     /// The plan the prep read for (`fileExists` answers the built-in manifest from the prep, with no disk read).

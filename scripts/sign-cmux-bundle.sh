@@ -271,6 +271,11 @@ done
 if [[ "$SIGN_MODE" == "all" && "$IDENTITY" != "-" ]]; then
   "$SCRIPT_DIR/ci/check-screen-share-identity.sh" "$APP_PATH"
 fi
+# Stable main-app Developer ID designated requirement (no cdhash), CrProductDirName matching
+# <bundle id>/Chromium, and keychain access group continuity so browser cookies survive every update.
+if [[ "$IDENTITY" != "-" ]]; then
+  "$SCRIPT_DIR/check-cookie-keychain-identity.sh" "$APP_PATH"
+fi
 # An unsandboxed app extension is one macOS never lists in the Share menu.
 share_extension="$APP_PATH/Contents/PlugIns/$SHARE_EXTENSION"
 if [[ -d "$share_extension" ]]; then

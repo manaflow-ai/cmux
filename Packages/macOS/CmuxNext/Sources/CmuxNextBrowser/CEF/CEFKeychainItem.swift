@@ -74,9 +74,15 @@ nonisolated enum CEFKeychainMigration {
         case addFailed(OSStatus)
     }
 
-    /// Chromium writes `Local State` at the root cache when it first runs, so its absence means no data under any key.
+    /// Chromium writes `Local State` at the root cache when it first runs; also check `Default`/`Profile-*`
+    /// `Cookies` databases so a crash or interrupted update that loses `Local State` is never treated as fresh.
     static func hasProfile(root: URL, fileManager: FileManager = .default) -> Bool {
-        fileManager.fileExists(atPath: root.appending(path: "Local State").path)
+        if fileManager.fileExists(atPath: root.appending(path: "Local State").path) { return true }
+        guard let entries = try? fileManager.contentsOfDirectory(atPath: root.path) else { return false }
+        return entries.contains { name in
+            (name == "Default" || name.hasPrefix("Profile-"))
+                && fileManager.fileExists(atPath: root.appending(path: name).appending(path: "Cookies").path)
+        }
     }
 
     static func prepare(item: CEFKeychainItem, profileRoot: URL, keychain: any CEFKeychainAccess,

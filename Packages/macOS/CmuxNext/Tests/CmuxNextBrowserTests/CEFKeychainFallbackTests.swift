@@ -206,6 +206,15 @@ import Testing
         #expect(CEFLaunchPrep.detectExistingProfile(in: base, fileManager: .default))
     }
 
+    @Test func keychainMigrationRecognizesPersistedCookiesEvenWhenLocalStateWasLostInCrash() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "cef-migration-crash-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let profile = base.appending(path: "Profile-8E5C0D1F-2B7A-4F3C-9A61-5D2E7B0C4A11")
+        try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+        try Data("sqlite".utf8).write(to: profile.appending(path: "Cookies"))
+        #expect(CEFKeychainMigration.hasProfile(root: base, fileManager: .default))
+    }
+
     // MARK: Initialization ordering guard
 
     @Test func failSafeGuardsRunBeforeKeychainItemAndCefInitialize() throws {
