@@ -429,12 +429,16 @@ def runner_label_errors(runs_on: str) -> list[str]:
     except ExpressionSyntaxError as error:
         return [f"cannot parse {runs_on!r}: {error}"]
     blacksmith = re.compile(r"blacksmith-[a-z0-9-]+", re.IGNORECASE)
+    # A Namespace label (nscloud-ubuntu-24.04-amd64-<vCPU>x<GB>): a fresh Namespace VM for one job, and no owned runner
+    # registers one (cmuxterm-hq runner_pool.py POOL_LABELS), so it is ephemeral like a Blacksmith label. It is the
+    # re-run rung of a one-job owned Linux label (scripts/ci/owned_linux_spill.py).
+    namespace = re.compile(r"nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+")
     errors: list[str] = []
     for index, operand in enumerate(chain):
         conditions, result = (operand[1][:-1], operand[1][-1]) if operand[0] == "and" else ([], operand)
         label = _string(result)
         if label is not None and (blacksmith.fullmatch(label) or label in FLEET_EPHEMERAL_LABELS
-                                  or label in OWNED_EPHEMERAL_LABELS):
+                                  or label in OWNED_EPHEMERAL_LABELS or namespace.fullmatch(label)):
             continue
         # A fork pull request's branch to a GitHub-hosted label: a one-job VM, and outside every
         # label the persistent pool registers (POOL_REGISTERED_LABELS).
