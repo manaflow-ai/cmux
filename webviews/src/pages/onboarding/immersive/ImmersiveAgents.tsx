@@ -30,8 +30,9 @@ export function ImmersiveAgentsList({
   client: PageClient | null;
   strings: Strings;
   state: ImmersiveAgentsState;
-  /** A vendor's install page: the host opens it through the hand-off route (the stage steps aside). */
-  onOpenLink: (url: string) => void;
+  /** A link in the list (a vendor's install page, the sign-in card's Manage): the host opens it through the
+   *  hand-off route (the stage steps aside). It rejects when the host refused it. */
+  onOpenLink: (url: string) => Promise<unknown>;
 }) {
   // Not started: the immersive root already follows the host's stream; this store only carries the
   // card's gestures and holds the newest state for the sign-in controller's fallback.
@@ -49,7 +50,8 @@ export function ImmersiveAgentsList({
     window.addEventListener("focus", focused);
     return () => window.removeEventListener("focus", focused);
   }, [client]);
-  // A vendor's setup guide link goes to the host, which opens it with the stage stepped aside.
+  // Every web link in the list (a vendor's setup guide, the sign-in card's Manage) goes to the host, which opens it
+  // with the stage stepped aside. A refusal is never swallowed: it is logged and the link opens as the card's does.
   const box = useRef<HTMLDivElement>(null);
   const open = useRef(onOpenLink);
   useEffect(() => {
@@ -60,9 +62,12 @@ export function ImmersiveAgentsList({
     if (!el) return;
     const click = (event: MouseEvent) => {
       const href = (event.target as Element | null)?.closest?.("a[href]")?.getAttribute("href");
-      if (!href) return;
+      if (!href || !/^https?:\/\//i.test(href)) return;
       event.preventDefault();
-      open.current(href);
+      open.current(href).catch((error: unknown) => {
+        console.warn("onboarding: the host refused a link; opening it as the card does", href, error);
+        window.open(href, "_blank", "noopener,noreferrer");
+      });
     };
     el.addEventListener("click", click, true);
     return () => el.removeEventListener("click", click, true);

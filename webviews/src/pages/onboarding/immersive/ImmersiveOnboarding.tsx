@@ -904,14 +904,13 @@ function AgentsStage({
         <div className="imm-card-header">
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
           <h1 className="imm-card-title">Configure Your Agents</h1>
-          <p className="imm-card-sub">cmux automatically detected your coding agents and CLIs.</p>
         </div>
 
         <ImmersiveAgentsList
           client={client}
           strings={strings}
           state={state}
-          onOpenLink={(url) => void client.call("cmux.onboarding.agents.openPage", { url }).catch(() => {})}
+          onOpenLink={(url) => client.call("cmux.onboarding.agents.openPage", { url })}
         />
 
         <div className="imm-row">

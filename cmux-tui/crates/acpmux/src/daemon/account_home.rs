@@ -21,6 +21,45 @@ pub(crate) fn home_is_accounts() -> bool {
 #[cfg(debug_assertions)]
 pub(crate) const TEST_ACCOUNT_HOME_ENV: &str = "ACPMUX_TEST_ACCOUNT_HOME";
 
+/// Turns off the harness search's look in the account's own home ([`harness_search_account_home`]):
+/// `ACPMUX_ACCOUNT_HOME_SEARCH=off` keeps a run with a scratch `HOME` (an integration test, a
+/// hermetic from-zero run) to the CLIs under that `HOME`, `PATH` and the system install folders.
+pub(crate) const ACCOUNT_HOME_SEARCH_ENV: &str = "ACPMUX_ACCOUNT_HOME_SEARCH";
+
+/// The account's own home the harness search also looks in (`config/launchers.rs`
+/// `native_install`), or None: when `$HOME` already is it (compared resolved, as
+/// [`home_is_accounts`]), when [`ACCOUNT_HOME_SEARCH_ENV`] is `off` or `0`, or when the account's
+/// home cannot be read. Debug builds take [`TEST_ACCOUNT_HOME_ENV`] as the account's home, so a
+/// test that sets `HOME` and names it there never reaches the developer's real `~/.local/bin`.
+pub(crate) fn harness_search_account_home() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from);
+    #[cfg(debug_assertions)]
+    let account = std::env::var_os(TEST_ACCOUNT_HOME_ENV)
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(account_home);
+    #[cfg(not(debug_assertions))]
+    let account = account_home();
+    search_account_home(
+        std::env::var_os(ACCOUNT_HOME_SEARCH_ENV).as_deref(),
+        home.as_deref(),
+        account,
+    )
+}
+
+/// [`harness_search_account_home`] with its switch, `$HOME` and account home given.
+fn search_account_home(
+    switch: Option<&std::ffi::OsStr>,
+    home: Option<&std::path::Path>,
+    account: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    if switch.is_some_and(|s| s == "off" || s == "0") {
+        return None;
+    }
+    let account = account?;
+    (home.is_none() || !same_home(home, Some(&account))).then_some(account)
+}
+
 /// [`home_is_accounts`] for a `$HOME` and an account home, compared as resolved paths; either
 /// unknown counts as the same.
 fn same_home(env: Option<&std::path::Path>, account: Option<&std::path::Path>) -> bool {
@@ -65,7 +104,29 @@ pub(crate) fn account_home() -> Option<std::path::PathBuf> {
 
 #[cfg(all(test, acpmux_tests_rest))]
 mod home_is_accounts_tests {
-    use super::same_home;
+    use super::{same_home, search_account_home};
+
+    /// The harness search looks in the account's home only when `$HOME` is another folder, never
+    /// with the switch off, and not at all when the account's home is unknown.
+    #[test]
+    fn the_harness_search_takes_the_accounts_home_only_beside_another_home() {
+        let scratch = tempfile::tempdir().unwrap();
+        let account = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let other = || Some(account.clone());
+        assert_eq!(search_account_home(None, Some(scratch.path()), other()), other());
+        assert_eq!(search_account_home(None, None, other()), other());
+        // `$HOME` is the account's, through a link or not: nothing more to look in.
+        assert_eq!(search_account_home(None, Some(&std::env::temp_dir()), other()), None);
+        assert_eq!(search_account_home(None, Some(scratch.path()), None), None);
+        for off in ["off", "0"] {
+            let off = std::ffi::OsStr::new(off);
+            assert_eq!(search_account_home(Some(off), Some(scratch.path()), other()), None);
+        }
+        assert_eq!(
+            search_account_home(Some(std::ffi::OsStr::new("on")), Some(scratch.path()), other()),
+            other()
+        );
+    }
     use std::path::Path;
 
     #[test]

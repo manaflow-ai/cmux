@@ -16,11 +16,13 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case tourBottom
     }
 
-    private let state: ImmersiveOnboardingState
+    let state: ImmersiveOnboardingState
     private let surface: Surface
     private var encodedIcons: [String: String] = [:]
     private let importImages = OnboardingPageImages()
     private let qrCode = ImmersiveOnboardingQRCode()
+    /// The click or key the last person-only op ran on (`PageCallContext.gestureEvent`): one op per click.
+    private var spentGesture: TimeInterval?
 
     init(state: ImmersiveOnboardingState, surface: Surface) {
         self.state = state
@@ -157,7 +159,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             }
             return [:]
         }
-        if let reply = try await agentsCall(op, params) { return reply }
+        if let reply = try await agentsCall(op, params, context: context) { return reply }
         guard op == "cmux.onboarding.immersive" else { throw PageError.unknownOp(op) }
         let action = params["action"]?.stringValue ?? ""
         switch action {
@@ -348,31 +350,14 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         return [:]
     }
 
-    /// The card's Agents ops, which the shared list sends (`ops.ts` `OPS.signIn`, `OPS.install`,
-    /// `OPS.accountsRun`): only on the Agents stage. Nil for any other op.
-    private func agentsCall(_ op: String, _ params: JSONValue) async throws -> JSONValue? {
-        let agents = state.model.agents
-        switch op {
-        case "cmux.onboarding.agents.signIn", "cmux.onboarding.agents.install":
-            guard state.stage == .agents else { throw PageError.invalidParams("\(op) is the Agents stage's") }
-            guard let id = params["id"]?.stringValue, !id.isEmpty else { throw PageError.invalidParams("id is required") }
-            state.sound.play(.interact)
-            if op.hasSuffix(".signIn") { agents.signIn(id) } else { agents.install(id) }
-            return [:]
-        case "cmux.onboarding.agents.openPage":
-            // A missing agent's setup guide (the vendor's install page beside Install): only those pages, in
-            // another app, so the stage steps aside for it first (the hand-off route's external link).
-            guard let raw = params["url"]?.stringValue, let url = URL(string: raw),
-                  OnboardingAgent.installPages.values.contains(url) else { throw PageError.invalidParams("not an agent's install page") }
-            state.model.handoff.begin(.externalLink)
-            state.model.services.openExternal(url)
-            return [:]
-        case OnboardingSignIn.op:
-            guard state.stage == .agents, let signIn = agents.source?.onboardingSignIn else { throw PageError.unknownOp(op) }
-            return try await signIn.forward(params)
-        default:
-            return nil
+    /// Refuses `op` unless it runs on its own click or key in the window, and spends that click: the card's rule
+    /// (`OnboardingPageProvider`), so nothing the page sends on its own installs an agent, signs in or out, or
+    /// opens a page.
+    func spendGesture(_ op: String, _ context: PageCallContext) throws {
+        guard context.userGesture, let event = context.gestureEvent, event != spentGesture else {
+            throw PageError(code: PageNativeOp.userOnlyCode, message: "\(op) runs only on its own click or key in the window")
         }
+        spentGesture = event
     }
 
     func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,

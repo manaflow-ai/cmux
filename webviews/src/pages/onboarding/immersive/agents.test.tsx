@@ -41,11 +41,12 @@ const agents: AgentsState = {
   signInFailed: false,
 };
 
-async function mount(state: AgentsState = agents) {
+async function mount(state: AgentsState = agents, refuse: string[] = []) {
   const calls: { op: string; params: unknown }[] = [];
   const client = {
     call: async (op: string, params: unknown) => {
       calls.push({ op, params });
+      if (refuse.includes(op)) throw new Error(`${op} refused`);
       return {} as never;
     },
     subscribe: async () => () => {},
@@ -64,11 +65,38 @@ async function mount(state: AgentsState = agents) {
   return { root: el, calls };
 }
 
-test("lists each agent once with the card's trailing control", async () => {
+test("lists each agent once with the card's trailing control: installed on top, More agents below", async () => {
   const { root } = await mount();
   const rows = [...root.querySelectorAll<HTMLElement>(".imm-agents .onb-agent")];
-  expect(rows.map((row) => row.dataset.agent)).toEqual(["claude", "codex", "gemini"]);
-  expect(rows.map((row) => row.dataset.trailing)).toEqual(["signIn", "install", "none"]);
+  expect(rows.map((row) => row.dataset.agent)).toEqual(["claude", "gemini", "codex"]);
+  expect(rows.map((row) => row.dataset.trailing)).toEqual(["signIn", "none", "install"]);
+  const more = root.querySelector<HTMLElement>('.imm-agents ul[data-group="more"]')!;
+  expect([...more.querySelectorAll<HTMLElement>(".onb-agent")].map((row) => row.dataset.agent)).toEqual(["codex"]);
+});
+
+// Review of manaflow-ai/cmux#77041: two labelled lists and a heading a screen reader can reach, and each row's
+// state in words (the list look shows it only as its button or glyph).
+test("both lists are labelled, More agents is a heading, and each row says its state", async () => {
+  const { root } = await mount();
+  const [found, more] = [...root.querySelectorAll<HTMLUListElement>(".imm-agents ul.onb-agent-list")];
+  expect(found!.getAttribute("aria-label")).toBe("Agents");
+  const heading = root.querySelector<HTMLElement>(".imm-agents h3.onb-agents-more")!;
+  expect(heading.textContent).toBe("More agents");
+  expect(more!.getAttribute("aria-labelledby")).toBe(heading.id);
+  const status = (id: string) => root.querySelector(`.onb-agent[data-agent="${id}"] .ui-sr-only`)?.textContent;
+  expect(status("claude")).toBe("Not signed in");
+  expect(status("gemini")).toBe("Signed in");
+  expect(status("codex")).toBe("Not installed");
+});
+
+test("Claude Code and Codex lead the installed agents whatever order they come in", async () => {
+  const installed = (id: string, name: string) => ({ id, name, auth: "signedIn" as const, offersSignIn: false, icon: null });
+  const { root } = await mount({
+    ...agents,
+    rows: [installed("gemini", "Gemini CLI"), installed("codex", "Codex"), installed("opencode", "OpenCode"), installed("claude", "Claude Code")],
+  });
+  const rows = [...root.querySelectorAll<HTMLElement>(".imm-agents .onb-agent")].map((row) => row.dataset.agent);
+  expect(rows).toEqual(["claude", "codex", "gemini", "opencode"]);
 });
 
 test("Sign In and Install send the card's ops", async () => {
@@ -94,6 +122,27 @@ test("a vendor's setup guide goes to the host", async () => {
   });
 });
 
+// Review of manaflow-ai/cmux#77041: a link the host refuses still opens (as the card's does) and says why in the log.
+test("a link the host refuses is never dropped", async () => {
+  const opened: unknown[][] = [];
+  const warned: unknown[][] = [];
+  const open = window.open;
+  const warn = console.warn;
+  window.open = ((...args: unknown[]) => (opened.push(args), null)) as typeof window.open;
+  console.warn = (...args: unknown[]) => void warned.push(args);
+  try {
+    const { root } = await mount(agents, ["cmux.onboarding.agents.openPage"]);
+    const link = root.querySelector<HTMLAnchorElement>('.onb-agent[data-agent="codex"] a.onb-link')!;
+    await act(async () => link.click());
+    await act(async () => {});
+    expect(opened).toEqual([["https://developers.openai.com/codex/cli", "_blank", "noopener,noreferrer"]]);
+    expect(warned.length).toBe(1);
+  } finally {
+    window.open = open;
+    console.warn = warn;
+  }
+});
+
 // Leo, of a row with red acpmux text under its name: "this is weird". The row stays, with no raw error.
 test("an installed agent whose version check failed stays, with its Sign In and no raw error or subtitle", async () => {
   const problem = "`claude-wrapper --version` failed: exec: --: invalid option";
@@ -105,6 +154,7 @@ test("an installed agent whose version check failed stays, with its Sign In and 
   expect(row?.dataset.trailing).toBe("signIn");
   expect(row?.querySelector(".onb-agent-detail")).toBeNull();
   expect(row?.textContent).not.toContain(problem);
+  expect(row?.querySelector(".ui-sr-only")?.textContent).toBe("Couldn’t check");
   expect(row?.getAttribute("title") ?? "").not.toContain(problem);
   await act(async () => row!.querySelector<HTMLButtonElement>(".onb-slot button")!.click());
   expect(calls).toContainEqual({ op: "cmux.onboarding.agents.signIn", params: { id: "claude" } });

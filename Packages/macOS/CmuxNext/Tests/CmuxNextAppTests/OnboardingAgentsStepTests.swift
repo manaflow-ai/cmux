@@ -102,6 +102,31 @@ import Testing
         #expect(OnboardingAgent.listsAsAgent("claude-blank", among: ["claude-blank"]), "no Claude Code row: the profile is the agent")
     }
 
+    /// acpmux's adapters are never agents, even with no row of the agent they run: Codex then shows under More
+    /// agents, not a "codex-acp" row beside it (review of manaflow-ai/cmux#77041).
+    @Test func anAdapterIsNeverAnAgentEvenAlone() {
+        for id in ["codex-acp", "codex-app-server", "opencode-v2"] {
+            #expect(OnboardingAgent.listsAsAgent(id, among: [id]) == false)
+        }
+    }
+
+    /// Late discovery reads again only while Claude Code or Codex is missing: Antigravity, OpenCode and Pi missing
+    /// (most Macs) costs no extra reads.
+    @Test func lateDiscoveryStopsOnceClaudeCodeAndCodexAreFound() async {
+        let found = ["claude", "codex"].map { OnboardingAgent(id: $0, name: $0, brand: $0, auth: .signedIn) }
+        let missing = ["antigravity", "opencode", "pi"].map { OnboardingAgent(id: $0, name: $0, brand: $0, auth: .unknown, installed: false) }
+        let source = MockAgentSignInSource(agents: found + missing)
+        let model = AgentsStepModel(source: source)
+        model.lateDiscovery = (first: .milliseconds(10), reads: 3)
+        defer { model.stop() }
+        model.start()
+        await Self.until { model.loaded }
+        #expect(model.installable.map { $0.id } == ["antigravity", "opencode", "pi"])
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(source.reloads == 0, "no reload while only agents most Macs lack are missing")
+        #expect(source.reads.count == 1)
+    }
+
     /// Discovery that lands after the step's first read (acpmux still reading the login shell's PATH): Claude Code
     /// and Codex first read as missing turn into their installed rows by themselves, no click and no focus (Leo:
     /// "did we still expect to see the "Install" on claude/codex? ... do we properly detect them later?").
