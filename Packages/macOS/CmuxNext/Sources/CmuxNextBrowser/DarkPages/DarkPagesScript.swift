@@ -29,7 +29,8 @@ public nonisolated struct DarkPagesTheme: Codable, Equatable, Sendable {
 
 /// Builds the isolated-world scripts that apply or disable Dark Reader on a browser tab.
 /// Script files are read once off the main actor and cached in memory.
-public nonisolated enum DarkPagesScript {
+public nonisolated struct DarkPagesScript {
+    public nonisolated init() {}
     /// Tiny script that invokes an already-injected `globalThis.__cmuxDarkPages` runtime without
     /// resending the 355 KB Dark Reader engine; evaluates to `"missing"` if not yet injected.
     public static func fastApplyScript(decision: DarkPageDecision, theme: DarkPagesTheme = DarkPagesTheme()) -> String {

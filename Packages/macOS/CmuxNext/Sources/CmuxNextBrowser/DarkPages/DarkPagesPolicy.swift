@@ -22,7 +22,8 @@ public nonisolated enum DarkPageDecision: String, Equatable, Sendable {
 
 /// Pure decision policy for Dark Pages: determines whether a page should be darkened, checked,
 /// left to its own dark theme, or kept off.
-public nonisolated enum DarkPagesPolicy {
+public nonisolated struct DarkPagesPolicy {
+    public nonisolated init() {}
     /// Decides what Dark Pages should do for `url`.
     public static func decide(
         autoWhenDark: Bool,
