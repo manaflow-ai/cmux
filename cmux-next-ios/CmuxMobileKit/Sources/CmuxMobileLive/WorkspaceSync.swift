@@ -543,12 +543,9 @@ public final class WorkspaceSync {
             let listed = try replies[4].get().data
             let known = (tree?.workspaces ?? []).filter { $0.macID == macID }
             let previous = known.isEmpty ? cached : known
-            // A list read by id needs none of it first: its `sidebar_order` is the Mac's sidebar order
-            // (the daemon reads it from the same document) and its replies carry the groups, so the
-            // first rows, already in the setup's reply, show now. Waiting cost a cold relay read its
-            // first screen (2026-12-08 rig, 128 kbit/s: a 1,501-row Mac's document came first, and
-            // the rows only after it).
-            if arrangement == nil, previous.isEmpty, prepared.sync == nil {
+            // A list read by id waits for it too: without the arrangement its rows draw flat (no groups,
+            // no pins from the document) and would regroup when it comes (DaemonTree.apply(nil)).
+            if arrangement == nil, previous.isEmpty {
                 // Nothing to draw this Mac's order and groups from (a Mac seen for the first time,
                 // no cache): its first list waits for the Mac's sidebar document, one read that
                 // holds its order, groups and pins, instead of drawing the daemon's order and moving

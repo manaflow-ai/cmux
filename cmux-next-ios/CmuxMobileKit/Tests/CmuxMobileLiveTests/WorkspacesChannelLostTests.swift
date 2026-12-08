@@ -1476,10 +1476,11 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     }
 
     /// A Mac read by id that the phone shows nothing of, its sidebar arrangement not known yet (a
-    /// cold load): the first rows, which come with the order in the setup's own reply, show at once
-    /// with the loading line, before the sidebar document or any more rows (2026-12-08 rig at
-    /// 128 kbit/s: the skeleton stayed 14 s, then every row came at once).
-    @Test(.timeLimit(.minutes(2))) func aNewSyncMacShowsItsFirstRowsWithTheSetupsReply() async throws {
+    /// cold load): its first rows, which come with the order in the setup's own reply, wait for the
+    /// Mac's sidebar document, so they first draw in their groups and pins and never regroup
+    /// (DaemonTree.apply(nil) draws flat); they show as soon as it comes, before any more rows, with
+    /// the loading line under them.
+    @Test(.timeLimit(.minutes(2))) func aNewSyncMacShowsItsFirstRowsInTheirArrangement() async throws {
         let rig = try await rig()
         defer { rig.stop() }
         WorkspaceSync.heldLists.forget("m1")
@@ -1500,13 +1501,19 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         try await nextTry(rig, in: Self.tries[0], "the first try")
         try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
         let channel = try #require(rig.dialer.channels(on: link).last)
-        // The setup's five answers, the last with the order and its first 50 rows. Nothing after.
+        // The setup's five answers, the last with the order and its first 50 rows: no row yet, the
+        // arrangement is still to come.
         for line in 0..<5 {
             try await eventually("setup answer \(line)") { channel.heldBytes > 0 }
             channel.deliverLine()
             try await letWokenTasksRun()
         }
-        try await eventually("the first rows to show with the setup's reply") {
+        try await letWokenTasksRun()
+        #expect(rig.store.workspaces.filter { $0.macID == "m1" }.isEmpty, "rows drawn before their arrangement")
+        // The sidebar document: the first rows show now, before any more rows come.
+        try await eventually("the sidebar document's answer") { channel.heldBytes > 0 }
+        channel.deliverLine()
+        try await eventually("the first rows to show with the arrangement") {
             rig.store.workspaces.filter { $0.macID == "m1" }.count == 50
         }
         #expect(rig.store.listsLoadingMore.contains("m1"), "the loading line under them")
