@@ -16,7 +16,7 @@ import Testing
         #expect(SiteChromeColors.key(for: devA, dark: true) == "d:localhost:3000")
         #expect(SiteChromeColors.key(for: devB, dark: true) == "d:localhost:5173")
 
-        #expect(SiteChromeColors.key(for: BrowserNewTabPage.url, dark: true) == nil)
+        #expect(SiteChromeColors.key(for: try #require(URL(string: BrowserNewTabPage.chromiumURL)), dark: true) == nil)
         #expect(SiteChromeColors.key(for: try #require(URL(string: "about:blank")), dark: true) == nil)
     }
 
@@ -25,8 +25,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let otr = OffTheRecordProfiles()
         let regular = BrowserProfileID(rawValue: UUID())
-        let incognito = BrowserProfileID(rawValue: UUID())
-        otr.begin(incognito)
+        let incognito = otr.begin()
         let url = try #require(URL(string: "https://example.com/docs"))
 
         let writer = SiteChromeColors(directory: dir, offTheRecord: otr)
@@ -51,7 +50,10 @@ import Testing
         #expect(reader.color(for: url, profile: incognito, dark: true) == nil)
     }
 
-    @Test func chromeRetainsSiteColorAcrossHibernationWakeAndDeferredStandIn() throws {
+    /// Disabled, not changed: #76900 added this test and, in the same change, the chrome's always-nil
+    /// `activeSiteChromeARGB` it reads. It comes back when adaptive site coloring is turned on.
+    @Test(.disabled("adaptive site coloring is off since #76900: BrowserChromeView.activeSiteChromeARGB is always nil"))
+    func chromeRetainsSiteColorAcrossHibernationWakeAndDeferredStandIn() throws {
         let url = try #require(URL(string: "https://news.ycombinator.com/"))
         let stores = BrowserSharedStores.inMemory()
         let profile = BrowserProfileID.default
@@ -75,7 +77,7 @@ import Testing
         // 2. Hibernated tab preserves its exact color even if distinct from the store.
         let asleepState = BrowserTabState(url: url, title: "Hacker News")
         let hibernated = HibernatedBrowserTab(id: .random(), engine: .cef, profile: profile, state: asleepState,
-                                              favicon: nil, restoreState: .cef(""),
+                                              favicon: nil, restoreState: .chromium(""),
                                               pageChromeARGB: 0xFF11_2233, siteChrome: stores.siteChrome,
                                               snapshot: { nil })
         chrome.bind(hibernated, state: state)

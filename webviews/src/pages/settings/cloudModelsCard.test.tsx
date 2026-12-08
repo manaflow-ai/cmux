@@ -55,14 +55,15 @@ const storeChange = (rendered: Rendered, done: () => boolean) =>
     });
   });
 
-test("Cloud models sits alongside Cloud Workspaces; Cloud environments moved to Projects & Setup", async () => {
+test("Cloud models sits alongside GitHub auth controls; Cloud environments moved to Projects & Setup", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
   expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
   expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).toBeNull();
-  expect(rendered.container.textContent).toContain("Cloud Workspaces");
+  expect(rendered.container.querySelector('[data-card="github-connection"]')?.textContent).toContain("GitHub");
+  expect(rendered.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]')).toHaveLength(1);
   expect(ops(rendered.provider, "cmux.settings.models.state")).toHaveLength(1);
 });
 

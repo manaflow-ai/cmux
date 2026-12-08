@@ -22,7 +22,7 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 //   cloud_move_from  <local chat id>     Move to Cloud: that chat's session continues in this one
 //   cloud_move       here | here_force | here_interrupt | cloud | status      Bring Back, move again
 //   cloud_policy     here | auto | cloud                                      AutoCloud
-//   cloud_github     status | connect | carry | forget | device               the GitHub card
+//   cloud_github     status | connect | carry | forget                        the GitHub card
 //   cloud_github     picker | picker:<words>      Add project's GitHub row, before any chat: this computer's
 //                                                 gh accounts and their repositories (`githubPicker`, once)
 //   cloud_environment <id or name>, cloud_snapshot <id>, cloud_repo <owner/name[@ref]>,
@@ -365,7 +365,6 @@ export class Extras {
     if (value === "connect") await this.github.connect(s.threadId);
     else if (value === "carry") await this.github.carry(s.threadId, { repo });
     else if (value === "forget") await this.github.forget(s.threadId);
-    else if (value === "device") await this.github.device(s.threadId);
     else await this.github.status(s.threadId);
   }
 

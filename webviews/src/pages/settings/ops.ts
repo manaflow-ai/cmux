@@ -663,6 +663,8 @@ export type GitHubConnectionState = {
   connections: Array<{
     id: string;
     account: string;
+    /** Canonical installation/account key (`github:installation:<id>`) when reported by the host. */
+    accountKey?: string | null;
     status: string;
     permissions: string[];
     canDisconnect: boolean;
