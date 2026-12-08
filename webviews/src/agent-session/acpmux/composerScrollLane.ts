@@ -1,4 +1,4 @@
-import { markScrolling } from "../../scrollers";
+import { SETTLING_SCROLLER_ATTRIBUTE, markScrolling } from "../../scrollers";
 
 // The composer box's trailing actions (Codex's bolt, steer's ↵, Stop, the mic and Send), measured
 // onto the box as `--acpmux-actions-width` (composerLocation.css): the prompt in Claude's inline box
@@ -76,7 +76,11 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
     const first = length < 0;
     if (now === length) return;
     length = now;
-    if (!first && field.scrollHeight > field.clientHeight + 1) markScrolling(field);
+    // A field growing to a height its draft fits (composer/fieldGrowth.ts, settling) overflows only the
+    // motion's height: a line typed mid-growth is not past the cap. Marked, its thumb faded in under the
+    // growth and lingered after it landed (Leo, 2026-12-08: "the scroll thumb flickers intermittently").
+    if (!first && field.scrollHeight > field.clientHeight + 1 && !field.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE))
+      markScrolling(field);
   });
   observer.observe(field);
   const watchText = () => {

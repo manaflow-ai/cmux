@@ -225,6 +225,14 @@ export function markScrolling(element: Element, timers: ScrollTimers = defaultTi
   );
 }
 
+/** Drops `element`'s scrolling mark now (a scroll its own motion made, not the reader's: composer/fieldGrowth.ts). */
+export function unmarkScrolling(element: Element, timers: ScrollTimers = defaultTimers): void {
+  const previous = pending.get(element);
+  if (previous !== undefined) timers.clear(previous);
+  pending.delete(element);
+  if (element.hasAttribute(SCROLLING_ATTRIBUTE)) element.removeAttribute(SCROLLING_ATTRIBUTE);
+}
+
 function scrolls(element: Element, dx: number, dy: number): boolean {
   const vertical = dy !== 0 && element.scrollHeight > element.clientHeight;
   const horizontal = dx !== 0 && element.scrollWidth > element.clientWidth;

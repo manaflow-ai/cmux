@@ -2,7 +2,7 @@ import { Plugin } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { FIELD_GROWTH_EVENT, TILE_SHAPE_EVENT, markGrowthPending, type FieldGrowthDetail } from "./fieldGrowthEvent";
 import { experimentArm } from "../../../experiments/experiment";
-import { SETTLING_SCROLLER_ATTRIBUTE } from "../../../scrollers";
+import { SETTLING_SCROLLER_ATTRIBUTE, unmarkScrolling } from "../../../scrollers";
 import { MOTION_SPRINGS, springCurve, type SpringParameters } from "../../../files-panel-motion";
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
@@ -446,6 +446,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
         moving.set(field, motion);
         // Read at the end height above: the text fits the field it lands on, so no thumb meanwhile.
         field.toggleAttribute(SETTLING_SCROLLER_ATTRIBUTE, !capped);
+        // A mark the edit's own frame left (the draft a line over the motion's height, composerScrollLane.ts
+        // flashThumbOnLength, told before this) is the motion's too: the draft fits where it lands.
+        if (!capped) unmarkScrolling(field);
         run(field, motion, animation);
         if (afterLayout) holdFirstFrame(field, `${from / scale}px`);
         observer?.observe(view.dom);
