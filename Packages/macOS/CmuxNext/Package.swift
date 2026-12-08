@@ -200,7 +200,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: af94225dac6fb8b186579072dd47b49296fd7aa4e21edb16e6588b761bc01c5a
+// app-ffi-pin-checksum: 19ed4d8f648c5c74576e49226eb0703a7ef248b2fa39bdb64706f631ab3ace65
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -413,6 +413,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextBridge",
                 "CmuxNextBrowser",
                 "CmuxNextBrowserAutomation",
+                "CmuxNextBrowserCore",
                 "CmuxNextBrowserHistory",
                 "CmuxNextBrowserHost",
                 "CmuxNextBrowserImport",
@@ -695,7 +696,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         .testTarget(
             name: "CmuxNextFeedbackTests",
-            dependencies: ["CmuxNextControl", "CmuxNextFeedback", "CmuxNextSettings"],
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextControl",
+                "CmuxNextFeedback",
+                "CmuxNextSettings",
+            ],
             swiftSettings: uiSwiftSettings
         ),
         // Stash (a native OneTab, cx-rws36): Save and Close, and the Stashed Tabs page's restore and delete, on this Mac's daemon.
