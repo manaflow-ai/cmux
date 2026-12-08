@@ -198,7 +198,7 @@ final class PopupShadowBandMouseRouter {
         init(count: Int, original: Bool) { self.count = count; self.original = original }
     }
 
-    private static var mouseMovedClaimKey: UnsafeRawPointer { Unmanaged.passUnretained(MouseMovedClaim.self).toOpaque() }
+    private static let mouseMovedClaimKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
 
     private weak var panel: NSWindow?
     private weak var ownerWindow: NSWindow?
