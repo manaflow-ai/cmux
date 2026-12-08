@@ -68,6 +68,18 @@ class TipSwiftSuite(unittest.TestCase):
         self.assertNotIn("tip_swift_suite", condition)
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'", condition)
 
+    def test_dedicated_swift_steps_name_existing_suites(self):
+        # Literal swift test filters and swift test list ID patterns point to
+        # suites in the package. Deleting a suite must retire its CI step too.
+        filters = re.findall(r"--filter ([A-Za-z_]\w*Tests)(?=\s|$)|\\\.([A-Za-z_]\w*Tests)/", job("swift-test"))
+        sources = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", "Packages/macOS/CmuxNext/Tests"], cwd=ROOT, text=True,
+        ).split("\0")
+        suites = {Path(path).stem for path in sources if path.endswith(".swift")}
+        scheduled = {direct or listed for direct, listed in filters}
+        self.assertIn("CommitBoundaryAppKitTests", scheduled)
+        self.assertEqual(sorted(scheduled - suites), [], "retire the CI steps for removed Swift suites")
+
     def test_swift_tip_dispatches_serialize_by_head_without_cancelling_the_active_run(self):
         concurrency = yaml.safe_load(WORKFLOW)["concurrency"]
         self.assertIn("inputs.tip_swift_suite == true && format('cmux-next-tip-swift-{0}', github.sha)",
