@@ -63,7 +63,7 @@ enum BrowserToolbarHandlers {
             buttons.downloads = { [weak services] in
                 services?.cache.pageRequests.downloads.toolbarSummary(forTab: key) ?? BrowserToolbarDownloads()
             }
-            buttons.media = { [weak services] in services.map { $0.cache.pageRequests.media.toolbar(in: $0.cache) } ?? BrowserToolbarMedia() }
+            buttons.media = { [weak services] in services?.cache.pageRequests.media.toolbar.value ?? BrowserToolbarMedia() } // one value, never every page
             buttons.pins = { [weak services] in services?.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback }
         }
         entry.state.profileName = profileName(forTab: key, services: services)
