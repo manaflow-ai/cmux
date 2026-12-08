@@ -36,7 +36,8 @@ public enum WorkspaceSlot: Hashable, Sendable {
     /// rows the caller holds (the rows a create's stand-in draws over list a pinned group under its machine; the
     /// sidebar model lists it in Pinned):
     /// - a place inside a group resolves in the section that lists that group: `section`, else Pinned or a custom
-    ///   section. Looked up in `section` alone, a group pinned on the sidebar document was never found: its `top`
+    ///   section (``bands(for:in:)``: only a group this machine's workspaces may join, never another machine's
+    ///   list). Looked up in `section` alone, a group pinned on the sidebar document was never found: its `top`
     ///   slot fell back to the list's loose rows, and New Workspace in Group made the workspace outside the group;
     /// - a loose place resolves in `section` only (loose in Pinned, the workspace would be pinned).
     /// Nil when the anchor or group is not listed.
@@ -47,13 +48,28 @@ public enum WorkspaceSlot: Hashable, Sendable {
         case .at(let position):
             return position.section == section ? position : nil
         case .gap(let gap):
-            return gap.section == section || gap.group != nil ? gap.position(moving: moving, in: sections) : nil
+            if gap.section == section { return gap.position(moving: moving, in: sections) }
+            // Captured in another machine's list: no place. Captured in Pinned or a custom section: its group's.
+            if case .machine = gap.section { return nil }
+            return gap.group == nil ? nil : gap.position(moving: moving, in: Self.bands(for: section, in: sections))
         case .top, .bottom, .above, .below, .endOfGroup:
             let own = sections.first { $0.id == section }
             if let inside = own.flatMap({ inGroup(of: $0, moving) }) { return inside }
-            // Another machine's list is never searched: a group holds one machine's workspaces.
-            let bands = sections.lazy.filter { if case .machine = $0.id { false } else { $0.id != section } }
-            return bands.compactMap { inGroup(of: $0, moving) }.first ?? own.flatMap { loose(in: $0, moving) }
+            return Self.bands(for: section, in: sections).lazy.compactMap { inGroup(of: $0, moving) }.first
+                ?? own.flatMap { loose(in: $0, moving) }
+        }
+    }
+
+    /// Pinned and the custom sections of `sections`, each with only the groups a workspace of `section`'s machine
+    /// may join. A group holds one machine's workspaces (the sidebar document refuses any other, "Workspaces stay
+    /// on their machine"), so a group that holds another machine's is no place, and neither is that machine's list.
+    static func bands(for section: SectionID, in sections: [SidebarRowSection]) -> [SidebarRowSection] {
+        guard case let .machine(machine) = section else { return [] }
+        return sections.compactMap { listed in
+            if case .machine = listed.id { return nil }
+            var band = listed
+            band.nodes = listed.nodes.filter { $0.group?.workspaces.allSatisfy { $0.machineID == machine } == true }
+            return band.nodes.isEmpty ? nil : band
         }
     }
 

@@ -31,7 +31,8 @@ public struct WorkspaceGap: Hashable, Sendable {
     }
 
     /// The container's rows without `moving`, and the section that lists it: `section`, or for a group the section
-    /// that lists the group in `sections` (`section` first).
+    /// that lists the group in `sections` (`section` first, else Pinned or a custom section listing it for that
+    /// machine, ``WorkspaceSlot/bands(for:in:)``; never another machine's list).
     private static func members(section: SectionID, group: GroupID?, in sections: [SidebarRowSection],
                                 moving: Set<String>) -> (section: SectionID, ids: [SidebarNode.ID])? {
         let own = sections.first { $0.id == section }
@@ -41,7 +42,7 @@ public struct WorkspaceGap: Hashable, Sendable {
                 for case let .group(value) in section.nodes where value.id == group { return (section.id, value) }
                 return nil
             }
-            guard let (at, found) = own.flatMap(listed) ?? sections.lazy.compactMap(listed).first else { return nil }
+            guard let (at, found) = own.flatMap(listed) ?? WorkspaceSlot.bands(for: section, in: sections).lazy.compactMap(listed).first else { return nil }
             home = at
             ids = found.members.map { member in
                 switch member {
