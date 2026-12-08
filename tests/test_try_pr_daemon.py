@@ -26,7 +26,10 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ["scripts/cmux-next/try-pr.sh", "scripts/cmux-next/side-instance.sh", "scripts/cmux-next/live_apply.py"]
+# live_apply.py reads its rules from live-apply-rules.json beside it; without the file every sort in the scratch
+# repo failed and the suite was red at the base.
+SCRIPTS = ["scripts/cmux-next/try-pr.sh", "scripts/cmux-next/side-instance.sh", "scripts/cmux-next/live_apply.py",
+           "scripts/cmux-next/live-apply-rules.json"]
 RUST = "cmux-tui/crates/cmux-tui-core/src/lib.rs"
 WEB = "webviews/src/agent-pane/Hello.tsx"
 
