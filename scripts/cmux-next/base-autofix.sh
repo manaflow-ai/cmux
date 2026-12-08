@@ -282,6 +282,25 @@ for id in sorted(n for n in os.listdir(d) if not n.startswith(".")) if os.path.i
     else:
         for p in settled:
             print(f"edit\t{rel}\t{p}")
+# An aliases/<id> marker marks changed palette.aliases[<id>] awaiting the FFI re-pin.
+def palette_aliases(text):
+    try:
+        aliases = json.loads(text)["palette"]["aliases"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return aliases if isinstance(aliases, dict) else None
+try:
+    with open(os.path.join(repo, export)) as f:
+        new_aliases = palette_aliases(f.read())
+    old_aliases = palette_aliases(subprocess.run(["git", "-C", repo, "show", f"HEAD:{export}"], capture_output=True, text=True,
+                                                 check=True).stdout)
+except (OSError, subprocess.CalledProcessError):
+    new_aliases = old_aliases = None
+if new_aliases is not None and old_aliases is not None:
+    ad = os.path.join(repo, markers, "aliases")
+    for id in sorted(n for n in os.listdir(ad) if not n.startswith(".")) if os.path.isdir(ad) else []:
+        if new_aliases.get(id) != old_aliases.get(id):
+            print(f"rm\t{markers}/aliases/{id}\t")
 FIELDS
   )
 fi

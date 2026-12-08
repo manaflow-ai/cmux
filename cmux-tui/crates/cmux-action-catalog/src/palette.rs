@@ -22,8 +22,7 @@ pub static ALIASES: &[(&str, &[&str])] = &[
     ("appearance.changeBackground", &["background", "wallpaper"]),
     ("appearance.previousBackground", &["previous background", "last background", "previous wallpaper", "wallpaper back"]),
     ("appearance.recentBackgrounds", &["recent backgrounds", "recent wallpapers", "background history"]),
-    ("appearance.customize", &["font", "theme", "background"]),
-    ("browserTheme", &["theme"]),
+    ("appearance.customize", &["font", "background"]),
     ("macScreen.open", &["screen share", "share screen", "screen sharing", "remote desktop", "vnc"]),
     ("macScreen.stopSharing", &["cmux remote: end screen sharing session", "end screen sharing session", "end screen sharing", "stop screen sharing", "stop screen share"]),
     ("moveSurfaceToPaneDown", &["move to split below", "move to bottom split", "move to lower split", "move tab to split below", "move tab down a split", "send tab down"]),
@@ -47,7 +46,6 @@ pub static ALIASES: &[(&str, &[&str])] = &[
     ("terminal.increaseFontSize", &["font"]),
     ("terminal.resetFontSize", &["font"]),
     ("workspace.newOnMachine", &["machine"]),
-    ("workspace.setTheme", &["theme"]),
 ];
 #[rustfmt::skip]
 pub static DUPLICATES: &[(&str, &str)] = &[
