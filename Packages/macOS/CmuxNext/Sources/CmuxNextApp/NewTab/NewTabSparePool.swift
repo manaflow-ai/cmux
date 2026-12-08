@@ -273,12 +273,12 @@ final class NewTabSparePool {
 
     func recycle(_ view: AgentPaneView) -> Bool {
         lastRecycleRefusal = refusal(of: view)
-        guard lastRecycleRefusal == nil else { return false }
+        guard lastRecycleRefusal == nil else { slot.note("refused: \(lastRecycleRefusal ?? "")"); return false }
         spareFrames.cancel()
         if let content = parking.superview { parking.fit(to: targetPaneSize ?? content.bounds.size) }
-        guard returns.arrived(view, in: parking, of: target) else { lastRecycleRefusal = "not in the window"; return false }
+        guard returns.arrived(view, in: parking, of: target) else { lastRecycleRefusal = "not in the window"; slot.note("refused: not in the window"); return false }
         opening.removeValue(forKey: ObjectIdentifier(view))
-        BenchSpans.measure("pool.recycle") { view.clearOmnibarRowTab(); view.adoptNewTab(NewTabPage.sparePage(services)); slot.parked(view); view.parkOpenTiming() }
+        BenchSpans.measure("pool.recycle") { view.clearOmnibarRowTab(); view.adoptNewTab(NewTabPage.sparePage(services)); slot.parked(view, as: "recycled"); view.parkOpenTiming() }
         schedulePrepare(); view.redraw.afterNextFrame { [weak self, weak view] in guard let self, let view, !self.refills.isOpening, view.superview === self.parking else { return }; self.snapshotParked(view) }; scheduleWarm()
         return true
     }
@@ -367,7 +367,7 @@ final class NewTabSparePool {
         view.autoresizingMask = [.width, .height]
         parking.addSubview(view)
         view.layoutSubtreeIfNeeded()
-        slot.parked(view)
+        slot.parked(view); view.model.whenPainted { [weak self] in self?.slot.note("painted") }
         view.parkOpenTiming() // a spare is no chat's open until a tab takes it
         snapshotParked(view)
         schedulePrepare()

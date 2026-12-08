@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextDesign
 import CmuxNextIcons
+import CmuxNextPages
 
 /// A browser pane: toolbar, progress line, and tab content with find/prompt/error overlays.
 public final class BrowserChromeView: NSView {
@@ -475,6 +476,7 @@ public final class BrowserChromeView: NSView {
     }
 
     public override func layout() {
+        PageOffscreenParking.noteChromeLayout(of: self) // a parked New Tab spare's row laid out: counted where it waits
         applyToolbarLayout()
         super.layout()
         // Auto Layout may defer a subtree's frames: the address bar's (the card follows it after this pass), and a

@@ -20,6 +20,24 @@ public final class AgentPaneNewTabPrefetch {
         return .render(plan[index])
     }
 
+    /// What the prefetch did since it was made (always counted: tests and `debug.new_tab` read them).
+    public struct Counts: Equatable, Sendable {
+        /// Prefetches started.
+        public var starts = 0
+        /// Renders: the parked page fitted to a split size (one layout of a page out of sight each).
+        public var renders = 0
+        /// Times an ended prefetch fitted the parked page back to its own size (one more such layout).
+        public var restores = 0
+        /// Prefetches that rendered their whole plan.
+        public var finished = 0
+        /// Prefetches ended early: stale context, another content generation or appearance, or the deadline.
+        public var invalidated = 0
+
+        public init() {}
+    }
+
+    public private(set) var counts = Counts()
+
     private var token: UUID?
     private let deadline = DemandTimer(owner: "NewTabSparePool.prefetch")
     private var restoreParking: (@MainActor () -> Void)?
@@ -33,6 +51,7 @@ public final class AgentPaneNewTabPrefetch {
         deadline.cancel()
         let restore = restoreParking
         restoreParking = nil
+        if restore != nil { counts.restores += 1 }
         restore?()
     }
 
@@ -52,10 +71,12 @@ public final class AgentPaneNewTabPrefetch {
         guard token == nil, !plan.isEmpty else { return }
         let current = UUID()
         token = current
+        counts.starts += 1
         restoreParking = { [weak parking] in parking?.fit(to: full) }
         deadline.schedule(after: .seconds(3)) { @MainActor [weak self] in
             guard let self, self.token == current else { return }
             self.cancel()
+            self.counts.invalidated += 1
             invalidated()
         }
         covers.forget(view)
@@ -65,14 +86,17 @@ public final class AgentPaneNewTabPrefetch {
             guard valid(), frames.generation == generation,
                   view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == appearance else {
                 self.cancel()
+                self.counts.invalidated += 1
                 invalidated()
                 return
             }
             guard case let .render(size) = Self.step(index: index, plan: plan, valid: true) else {
                 self.cancel()
+                self.counts.finished += 1
                 finished()
                 return
             }
+            self.counts.renders += 1
             view.isHidden = false
             view.redraw.when(view) { [weak self, weak view] in
                 guard let self, let view, self.token == current, view.superview === parking else { return }
@@ -95,6 +119,7 @@ public final class AgentPaneSplitPrefetch {
     public init() {}
 
     public var active: Bool { renderer.active }
+    public var counts: AgentPaneNewTabPrefetch.Counts { renderer.counts }
 
     public func cancel() {
         lastAttempt = nil
@@ -132,6 +157,28 @@ public final class AgentPaneNewTabSpareFrames {
     public init() {}
 
     public var active: Bool { splitPrefetch.active }
+    /// What the split prefetch did since the pool was made.
+    public var prefetchCounts: AgentPaneNewTabPrefetch.Counts { splitPrefetch.counts }
+
+    /// What was done to the pages out of sight in `parking` since launch, for `debug.new_tab state` (`parked`):
+    /// ``PageOffscreenParking/Counts``, ``AgentPaneNewTabPrefetch/Counts`` and the refills' makes and holds
+    /// (``AgentPaneSpareRefiller/Counts``), with the size of the pane a Cmd-T fills now (`target`; 0 for none). A bench
+    /// reads it before and after an action: the difference is that action's layouts of pages nobody sees and its
+    /// Chromium show and hide flips.
+    public func parkedReport(_ parking: PageOffscreenParking, refills: AgentPaneSpareRefiller.Counts, target: CGSize?) -> [String: Double] {
+        let parked = parking.counts, splits = prefetchCounts
+        return [
+            "refill_makes": Double(refills.makes), "refill_held_input": Double(refills.heldForInput),
+            "refill_held_open": Double(refills.heldForOpen), "target_width": Double(target?.width ?? 0), "target_height": Double(target?.height ?? 0),
+            "pages": Double(parking.subviews.count), "fits": Double(parked.fits), "resizes": Double(parked.resizes),
+            "pages_resized": Double(parked.pagesResized), "page_layouts": Double(parked.pageLayouts),
+            "visibility_flips": Double(parked.visibilityFlips), "visibility_hides": Double(parked.hides),
+            "chrome_layouts": Double(parked.chromeLayouts), "fit_ms": parked.fitMilliseconds, "flip_ms": parked.flipMilliseconds,
+            "prefetch_starts": Double(splits.starts), "prefetch_renders": Double(splits.renders),
+            "prefetch_restores": Double(splits.restores), "prefetch_finished": Double(splits.finished),
+            "prefetch_invalidated": Double(splits.invalidated), "frame_generation": Double(AgentPaneNewTabFrame.shared.generation),
+        ]
+    }
 
     public func cancel() { splitPrefetch.cancel() }
 

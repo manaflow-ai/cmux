@@ -673,6 +673,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public override func layout() {
         super.layout()
         _webView?.frame = bounds; drawn.reconcile()
+        offscreenParking?.notePageLayout() // a page out of sight laid out: counted where it waits
         // Window entry can precede the offscreen page's first nonempty frame under an alpha-zero workspace.
         setChromiumVisibility(true)
         if !nativeRects.isEmpty { applyNativeRects() } // the unflipped Chromium view's rects move with the height
