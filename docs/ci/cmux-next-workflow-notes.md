@@ -2099,10 +2099,9 @@ serve, one runner per job, never an overflow runner. Leo, 2026-12-07: "or just u
 M6 OR M4 BASE MAC MINIS?????" (ask-e403e68776: use the capacity we own).
 
 2026-12-08: backend.yml's `test` and `preview` jobs asked for `cmux-has-netem` beside their pool label, only to land on a
-pool VM with Docker. 9 of the 10 runners carrying `cmux-has-netem` were offline (the persistent ones lost docker access
-on fleet-secrets hosts, so a re-install of the tools does not bring them back), the tenth was busy, and run 48140035187's
+pool VM with Docker. 9 of the 10 runners carrying `cmux-has-netem` were offline, the tenth was busy, and run 48140035187's
 `test` sat queued from 20:12Z. Neither job uses tc netem. They now take `nscloud-ubuntu-24.04-amd64-8x32` (ephemeral,
-Docker, Namespace had 160 of 180 vCPU free while Blacksmith was saturated); `test` keeps the `vars.CI_OVERFLOW_LINUX` switch ahead of it.
+with Docker); `test` keeps the `vars.CI_OVERFLOW_LINUX` switch ahead of it.
 interim-coord-2: "move the backend test and backend-preview jobs onto labels that have live runners".
 
 ## note-207
