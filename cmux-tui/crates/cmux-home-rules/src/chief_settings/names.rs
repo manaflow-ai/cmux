@@ -114,11 +114,27 @@ pub struct Pick {
     pub title: String,
 }
 
-/// The harness picker's items: each harness with the name the app shows for it.
+/// The harness picker's items: each harness with the name the app shows for it. Two ids that read
+/// as one name never leave the picker with two same-titled items (acpmux lists both `antigravity`,
+/// agy, and `gemini`, the Gemini CLI, which reads as "Antigravity" too): the first in the picker's
+/// order keeps the name, a later one carries its id ("Antigravity (gemini)"), and one whose
+/// bracketed name is taken as well shows the id alone.
 pub fn harness_items(route_configured: bool, listed: &[String], strings: &Strings) -> Vec<Pick> {
+    let mut taken: Vec<String> = Vec::new();
     harnesses(route_configured, listed)
         .into_iter()
-        .map(|id| Pick { title: backend_title(&id, strings), value: id })
+        .map(|id| {
+            let name = backend_title(&id, strings);
+            let title = if !taken.contains(&name) {
+                name
+            } else if !taken.contains(&format!("{name} ({id})")) {
+                format!("{name} ({id})")
+            } else {
+                id.clone()
+            };
+            taken.push(title.clone());
+            Pick { title, value: id }
+        })
         .collect()
 }
 
