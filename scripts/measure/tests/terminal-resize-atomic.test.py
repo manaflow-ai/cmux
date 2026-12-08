@@ -213,20 +213,46 @@ class Numbers(unittest.TestCase):
         # The pane moves in the frames 21 to 24: the act is settled in the frame after its last move, 4 after its change.
         self.assertAlmostEqual(first["key_to_settled_ms"] - first["key_to_change_ms"], 4 * FRAME, delta=0.1)
 
+    def test_the_scripts_clock_is_the_traces_clock_on_an_older_python(self):
+        # A key's time is compared with its trace's `t0_s`, the Mac's uptime. The system Python 3.9.6 counts
+        # `time.monotonic()` from its own first read, so the script reads the uptime clock itself.
+        with mock.patch.object(TOOL.time, "CLOCK_UPTIME_RAW", 8, create=True), \
+                mock.patch.object(TOOL.time, "clock_gettime", lambda which: {8: 140242.5}[which], create=True), \
+                mock.patch.object(TOOL.time, "monotonic", lambda: 4.69):
+            self.assertEqual(TOOL.clock(), 140242.5)
+            self.assertEqual(TOOL.host_clock("started")["started_s"], 140242.5)
+        # A system with no such clock: the monotonic one.
+        real = getattr(TOOL.time, "CLOCK_UPTIME_RAW", None)
+        try:
+            if real is not None:
+                del TOOL.time.CLOCK_UPTIME_RAW
+            with mock.patch.object(TOOL.time, "monotonic", lambda: 4.69):
+                self.assertEqual(TOOL.clock(), 4.69)
+        finally:
+            if real is not None:
+                TOOL.time.CLOCK_UPTIME_RAW = real
+
     def test_a_window_resize_drags_the_corner_and_lets_the_button_go(self):
         # window-resize: the button goes down on the bottom-right corner, the corner goes 160 points left and back, one
         # request a step, and up after each stroke. The made-up window follows the pointer while the button is down.
-        def corner_take(follows):
-            state = {"width": 1000.0, "down": False, "sent": []}
+        def corner_take(follows, short=False):
+            state = {"width": 1000.0, "down": False, "grab": None, "sent": []}
 
             def rpc(method, params):
                 state["sent"].append((method, params.get("action")))
                 if method == "debug.window_frame":
+                    if "frame" in params:
+                        state["width"] = params["frame"][2]
                     return {"frame": [40, 60, state["width"], 700.0]}
                 if params["action"] in ("down", "up"):
                     state["down"] = params["action"] == "down"
+                    state["grab"] = None
                 elif state["down"] and follows:
-                    state["width"] = params["x"] + 1
+                    # AppKit's resize begins at the first move: the window goes from there (`short`: that move is lost).
+                    state["grab"] = state["grab"] if state["grab"] is not None else (params["x"] - state["width"] if short else -1)
+                    state["width"] = params["x"] - state["grab"]
+                elif state["down"]:
+                    state["width"] -= 1  # a window that hardly follows (60 points of 160), and stays there
                 return {}
             made = object.__new__(TOOL.Take)
             made.rpc, made.acts = rpc, []
@@ -244,7 +270,12 @@ class Numbers(unittest.TestCase):
             with self.assertRaises(TOOL.RunFailed) as failed:
                 made.window_resize()
             self.assertIn("did not follow its corner", str(failed.exception))
-            self.assertEqual((state["down"], len(made.acts)), (False, 1))
+            # ... and the window has its first frame again: the next take starts where this one did.
+            self.assertEqual((state["down"], len(made.acts), state["width"], state["sent"][-1]), (False, 1, 1000.0, ("debug.window_frame", None)))
+            # A window that begins its resize at the first move goes a few points less than the pointer: no failure.
+            made, state = corner_take(follows=True, short=True)
+            made.window_resize()
+            self.assertEqual([[round(width, 1) for width in act["window_width"]] for act in made.acts], [[1000.0, 842.7], [842.7, 1000.0]])
 
     def test_a_terminal_goes_to_the_pane_with_the_nearest_corner(self):
         panes, _, loose = TOOL.frame_state({"panes": [pane("a", 0, 300), pane("b", 300, 300)],

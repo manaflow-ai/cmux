@@ -62,7 +62,7 @@ panes that the acts make are shells.
 The sources, and their limits:
   keys    `debug.key`, one call for each key-down (the `one-key` form of pane-motion-films.py `send_keys`): a real key
           event on the app's own queue, in a window that need not be key; the app never takes the keyboard. The
-          key's time is this script's clock at the send (`time.monotonic()`), which on macOS is the clock of the
+          key's time is this script's clock at the send (`clock()`: the Mac's uptime), which is the clock of the
           trace (`t0_s`, CACurrentMediaTime): `clock` in the report says how far each trace's first tick is from the
           script's clock at its `trace_start` (a check of that, not a correction). `reply_ms` is how long the call
           took: the app ran the key in that time. The app's reply has no time of its own, so `key_to_*` are from the send.
@@ -1102,13 +1102,22 @@ def films():
     return module
 
 
+def clock():
+    """This script's clock, in seconds: the Mac's uptime without its sleep, the clock of a trace's `t0_s`
+    (CACurrentMediaTime). `time.monotonic()` is that clock from Python 3.10 on; an older one (the system's 3.9.6)
+    counts from its own first read, and then no key was in its trace's time (2026-12-08: each act of a take said
+    `the key is not in the trace's time`). A system without that clock: `time.monotonic()`."""
+    raw = getattr(time, "CLOCK_UPTIME_RAW", None)
+    return time.clock_gettime(raw) if raw is not None else time.monotonic()
+
+
 def wait_until(at):
     """Returns at the time `at` of the script's clock, within a millisecond. A sleep alone is not that: on the Mac
     mini of 2026-12-07 a sleep of 60 ms in this script (started by ssh, no window) returned up to 150 ms late (the
     system's timer coalescing), and the keys of a burst went 90 to 330 ms apart for an asked 200. So the last 300 ms
     of a wait are a loop on the clock (one core, for the time of a burst)."""
     while True:
-        left = at - time.monotonic()
+        left = at - clock()
         if left <= 0:
             return
         if left > 0.45:
@@ -1132,13 +1141,13 @@ def host_load():
 def host_clock(word):
     """The wall clock (epoch seconds and a UTC string) and the script's clock, as `<word>_at`, `<word>_at_utc`, `<word>_s`."""
     now = time.time()
-    return {f"{word}_at": round(now, 3), f"{word}_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), f"{word}_s": time.monotonic()}
+    return {f"{word}_at": round(now, 3), f"{word}_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), f"{word}_s": clock()}
 
 
 def host_sample():
     """One sample of the host: the script's clock, the 1-minute load, and how many processes of each of BUILD_NAMES
     run (the names that have one). `error` in place of `builds` when the processes were not listed."""
-    sample = {"t_s": round(time.monotonic(), 3), "load": (host_load() or [None])[0]}
+    sample = {"t_s": round(clock(), 3), "load": (host_load() or [None])[0]}
     try:
         seen = collections.Counter(name.strip() for name in process_names())
         sample["builds"] = {name: seen[name] for name in BUILD_NAMES if seen[name]}
@@ -1237,11 +1246,11 @@ class Take:
     def type_key(self, label, where, after=None):
         """zoom-type: one printable key-down by `debug.key`, with the script's clock as the event's time (the app's
         typing probe, when it is on, writes that time in its row: `event_uptime_ns`)."""
-        sent = time.monotonic()
+        sent = clock()
         reply = self.rpc("debug.key", {"key": TYPED_KEY, "modifiers": [], "timestamp": sent})
         reply = reply if isinstance(reply, dict) else {"error": f"debug.key: {reply}"}
         act = {"kind": "type", "label": label, "where": where, "chord": TYPED_KEY, "by": "debug.key", "sent_s": sent,
-               "reply_ms": round((time.monotonic() - sent) * 1000, 1), "app_said": f"{reply.get('handled_by')}: {reply.get('action')}"}
+               "reply_ms": round((clock() - sent) * 1000, 1), "app_said": f"{reply.get('handled_by')}: {reply.get('action')}"}
         if after:
             act["after"], act["after_key_ms"] = after[0], round((sent - after[1]) * 1000, 1)
         self.acts.append(act)
@@ -1251,12 +1260,12 @@ class Take:
 
     def key(self, chord, label, change, on_send=None):
         """One key-down by `debug.key` (the films script's `one-key` form), timed by this script's clock."""
-        sent = time.monotonic()
+        sent = clock()
         if on_send:
             on_send(sent)
         said = self.films.send_keys(self.rpc, "one-key", chord, "shell")
         act = {"label": label, "chord": chord, "by": "debug.key", "change": change, "sent_s": sent,
-               "reply_ms": round((time.monotonic() - sent) * 1000, 1), "app_said": "; ".join(said.get("handled_by") or [])}
+               "reply_ms": round((clock() - sent) * 1000, 1), "app_said": "; ".join(said.get("handled_by") or [])}
         self.acts.append(act)
         if said.get("error"):
             act["error"] = str(said["error"])[:300]
@@ -1264,7 +1273,7 @@ class Take:
         return act
 
     def burst(self, chord, label, count, change):
-        start, gap = time.monotonic(), self.opts.gap_ms / 1000
+        start, gap = clock(), self.opts.gap_ms / 1000
         for index in range(count):
             wait_until(start + index * gap)  # the asked time from key to key
             self.key(chord, f"{label} {index + 1}", change)
@@ -1292,14 +1301,14 @@ class Take:
         path = os.path.join(self.opts.out, self.name + (".trace.json" if not index else f".trace{index + 1}.json"))
         if os.path.exists(path):
             os.remove(path)
-        asked = time.monotonic()
+        asked = clock()
         # `rescan`: the app finds its samplers' views again at each tick, so a terminal made after this call is in
         # the trace. An app without it ignores the word (see `rescan_seen`).
         reply = self.rpc("debug.motion", {"action": "trace_start", "at": "commit", "rescan": True,
                                           "targets": ["panes", "terminal", "dividers", "late", "window"]})
         if not isinstance(reply, dict) or not reply.get("running"):
             raise RunFailed(f"trace_start: {reply}")
-        self.segments.append({"trace_file": os.path.basename(path), "trace_start_s": [asked, time.monotonic()], "first_act": len(self.acts), "open": True})
+        self.segments.append({"trace_file": os.path.basename(path), "trace_start_s": [asked, clock()], "first_act": len(self.acts), "open": True})
         time.sleep(LEAD_S)  # sleep-ok: the still lead of the trace before its first key
 
     def trace_stop(self):
@@ -1390,10 +1399,10 @@ class Take:
                         raise RunFailed(f"the {label} key changed nothing (zoomed panes {self.panes()[1]}, not {want}); {self.over()}")
                     # The key changed nothing: the same motion by the action, as the films script does.
                     act["ignored"] = f"the key changed nothing (zoomed panes {self.panes()[1]}, not {want})"
-                    sent = time.monotonic()
+                    sent = clock()
                     reply = self.st.action(self.films.ZOOM_ACTION, target=f"pane:{first}")
                     again = {"label": label + tail, "chord": self.films.ZOOM_CHORD, "by": f"action.run {self.films.ZOOM_ACTION}", "change": 0, "sent_s": sent,
-                             "reply_ms": round((time.monotonic() - sent) * 1000, 1)}
+                             "reply_ms": round((clock() - sent) * 1000, 1)}
                     self.acts.append(again)
                     if isinstance(reply, dict) and reply.get("error"):
                         raise RunFailed(f"the app refused the action {self.films.ZOOM_ACTION}: {reply['error']}")
@@ -1412,7 +1421,7 @@ class Take:
         self.rpc("debug.mouse", {"action": "drag", "x": home[0], "y": home[1], "to_x": home[0], "to_y": home[1], "steps": 1, "release": False})
         strokes = [stroke for index in range(self.opts.repeats) for stroke in ((f"drag out {index + 1}", home, far), (f"drag back {index + 1}", far, home))]
         for index, (label, start, goal) in enumerate(strokes):
-            sent = time.monotonic()
+            sent = clock()
             act = {"label": label, "chord": "divider", "by": "debug.mouse", "change": 0, "sent_s": sent, "steps": steps, "rate_asked": rate}
             self.acts.append(act)
             for step in range(1, steps + 1):
@@ -1423,44 +1432,53 @@ class Take:
                 last = point
                 if isinstance(reply, dict) and reply.get("error"):
                     raise RunFailed(f"the app refused a step of the drag ({label}, step {step}): {str(reply['error'])[:300]}")
-            act["stroke_ms"] = round((time.monotonic() - sent) * 1000, 1)
+            act["stroke_ms"] = round((clock() - sent) * 1000, 1)
             time.sleep(self.opts.settle_ms / 1000)  # sleep-ok: the settle after the stroke, in the trace
 
     def window_resize(self):
         """--repeats times: the window's bottom-right corner DRAG_PX to the left and, a settle later, back. The button
         goes down on the corner, one `debug.mouse` request for each step at the films script's rate, and up: AppKit's
         own live resize reads the events. The corner moves sideways only, so the panes keep their top-left place in
-        the window. Each stroke is one act; a stroke after which the window is not DRAG_PX narrower or wider fails."""
-        def size():
+        the window. Each stroke is one act with `window_width`, before and after. AppKit begins the resize at the
+        first move, so the window goes a few points less than the pointer (2026-12-08: 157 of 160); a stroke after
+        which the window went the other way, or less than 3/4 of DRAG_PX, fails. The window gets its first frame
+        back when the strokes end elsewhere (a take that failed between two strokes left it narrower for the next)."""
+        def frame():
             found = self.rpc("debug.window_frame", {})
-            frame = found.get("frame") if isinstance(found, dict) else None
-            if not (isinstance(frame, list) and len(frame) == 4):
+            got = found.get("frame") if isinstance(found, dict) else None
+            if not (isinstance(got, list) and len(got) == 4):
                 raise RunFailed(f"debug.window_frame gave no frame: {str(found)[:300]}")
-            return float(frame[2]), float(frame[3])
+            return [float(value) for value in got]
         rate = self.films.DRAG_RATE
         steps = max(2, int(rate * DRAG_STROKE_S))
         strokes = [stroke for index in range(self.opts.repeats) for stroke in ((f"window narrower {index + 1}", -DRAG_PX), (f"window wider {index + 1}", DRAG_PX))]
-        for label, change in strokes:
-            wide, high = size()
-            corner = (wide - 1, high - 1)
-            self.rpc("debug.mouse", {"action": "down", "x": corner[0], "y": corner[1]})
-            sent = time.monotonic()
-            act = {"label": label, "chord": "window corner", "by": "debug.mouse", "change": 0, "sent_s": sent, "steps": steps, "rate_asked": rate}
-            self.acts.append(act)
-            try:
-                for step in range(1, steps + 1):
-                    wait_until(sent + (step - 1) / rate)  # the pointer's pace, not a wait for a result
-                    x = corner[0] + change * step / steps
-                    reply = self.rpc("debug.mouse", {"action": "drag", "x": x, "y": corner[1], "to_x": x, "to_y": corner[1], "steps": 1, "press": False, "release": False})
-                    if isinstance(reply, dict) and reply.get("error"):
-                        raise RunFailed(f"the app refused a step of the corner's drag ({label}, step {step}): {str(reply['error'])[:300]}")
-            finally:
-                self.rpc("debug.mouse", {"action": "up", "x": corner[0] + change, "y": corner[1]})  # the button never stays down
-            act["stroke_ms"] = round((time.monotonic() - sent) * 1000, 1)
-            time.sleep(self.opts.settle_ms / 1000)  # sleep-ok: the settle after the stroke, in the trace
-            act["window_width"] = [wide, size()[0]]
-            if abs(act["window_width"][1] - wide - change) > 2:
-                raise RunFailed(f"the window did not follow its corner ({label}): its width went {wide:g} -> {act['window_width'][1]:g}, asked {change:+d}")
+        first = frame()
+        try:
+            for label, change in strokes:
+                wide, high = frame()[2:]
+                corner = (wide - 1, high - 1)
+                self.rpc("debug.mouse", {"action": "down", "x": corner[0], "y": corner[1]})
+                sent = clock()
+                act = {"label": label, "chord": "window corner", "by": "debug.mouse", "change": 0, "sent_s": sent, "steps": steps, "rate_asked": rate}
+                self.acts.append(act)
+                try:
+                    for step in range(1, steps + 1):
+                        wait_until(sent + (step - 1) / rate)  # the pointer's pace, not a wait for a result
+                        x = corner[0] + change * step / steps
+                        reply = self.rpc("debug.mouse", {"action": "drag", "x": x, "y": corner[1], "to_x": x, "to_y": corner[1], "steps": 1, "press": False, "release": False})
+                        if isinstance(reply, dict) and reply.get("error"):
+                            raise RunFailed(f"the app refused a step of the corner's drag ({label}, step {step}): {str(reply['error'])[:300]}")
+                finally:
+                    self.rpc("debug.mouse", {"action": "up", "x": corner[0] + change, "y": corner[1]})  # the button never stays down
+                act["stroke_ms"] = round((clock() - sent) * 1000, 1)
+                time.sleep(self.opts.settle_ms / 1000)  # sleep-ok: the settle after the stroke, in the trace
+                act["window_width"] = [wide, frame()[2]]
+                went = act["window_width"][1] - wide
+                if went * change <= 0 or abs(went) < abs(change) * 0.75:
+                    raise RunFailed(f"the window did not follow its corner ({label}): its width went {wide:g} -> {act['window_width'][1]:g}, asked {change:+d}")
+        finally:
+            if any(abs(now - was) > 0.5 for now, was in zip(frame(), first)):
+                self.rpc("debug.window_frame", {"frame": first})
 
     def create_split(self):
         """The maker key --creates times, --create-gap-ms from key-down to key-down, then the split key one gap after
@@ -1468,11 +1486,11 @@ class Take:
         the key, so the creates before it are still unanswered when the next one goes. Returns `creates` of the take."""
         count, gap, before = self.opts.creates, self.opts.create_gap_ms / 1000, self.panes()[0]
         names = CREATE_CHORD.split("+")
-        start, made, at = time.monotonic() + 0.05, [], len(self.acts)
+        start, made, at = clock() + 0.05, [], len(self.acts)
 
         def create(index):
             wait_until(start + index * gap)
-            act = {"kind": "create", "label": f"create {index + 1}", "chord": CREATE_CHORD, "by": "debug.key", "sent_s": time.monotonic()}
+            act = {"kind": "create", "label": f"create {index + 1}", "chord": CREATE_CHORD, "by": "debug.key", "sent_s": clock()}
             made.append(act)
             try:
                 reply = self.rpc("debug.key", {"key": names[-1], "modifiers": names[:-1]})
@@ -1480,7 +1498,7 @@ class Take:
                 reply = {"error": repr(error)}
             reply = reply if isinstance(reply, dict) else {"error": f"debug.key: {reply}"}
             error = reply.get("error") or (reply.get("refused_action") and f"the app did not run {reply['refused_action']}")
-            act.update(answered_s=time.monotonic(), app_said=f"{reply.get('handled_by')}: {reply.get('action')}", **({"error": str(error)[:300]} if error else {}))
+            act.update(answered_s=clock(), app_said=f"{reply.get('handled_by')}: {reply.get('action')}", **({"error": str(error)[:300]} if error else {}))
         threads = [threading.Thread(target=create, args=(index,), daemon=True) for index in range(count)]
         for thread in threads:
             thread.start()
@@ -1568,9 +1586,9 @@ class Take:
             # The host from just before the first key to the last settle: its load, and the builds that run beside the take.
             take["host"] = {"sample_s": opts.host_sample_s, **host_clock("started"), "load_before": host_load()}
             self.watch = HostWatch(opts.host_sample_s).start()
-            asked = time.monotonic()
+            asked = clock()
             rpc("debug.motion", {"action": "start"})
-            spans, take["motion_start_s"] = True, [asked, time.monotonic()]
+            spans, take["motion_start_s"] = True, [asked, clock()]
             self.trace_start()
             if self.scenario == "column":
                 self.column(first)
@@ -2248,24 +2266,24 @@ def start_stress(opts):
     arm = bench.Arm("stress", words, bench.load("scale-fixture-bench"), mock, opts.stress, opts.stress_agents)
     load = {"workspaces_wanted": opts.stress, "mock_agents_wanted": opts.stress_agents, "mock": mock,
             "load_average_before_the_launch": [round(v, 2) for v in os.getloadavg()]}
-    began = time.monotonic()
+    began = clock()
     arm.launch()
     try:
         # `stress-mock seed` talks to the app's acpmux, which comes up some seconds after the app's own socket.
         with open(os.path.join(arm.bench.app, "Contents", "Info.plist"), "rb") as f:
             bundle = plistlib.load(f).get("CFBundleIdentifier")
         mux = os.path.join(arm.cli_env()["HOME"], ".acpmux", "builds", str(bundle), "acpmux.sock")
-        waited = time.monotonic()
-        while not os.path.exists(mux) and time.monotonic() - waited < 90:
+        waited = clock()
+        while not os.path.exists(mux) and clock() - waited < 90:
             time.sleep(0.5)  # sleep-ok: the app's acpmux socket, 90 s at most
-        load["acpmux_socket"] = {"path": mux, "there": os.path.exists(mux), "waited_s": round(time.monotonic() - waited, 1)}
+        load["acpmux_socket"] = {"path": mux, "there": os.path.exists(mux), "waited_s": round(clock() - waited, 1)}
         arm.seed()
         seed = arm.report.get("seed") or {}
         driver, log = arm.start_turns(opts.stress_turn_seconds, "terminal-resize-atomic")
         time.sleep(5)  # sleep-ok: the first turns of the mock chats run before the first take
         load.update(workspaces=seed.get("workspaces"), workspaces_made=seed.get("workspaces_made"), seed=seed.get("mock"),
                     lane_workspaces=seed.get("lane_workspaces"), mock_chats=arm.report["agents"].get("chats"),
-                    launch_and_seed_seconds=round(time.monotonic() - began, 1), turns_running=bool(driver),
+                    launch_and_seed_seconds=round(clock() - began, 1), turns_running=bool(driver),
                     turns=f"stress-mock run --rate {words.rate} for {opts.stress_turn_seconds} s at most" if driver else "none: no mock chat was made",
                     load_average_after_the_seed=[round(v, 2) for v in os.getloadavg()])
         arm.note_agents("before the scenarios")
