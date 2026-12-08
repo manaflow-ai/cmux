@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from required_status_checks import REQUIRED_CHECKS  # noqa: E402
+from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Namespace re-run is owned_linux_spill's)
 
 GATE_LABEL = "cmux-gcp-gate-jit-x64"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
@@ -82,7 +83,7 @@ def load(name: str) -> dict:
 
 def runs_on(job: dict) -> str:
     value = job.get("runs-on", "")
-    return " ".join(value) if isinstance(value, list) else str(value)
+    return unrung(" ".join(value) if isinstance(value, list) else str(value))
 
 
 def all_jobs():
@@ -151,8 +152,12 @@ class RequiredGateLabelTest(unittest.TestCase):
         validator = (ROOT / "scripts" / "ci" / "validate-cla-policy.rb").read_text(encoding="utf-8")
         gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND, 1)
         self.assertIn(gate_selector.replace('"', '\\"'), validator)
-        self.assertIn("CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION].freeze",
-                      validator)
+        self.assertIn("CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION,\n"
+                      "  CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION].freeze", validator)
+        # The provider-agnostic gate label is admitted in the gate family (same step guard) before the CLA jobs move.
+        self.assertIn("CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION = \"${{ github.repository_owner != 'manaflow-ai' && "
+                      "'ubuntu-24.04' || '#{CLA_NEED_GATE_LABEL}' }}\".freeze", validator)
+        self.assertIn('CLA_NEED_GATE_LABEL = "cmux-need-gate".freeze', validator)
         self.assertIn("CLA_RUNNERS = ([CLA_RUNNER] + CLA_BLACKSMITH_RUNNERS + [CLA_TRUSTED_RUNNER_EXPRESSION] + "
                       "CLA_GATE_RUNNER_EXPRESSIONS +\n  [CLA_OWNED_GATE_RUNNER_EXPRESSION]).freeze", validator)
         # GCP CI is at zero (2026-12-04): the CLA jobs move to the owned one-job runners, whose names carry -oc-

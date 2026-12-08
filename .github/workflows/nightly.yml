@@ -839,7 +839,9 @@ jobs:
             } else {
               decisionReason = 'The selected revision needs an app build and is not push-throttled.';
             }
-            core.notice(decisionReason);
+            // This workflow on main is the classic channel only. NIGHTLY NEXT builds and promotes from
+            // feat-cmux-next (nightly-next-tick.yml), so a skip here never means NIGHTLY NEXT skipped.
+            core.notice(`Classic main nightly (not NIGHTLY NEXT, which nightly-next-tick.yml on feat-cmux-next builds): ${decisionReason}`);
 
             const shouldPublish = !seedOnly && (isMainRef || isRcRef) && !buildOnly && !fastBuild;
             const appBuildSelected = shouldBuild && !pushThrottled && !scheduledCacheOnly;
@@ -908,7 +910,10 @@ jobs:
     # The one-job secret JIT VM on every attempt, a literal no variable can move. It holds the release App key, so
     # it never takes cmux-gcp-nightly-jit-x64, which hosts that never hold the release key also serve
     # (tests/test_ci_secret_jobs_secret_jit.py test_release_jobs_take_only_the_secret_jit_label).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    # The tick's route (nightly-next-tick.yml): a re-run takes Blacksmith (Leo, 2026-12-08: "why cant we just use
+    # more blacksmith and namepsace to unstuck these NOW"); on 2026-12-08 promote run 47985650619 queued here on the
+    # starved JIT label and held this group while the feed stood 2 hours behind.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
     # One header-directed quota-reset wait (at most 65m), then the guard/move.
     timeout-minutes: 90
     permissions:

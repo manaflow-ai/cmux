@@ -16,10 +16,13 @@ A literal is never a persistent-pool label.
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Namespace re-run is owned_linux_spill's)
 WORKFLOWS = ROOT / ".github" / "workflows"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 # switch variable -> the one label it may turn off
@@ -67,7 +70,7 @@ def marked_jobs() -> list[tuple[str, int, str]]:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             stripped = line.strip()
             if stripped.startswith("runs-on:") and "# ephemeral-required" in stripped:
-                found.append((path.name, number, stripped.removeprefix("runs-on:").split(" # ", 1)[0].strip()))
+                found.append((path.name, number, unrung(stripped.removeprefix("runs-on:").split(" # ", 1)[0].strip())))
     return found
 
 
