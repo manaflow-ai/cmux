@@ -137,7 +137,16 @@ extension SidebarListViewComponents {
         guard target != drag.target else { return }
         drag.target = target
         drag.lift.setRefused(target == nil)
+        if target != nil {
+            drag.hasLeftOrigin = true
+            performReorderHaptic()
+        }
         showDragLayout()
+    }
+
+    /// Plays the trackpad alignment click when a vertical sidebar drag snaps to a new drop slot.
+    func performReorderHaptic() {
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
     /// The drag's base layout (no gap) and its drop rules in the Rust reducer, made again only when the rows or their
     /// look change: a move builds no options, lays out nothing and crosses into Rust with the card's points only, so its
@@ -272,6 +281,8 @@ extension SidebarListViewComponents {
             drag.lift.setRefused(false)
             guard drag.target != .position(move) || drag.blockTarget != nil else { return }
             (drag.target, drag.blockTarget) = (.position(move), nil)
+            drag.hasLeftOrigin = true
+            performReorderHaptic()
             showDragLayout()
             return morphLift(drag, point: point)
         }
@@ -294,6 +305,13 @@ extension SidebarListViewComponents {
         guard target != drag.target || blockTarget != drag.blockTarget else { return }
         drag.target = target
         drag.blockTarget = blockTarget
+        if target != nil || blockTarget != nil {
+            let keepsPlace = drag.docTarget.map { dropKeepsPlace(drag.docItems ?? [], $0) } ?? false
+            if drag.hasLeftOrigin || !keepsPlace {
+                drag.hasLeftOrigin = true
+                performReorderHaptic()
+            }
+        }
         showDragLayout()
         morphLift(drag, point: point)
     }

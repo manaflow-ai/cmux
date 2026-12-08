@@ -67,7 +67,9 @@ if [[ "${BUILD_TRACK:-}" == nightly-next ]]; then
   # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
   source scripts/cmux-next/lib/nightly-swift-defines.sh
   swift_defines="${swift_defines:+$swift_defines }$CMUX_NIGHTLY_NEXT_SWIFT_DEFINES"
-  # Never ship a nightly-next build whose pinned CCmuxAppFFI lags behind a merged FFI op the app calls
+fi
+if [[ "${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc ]]; then
+  # Never ship a nightly-next or cmux-next RC build whose pinned CCmuxAppFFI lags behind a merged FFI op the app calls
   # (2026-12-02: Nightly linked an old fallback_op after #72273 merged and broke move-to-cloud).
   # The committed pin trails the tip by a release by design (pin-app-ffi-on-base.sh), so this check alone failed every
   # nightly from its merge (2026-12-03 02:32Z to 05:14Z, none published). A stale pin is moved, in this build's tree
@@ -105,7 +107,7 @@ fi
 # cmux NEXT Nightly's Release Swift for size, hot targets at -O (scripts/cmux-next/lib/swift-size-opt.sh).
 # The classic tracks keep their optimization, and the live code variant sets its own.
 size_opt_args=()
-if [[ "${BUILD_TRACK:-}" == nightly-next && "${CMUX_LIVE_CODE_BUILD:-0}" != 1 ]]; then
+if [[ ("${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc) && "${CMUX_LIVE_CODE_BUILD:-0}" != 1 ]]; then
   # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
   source scripts/cmux-next/lib/swift-size-opt.sh
   while IFS= read -r setting; do size_opt_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
@@ -123,7 +125,7 @@ fi
 # a failed prebuild leaves the work to the phases. Cargo, rustup and CEF
 # roots come from the job's HOME so the bytes match a Blacksmith build
 # (build 74986f8b recorded /Users/cmux paths).
-if [ "${BUILD_TRACK:-}" = nightly-next ]; then
+if [ "${BUILD_TRACK:-}" = nightly-next ] || [ "${BUILD_TRACK:-}" = rc ]; then
   export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
   export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
   CMUX_CEF_CACHE_DIR="${CMUX_CEF_CACHE_DIR:-$(scripts/cmux-next/cef-cache-root.sh)}"
