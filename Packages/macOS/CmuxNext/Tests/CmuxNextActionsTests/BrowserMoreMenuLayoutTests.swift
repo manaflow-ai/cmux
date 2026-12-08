@@ -2,17 +2,16 @@ import AppKit
 @testable import CmuxNextActions
 import Testing
 
-/// The browser More (⋮) menu reads like ChatGPT Atlas's (Lawrence, 2026-11-23: "we need better menu design.
-/// potentially let's just match these screenshots"): short sections of plain rows, no icon column, the rarely
-/// used rows and the hidden toolbar buttons in Tools, Settings last.
+/// The browser More (⋮) menu is a flat Atlas-style utility list: Zoom stepper, page tools, browser data,
+/// developer/toolbar rows, and Settings…, with no icon column and no nested Tools junk drawer.
 @MainActor
 struct BrowserMoreMenuLayoutTests {
     private static let bound: [ActionID] = [
         "find", "browserPrint", "browserZoomOut", "browserZoomIn", "browserZoomReset", "browserDevice",
         "browserScreenshotPage", "browserScreenshotSection", "bookmark.manager", "browserShowHistory",
         "browser.downloads.show", "passwords.open", "browser.extensions.manage", "importFromBrowser", "history.clear",
-        "splitBrowserRight", "toggleBrowserFocusMode", "palette.browserOpenDefault", "browser.openInWebKit",
-        "tabGroup.create", "tabGroup.addTab", "openSettings", "browser.profile.choose",
+        "splitBrowserRight", "toggleBrowserFocusMode", "toggleBrowserDeveloperTools", "palette.browserOpenDefault",
+        "browser.openInWebKit", "tabGroup.create", "tabGroup.addTab", "openSettings", "browser.profile.choose",
     ]
 
     private static func menu(buttons: [ContextMenuEntry] = [], toolsFooter: [NSMenuItem] = []) -> NSMenu {
@@ -31,31 +30,33 @@ struct BrowserMoreMenuLayoutTests {
     @Test func theTopLevelIsShortSectionsOfPlainRows() {
         let menu = Self.menu()
         #expect(Self.outline(menu) == [
-            "Find in Page", "Print…", "|",
             "Zoom", "|",
-            "Emulate Device…", "Take Screenshot", "|",
-            "Import from Browser…", "Passwords", "Downloads", "History", "Clear History…", "|",
-            "Tools", "|",
+            "Find in Page", "Print…", "Take Screenshot", "|",
+            "History", "Downloads", "Bookmarks", "Passwords", "|",
+            "Developer Tools", "Open in Default Browser", "|",
             "Settings…",
         ])
         // Plain rows, as Atlas draws them: no icon column at the top level.
         #expect(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { $0.image == nil })
-        // Take Screenshot is the drag-a-section capture; the whole page is a Tools row.
+        // Take Screenshot is the drag-a-section capture; Bookmarks opens Bookmark Manager; Developer Tools toggles DevTools.
         let shot = menu.items.first { $0.title == "Take Screenshot" }
         #expect(shot.flatMap(ActionRegistry.menuRun(of:))?.id == "browserScreenshotSection")
+        let bookmarks = menu.items.first { $0.title == "Bookmarks" }
+        #expect(bookmarks.flatMap(ActionRegistry.menuRun(of:))?.id == "bookmark.manager")
+        let devTools = menu.items.first { $0.title == "Developer Tools" }
+        #expect(devTools.flatMap(ActionRegistry.menuRun(of:))?.id == "toggleBrowserDeveloperTools")
     }
 
-    @Test func rarelyUsedRowsAndHiddenButtonsLiveInTools() throws {
+    @Test func toolbarButtonsSitInDeveloperSectionWithNoToolsSubmenu() throws {
         let footer = NSMenuItem(title: "Show in Toolbar", action: nil, keyEquivalent: "")
+        footer.image = NSImage(systemSymbolName: "pin", accessibilityDescription: nil)
         let menu = Self.menu(buttons: [.action("browser.profile.choose")], toolsFooter: [footer])
         let top = Self.outline(menu)
-        #expect(!top.contains("Choose Browser Profile…"), "a hidden toolbar button is a top-level row")
-        #expect(!top.contains("Show in Toolbar"))
-        let tools = try #require(menu.items.first { $0.title == "Tools" }?.submenu)
-        let titles = tools.items.map(\.title)
-        for title in ["Choose Browser Profile…", "Screenshot Page", "Bookmark Manager", "Show in Toolbar"] {
-            #expect(titles.contains(title), "Tools has no \(title)")
-        }
-        #expect(tools.items.last === footer, "Show in Toolbar is not Tools' last row")
+        #expect(!top.contains("Tools"), "the nested Tools junk drawer should be removed")
+        #expect(!top.contains("Choose Browser Profile…"), "hidden toolbar buttons are not listed in the More menu")
+        let openDefault = try #require(top.firstIndex(of: "Open in Default Browser"))
+        #expect(top[openDefault + 1] == "Show in Toolbar")
+        #expect(menu.items[openDefault + 1] === footer)
+        #expect(footer.image == nil, "dropIcons keeps the Browser More menu text-only")
     }
 }

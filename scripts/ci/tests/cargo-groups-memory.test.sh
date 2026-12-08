@@ -206,12 +206,26 @@ echo $((14 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
 out=$(FAKE_NPROC=8 CARGO_GROUPS_HEAVY="1" bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "echo \"w=\${RUSTC_WRAPPER:-}\"" 2>&1)
 grep -q '^w=$' < <(printf '%s\n' "$out") || { echo "$out"; echo "FAIL: giant lock on a fat-LTO leg"; exit 1; }
 # 11c. GIANT_LOCK_ON_REQUEST: the shipped fat-LTO musl legs build acpmux-standalone in group 1 and ask for the lock
-# over their two bins only (CARGO_GROUPS_LOCK_GIANTS, CARGO_GROUPS_GIANTS), memory to spare or not.
-for mm in 14 64; do
+# over their two bins only (CARGO_GROUPS_LOCK_GIANTS, CARGO_GROUPS_GIANTS) while the budget is under 64 GiB.
+for mm in 14 51; do
   echo $((mm * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
   out=$(FAKE_NPROC=8 CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone" \
     bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "echo \"w=\${RUSTC_WRAPPER:-} g=\${CARGO_GROUPS_GIANTS:-}\"" 2>&1)
   grep -q '^w=.*cargo-giant-lock.sh g=cmux_tui acpmux_standalone$' < <(printf '%s\n' "$out") || { echo "$out"; echo "FAIL: no giant lock on request (memory.max ${mm} GiB)"; exit 1; }
 done
+# 11d. GIANT_LOCK_ROOM: at 64 GiB or more, by memory.max or by MemAvailable alone (103 GiB, no memory.max), the
+# requested lock is skipped and the wrapper stays the caller's.
+for case in "64 500" "max 103"; do
+  read -r mm avail < <(printf '%s\n' "$case")
+  if [[ $mm == max ]]; then echo max; else echo $((mm * 1073741824)); fi > "$tmp/cg/ci.slice/r2.service/memory.max"
+  echo max > "$tmp/cg/ci.slice/memory.max"
+  meminfo 124 "$avail"
+  out=$(FAKE_NPROC=32 CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone" \
+    bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "echo \"w=\${RUSTC_WRAPPER:-}\"" 2>&1)
+  grep -q '^w=$' < <(printf '%s\n' "$out") || { echo "$out"; echo "FAIL: giant lock with room to spare ($case)"; exit 1; }
+  grep -q 'no giant lock$' < <(printf '%s\n' "$out") || { echo "$out"; echo "FAIL: no line for the skipped lock ($case)"; exit 1; }
+done
+echo $((112 * 1073741824)) > "$tmp/cg/ci.slice/memory.max"
+meminfo 512 500
 
 echo PASS

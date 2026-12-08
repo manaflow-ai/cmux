@@ -279,7 +279,17 @@ class EnsureDevice(Fixture):
         text = HOST_SH.read_text()
         self.assertEqual(text.count("  ensure_device ${slot:+--model} 7>&-; install_and_launch 7>&-;"), 2)
         self.assertEqual(text.count("ensure_device --model"), 1)
-        self.assertIn("build_ffi; gen_project; build_app; ensure_device --model;", text)
+        self.assertIn("build_ffi; gen_project; build_app; ensure_device; t1=", text)
+
+    def test_pair_up_remakes_the_phone_only_after_the_mac_build_as_the_hold_restarts(self):
+        # Remade before the Mac build, the running hold stayed paired to a deleted phone for the whole build while
+        # `pair list` said up (cmux25/1, 2026-12-07).
+        text = HOST_SH.read_text()
+        body = text[text.index("  pair-up)  #"):text.index("  _pair-mac-build)  #")]
+        remake = body.index("ensure_device --model; state_set udid=")
+        self.assertGreater(remake, body.rindex('_pair-mac-build "$tag"'))
+        self.assertLess(remake, body.index('bash "$self" pair-install'))
+        self.assertNotIn("ensure_device --model", body[:body.index('_pair-mac-build "$tag"')])
 
     def test_with_no_phone_any_command_makes_the_iphone_17_pro(self):
         self.set_runtimes(CMUX12S)
@@ -414,7 +424,7 @@ class KeepPairRuntimes(unittest.TestCase):
     def test_pair_up_and_pair_start_run_it(self):
         text = HOST_SH.read_text()
         self.assertIn("pick_xcode; ensure_xcodegen; keep_pair_runtimes || true\n    build_ffi; gen_project; build_app; "
-                      "ensure_device --model", text)
+                      "ensure_device;", text)
         self.assertIn('[[ "$cmd" == pair-start ]] && { ensure_axe_set; keep_pair_runtimes || true; }', text)
 
 

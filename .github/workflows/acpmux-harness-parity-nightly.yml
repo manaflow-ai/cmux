@@ -94,14 +94,14 @@ jobs:
           # step never started (exit 75): push run 46211290839, whose red then stood on base. A deadline gets its own
           # drain at half of it, outside the caps bulk measurements fill (hq docs/handbook/
           # urgent-measurement-waits-behind-kept-drains.md); same fix as chat-move-nightly-readback.yml.
-          # The fleet's sweep cancels a queued step whose commit is no branch tip any more ("cancelled on no worker:
-          # sweep: head is no branch tip or pull request head"): a queue longer than a few landings drops the pinned
-          # commit, the client exits 1, and the case below called that "acpmux is slower" (runs 47607217990 and
-          # 47705879364, nothing measured). Such a cancel is no reading: submit again at the branch's newest commit, up to
-          # 3 times, and never call it a budget failure.
+          # Ordinary queued steps can be swept when their commit is no branch tip ("cancelled on no worker: sweep:
+          # head is no branch tip or pull request head"). Passing --no-supersede keeps this measurement pinned to its
+          # exact ref. The retry loop remains defensive for another controller sweep path, and never calls a cancellation
+          # a budget failure (runs 47607217990 and 47705879364 had nothing measured).
           for attempt in 1 2 3; do
             status=0
             "$client" run --class exclusive --measurement \
+              --no-supersede \
               --urgent --reason "acpmux harness parity: the daily base gate (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)" \
               --deadline 150m \
               --script scripts/measure/acpmux-overhead.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
@@ -135,7 +135,14 @@ jobs:
           fi
           case "$status" in
             0) ;;
-            1) echo "::error::acpmux is slower than a harness run directly beyond its budget (ACPMUX-OVERHEAD-FAIL lines)" ;;
+            # Exit 1 is also the client's code for a step the controller cancelled (47705879364: "head is no
+            # branch tip"): that measured nothing, so it is no overhead fail. Only a step that printed a budget
+            # miss (ACPMUX-OVERHEAD-FAIL) or a table (ACPMUX-OVERHEAD |) is one.
+            1) if grep -qE '^ACPMUX-OVERHEAD-FAIL|^ACPMUX-OVERHEAD \|' "$out/step.log"; then
+                 echo "::error::acpmux is slower than a harness run directly beyond its budget (ACPMUX-OVERHEAD-FAIL lines)"
+               else
+                 echo "::error::the step ended with no measurement (cancelled or never ran, exit 1; see the step log); this is no overhead result"
+               fi ;;
             75) echo "::error::still queued for a quiet Mac after 3 h (exit 75); nothing ran, so this is no result" ;;
             *) echo "::error::the rig could not run it (exit $status)" ;;
           esac

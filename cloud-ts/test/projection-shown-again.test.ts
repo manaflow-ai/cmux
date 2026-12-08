@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MachineFolderProjectRequest } from "@cloud-ts/protocol/ext/folder";
-import { projectionRecords, showAgain } from "../apps/machine/src/ext/projection.ts";
+import { folder } from "../apps/machine/src/ext/folder.ts";
+import { projectFolder, projectionRecords, showAgain } from "../apps/machine/src/ext/projection.ts";
 import type { MachineApi } from "../apps/machine/src/ext/types.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
@@ -47,4 +48,72 @@ test("every folder the agent showed is shown again; one whose chat is gone, or w
   expect(asked.sort()).toEqual([a.id, b.id].sort());
   expect(shown).toBe(1);
   expect(said).toEqual([`projection ${a.id}: not shown again: mount failed`]);
+});
+
+test("projectFolder(again) detaches stale dest and lower mounts before mkdir, drops old cache, preserves upper, and shutdown awaits both unmounts", async () => {
+  const id = "fd_stale000001";
+  const req = record(id, "s_stale");
+  const base = join(home, ".cloud-ts", "projection", id);
+  const lower = join(base, "lower");
+  const upper = join(base, "upper");
+  const cache = join(base, "cache");
+  const dest = join(api.chatsDir, "folders", "s_stale", "proj");
+  mkdirSync(upper, { recursive: true });
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(join(upper, "agent-edit.txt"), "kept");
+  writeFileSync(join(cache, "2"), "orphaned-from-prior-agent");
+
+  // Simulate a Linux stale NFSv4 lower + overlay dest left behind by a killed/restarted agent:
+  // touching either path with mkdirSync before `umount -l` throws EEXIST (after blocking on dead NFSv4).
+  const stale = new Set([dest, lower]);
+  const cmds: string[][] = [];
+  let fetched = 0;
+
+  const res = await projectFolder(
+    req,
+    api,
+    async () => {
+      fetched++;
+      throw new Error("control identity not loaded yet");
+    },
+    {
+      again: true,
+      platform: "linux",
+      filesystems: async () => "nodev\tnfs4\n",
+      execRoot: async (cmd) => {
+        cmds.push(cmd);
+        if (cmd[0] === "umount" && cmd[1] === "-l" && cmd[2]) stale.delete(cmd[2]);
+        return { code: 0, out: "" };
+      },
+      mkdir: (p) => {
+        if (stale.has(p)) {
+          const e = new Error(`EEXIST: file already exists, mkdir '${p}'`) as NodeJS.ErrnoException;
+          e.code = "EEXIST";
+          throw e;
+        }
+        mkdirSync(p, { recursive: true });
+      },
+    },
+  );
+
+  expect(res.cwd).toBe(dest);
+  // Both stale mounts were detached first, in overlay-then-lower order.
+  expect(cmds.slice(0, 2)).toEqual([
+    ["umount", "-l", dest],
+    ["umount", "-l", lower],
+  ]);
+  // Mounting on restart never stalls on the control plane before mounting.
+  expect(fetched).toBe(0);
+  // Agent writes in upper survive; orphaned cache blocks from the prior process are cleared.
+  expect(readFileSync(join(upper, "agent-edit.txt"), "utf8")).toBe("kept");
+  expect(existsSync(join(cache, "2"))).toBe(false);
+  expect(existsSync(cache)).toBe(true);
+
+  // Clean shutdown returns a promise that finishes both unmounts before resolving.
+  const beforeShutdown = cmds.length;
+  await folder.shutdown?.();
+  expect(cmds.slice(beforeShutdown)).toEqual([
+    ["umount", "-l", dest],
+    ["umount", "-l", lower],
+  ]);
 });

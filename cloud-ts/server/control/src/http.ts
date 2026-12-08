@@ -1,6 +1,7 @@
 import type { CreateThreadRequest, MachineSize, Principal, PromptPart } from "@cloud-ts/protocol";
 import type { Control } from "./control.ts";
 import { visibleTo } from "./control.ts";
+import { snapshotMachine } from "./features/snapshot-hooks.ts";
 import type { FeatureCtx, RouteHandler, RouteRequest, Routes } from "./features/types.ts";
 import { Refused, refusalFields } from "./refusal.ts";
 
@@ -64,7 +65,7 @@ export function coreRoutes(control: Control): Routes {
             await control.deleteMachine(id!);
             return json({ ok: true });
           case "snapshot":
-            return json(await control.snapshotMachine(id!));
+            return json(await snapshotMachine(control.ctx, id!));
           case "exec": {
             const b = (await req.json()) as { cmd: string[]; cwd?: string };
             return json(await control.exec(id!, b.cmd, b.cwd));

@@ -23,6 +23,20 @@ public struct AgentTranscriptEntry: Sendable, Hashable, Codable {
 
     /// The newest seq kept (0: none).
     public var lastSeq: Int { Int(records.last?["seq"]?.numberValue ?? 0) }
+
+    /// The entry a kept file holds, nil when it is not one. Parsed by `JSONSerialization`
+    /// (`JSONValue(jsonData:)`), not by `JSONDecoder`: `JSONValue`'s `Decodable` tries each JSON
+    /// type in turn at every value, with an error thrown per miss, and a reopened chat's head file
+    /// (up to 64 KB, read on the main actor for its first frame) took 240 ms of an iPhone 16 Plus's
+    /// main thread that way (2026-12-07, the stall monitor: `JSONValue.init(from:)`, 21 frames deep).
+    /// A file `JSONSerialization` refuses goes through `JSONDecoder` as before.
+    static func decoded(_ data: Data) -> AgentTranscriptEntry? {
+        if let value = JSONValue(jsonData: data), let sessionID = value["sessionID"]?.stringValue,
+           case .bool(let earlier)? = value["earlier"], case .array(let records)? = value["records"] {
+            return AgentTranscriptEntry(sessionID: sessionID, earlier: earlier, records: records)
+        }
+        return try? JSONDecoder().decode(AgentTranscriptEntry.self, from: data)
+    }
 }
 
 /// Keeps one `AgentTranscriptEntry` per chat (account, Mac and tab) on disk, in Application
@@ -113,7 +127,7 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         // A bounded read on the main actor, on purpose: the first frame draws the kept turns,
         // never "Loading chat…" over a chat this phone holds.
         guard let data = try? Data(contentsOf: headFile(for: key)),
-              let entry = try? JSONDecoder().decode(AgentTranscriptEntry.self, from: data) else { return nil }
+              let entry = AgentTranscriptEntry.decoded(data) else { return nil }
         lastHead = (key, entry)
         return entry
     }
@@ -125,7 +139,7 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         let read: AgentTranscriptEntry? = await withCheckedContinuation { continuation in
             queue.async {
                 let data = try? Data(contentsOf: url)
-                continuation.resume(returning: data.flatMap { try? JSONDecoder().decode(AgentTranscriptEntry.self, from: $0) })
+                continuation.resume(returning: data.flatMap(AgentTranscriptEntry.decoded))
             }
         }
         guard started == generation, forgot == forgets[key, default: 0] else { return nil }

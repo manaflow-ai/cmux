@@ -484,6 +484,11 @@ generativelanguage.googleapis.com
 # when: when you search a city in the clock and weather widget
 # off: remove the widget (a customize template you installed)
 geocoding-api.open-meteo.com
+# a video or file attached to a GitHub issue or pull request (github.com/user-attachments), which github.com redirects to this storage host with a short-lived signed address; shown when a reply links it
+# sends: a download request for the file (your IP address and the file's signed address; no GitHub account data)
+# when: when a chat reply you open links a GitHub attachment (a video loads with no click, other files after a click; never when agentPane.images.remote is never)
+# off: set agentPane.images.remote to never
+github-production-user-asset-6210df.s3.amazonaws.com
 # git, the GitHub CLI and the GitHub API for repos, PRs and Cloud machines; release media
 # sends: your GitHub token and the repo, PR and file requests you or an agent make
 # when: when you or an agent use git, gh or the app's GitHub views
@@ -544,10 +549,10 @@ linear.app
 # when: only when an agent uses that integration in your signed-in browser
 # off: don't give an agent the integration, or sign out of the site in cmux's browser
 mail.google.com
-# the iPhone pairing API (production)
-# sends: iPhone pairing requests with your account token
-# when: when you pair an iPhone
-# off: don't pair an iPhone
+# the iPhone pairing API (production), and the iPhone's diagnostic and usage records (see Telemetry)
+# sends: iPhone pairing requests with your account token; diagnostic and usage records of numbers, flags and fixed codes, with no content, sent with your account token when you are signed in
+# when: when you pair an iPhone; diagnostic records: always for cmux team accounts and TestFlight builds, in the App Store build only when Share diagnostics is on
+# off: don't pair an iPhone; turn Share diagnostics off (cmux team accounts and TestFlight builds: not a setting)
 mobile-api.cmux.dev
 # the public model list the daemon's live model catalog reads (new models in the model picker)
 # sends: a plain download request, no account data
