@@ -31,4 +31,16 @@ extension UpdaterService {
         ]
         return Task { .answered(fields) }
     }
+
+    /// DEV and NIGHTLY simulation of an update relaunch (Cmd+Shift+P "Simulate Update and Relaunch"):
+    /// marks the next launch as updated, runs `updaterWillRelaunchApplication()` (recording
+    /// `UpdateRelaunchFront`, capturing geometry, flushing layout cache and launch record, and hiding
+    /// windows through `UpdateWindowHandoff`), then quits and reopens this app bundle.
+    public func simulateUpdateRelaunch() {
+        guard let relaunch = relaunchInstalledBuild else { return }
+        log.append("simulate update relaunch: running \(identity.build); quitting and reopening bundle")
+        _ = whatsNew.debugPretendUpdated(from: "0.0.1")
+        updaterWillRelaunchApplication()
+        relaunch()
+    }
 }

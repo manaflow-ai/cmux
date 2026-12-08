@@ -68,6 +68,10 @@ extension UpdaterService {
     /// or when the download finishes. `willRelaunch` records keep sessions.
     public func installClicked() {
         if relaunchIntoInstalledBuild() { return }
+        if controller == nil, case .ready = debugIndicatorPhase {
+            simulateUpdateRelaunch()
+            return
+        }
         syncFlowPhase()
         updateClicks += 1
         log.append("restart to update clicked (\(flow.phase))")

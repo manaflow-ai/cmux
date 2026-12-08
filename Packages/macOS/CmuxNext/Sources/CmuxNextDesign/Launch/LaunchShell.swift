@@ -17,6 +17,9 @@ import ImageIO
 public final class LaunchShell {
     /// The bare launch's content and its typed text's handoff; set before `show`.
     public var content = LaunchShellContent()
+    /// True on a foreground update relaunch (`UpdateRelaunchFront`): stage 0 and the real window
+    /// that swaps in for it activate the app (ignoring other apps) so cmux comes back to the front.
+    public var activatesForRelaunch = false
 
     /// How long stage 0 stays up with no real window ordered in.
     public static let backstop: Duration = .seconds(5)
@@ -80,15 +83,33 @@ public final class LaunchShell {
         return !noActivate || environment[benchKey] == "1"
     }
 
+    /// Convenience for `CmuxNextApp.main`: reads saved layout and frames whenever not in
+    /// immersive onboarding or a test window, shows stage 0 when ``shows(noActivate:testWindow:relaunchBehind:environment:)``
+    /// permits, and arms foreground relaunch activation when `relaunchToFront` is true.
+    public static func forAppLaunch(bundleID: String?, session: String?, immersiveOnboarding: Bool,
+                                    noActivate: Bool, testWindow: Bool, relaunchBehind: Bool, relaunchToFront: Bool,
+                                    environment: [String: String] = ProcessInfo.processInfo.environment,
+                                    mark: @escaping @Sendable (String) -> Void) -> LaunchShell {
+        let readsSaved = !immersiveOnboarding && !testWindow
+        let showsStageZero = readsSaved && shows(noActivate: noActivate, testWindow: testWindow,
+                                                 relaunchBehind: relaunchBehind, environment: environment)
+        let shell = atLaunch(bundleID: readsSaved ? bundleID : nil, session: session, showsWindow: showsStageZero, mark: mark)
+        shell.activatesForRelaunch = relaunchToFront && !noActivate && !relaunchBehind
+        return shell
+    }
+
     /// Stage 0 for this launch, from the app's bundle id (its Application Support folder and
-    /// Info.plist build); nil (an agent launch, a test window, an update relaunch behind) shows nothing.
-    /// `session` is the daemon session name: with it, stage 0 shows no image of another session's windows.
-    public static func atLaunch(bundleID: String?, session: String?, mark: @escaping @Sendable (String) -> Void) -> LaunchShell {
+    /// Info.plist build); `showsWindow` false still reads `layoutCache` and `plannedFrame` so the
+    /// real window opens at its saved size and location before ordering on screen, without showing
+    /// a stage-0 window. `session` is the daemon session name: with it, stage 0 shows no image and
+    /// restores no frame of another session's windows.
+    public static func atLaunch(bundleID: String?, session: String?, showsWindow: Bool = true,
+                                mark: @escaping @Sendable (String) -> Void) -> LaunchShell {
         guard let bundleID, let support = FileManager().urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return LaunchShell(prepared: nil, mark: mark)
         }
         return prepare(support: support.appending(path: bundleID, directoryHint: .isDirectory), appSupport: support, session: session,
-                       build: LaunchShellPaths.build(info: Bundle.main.infoDictionary ?? [:]), mark: mark)
+                       build: LaunchShellPaths.build(info: Bundle.main.infoDictionary ?? [:]), showsWindow: showsWindow, mark: mark)
     }
 
     /// Reads the plan (one ≤64 KiB file, 24 bytes of the image, and one stat for an earlier run's
@@ -98,7 +119,7 @@ public final class LaunchShell {
     /// store's, and `launch-times.jsonl`); `appSupport` (Library/Application Support) and `session`
     /// name the registry id this home last saw live, nil for no session check.
     public static func prepare(support: URL, appSupport: URL? = nil, session: String? = nil, build: String,
-                               mark: @escaping @Sendable (String) -> Void) -> LaunchShell {
+                               showsWindow: Bool = true, mark: @escaping @Sendable (String) -> Void) -> LaunchShell {
         let displays = NSScreen.screens.map { screen in
             CmuxLaunchShellDisplay(x: screen.frame.minX, y: screen.frame.minY, width: screen.frame.width,
                                    height: screen.frame.height, scale: screen.backingScaleFactor)
@@ -116,16 +137,26 @@ public final class LaunchShell {
             } }
         } }
         mark("launch_shell.plan_ready")
-        let layoutCache = LayoutCacheLaunch.read(support: support, build: build)
+        let sessionDiffers = read && plan.reason == 11
+        let layoutCache = sessionDiffers ? nil : LayoutCacheLaunch.read(support: support, build: build)
         mark(layoutCache == nil ? "layout_cache.none" : "layout_cache.read")
-        let cachedFrame = layoutCache?.front.flatMap { layoutCache?.frame(for: $0.id) }
-        // No stage-0 window, but a restored frame is still known: the real window takes it first.
-        // Not across a display change (the saved frame may be off every screen) or into full screen
-        // (cmux-launch-shell `Reason` 4 LayoutDiffers, 9 FullScreen): there the real window places itself.
-        let trustsFrame = read && plan.reason != 4 && plan.reason != 9
-        let restoredFrame: CGRect? = !trustsFrame ? nil : plan.uses_default_frame ? cachedFrame
-            : CGRect(x: plan.frame_x, y: plan.frame_y, width: plan.frame_width, height: plan.frame_height)
-        guard read, plan.shows_window else {
+        let cachedFrame = layoutCache?.front.flatMap { layoutCache?.restoredFrame(for: $0.id) }
+        // No stage-0 window, but a restored frame is still known: the real window takes it before
+        // opening. Rust's `pins_frame` says when the launch record's frame is the one; otherwise
+        // (Upgrade, display change, unreadable record) fall back to the layout cache's validated
+        // frame unless the daemon session changed (`SessionDiffers`).
+        let restoredFrame: CGRect?
+        if sessionDiffers {
+            restoredFrame = nil
+        } else if read, plan.pins_frame {
+            restoredFrame = WindowPlacementFallback.visible(
+                CGRect(x: plan.frame_x, y: plan.frame_y, width: plan.frame_width, height: plan.frame_height),
+                display: nil
+            )
+        } else {
+            restoredFrame = cachedFrame
+        }
+        guard showsWindow, read, plan.shows_window else {
             return LaunchShell(prepared: nil, plannedFrame: restoredFrame, layoutCache: layoutCache, mark: mark)
         }
         // A plan with no saved window carries no colours (all zero): stage 0 then paints the layout
@@ -183,6 +214,7 @@ public final class LaunchShell {
         window.setFrame(frame, display: false)
         window.orderFront(nil)
         FocusRoute(.system, "stage 0 is the launch's only window; the real one takes key at the swap").makeKey(window)
+        if activatesForRelaunch { WindowActivation.activateApp(ignoringOtherApps: true) }
         CATransaction.commit()
         self.window = window
         showsBare = kind == "bare"
@@ -211,6 +243,38 @@ public final class LaunchShell {
 
     /// The frame the real launch window takes while this one is up (nil: none is up).
     public var frame: CGRect? { window?.frame }
+
+    /// The saved frame the real launch window should open at before it is ordered on screen:
+    /// stage 0's frame when stage 0 is up, else the planned frame from the launch record or layout
+    /// cache.
+    public var launchFrame: CGRect? {
+        if let frame { return frame }
+        if let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0 { return plannedFrame }
+        return nil
+    }
+
+    /// Runs before `real` is ordered on screen (`WindowManager.present`): guarantees `real` has the
+    /// saved frame before its first order-in, and when stage 0 is up and waiting for content/Home,
+    /// orders `real` directly below stage 0 so it never flashes above stage 0. Returns `true` when
+    /// this method ordered `real` in and the caller should skip ordering it on top.
+    public func willPresent(_ real: NSWindow?) -> Bool {
+        guard let real, self.real == nil else { return false }
+        if let frame = window?.frame {
+            if real.frame.integral != frame.integral { real.setFrame(frame, display: false) }
+            let waitsBelow = (!showsBare && content.contentReady != nil) || (showsBare && content.bareReady != nil)
+            if waitsBelow {
+                presented(real)
+                return true
+            }
+            return false
+        }
+        if let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0,
+           real.frame.integral != plannedFrame.integral {
+            real.setFrame(plannedFrame, display: false)
+            mark("launch_shell.frame_pinned")
+        }
+        return false
+    }
 
     /// How long after `show` a bare stage 0 waits for Home (`LaunchShellContent.bareReady`)
     /// before it swaps to whatever the real window shows.
@@ -292,8 +356,18 @@ public final class LaunchShell {
     public func swap(to real: NSWindow, front: Bool = false) {
         if front {
             FocusRoute(.system, "the real launch window takes over from stage 0").makeKey(real, front: true)
+            if activatesForRelaunch {
+                WindowActivation.activateApp(ignoringOtherApps: true)
+                activatesForRelaunch = false
+                WindowActivation.relaunchToFront = false
+            }
         } else if let window, Self.handsKey(from: window, keyWindow: NSApp.keyWindow) {
             FocusRoute(.system, "stage 0 held key; the real launch window takes it at the swap").makeKey(real)
+            if activatesForRelaunch {
+                WindowActivation.activateApp(ignoringOtherApps: true)
+                activatesForRelaunch = false
+                WindowActivation.relaunchToFront = false
+            }
         }
         dismiss(swappedTo: real)
         replay(to: real)
@@ -472,6 +546,12 @@ public final class LaunchShellWindow: NSWindow {
 
     /// False under the bare launch's content: it is live and takes its own input.
     var holdsInput = true
+
+    override public func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        guard WindowPlacement.constrainsToScreen else { return frameRect }
+        let target = WindowPlacementFallback.screenContaining(frameRect, fallback: screen)
+        return super.constrainFrameRect(frameRect, to: target)
+    }
 
     override public func sendEvent(_ event: NSEvent) {
         guard holdsInput else { return super.sendEvent(event) }

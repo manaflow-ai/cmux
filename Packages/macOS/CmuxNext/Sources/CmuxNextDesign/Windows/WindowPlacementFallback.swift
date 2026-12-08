@@ -15,4 +15,41 @@ public import AppKit
               let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
         return CFUUIDCreateString(nil, uuid) as String?
     }
+
+    /// The screen `frame` belongs on: `preferred` when non-nil, else the screen with the largest
+    /// intersection with `frame`, else the screen whose center is nearest `frame`'s center. Used
+    /// when a window may already be ordered out (`window.screen` can be nil after `orderOut`).
+    public static func screen(for frame: CGRect, preferred: NSScreen?) -> NSScreen? {
+        if let preferred { return preferred }
+        let screens = NSScreen.screens
+        guard let index = screenIndex(for: frame, in: screens.map(\.frame)) else { return NSScreen.main }
+        return screens[index]
+    }
+
+    /// The screen to constrain `frame` against: `fallback` when it intersects `frame`, else the
+    /// screen `frame` actually lives on. Prevents an offscreen window being restored onto a
+    /// secondary display from being constrained against Display 0.
+    public static func screenContaining(_ frame: CGRect, fallback: NSScreen?) -> NSScreen? {
+        if let fallback, fallback.frame.intersects(frame) { return fallback }
+        return screen(for: frame, preferred: nil) ?? fallback
+    }
+
+    /// Pure screen selection for `frame` across display frames: largest overlap, else nearest center.
+    public nonisolated static func screenIndex(for frame: CGRect, in displayFrames: [CGRect]) -> Int? {
+        guard !displayFrames.isEmpty else { return nil }
+        let area = { (rect: CGRect) -> CGFloat in
+            let hit = rect.intersection(frame)
+            return hit.isNull ? 0 : hit.width * hit.height
+        }
+        if let best = displayFrames.indices.max(by: { area(displayFrames[$0]) < area(displayFrames[$1]) }),
+           area(displayFrames[best]) > 0 {
+            return best
+        }
+        let cx = frame.midX, cy = frame.midY
+        return displayFrames.indices.min { a, b in
+            let da = (displayFrames[a].midX - cx) * (displayFrames[a].midX - cx) + (displayFrames[a].midY - cy) * (displayFrames[a].midY - cy)
+            let db = (displayFrames[b].midX - cx) * (displayFrames[b].midX - cx) + (displayFrames[b].midY - cy) * (displayFrames[b].midY - cy)
+            return da < db
+        }
+    }
 }

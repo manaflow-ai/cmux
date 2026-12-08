@@ -47,7 +47,7 @@ struct AppEnvironment: Sendable {
     /// This launch is the relaunch into an update nobody clicked, in an app the user was not in
     /// (`UpdateRelaunchFocus`): it starts behind the user's app (`InputVerificationService.startNoActivateGuard`). Only the
     /// real app process reads it.
-    var relaunchBehind: UpdateRelaunchFocus?
+    var relaunchBehind: UpdateRelaunchFocus?; var relaunchToFront = false // foreground update relaunch (`UpdateRelaunchFront`)
     /// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1` beside a running copy (`SingleInstanceGuard`'s `.launchBeside`): no Chromium, an attached acpmux.
     var secondCopy = false
     /// What every local terminal of this app gets on top of its filtered

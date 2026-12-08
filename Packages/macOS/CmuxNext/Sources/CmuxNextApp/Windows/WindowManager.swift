@@ -39,8 +39,7 @@ final class WindowManager {
     private weak var lastActive: WindowController?
     /// The cmux window the event in dispatch came from (`dispatching(eventFrom:_:)`).
     var eventOrigin: EventOrigin?
-    /// Called after a window is ordered in (the restart notice attaches).
-    var onPresent: ((WindowController) -> Void)?
+    var willPresent: ((NSWindow) -> Bool)?; var stageZeroActive: (() -> Bool)?; var onPresent: ((WindowController) -> Void)?
     /// Writes the window records (WindowRecordSaver).
     lazy var recordSaver = WindowRecordSaver(manager: self)
     private var loadObservation: Task<Void, Never>?
@@ -88,7 +87,7 @@ final class WindowManager {
     var restoring: Bool { if case .restoring = restorePhase { true } else { false } }
     var savedWindowsUnread: Bool { !maySaveWindows }
     private func transitionRestore(_ next: RestorePhase) { assert(restorePhase.canTransition(to: next), "invalid restore transition \(restorePhase) -> \(next)"); restorePhase = next }
-    var layoutCache: LayoutCacheLaunch? // launch layout cache: fallback frame/sidebar when no saved record exists
+    var layoutCache: LayoutCacheLaunch?; var plannedLaunchFrame: CGRect? // launch layout cache and pre-open launch frame
     var restoreClosed = RestoreClosedWindows() // windows closed before restore finished (cx-ghagp)
     let deferredWindows = DeferredWindows(afterFrame: { AfterFrameCommit().run($0) }) // non-front restored windows, one per turn
     var closedLaunchWindowID: String? { restoreClosed.launchWindowID }
@@ -122,7 +121,7 @@ final class WindowManager {
     func windowDidOrder(_ window: NSWindow, inFront: Bool) {
         if inFront { eventDidBringForward(window) }
         guard !keepsOrder, let id = controllers.first(where: { $0.window === window })?.state.id else { return }
-        registry.apply { if inFront { $0.activate(id) } else { $0.moveToBack(id) }; return WindowRegistry.Changes() }
+        registry.apply { if inFront { $0.activate(id) } else { $0.moveToBack(id) }; return WindowRegistry.Changes() }; if restored, !isTerminating { recordSaver.layoutCache.note() }
     }
 
     /// The window actions without an explicit target act in: during an input event's dispatch the
@@ -134,7 +133,7 @@ final class WindowManager {
         if let origin = eventOriginWindow { return origin }
         if let key = services.keyWindowSource(), let controller = owner(of: key) { return controller }
         let shown = controllers.filter { $0.window.map(isOnScreen) ?? false }.map(\.state.id)
-        return registry.value.mostRecent(of: shown).flatMap(controller(for:)) ?? lastActive ?? controllers.first
+        return (registry.value.mostRecent(of: shown) ?? registry.value.mostRecent(of: controllers.map(\.state.id))).flatMap(controller(for:)) ?? lastActive ?? controllers.first
     }
 
     /// Whether a window is on screen for ``active``; a test that never orders its windows in sets its own.
@@ -154,7 +153,7 @@ final class WindowManager {
     func didActivate(_ controller: WindowController) {
         lastActive = controller
         if keepsOrder { return }
-        registry.apply { $0.activate(controller.state.id); return WindowRegistry.Changes() }
+        registry.apply { $0.activate(controller.state.id); return WindowRegistry.Changes() }; if restored, !isTerminating { recordSaver.layoutCache.note() }
     }
 
     /// Records invariant breaks found after a transition (a fault in debug
@@ -211,7 +210,7 @@ final class WindowManager {
         guard !restored, !restoring else { return }
         transitionRestore(.restoring(.reading))
         defer {
-            finishRestoreIfNeeded()
+            finishRestoreIfNeeded(); WindowActivation.finishRelaunchToFront(window: nil, ordersWindowsIn: false, noActivate: services.environment.noActivate, stageZeroActive: stageZeroActive?() == true)
             services.notifications.feedDriver?.run() // feed handoff waited for incognito classification (#31210)
             restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
         }
@@ -288,7 +287,8 @@ final class WindowManager {
         // The adopted window is the frontmost saved one; keep it in front. It was presented at
         // launch already: raise it, never present it again, which under no-activate orders a
         // window behind the others and would save it last in the window order.
-        if let adopted, controllers.count > 1, ordersWindowsIn, let window = adopted.window { WindowActivation.show(window, .raise) }
+        if let adopted, controllers.count > 1, ordersWindowsIn, let window = adopted.window, stageZeroActive?() != true { WindowActivation.show(window, .raise) }
+        WindowActivation.finishRelaunchToFront(window: (adopted ?? active ?? controllers.first)?.window, ordersWindowsIn: ordersWindowsIn, noActivate: services.environment.noActivate, stageZeroActive: stageZeroActive?() == true)
         observeMembership()
         sessionRegistrar.start()
         registry.isLaunching = false
@@ -393,10 +393,10 @@ final class WindowManager {
         DebugTimings.markLaunch("window.make_start"); let state = state(for: window.id) // the first window's marks (startup-tti)
         // A frame its caller chose (tear-off, Move to New Window) is kept; only the launch and
         // restored windows move to the launch display (#51115).
-        let chosen = pendingFrames.removeValue(forKey: window.id)
-        // No saved frame or sidebar (no record, or a window the record lost): the layout cache's, where it last drew.
-        let cached = chosen == nil && (restoring || !restored) ? layoutCache?.window(opening: window.id, isLaunch: window.id == launchWindowID) : nil
-        var frame = (window.frame ?? chosen ?? cached.flatMap { layoutCache?.frame(for: $0.id) }).map { WindowPlacementFallback.visible($0, display: window.display) }
+        let chosen = pendingFrames.removeValue(forKey: window.id), isLaunch = window.id == launchWindowID
+        let cached = chosen == nil && (restoring || !restored) ? layoutCache?.window(opening: window.id, isLaunch: isLaunch) : nil
+        let launchFrame = isLaunch && chosen == nil && !restored ? plannedLaunchFrame : nil
+        var frame = (launchFrame ?? window.frame ?? chosen ?? cached.flatMap { layoutCache?.restoredFrame(for: $0.id) }).map { WindowPlacementFallback.visible($0, display: window.display) }
         let placement = WindowPlacement.testScreen == nil ? nil : services.environment.testWindow // nil once a parked copy is reopened
         if let placement, let placed = placement.windowFrame(ordinal: placedWindows, visibleFrames: NSScreen.screens.map(\.visibleFrame)) {
             frame = placed
@@ -461,6 +461,7 @@ final class WindowManager {
         let behind = behindWindows.remove(controller.state.id) != nil
         services.background.windowWillAppear(activates: !behind && ordersWindowsIn); DebugTimings.markLaunch("window.present.background_done") // leave background mode first (cx-ghagp)
         let restacks = restacking.remove(controller.state.id) != nil
+        if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true { onPresent?(controller); return enterRestoredFullScreens() }
         if ordersWindowsIn, let window = controller.window,
            !(restacks && WindowActivation.restack(window, in: registry.value.recency.map { self.controller(for: $0)?.window })) {
             // A restored window shown alone comes forward without key; the order keeps its saved place.
@@ -532,7 +533,7 @@ final class WindowManager {
     func captureGeometry() {
         for controller in controllers {
             guard let window = controller.window, !window.styleMask.contains(.fullScreen) else { continue }
-            let display = window.screen.flatMap(WindowPlacementFallback.displayID(of:))
+            let display = WindowPlacementFallback.screen(for: window.frame, preferred: window.screen).flatMap(WindowPlacementFallback.displayID(of:))
             registry.apply { registry in
                 registry.setGeometry(controller.state.id, frame: window.frame, display: display)
                 return WindowRegistry.Changes()

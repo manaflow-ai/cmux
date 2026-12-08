@@ -73,4 +73,15 @@ import Testing
         let frame = CGRect(x: -5000, y: 3000, width: 800, height: 600)
         #expect(WindowPlacement.restoredFrame(frame, display: "external", screens: []) == frame)
     }
+
+    @Test func screenIndexPicksLargestOverlapOrNearestCenterForOrderedOutWindows() {
+        let displays = [CGRect(x: 0, y: 0, width: 1440, height: 900), CGRect(x: 1440, y: 0, width: 1920, height: 1080)]
+        #expect(WindowPlacementFallback.screenIndex(for: CGRect(x: 1600, y: 120, width: 1100, height: 720), in: displays) == 1)
+        #expect(WindowPlacementFallback.screenIndex(for: CGRect(x: 100, y: 100, width: 900, height: 700), in: displays) == 0)
+        // Spanning: 700 pt on display 1 vs 300 pt on display 0 -> display 1.
+        #expect(WindowPlacementFallback.screenIndex(for: CGRect(x: 1140, y: 100, width: 1000, height: 700), in: displays) == 1)
+        // Completely off-screen to the right -> nearest display is display 1.
+        #expect(WindowPlacementFallback.screenIndex(for: CGRect(x: 5000, y: 200, width: 800, height: 600), in: displays) == 1)
+        #expect(WindowPlacementFallback.screenIndex(for: CGRect(x: 100, y: 100, width: 800, height: 600), in: []) == nil)
+    }
 }
