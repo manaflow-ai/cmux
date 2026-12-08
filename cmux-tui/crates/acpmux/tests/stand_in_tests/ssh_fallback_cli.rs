@@ -211,7 +211,7 @@ os.write(1, out)
 "#,
         dir = q(dir),
         home = q(remote),
-        master = include_str!("support/stand_in_master.py"),
+        master = include_str!("../support/stand_in_master.py"),
     );
     write_exe(&dir.join("ssh"), &script);
     // B's CLI, where the far login looks for acpmux first.

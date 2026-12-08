@@ -2,7 +2,7 @@
 //! Each file was its own binary: one link of the whole acpmux library per file, about 15-60 s
 //! of CPU each after any acpmux edit, and hundreds of MB of disk each. Their sources stay where
 //! they were; a file that needs its own process policy or is run by name stays its own binary.
-//! The file list: `python3 scripts/acpmux_test_groups.py` (see its header).
+//! A file that touches process-wide state (environment, cwd, exit, signals) stays its own binary.
 
 #[path = "../support/daemon_env.rs"]
 mod daemon_env;
