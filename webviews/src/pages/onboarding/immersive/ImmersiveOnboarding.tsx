@@ -10,8 +10,9 @@ import realWorkflowTerminalImg from "./assets/real-workflow-terminal.png";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { BrowserImportView } from "../BrowserImportView";
 import {
-  IMPORT_KIND_LABELS,
+  IMPORT_KIND_LABEL_KEYS,
   formatImmersiveCounts,
+  importKindLabel,
   isActualWebBrowserRow,
   useDarkTemplateIcons,
 } from "../browserImportModel";
@@ -214,41 +215,67 @@ export interface ImmersivePayload {
   handoffWait?: { reason: string; placement: string } | null;
 }
 
+/** Each hand-off's card: where it opened (the title's key) and what to do there (the step's key). */
 const HANDOFF_WAIT_STEPS: Record<string, { where: string; step: string }> = {
-  accessibility: { where: "System Settings", step: "Turn on cmux Computer Use under Accessibility." },
-  screenRecording: {
-    where: "System Settings",
-    step: "Turn on cmux Computer Use under Screen & System Audio Recording.",
+  accessibility: {
+    where: "onboarding.immersive.handoff.title.systemSettings",
+    step: "onboarding.immersive.handoff.step.accessibility",
   },
-  fullDiskAccess: { where: "System Settings", step: "Turn on cmux under Full Disk Access." },
-  folderAccess: { where: "the folder window", step: "Choose the browser’s folder, then Allow Access." },
-  importFiles: { where: "the file window", step: "Choose the files your browser exported." },
-  passwordCSV: { where: "your browser", step: "Export your passwords, then choose the file." },
-  passwordAuthorization: { where: "the password prompt", step: "Confirm with Touch ID or your Mac’s password." },
-  agentSignIn: { where: "the sign-in window", step: "Finish signing in, then come back here." },
-  externalLink: { where: "another app", step: "Come back here when you’re done." },
+  screenRecording: {
+    where: "onboarding.immersive.handoff.title.systemSettings",
+    step: "onboarding.immersive.handoff.step.screenRecording",
+  },
+  fullDiskAccess: {
+    where: "onboarding.immersive.handoff.title.systemSettings",
+    step: "onboarding.immersive.handoff.step.fullDiskAccess",
+  },
+  folderAccess: {
+    where: "onboarding.immersive.handoff.title.folderWindow",
+    step: "onboarding.immersive.handoff.step.folderAccess",
+  },
+  importFiles: {
+    where: "onboarding.immersive.handoff.title.fileWindow",
+    step: "onboarding.immersive.handoff.step.importFiles",
+  },
+  passwordCSV: {
+    where: "onboarding.immersive.handoff.title.browser",
+    step: "onboarding.immersive.handoff.step.passwordCSV",
+  },
+  passwordAuthorization: {
+    where: "onboarding.immersive.handoff.title.passwordPrompt",
+    step: "onboarding.immersive.handoff.step.passwordAuthorization",
+  },
+  agentSignIn: {
+    where: "onboarding.immersive.handoff.title.signInWindow",
+    step: "onboarding.immersive.handoff.step.agentSignIn",
+  },
+  externalLink: {
+    where: "onboarding.immersive.handoff.title.otherApp",
+    step: "onboarding.immersive.handoff.step.externalLink",
+  },
 };
 
 /** The card's line while the person is in another app, panel or prompt: what to do, where it opened, the way back. */
 function HandoffWaitNote({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const s = useImmersiveStrings();
   const wait = state.handoffWait;
   if (!wait) return null;
-  const copy = HANDOFF_WAIT_STEPS[wait.reason] ?? HANDOFF_WAIT_STEPS.externalLink;
+  const copy = HANDOFF_WAIT_STEPS[wait.reason] ?? HANDOFF_WAIT_STEPS.externalLink!;
   const where =
     wait.placement === "otherDisplay"
-      ? " It opened on your other display."
+      ? s.t("onboarding.immersive.handoff.otherDisplay")
       : wait.placement === "followed"
-        ? " This window moved to the display it opened on."
+        ? s.t("onboarding.immersive.handoff.followed")
         : "";
   return (
     <div className="imm-settings-wait" role="status" aria-live="polite" data-placement={wait.placement}>
-      <div className="imm-settings-wait-title">Waiting for you in {copy.where}</div>
+      <div className="imm-settings-wait-title">{s.t(copy.where)}</div>
       <div className="imm-settings-wait-detail">
-        {copy.step}
-        {where}
+        {s.t(copy.step)}
+        {where && ` ${where}`}
       </div>
       <button type="button" className="imm-quiet-link" onClick={() => send("handoffReturn")}>
-        I’m Done
+        {s.t("onboarding.immersive.handoff.done")}
       </button>
     </div>
   );
@@ -1348,7 +1375,9 @@ function ClassicImportCard({ classic, send }: { classic: ImmersiveClassicImportP
             {phase === "available" && (
               <div className="imm-row-detail">{s.t("onboarding.immersive.classic.detail")}</div>
             )}
-            {phase === "importing" && <div className="imm-row-detail">Importing workspaces and settings…</div>}
+            {phase === "importing" && (
+              <div className="imm-row-detail">{s.t("onboarding.immersive.classic.importing")}</div>
+            )}
             {phase === "done" && (
               <div className="imm-row-detail" data-ok="true">
                 {doneDetail}
@@ -1365,7 +1394,9 @@ function ClassicImportCard({ classic, send }: { classic: ImmersiveClassicImportP
               </div>
             )}
             {phase === "failed" && (
-              <div className="imm-row-detail imm-classic-err">{message || "Couldn’t import from cmux Classic."}</div>
+              <div className="imm-row-detail imm-classic-err">
+                {message || s.t("onboarding.immersive.classic.failed")}
+              </div>
             )}
           </div>
         </div>
@@ -1424,7 +1455,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
   const isDetecting = phase === "detecting" || phase === "idle";
   const access = phase === "explainingAccess" ? (imp?.access ?? null) : null;
   const consent = phase === "confirmingPasswords" ? (imp?.consent ?? null) : null;
-  const summaryText = isFinished ? formatImmersiveCounts(imp?.summary?.counts) : "";
+  const summaryText = isFinished ? formatImmersiveCounts(s, imp?.summary?.counts) : "";
 
   const actions = (
     <>
@@ -1439,7 +1470,9 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("importStart")}
             >
-              <span>{access.requesting ? "Waiting for folder…" : "Continue"}</span>
+              <span>
+                {s.t(access.requesting ? "onboarding.immersive.access.waiting" : "onboarding.button.continue")}
+              </span>
               {!access.requesting && (
                 <span className="imm-enter-cap" aria-hidden="true">
                   ↵
@@ -1452,7 +1485,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               disabled={access.requesting}
               onClick={() => send("importBackFromExplainer")}
             >
-              Back to browsers
+              {s.t("onboarding.immersive.import.backToBrowsers")}
             </button>
           </>
         ) : consent ? (
@@ -1464,7 +1497,9 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("importStart")}
             >
-              <span>{consent.authorizing ? "Authorizing…" : "Begin Importing"}</span>
+              <span>
+                {s.t(consent.authorizing ? "onboarding.immersive.authorizing" : "onboarding.button.beginImporting")}
+              </span>
               {!consent.authorizing && (
                 <span className="imm-enter-cap" aria-hidden="true">
                   ↵
@@ -1477,7 +1512,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               disabled={consent.authorizing}
               onClick={() => send("importBackFromExplainer")}
             >
-              Back to browsers
+              {s.t("onboarding.immersive.import.backToBrowsers")}
             </button>
           </>
         ) : canStart && !isFinished ? (
@@ -1489,7 +1524,15 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("importStart")}
             >
-              <span>{classicImporting ? "Importing cmux Classic…" : isImporting ? "Importing…" : "Import Selected"}</span>
+              <span>
+                {s.t(
+                  classicImporting
+                    ? "onboarding.immersive.classic.importingButton"
+                    : isImporting
+                      ? "onboarding.immersive.importing"
+                      : "onboarding.immersive.import.selected",
+                )}
+              </span>
               {!isImporting && !classicImporting && (
                 <span className="imm-enter-cap" aria-hidden="true">
                   ↵
@@ -1503,7 +1546,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                 disabled={classicImporting}
                 onClick={() => send("importFromFiles")}
               >
-                Import from Files…
+                {s.t("onboarding.immersive.import.fromFiles")}
               </button>
               <span className="imm-import-link-sep" aria-hidden="true">
                 ·
@@ -1514,7 +1557,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                 disabled={classicImporting}
                 onClick={() => send("nextStage")}
               >
-                {classic?.phase === "done" ? "Continue" : "Skip for now"}
+                {s.t(classic?.phase === "done" ? "onboarding.button.continue" : "onboarding.immersive.skipForNow")}
               </button>
             </div>
           </>
@@ -1528,7 +1571,13 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               onClick={() => send("nextStage")}
             >
               <span>
-                {classicImporting ? "Importing cmux Classic…" : isDetecting ? "Checking Browsers…" : "Continue"}
+                {s.t(
+                  classicImporting
+                    ? "onboarding.immersive.classic.importingButton"
+                    : isDetecting
+                      ? "onboarding.immersive.import.checkingButton"
+                      : "onboarding.button.continue",
+                )}
               </span>
               {!isDetecting && !classicImporting && (
                 <span className="imm-enter-cap" aria-hidden="true">
@@ -1543,7 +1592,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                 disabled={classicImporting}
                 onClick={() => send("importFromFiles")}
               >
-                Import from Files…
+                {s.t("onboarding.immersive.import.fromFiles")}
               </button>
             )}
           </>
@@ -1565,57 +1614,73 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
           hideEmptyList={showClassic && rows.length === 0 && !isDetecting}
           actions={actions}
           labels={{
-            title: showClassic ? "Import Your Data" : "Import Browser Data",
-            subtitle: showClassic
-              ? "Bring your cmux Classic workspaces, settings, and browser data into cmux 2.0."
-              : "Bring your history, bookmarks, extensions, and sign-ins into cmux's built-in browser.",
-            notSearched: "Checking installed browsers…",
-            checking: "Checking installed browsers…",
-            emptyTitle: "No browser profiles detected",
-            emptyDetail: "You can import exported bookmarks or history files anytime.",
-            folderAccessNeeded: "Folder access needed",
-            allowAccess: "Allow Access…",
-            needsFullDiskAccess: "Needs Full Disk Access",
-            openSystemSettings: "Open Settings",
-            defaultProfile: "Default profile",
-            done: "Done",
-            importing: "Importing…",
-            waiting: "Waiting…",
-            failed: "Failed",
-            keepInSyncTitle: "Keep history in sync",
-            keepInSyncDetail: "Automatically mirror new browser history into cmux.",
-            accessTitle: (browserName) => `Allow access to ${browserName}`,
-            accessHow: (browserName) =>
-              `macOS asks you to grant folder access before cmux can read your ${browserName} profile. Click Continue, then choose this folder in the open panel:`,
-            accessNotGranted: () => "Folder access was not granted. Choose the folder above to continue.",
-            consentTitle: "Unlock Saved Passwords",
+            title: s.t(showClassic ? "onboarding.immersive.import.titleClassic" : "onboarding.immersive.import.title"),
+            subtitle: s.t(
+              showClassic ? "onboarding.immersive.import.detailClassic" : "onboarding.immersive.import.detail",
+            ),
+            notSearched: s.t("onboarding.immersive.import.checking"),
+            checking: s.t("onboarding.immersive.import.checking"),
+            emptyTitle: s.t("onboarding.immersive.import.none"),
+            emptyDetail: s.t("onboarding.immersive.import.none.detail"),
+            folderAccessNeeded: s.t("onboarding.immersive.import.folderNeeded"),
+            allowAccess: s.t("onboarding.access.allow"),
+            needsFullDiskAccess: s.t("onboarding.import.fda.subtitle"),
+            openSystemSettings: s.t("onboarding.immersive.openSystemSettings"),
+            defaultProfile: s.t("onboarding.immersive.import.defaultProfile"),
+            done: s.t("onboarding.button.done"),
+            importing: s.t("onboarding.immersive.importing"),
+            waiting: s.t("onboarding.immersive.waiting"),
+            failed: s.t("onboarding.immersive.failed"),
+            keepInSyncTitle: s.t("onboarding.import.keepInSync"),
+            keepInSyncDetail: s.t("onboarding.immersive.import.keepInSync.detail"),
+            accessTitle: (browserName) => s.format("onboarding.access.title", browserName),
+            accessHow: (browserName) => s.format("onboarding.immersive.access.explain", browserName),
+            accessNotGranted: () => s.t("onboarding.immersive.access.notGranted"),
+            consentTitle: s.t("onboarding.immersive.keychain.title"),
             consentLine: (keychainItems, includesFirefox) =>
-              `macOS Keychain will ask permission to read ${
-                keychainItems.length > 0 ? keychainItems.join(", ") : "your browser passwords"
-              }${includesFirefox ? " (and Firefox logins)" : ""}.`,
-            consentDenied: "Keychain authorization was canceled. You can retry or skip passwords.",
-            skipPasswords: "Import without passwords",
-            passwordsCSV: "Import Passwords CSV…",
-            kindLabel: (kind) => IMPORT_KIND_LABELS[kind] ?? kind,
+              keychainItems.length > 0
+                ? s.format(
+                    includesFirefox
+                      ? "onboarding.immersive.keychain.itemsFirefox"
+                      : "onboarding.immersive.keychain.items",
+                    intl.ListFormat(s.language, { type: "conjunction" }).format(keychainItems),
+                  )
+                : s.t(
+                    includesFirefox
+                      ? "onboarding.immersive.keychain.browserFirefox"
+                      : "onboarding.immersive.keychain.browser",
+                  ),
+            consentDenied: s.t("onboarding.immersive.keychain.denied"),
+            skipPasswords: s.t("onboarding.immersive.importWithoutPasswords"),
+            passwordsCSV: s.t("onboarding.immersive.importPasswordsCSV"),
+            kindLabel: (kind) => importKindLabel(s, kind),
             rowDetail: (row, needsFDA) => {
               const rowState = row.state?.kind ?? "idle";
+              const importingKey = IMPORT_KIND_LABEL_KEYS[row.state?.dataKind ?? ""];
               const text =
                 rowState === "done"
-                  ? formatImmersiveCounts(row.state?.counts) || "Imported"
+                  ? formatImmersiveCounts(s, row.state?.counts) || s.t("onboarding.immersive.imported")
                   : rowState === "importing"
-                    ? `Importing ${IMPORT_KIND_LABELS[row.state?.dataKind ?? ""] ?? "data"}…`
+                    ? importingKey
+                      ? s.format("onboarding.immersive.import.importingKind", s.t(importingKey))
+                      : s.t("onboarding.immersive.import.importingData")
                     : rowState === "waiting"
-                      ? "Waiting…"
+                      ? s.t("onboarding.immersive.waiting")
                       : rowState === "failed"
-                        ? row.state?.reason || "Could not import"
+                        ? row.state?.reason || s.t("onboarding.immersive.import.couldNotImport")
                         : needsFDA
-                          ? "Needs Full Disk Access"
-                          : row.profileName || "Default profile";
+                          ? s.t("onboarding.import.fda.subtitle")
+                          : row.profileName || s.t("onboarding.immersive.import.defaultProfile");
               return { text, tooltip: rowState === "failed" ? (row.state?.reason ?? null) : null };
             },
-            summaryLine: () => (summaryText ? `Imported ${summaryText}.` : "Browser import complete."),
-            importFromBrowserAria: (browserName) => `Import from ${browserName}`,
-            dataGroupAria: "Data to import",
+            summaryLine: () =>
+              summaryText
+                ? s.format("onboarding.immersive.import.summary", summaryText)
+                : s.t("onboarding.immersive.import.complete"),
+            targetLabel: s.t("onboarding.import.target.label"),
+            targetNew: s.t("onboarding.import.target.new"),
+            importFromBrowserAria: (browserName) => s.format("onboarding.immersive.import.from", browserName),
+            dataGroupAria: s.t("onboarding.immersive.import.kinds"),
           }}
           handlers={{
             onToggleProfile: (id) => send("importToggleProfile", { id }),

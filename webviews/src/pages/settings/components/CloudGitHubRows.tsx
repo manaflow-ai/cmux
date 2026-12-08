@@ -10,17 +10,17 @@ import { Select } from "../editors/Select";
 import { Switch } from "../editors/ToggleEditor";
 import type { EditorProps } from "../editors/types";
 import type { SettingsStore } from "../store";
-import { locale, text } from "../strings";
+import { t, text } from "../strings";
 import { terminalSignIn, useSettingsSignIn } from "./useSettingsSignIn";
 
 export const CLOUD_GITHUB_AUTH_MODE_KEY = "cloud.githubAuthMode";
 export const CLOUD_USE_MY_GITHUB_LOGIN_KEY = "cloud.useMyGitHubLogin";
 
-const ENGLISH_MODE_LABELS: Readonly<Record<string, string>> = {
-  unset: "Not set",
-  app: "GitHub App",
-  local: "Proxy local GitHub login",
-  none: "Off",
+/** The choices' words in the page's own catalog; "GitHub App" is a name and stays the schema's. */
+const MODE_LABEL_KEYS: Readonly<Record<string, string>> = {
+  unset: "settingsPage.githubCloud.notSet",
+  local: "settingsPage.cloud.github.proxyLocalLogin",
+  none: "settingsPage.githubCloud.off",
 };
 
 export type SyncAuthModeContext = {
@@ -90,7 +90,6 @@ export function CloudGitHubAuthModeEditor({ row, value, disabled, labelId }: Edi
   const loginState = useRowState(CLOUD_USE_MY_GITHUB_LOGIN_KEY);
   const localBlocked = loginState.managed !== null && loginState.value !== true;
   const loginWritable = loginState.connected && loginState.readable && loginState.managed === null;
-  const isEnglish = locale() === "en";
   const selected = typeof value === "string" && value.length > 0 ? value : "unset";
   const choices = row.choices ?? [];
 
@@ -108,7 +107,8 @@ export function CloudGitHubAuthModeEditor({ row, value, disabled, labelId }: Edi
       }
     >
       {choices.map((choice) => {
-        const label = (isEnglish ? ENGLISH_MODE_LABELS[choice.value] : undefined) ?? text(choice.title);
+        const key = MODE_LABEL_KEYS[choice.value];
+        const label = key ? t(key) : text(choice.title);
         return (
           <option key={choice.value} value={choice.value} disabled={choice.value === "local" && localBlocked}>
             {label}
@@ -188,7 +188,7 @@ export function CloudGitHubLoginRowBody() {
             data-cloud-github-action="cli-sign-in"
             onClick={startCliSignIn}
           >
-            Sign in with GitHub CLI
+            {t("settingsPage.cloudGitHub.cliSignIn")}
           </Button>
         </div>
       )}

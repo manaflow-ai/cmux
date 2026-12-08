@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.githubCloud.macDetail" : {
+      "comment" : "GitHub card's Cloud row detail before the Mac's gh is signed in.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستخدم Cloud تسجيل دخول gh على جهاز Mac هذا بعد تسجيل الدخول أعلاه."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud koristi gh prijavu ovog Maca nakon prijave iznad."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud bruger denne Macs gh-login, når du har logget ind ovenfor."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud nutzt den gh-Login dieses Macs, sobald du dich oben angemeldet hast."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud uses this Mac's gh login once signed in above."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud usará el inicio de sesión de gh de este Mac cuando inicies sesión arriba."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud utilisera la connexion gh de ce Mac une fois connecté ci-dessus."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud userà l’accesso gh di questo Mac dopo l’accesso qui sopra."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上でサインインすると、Cloud はこの Mac の gh ログインを使用します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud ប្រើការចូល gh របស់ Mac នេះ បន្ទាប់ពីចូលខាងលើ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "위에서 로그인하면 Cloud가 이 Mac의 gh 로그인을 사용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud bruker gh-påloggingen på denne Macen når du har logget på ovenfor."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud użyje logowania gh tego Maca po zalogowaniu się powyżej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cloud usará o login do gh deste Mac após entrar acima."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud будет использовать вход gh этого Mac после входа выше."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud จะใช้การลงชื่อเข้าใช้ gh ของ Mac เครื่องนี้เมื่อลงชื่อเข้าใช้ด้านบนแล้ว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yukarıda oturum açtığınızda Cloud bu Mac’in gh oturumunu kullanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud використовуватиме вхід gh цього Mac після входу вище."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud sẽ dùng đăng nhập gh của máy Mac này sau khi bạn đăng nhập ở trên."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在上方登录后，Cloud 将使用这台 Mac 的 gh 登录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在上方登入後，Cloud 會使用這台 Mac 的 gh 登入。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

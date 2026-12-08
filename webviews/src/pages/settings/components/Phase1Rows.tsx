@@ -6,7 +6,7 @@ import { Button } from "../../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../../ui/Dialog";
 import { useSettingsSelector, useSettingsState, useStore } from "../context";
 import { settingsFileName } from "../format";
-import type { Phase1CustomRowKey } from "../phase1Overhaul";
+import { phase1RowSummaryKey, phase1RowTitleKey, type Phase1CustomRowKey } from "../phase1Overhaul";
 import { rowsByKey } from "../schema";
 import { archivedQuery, channelsQuery, sectionActionsQuery } from "../sectionQueries";
 import { t, locale } from "../strings";
@@ -43,8 +43,8 @@ function KeyboardShortcutsRow() {
     <div className="row" data-row-key="keyboard.shortcuts" data-kind="action" tabIndex={-1}>
       <div className="row-main">
         <div className="row-label">
-          <div className="row-title">Keyboard shortcuts</div>
-          <div className="row-help">View and customize shortcuts for every cmux command.</div>
+          <div className="row-title">{t(phase1RowTitleKey("keyboard.shortcuts"))}</div>
+          <div className="row-help">{t(phase1RowSummaryKey("keyboard.shortcuts"))}</div>
         </div>
         <div className="row-control" data-section-actions="keyboard">
           <Button
@@ -56,7 +56,7 @@ function KeyboardShortcutsRow() {
             title={openAction?.hint ?? undefined}
             onClick={() => store.runSectionAction("keybindings.open")}
           >
-            {openAction?.title ?? "Open Keyboard Shortcuts"}
+            {openAction?.title ?? t("settingsPage.keyboard.openShortcuts")}
           </Button>
         </div>
       </div>

@@ -3,9 +3,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
+import { createStrings } from "../shared/i18n";
 import type { PageClient } from "../shared/pageClient";
 import { AddDeviceSheetPage } from "./AddDeviceSheetPage";
 import { AddDeviceOps, type AddDeviceSnapshot } from "./types";
+import table from "./generated/strings.json";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -193,4 +195,20 @@ test("Confirm machine transitions to Machine paired with checkmark icon", async 
 
   expect(container.textContent).toContain("Machine paired");
   expect(container.querySelector('[data-icon="status.check"]')).not.toBeNull();
+});
+
+// With the app in Japanese the sheet read "Add a Device", "Other ways" and its rows in English: every
+// string was a literal in this file and none reached a catalog.
+test("the sheet draws its words in the app's language", async () => {
+  const container = installDom();
+  const { client } = makeClient(baseHome);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<AddDeviceSheetPage client={client} strings={createStrings(table, ["ja"])} />);
+  });
+  expect(container.textContent).toContain("デバイスを追加");
+  expect(container.textContent).toContain("その他の方法");
+  expect(container.textContent).toContain("SSH で接続");
+  expect(container.textContent).not.toContain("Add a Device");
+  expect(container.querySelector('button[aria-label="ダイアログを閉じる"]')).not.toBeNull();
 });

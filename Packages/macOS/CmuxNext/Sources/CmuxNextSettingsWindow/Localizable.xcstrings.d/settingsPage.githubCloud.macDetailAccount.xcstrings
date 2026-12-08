@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.githubCloud.macDetailAccount" : {
+      "comment" : "GitHub card's Cloud row detail. %@ is the GitHub account.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يصل Cloud إلى المستودعات عبر تسجيل دخول gh على جهاز Mac هذا (%@)."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud pristupa repozitorijima preko gh prijave ovog Maca (%@)."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud får adgang til repos via denne Macs gh-login (%@)."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud greift über den gh-Login dieses Macs (%@) auf Repos zu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud proxies repos via this Mac's gh login (%@)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud accede a los repositorios con el inicio de sesión de gh de este Mac (%@)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud accède aux dépôts via la connexion gh de ce Mac (%@)."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud accede ai repository tramite l’accesso gh di questo Mac (%@)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud はこの Mac の gh ログイン（%@）経由でリポジトリにアクセスします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud ចូលប្រើឃ្លាំងតាមរយៈការចូល gh របស់ Mac នេះ (%@)។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud는 이 Mac의 gh 로그인(%@)을 통해 저장소에 접근합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud får tilgang til repoer via gh-påloggingen på denne Macen (%@)."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud uzyskuje dostęp do repozytoriów przez logowanie gh tego Maca (%@)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cloud acessa repositórios pelo login do gh deste Mac (%@)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud получает доступ к репозиториям через вход gh этого Mac (%@)."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud เข้าถึงรีโพผ่านการลงชื่อเข้าใช้ gh ของ Mac เครื่องนี้ (%@)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud, depolara bu Mac’in gh oturumu (%@) üzerinden erişir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud отримує доступ до репозиторіїв через вхід gh цього Mac (%@)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud truy cập kho qua đăng nhập gh của máy Mac này (%@)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 通过这台 Mac 的 gh 登录（%@）访问仓库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 透過這台 Mac 的 gh 登入（%@）存取儲存庫。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

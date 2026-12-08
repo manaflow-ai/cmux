@@ -39,7 +39,6 @@ import {
 import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
 import type { PaneLanguage, Translate } from "../i18n";
-import { intl } from "../../../ui/intl";
 import { editedPaths, isBareShellName, toolLabel } from "../toolPaths";
 import { commandLine, commandSaid, scriptNoun } from "./commandActions";
 import { awaitsPermission, isDraftCall, isRunning, toolGroups, countsFailed } from "./toolGroups";
@@ -141,22 +140,17 @@ export function formatDuration(ms: number, language: PaneLanguage = currentLangu
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
-  // Each language's own units and order ("42秒", "2분 3초", "2 мин 3 с"), not English letters.
-  const local =
-    language === "en"
-      ? undefined
-      : intl.DurationFormat(language, { style: "narrow", secondsDisplay: total === 0 ? "always" : "auto" });
-  if (local) return local.format({ hours: h, minutes: m, seconds: s });
-  if (language === "en") {
-    if (total === 0) return "0s";
-    return [h && `${h}h`, m && `${m}m`, s && `${s}s`].filter(Boolean).join(" ");
+  // One whole catalog shape per combination, so each language writes its own units and order
+  // ("42秒", "2분 3초", "1 ч 5 мин"); never English letters in a Japanese line, and never the
+  // engine's ICU, which differs (Chrome's Japanese narrow second is "s", Bun's is "秒").
+  const t = translatorFor(language);
+  if (h > 0) {
+    if (m > 0 && s > 0) return t("duration.hms", { h, m, s });
+    if (m > 0) return t("duration.hm", { h, m });
+    return s > 0 ? t("duration.hs", { h, s }) : t("duration.h", { h });
   }
-  // An engine without Intl.DurationFormat (WebKit before Safari 18.4, so macOS 14): each unit in the
-  // language's own short form ("42秒", "1 мин 5 с"), joined as DurationFormat joins them.
-  const unit = (n: number, name: "hour" | "minute" | "second") =>
-    intl.NumberFormat(language, { style: "unit", unit: name, unitDisplay: "narrow" }).format(n);
-  const parts = [h ? unit(h, "hour") : "", m ? unit(m, "minute") : "", s || total === 0 ? unit(s, "second") : ""];
-  return parts.filter(Boolean).join(/^(ja|zh)/.test(language) ? "" : " ");
+  if (m > 0) return s > 0 ? t("duration.m", { m, s }) : t("duration.min", { m });
+  return t("duration.s", { n: s });
 }
 
 /// A turn's time on its "Worked for" / "Working for" line: `formatDuration`, so a turn under a second

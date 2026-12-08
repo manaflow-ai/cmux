@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.cloud.billing.noPlan" : {
+      "comment" : "Settings > Cloud > Billing & Usage: the subtitle when there is no plan.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا توجد خطة Cloud نشطة · اختر خطة لتشغيل النماذج والأجهزة عن بُعد"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nema aktivnog Cloud plana · Odaberite plan za udaljeno pokretanje modela i mašina"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intet aktivt Cloud-abonnement · Vælg et abonnement for at køre modeller og maskiner eksternt"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein aktiver Cloud-Tarif · Wähle einen Tarif, um Modelle und Rechner remote zu nutzen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No active Cloud plan · Choose a plan to run models and machines remotely"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ningún plan de Cloud activo · Elige un plan para ejecutar modelos y máquinas de forma remota"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun forfait Cloud actif · Choisissez un forfait pour exécuter modèles et machines à distance"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessun piano Cloud attivo · Scegli un piano per eseguire modelli e macchine da remoto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有効な Cloud プランはありません · モデルとマシンをリモートで実行するにはプランを選択してください"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "គ្មានគម្រោង Cloud សកម្ម · ជ្រើសគម្រោងដើម្បីដំណើរការម៉ូដែល និងម៉ាស៊ីនពីចម្ងាយ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "활성 Cloud 요금제 없음 · 모델과 머신을 원격으로 실행하려면 요금제를 선택하세요"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen aktiv Cloud-plan · Velg en plan for å kjøre modeller og maskiner eksternt"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brak aktywnego planu Cloud · Wybierz plan, aby uruchamiać modele i maszyny zdalnie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum plano do Cloud ativo · Escolha um plano para executar modelos e máquinas remotamente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нет активного тарифа Cloud · Выберите тариф, чтобы запускать модели и машины удалённо"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ไม่มีแผน Cloud ที่ใช้งานอยู่ · เลือกแผนเพื่อเรียกใช้โมเดลและเครื่องจากระยะไกล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Etkin Cloud planı yok · Modelleri ve makineleri uzaktan çalıştırmak için bir plan seçin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Немає активного тарифу Cloud · Виберіть тариф, щоб запускати моделі й машини віддалено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có gói Cloud nào đang hoạt động · Chọn một gói để chạy mô hình và máy từ xa"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有有效的云端套餐 · 选择套餐以远程运行模型和机器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有有效的雲端方案 · 選擇方案以遠端執行模型與機器"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

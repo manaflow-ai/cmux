@@ -2,6 +2,7 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { installDom } from "../../settings/testDom";
+import type { PageClient } from "../../shared/pageClient";
 import { createStrings } from "../../shared/i18n";
 import table from "../generated/strings.json";
 import { ImmersiveOnboardingRoot, type ImmersivePayload } from "./ImmersiveOnboarding";
@@ -77,7 +78,9 @@ async function mount(payload: ImmersivePayload) {
   const reactRoot = createRoot(el);
   mounted.push({ root: reactRoot, el });
   await act(async () =>
-    reactRoot.render(<ImmersiveOnboardingRoot client={client} initial={payload} strings={strings} />),
+    reactRoot.render(
+      <ImmersiveOnboardingRoot client={client as unknown as PageClient} initial={payload} strings={strings} />,
+    ),
   );
   return { root: el, calls, push: (next: ImmersivePayload) => act(async () => push?.(next)) };
 }

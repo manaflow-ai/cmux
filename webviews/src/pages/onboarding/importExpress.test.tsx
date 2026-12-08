@@ -10,7 +10,6 @@ import { importState, type ImportFixture } from "./fixtures";
 import table from "./generated/strings.json";
 import { OnboardingPage } from "./Onboarding";
 import { BrowserImportView } from "./BrowserImportView";
-import { IMPORT_KIND_LABELS, formatImmersiveCounts } from "./browserImportModel";
 import { OPS } from "./ops";
 import { OnboardingStore } from "./store";
 
@@ -137,9 +136,11 @@ test("shared BrowserImportView renders in immersive mode and fires handlers sync
           consentDenied: "Denied",
           skipPasswords: "Skip passwords",
           passwordsCSV: "CSV",
-          kindLabel: (k) => IMPORT_KIND_LABELS[k] ?? k,
+          kindLabel: (k) => k,
           rowDetail: (r) => ({ text: r.profileName || "Default", tooltip: null }),
-          summaryLine: () => formatImmersiveCounts(state.importer?.summary?.counts),
+          summaryLine: () => "",
+          targetLabel: "Import Into",
+          targetNew: "New Profile",
           importFromBrowserAria: (b) => `Import from ${b}`,
           dataGroupAria: "Data to import",
         }}

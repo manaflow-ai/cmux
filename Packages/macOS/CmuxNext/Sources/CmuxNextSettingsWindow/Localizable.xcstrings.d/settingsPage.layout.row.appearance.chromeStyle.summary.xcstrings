@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.layout.row.appearance.chromeStyle.summary" : {
+      "comment" : "Settings > Appearance: summary of the window chrome style row. Flat, Shell and Connected Tab Sheet are the choices' names.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر إطار النافذة Flat أو Shell أو Connected Tab Sheet."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite okvir prozora Flat, Shell ili Connected Tab Sheet."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg vinduesramme: Flat, Shell eller Connected Tab Sheet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle als Fensterrahmen Flat, Shell oder Connected Tab Sheet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Flat, Shell, or Connected Tab Sheet window chrome."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige el marco de ventana Flat, Shell o Connected Tab Sheet."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez l’habillage de fenêtre Flat, Shell ou Connected Tab Sheet."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli la cornice della finestra Flat, Shell o Connected Tab Sheet."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウインドウの外観を Flat、Shell、Connected Tab Sheet から選択します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសស៊ុមផ្ទាំងវីនដូ Flat, Shell ឬ Connected Tab Sheet។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 외관을 Flat, Shell 또는 Connected Tab Sheet 중에서 선택하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg vindusramme: Flat, Shell eller Connected Tab Sheet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz obramowanie okna: Flat, Shell lub Connected Tab Sheet."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha a moldura da janela Flat, Shell ou Connected Tab Sheet."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите оформление окна: Flat, Shell или Connected Tab Sheet."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกกรอบหน้าต่างแบบ Flat, Shell หรือ Connected Tab Sheet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pencere çerçevesi olarak Flat, Shell veya Connected Tab Sheet seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть оформлення вікна: Flat, Shell або Connected Tab Sheet."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn khung cửa sổ Flat, Shell hoặc Connected Tab Sheet."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 Flat、Shell 或 Connected Tab Sheet 窗口外观。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇 Flat、Shell 或 Connected Tab Sheet 視窗外觀。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

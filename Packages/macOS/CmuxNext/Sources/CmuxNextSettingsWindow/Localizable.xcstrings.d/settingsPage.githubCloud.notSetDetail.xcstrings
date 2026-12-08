@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.githubCloud.notSetDetail" : {
+      "comment" : "GitHub card's Cloud row detail when no GitHub access is chosen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر GitHub App أو وكيل gh على Mac في الإعدادات > Cloud."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite GitHub App ili Mac gh proxy u Postavke > Cloud."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg GitHub App eller Mac gh-proxy i Indstillinger > Cloud."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle unter Einstellungen > Cloud die GitHub App oder die Mac-gh-Weiterleitung."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose GitHub App or Mac gh proxy in Settings > Cloud."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige GitHub App o el proxy de gh del Mac en Ajustes > Cloud."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez l’app GitHub ou le relais gh du Mac dans Réglages > Cloud."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli GitHub App o il proxy gh del Mac in Impostazioni > Cloud."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定 > Cloud で GitHub App または Mac の gh 中継を選択してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើស GitHub App ឬប្រូកស៊ី gh របស់ Mac ក្នុងការកំណត់ > Cloud។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정 > Cloud에서 GitHub App 또는 Mac gh 프록시를 선택하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg GitHub App eller Mac gh-proxy i Innstillinger > Cloud."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz GitHub App lub proxy gh Maca w Ustawienia > Cloud."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha GitHub App ou o proxy do gh do Mac em Ajustes > Cloud."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите GitHub App или прокси gh Mac в разделе «Настройки > Cloud»."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือก GitHub App หรือพร็อกซี gh ของ Mac ในการตั้งค่า > Cloud"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ayarlar > Cloud bölümünde GitHub App veya Mac gh aktarımını seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть GitHub App або проксі gh Mac у розділі «Налаштування > Cloud»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn GitHub App hoặc proxy gh của Mac trong Cài đặt > Cloud."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在“设置 > Cloud”中选择 GitHub App 或 Mac gh 代理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在「設定 > Cloud」中選擇 GitHub App 或 Mac gh 代理。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

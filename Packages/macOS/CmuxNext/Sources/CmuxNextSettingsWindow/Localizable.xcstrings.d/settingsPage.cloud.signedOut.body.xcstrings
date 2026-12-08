@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.cloud.signedOut.body" : {
+      "comment" : "Settings > Cloud when not signed in: what Cloud does.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اربط مزوّدي نماذج الذكاء الاصطناعي مرة واحدة وشغّلها على أجهزة Linux بعيدة ومعزولة متزامنة مع حسابك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povežite pružatelje AI modela jednom i pokrećite ih na izoliranim udaljenim Linux mašinama sinhroniziranim s vašim računom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forbind dine AI-modeludbydere én gang, og kør dem på isolerede eksterne Linux-maskiner, der er synkroniseret med din konto."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbinde deine KI-Modellanbieter einmal und nutze sie auf isolierten Linux-Remote-Rechnern, die mit deinem Konto synchronisiert sind."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect your AI model providers once and run them on isolated remote Linux machines synced to your account."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conecta tus proveedores de modelos de IA una vez y ejecútalos en máquinas Linux remotas aisladas sincronizadas con tu cuenta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connectez vos fournisseurs de modèles d’IA une fois et utilisez-les sur des machines Linux distantes isolées, synchronisées avec votre compte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collega una volta i tuoi fornitori di modelli IA ed eseguili su macchine Linux remote isolate sincronizzate con il tuo account."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI モデルのプロバイダを一度接続すれば、アカウントと同期された隔離リモート Linux マシンで実行できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ភ្ជាប់អ្នកផ្ដល់ម៉ូដែល AI របស់អ្នកម្ដង ហើយដំណើរការពួកវានៅលើម៉ាស៊ីន Linux ពីចម្ងាយដាច់ដោយឡែក ដែលធ្វើសមកាលកម្មជាមួយគណនីរបស់អ្នក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 모델 제공업체를 한 번 연결하면 계정과 동기화된 격리된 원격 Linux 머신에서 실행할 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koble til AI-modellleverandørene dine én gang og kjør dem på isolerte eksterne Linux-maskiner synkronisert med kontoen din."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Połącz dostawców modeli AI raz i uruchamiaj je na odizolowanych zdalnych maszynach Linux zsynchronizowanych z Twoim kontem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conecte seus provedores de modelos de IA uma vez e use-os em máquinas Linux remotas isoladas sincronizadas com sua conta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключите поставщиков ИИ-моделей один раз и запускайте их на изолированных удалённых Linux-машинах, синхронизированных с вашей учётной записью."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เชื่อมต่อผู้ให้บริการโมเดล AI เพียงครั้งเดียว แล้วใช้งานบนเครื่อง Linux ระยะไกลที่แยกออกจากกันและซิงค์กับบัญชีของคุณ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yapay zekâ model sağlayıcılarınızı bir kez bağlayın ve hesabınızla eşitlenen yalıtılmış uzak Linux makinelerde çalıştırın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підключіть постачальників ШІ-моделей один раз і запускайте їх на ізольованих віддалених Linux-машинах, синхронізованих із вашим обліковим записом."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối nhà cung cấp mô hình AI một lần và chạy chúng trên các máy Linux từ xa biệt lập, đồng bộ với tài khoản của bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只需连接一次 AI 模型提供商，即可在与你的账户同步的隔离远程 Linux 机器上运行它们。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只需連接一次 AI 模型供應商，即可在與你的帳號同步的隔離遠端 Linux 機器上執行。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

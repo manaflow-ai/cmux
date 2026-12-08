@@ -1,6 +1,7 @@
 // Shared browser-import types, helpers, and icon-probing hook used by both ImmersiveOnboarding
 // (Stage 5) and the Command Palette standalone "Import from browser" window (ImportStep).
 import { useEffect, useState } from "react";
+import type { Strings } from "../shared/i18n";
 
 export interface BrowserImportIcon {
   src: string;
@@ -79,27 +80,40 @@ export interface BrowserImportState {
   } | null;
 }
 
-export const IMPORT_KIND_LABELS: Record<string, string> = {
-  bookmarks: "Bookmarks",
-  history: "History",
-  openTabs: "Open Tabs",
-  extensions: "Extensions",
-  cookies: "Sign-ins",
-  searchEngines: "Search Engines",
-  passwords: "Passwords",
+/** Each data kind's name: the onboarding table's keys (`onboarding.kind.*`, shared with the tool window). */
+export const IMPORT_KIND_LABEL_KEYS: Record<string, string> = {
+  bookmarks: "onboarding.kind.bookmarks",
+  history: "onboarding.kind.history",
+  openTabs: "onboarding.kind.openTabs",
+  extensions: "onboarding.kind.extensions",
+  cookies: "onboarding.kind.signIns",
+  searchEngines: "onboarding.immersive.kind.searchEngines",
+  passwords: "onboarding.kind.passwords",
 };
 
-export function formatImmersiveCounts(counts?: BrowserImportCounts | null): string {
+/** A data kind's name in the page's language; an unknown kind reads as its id. */
+export function importKindLabel(s: Strings, kind: string): string {
+  const key = IMPORT_KIND_LABEL_KEYS[kind];
+  return key ? s.t(key) : kind;
+}
+
+/** Each count's plural string ("%lld bookmarks"), in the order the summary lists them. */
+const IMPORT_COUNT_KEYS: ReadonlyArray<[keyof BrowserImportCounts, string]> = [
+  ["bookmarks", "onboarding.immersive.count.bookmarks"],
+  ["history", "onboarding.immersive.count.history"],
+  ["openTabs", "onboarding.immersive.count.tabs"],
+  ["extensions", "onboarding.immersive.count.extensions"],
+  ["cookies", "onboarding.immersive.count.signIns"],
+  ["passwords", "onboarding.immersive.count.passwords"],
+  ["searchEngines", "onboarding.immersive.count.searchEngines"],
+];
+
+/** "1,204 bookmarks · 3 tabs", each count in the language's plural form. */
+export function formatImmersiveCounts(s: Strings, counts?: BrowserImportCounts | null): string {
   if (!counts) return "";
-  const parts: string[] = [];
-  if (counts.bookmarks > 0) parts.push(`${counts.bookmarks.toLocaleString()} bookmarks`);
-  if (counts.history > 0) parts.push(`${counts.history.toLocaleString()} history`);
-  if (counts.openTabs > 0) parts.push(`${counts.openTabs.toLocaleString()} tabs`);
-  if ((counts.extensions ?? 0) > 0) parts.push(`${(counts.extensions ?? 0).toLocaleString()} extensions`);
-  if (counts.cookies > 0) parts.push(`${counts.cookies.toLocaleString()} sign-ins`);
-  if (counts.passwords > 0) parts.push(`${counts.passwords.toLocaleString()} passwords`);
-  if (counts.searchEngines > 0) parts.push(`${counts.searchEngines.toLocaleString()} search engines`);
-  return parts.join(" · ");
+  return IMPORT_COUNT_KEYS.filter(([kind]) => (counts[kind] ?? 0) > 0)
+    .map(([kind, key]) => s.format(key, String(counts[kind] ?? 0)))
+    .join(" · ");
 }
 
 const NON_BROWSER_IMPORT_IDS = new Set(["chatgpt", "claude", "chatgptclassic"]);

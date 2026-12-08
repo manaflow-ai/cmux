@@ -368,6 +368,11 @@ export const PAGES = {
       },
     ],
   },
+  // The Add a Device sheet (cmux-page://cmux.add-device/); its table lives next to the page.
+  "add-device": {
+    out: "webviews/src/pages/add-device/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/add-device/Localizable.xcstrings" }],
+  },
   // The Chief memory inspector (src/optchat-inspector): the chief-inspector page and the standalone
   // page optchat-chief serves (scripts/cmux-next/build-optchat-inspector-web.sh) bundle the whole table.
   "optchat-inspector": {

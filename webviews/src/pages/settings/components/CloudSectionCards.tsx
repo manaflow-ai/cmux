@@ -23,7 +23,7 @@ import { Switch } from "../editors/ToggleEditor";
 import { newIdempotencyKey, type BillingSummary } from "../ops";
 import { rowsByKey } from "../schema";
 import { cloudBillingQuery, cloudMachinesQuery, cloudPlanQuery, cloudSnapshotsQuery } from "../sectionQueries";
-import { locale } from "../strings";
+import { locale, t } from "../strings";
 import {
   CLOUD_GITHUB_AUTH_MODE_KEY,
   CLOUD_USE_MY_GITHUB_LOGIN_KEY,
@@ -185,15 +185,15 @@ function formatInt(n: number): string {
 function formatAge(ms: number): string {
   const diff = Math.max(0, Date.now() - ms);
   const mins = Math.floor(diff / 60_000);
-  if (mins < 60) return `${Math.max(1, mins)}m ago`;
+  if (mins < 60) return t("settingsPage.cloud.age.minutes", Math.max(1, mins));
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
+  if (hrs < 24) return t("settingsPage.cloud.age.hours", hrs);
+  return t("settingsPage.cloud.age.days", Math.floor(hrs / 24));
 }
 
 function formatUntil(ms: number): string {
   const days = Math.max(1, Math.ceil((ms - Date.now()) / 86_400_000));
-  return `Deletes in ${days}d`;
+  return t("settingsPage.cloud.deletesIn", days);
 }
 
 function machineStatusMeta(machine: CloudMachine): {
@@ -203,24 +203,24 @@ function machineStatusMeta(machine: CloudMachine): {
   issue: boolean;
 } {
   if (machine.paused_by === "spend_cap") {
-    return { label: "Spend cap", active: false, paused: true, issue: true };
+    return { label: t("settingsPage.cloud.status.spendCap"), active: false, paused: true, issue: true };
   }
   switch (machine.status) {
     case "running":
-      return { label: "Running", active: true, paused: false, issue: false };
+      return { label: t("settingsPage.cloud.status.running"), active: true, paused: false, issue: false };
     case "starting":
     case "provisioning":
-      return { label: "Starting", active: true, paused: false, issue: false };
+      return { label: t("settingsPage.cloud.status.starting"), active: true, paused: false, issue: false };
     case "pausing":
-      return { label: "Pausing", active: true, paused: false, issue: false };
+      return { label: t("settingsPage.cloud.status.pausing"), active: true, paused: false, issue: false };
     case "paused":
-      return { label: "Paused", active: false, paused: true, issue: false };
+      return { label: t("settingsPage.cloud.status.paused"), active: false, paused: true, issue: false };
     case "failed":
-      return { label: "Failed", active: false, paused: false, issue: true };
+      return { label: t("settingsPage.cloud.status.failed"), active: false, paused: false, issue: true };
     case "deleting":
-      return { label: "Deleting", active: false, paused: false, issue: false };
+      return { label: t("settingsPage.cloud.status.deleting"), active: false, paused: false, issue: false };
     default:
-      return { label: "Unknown", active: false, paused: false, issue: false };
+      return { label: t("settingsPage.cloud.status.unknown"), active: false, paused: false, issue: false };
   }
 }
 
@@ -239,10 +239,10 @@ function machineUptime(machine: CloudMachine): string {
     return h > 0 ? `${h}h ${m}m` : `${m}m`;
   }
   if (machine.status === "paused" && typeof machine.last_active_at === "number") {
-    return `Paused ${formatAge(machine.last_active_at)}`;
+    return t("settingsPage.cloud.pausedAgo", formatAge(machine.last_active_at));
   }
   if (machine.status === "failed" && machine.error?.at) {
-    return `Failed ${formatAge(machine.error.at)}`;
+    return t("settingsPage.cloud.failedAgo", formatAge(machine.error.at));
   }
   return machineStatusMeta(machine).label;
 }
@@ -250,8 +250,8 @@ function machineUptime(machine: CloudMachine): string {
 function cardSummary(summary: BillingSummary): string | null {
   const card = summary.payment;
   if (!card?.attached) return null;
-  if (!card.last4) return "Card on file";
-  const brand = card.brand ? card.brand.charAt(0).toUpperCase() + card.brand.slice(1) : "Card";
+  if (!card.last4) return t("settingsPage.billing.cardOnFile");
+  const brand = card.brand ? card.brand.charAt(0).toUpperCase() + card.brand.slice(1) : t("settingsPage.cloud.card");
   return `${brand} •••• ${card.last4}`;
 }
 
@@ -302,11 +302,8 @@ function CloudSignedOutCard({ busy }: { busy: boolean }) {
         <div className="cloud-signedout-callout">
           <CloudMark />
           <div className="cloud-signedout-copy">
-            <div className="cloud-signedout-title">Sign in to use cmux Cloud</div>
-            <div className="cloud-signedout-body">
-              Connect your AI model providers once and run them on isolated remote Linux machines synced to your
-              account.
-            </div>
+            <div className="cloud-signedout-title">{t("settingsPage.cloud.signedOut.title")}</div>
+            <div className="cloud-signedout-body">{t("settingsPage.cloud.signedOut.body")}</div>
           </div>
           <Button
             type="button"
@@ -317,41 +314,35 @@ function CloudSignedOutCard({ busy }: { busy: boolean }) {
             data-cloud-signin=""
             onClick={() => void store.runAccounts({ action: "cmux.signIn" })}
           >
-            Sign in
+            {t("settingsPage.cloud.signIn")}
           </Button>
         </div>
         <div className="row">
           <div className="row-main">
             <div className="row-label">
-              <div className="row-title">Cloud Models in one place</div>
-              <div className="row-help">
-                Bring Claude Code, Codex, Gemini &amp; Antigravity, or API keys into every remote session.
-              </div>
+              <div className="row-title">{t("settingsPage.cloud.signedOut.modelsTitle")}</div>
+              <div className="row-help">{t("settingsPage.cloud.signedOut.modelsBody")}</div>
             </div>
           </div>
         </div>
         <div className="row">
           <div className="row-main">
             <div className="row-label">
-              <div className="row-title">Instant remote machines</div>
-              <div className="row-help">
-                Spin up Linux workspaces in seconds from 2 to 32 vCPU with snapshots and automatic idle pause.
-              </div>
+              <div className="row-title">{t("settingsPage.cloud.signedOut.machinesTitle")}</div>
+              <div className="row-help">{t("settingsPage.cloud.signedOut.machinesBody")}</div>
             </div>
           </div>
         </div>
         <div className="row">
           <div className="row-main">
             <div className="row-label">
-              <div className="row-title">Web dashboard</div>
-              <div className="row-help">Manage invoices, spend limits, and retention rules at cmux.com/dashboard.</div>
+              <div className="row-title">{t("settingsPage.cloud.signedOut.dashboardTitle")}</div>
+              <div className="row-help">{t("settingsPage.cloud.signedOut.dashboardBody")}</div>
             </div>
           </div>
         </div>
       </div>
-      <div className="cloud-signedout-foot">
-        Sign in with your cmux.com account to connect Cloud models and launch machines.
-      </div>
+      <div className="cloud-signedout-foot">{t("settingsPage.cloud.signedOut.foot")}</div>
     </section>
   );
 }
@@ -367,8 +358,8 @@ function ShareGitHubLoginRow() {
   const disabled = !state.connected || !state.readable || state.managed !== null;
   const modeWritable = modeState.connected && modeState.readable && modeState.managed === null;
   const summary = localGitHubAccount
-    ? `Use @${localGitHubAccount} via this Mac while cmux is open.`
-    : "Use this Mac's gh login while cmux is open.";
+    ? t("settingsPage.cloudUseMyGitHubLogin.summaryAccount", localGitHubAccount)
+    : t("settingsPage.cloud.github.summaryMac");
   return (
     <div
       className="row"
@@ -379,7 +370,7 @@ function ShareGitHubLoginRow() {
       <div className="row-main">
         <div className="row-label">
           <div className="row-title" id={labelId}>
-            Proxy local GitHub login
+            {t("settingsPage.cloud.github.proxyLocalLogin")}
           </div>
           <div className="row-help">{summary}</div>
           <RowStatus settingKey={CLOUD_USE_MY_GITHUB_LOGIN_KEY} state={state} />
@@ -413,16 +404,16 @@ function CloudDefaultsCard() {
   return (
     <section className="group" data-card="cloud-defaults">
       <div className="cloud-sec-head">
-        <h3 className="group-title">Defaults</h3>
+        <h3 className="group-title">{t("settingsPage.cloud.defaults.title")}</h3>
       </div>
       <div className="rows">
         <div className="row" data-row-key={DEFAULT_MACHINE_SIZE_KEY}>
           <div className="row-main">
             <div className="row-label">
               <div className="row-title" id={labelId}>
-                Default machine size
+                {t("settingsPage.cloud.defaults.machineSize")}
               </div>
-              <div className="row-help">Applied when launching a new Cloud machine</div>
+              <div className="row-help">{t("settingsPage.cloud.defaults.machineSizeHelp")}</div>
             </div>
             <div className="row-control">
               <DefaultMachineSizeEditor row={row} value={state.value} disabled={disabled} labelId={labelId} />
@@ -578,16 +569,22 @@ function CloudBillingUsageCard({
   const store = useStore();
   const [busy, setBusy] = useState(false);
   const hasPlan = summary ? summary.has_plan : Boolean(plan && plan.plan_id !== "none" && plan.plan_id !== "free");
-  const planName = hasPlan ? summary?.plan_name || formatPlanName(plan?.plan_id) : "Plan: None";
+  const planName = hasPlan
+    ? summary?.plan_name || formatPlanName(plan?.plan_id)
+    : t("settingsPage.cloud.billing.planNone");
 
   const ends =
     summary?.period_end_ms != null
-      ? `Renews ${intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(summary.period_end_ms))}`
+      ? t(
+          "settingsPage.cloud.billing.renews",
+          intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(summary.period_end_ms)),
+        )
       : null;
   const card = summary ? cardSummary(summary) : null;
   const planSub = hasPlan
-    ? [ends, card].filter(Boolean).join(" · ") || (billingPending ? null : "Active Cloud subscription")
-    : "No active Cloud plan · Choose a plan to run models and machines remotely";
+    ? [ends, card].filter(Boolean).join(" · ") ||
+      (billingPending ? null : t("settingsPage.cloud.billing.activeSubscription"))
+    : t("settingsPage.cloud.billing.noPlan");
 
   const pool = poolOf(plan ?? undefined);
   const machineMeter = summary?.meters.find((m) => m.id === "machine_hours");
@@ -634,7 +631,7 @@ function CloudBillingUsageCard({
   return (
     <section className="group" data-card="cloud-billing-usage">
       <div className="cloud-sec-head">
-        <h3 className="group-title">Billing &amp; Usage</h3>
+        <h3 className="group-title">{t("settingsPage.cloud.billing.title")}</h3>
       </div>
       <div className="rows">
         <div className="row">
@@ -655,7 +652,7 @@ function CloudBillingUsageCard({
                   data-cloud-billing-action="manage"
                   onClick={() => void runAction("billing.openPortal")}
                 >
-                  Manage billing
+                  {t("settingsPage.cloud.billing.manage")}
                   <ExtArrowIcon />
                 </Button>
               ) : (
@@ -667,7 +664,7 @@ function CloudBillingUsageCard({
                   data-cloud-billing-action="see-plans"
                   onClick={() => void runAction("palette.pro.upgrade")}
                 >
-                  See Plans…
+                  {t("settingsPage.cloud.billing.seePlans")}
                 </Button>
               )}
             </div>
@@ -676,16 +673,18 @@ function CloudBillingUsageCard({
         {hasComputeMeter && (
           <div className="row cloud-meter-row" data-cloud-compute-pool="">
             <div className="cloud-meter-top">
-              <span className="row-title">Compute pool</span>
+              <span className="row-title">{t("settingsPage.cloud.billing.pool")}</span>
               <span className="cloud-meter-fig">
-                {maxHrs > 0 ? `${formatInt(usedHrs)} of ${formatInt(maxHrs)} hrs` : `${formatInt(usedHrs)} hrs used`}
+                {maxHrs > 0
+                  ? t("settingsPage.cloud.billing.poolOf", formatInt(usedHrs), formatInt(maxHrs))
+                  : t("settingsPage.cloud.billing.poolUsed", formatInt(usedHrs))}
               </span>
             </div>
             {maxHrs > 0 && (
               <div
                 className="cloud-meter-track"
                 role="progressbar"
-                aria-label="Compute pool usage"
+                aria-label={t("settingsPage.cloud.billing.poolUsage")}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(pct)}
@@ -861,23 +860,30 @@ function CloudMachinesCard({
   };
 
   const filters: Array<[MachineFilter, string, number]> = [
-    ["all", "All", counts.all],
-    ["running", "Running", counts.running],
-    ["paused", "Paused", counts.paused],
-    ["issues", "Issues", counts.issues],
+    ["all", t("settingsPage.cloud.filter.all"), counts.all],
+    ["running", t("settingsPage.cloud.status.running"), counts.running],
+    ["paused", t("settingsPage.cloud.status.paused"), counts.paused],
+    ["issues", t("settingsPage.cloud.filter.issues"), counts.issues],
     ...(archives.length > 0
-      ? ([["archived", "Archived", archives.length]] as Array<[MachineFilter, string, number]>)
+      ? ([["archived", t("settingsPage.cloud.filter.archived"), archives.length]] as Array<
+          [MachineFilter, string, number]
+        >)
       : []),
   ];
 
   return (
     <section className="group" data-card="cloud-machines">
       <div className="cloud-sec-head">
-        <h3 className="group-title">Machines</h3>
+        <h3 className="group-title">{t("settingsPage.cloud.machines.title")}</h3>
         <span className="cloud-sec-meta">
           {maxMachines !== null
-            ? `${machines.length} of ${maxMachines}`
-            : `${machines.length} ${machines.length === 1 ? "machine" : "machines"}`}
+            ? t("settingsPage.cloud.machines.countOf", machines.length, maxMachines)
+            : t(
+                machines.length === 1
+                  ? "settingsPage.cloud.machines.countOne"
+                  : "settingsPage.cloud.machines.countMany",
+                machines.length,
+              )}
         </span>
       </div>
       <div className="rows">
@@ -887,8 +893,8 @@ function CloudMachinesCard({
               <SearchIcon />
               <input
                 type="search"
-                placeholder="Search machines"
-                aria-label="Search machines"
+                placeholder={t("settingsPage.cloud.machines.search")}
+                aria-label={t("settingsPage.cloud.machines.search")}
                 value={query}
                 onChange={(event) => {
                   setQuery(event.currentTarget.value);
@@ -896,7 +902,7 @@ function CloudMachinesCard({
                 }}
               />
             </div>
-            <div className="cloud-text-filters" role="group" aria-label="Filter machines by status">
+            <div className="cloud-text-filters" role="group" aria-label={t("settingsPage.cloud.machines.filterLabel")}>
               {filters.map(([key, label, count]) => (
                 <button
                   key={key}
@@ -920,11 +926,11 @@ function CloudMachinesCard({
             <div className="row">
               <div className="row-main">
                 <div className="row-label">
-                  <div className="row-title">No Cloud machines</div>
+                  <div className="row-title">{t("settingsPage.cloud.machines.empty")}</div>
                   <div className="row-help">
                     {hasPlan
-                      ? "Launch a machine to start working remotely."
-                      : "Choose a Cloud plan to launch remote machines."}
+                      ? t("settingsPage.cloud.machines.emptyWithPlan")
+                      : t("settingsPage.cloud.machines.emptyNoPlan")}
                   </div>
                 </div>
               </div>
@@ -932,7 +938,7 @@ function CloudMachinesCard({
           ) : filter === "archived" ? (
             filteredArchives.length === 0 ? (
               <NoMatchRow
-                title="No matching archives"
+                title={t("settingsPage.cloud.machines.noArchives")}
                 onClear={() => {
                   setQuery("");
                   setFilter("all");
@@ -947,7 +953,7 @@ function CloudMachinesCard({
                       <div className="row-title cloud-m-title">{snap.archive_of?.name ?? snap.name ?? snap.id}</div>
                       <div className="row-help">
                         {[
-                          "Archived",
+                          t("settingsPage.cloud.filter.archived"),
                           `${(snap.size_mb / 1024).toFixed(1)} GB`,
                           snap.archive_of?.until ? formatUntil(snap.archive_of.until) : null,
                         ]
@@ -963,7 +969,7 @@ function CloudMachinesCard({
                         disabled={busyId === snap.id}
                         onClick={() => restoreSnapshot(snap)}
                       >
-                        Restore
+                        {t("settingsPage.cloud.machines.restore")}
                       </Button>
                       <Button
                         type="button"
@@ -972,7 +978,7 @@ function CloudMachinesCard({
                         disabled={busyId === snap.id}
                         onClick={() => deleteSnapshot(snap)}
                       >
-                        Delete
+                        {t("settingsPage.cloud.machines.delete")}
                       </Button>
                     </div>
                   </div>
@@ -981,7 +987,7 @@ function CloudMachinesCard({
             )
           ) : filtered.length === 0 ? (
             <NoMatchRow
-              title="No matching machines"
+              title={t("settingsPage.cloud.machines.noMatches")}
               onClear={() => {
                 setQuery("");
                 setFilter("all");
@@ -995,7 +1001,10 @@ function CloudMachinesCard({
                 const open = expandedId === machine.id;
                 const busy = busyId === machine.id;
                 const rate = finiteNumber(machine.hourly_rate_usd);
-                const rateText = meta.active && rate !== null && rate > 0 ? `${formatMoney(rate)}/hr` : null;
+                const rateText =
+                  meta.active && rate !== null && rate > 0
+                    ? t("settingsPage.cloud.machines.perHour", formatMoney(rate))
+                    : null;
                 const sizeText = machineSizeLabel(machine);
                 const snapsForMachine = snapshots.filter((s) => s.machine === machine.id);
                 return (
@@ -1031,7 +1040,11 @@ function CloudMachinesCard({
                             disabled={busy || machine.status === "deleting"}
                             onClick={() => togglePower(machine)}
                           >
-                            {machine.status === "failed" ? "Retry" : meta.active ? "Pause" : "Resume"}
+                            {machine.status === "failed"
+                              ? t("settingsPage.cloud.machines.retry")
+                              : meta.active
+                                ? t("settingsPage.cloud.machines.pause")
+                                : t("settingsPage.cloud.machines.resume")}
                           </Button>
                         </span>
                         <ChevronIcon open={open} />
@@ -1056,7 +1069,7 @@ function CloudMachinesCard({
               {totalPages > 1 && (
                 <div className="cloud-pager-bar">
                   <span>
-                    Showing {start + 1}–{start + pageSlice.length} of {filtered.length}
+                    {t("settingsPage.cloud.machines.showing", start + 1, start + pageSlice.length, filtered.length)}
                   </span>
                   <div className="cloud-pager-controls">
                     <Button
@@ -1066,7 +1079,7 @@ function CloudMachinesCard({
                       disabled={safePage <= 1}
                       onClick={() => setPage((p) => Math.max(1, p - 1))}
                     >
-                      Previous
+                      {t("settingsPage.cloud.machines.previous")}
                     </Button>
                     <span className="cloud-pager-page">
                       {safePage} / {totalPages}
@@ -1078,7 +1091,7 @@ function CloudMachinesCard({
                       disabled={safePage >= totalPages}
                       onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                     >
-                      Next
+                      {t("settingsPage.cloud.machines.next")}
                     </Button>
                   </div>
                 </div>
@@ -1097,10 +1110,10 @@ function NoMatchRow({ title, onClear }: { title: string; onClear: () => void }) 
       <div className="row-main">
         <div className="row-label">
           <div className="row-title">{title}</div>
-          <div className="row-help">Try a different search or filter.</div>
+          <div className="row-help">{t("settingsPage.cloud.machines.tryDifferent")}</div>
         </div>
         <Button type="button" size="sm" variant="subtle" onClick={onClear}>
-          Clear filter
+          {t("settingsPage.cloud.machines.clearFilter")}
         </Button>
       </div>
     </div>
@@ -1150,10 +1163,7 @@ function MachineDrawer({
     : "24";
 
   const errorText =
-    machine.error?.message ??
-    (machine.paused_by === "spend_cap"
-      ? "Paused automatically when monthly spend reached your limit. Adjust on cmux.com/dashboard."
-      : null);
+    machine.error?.message ?? (machine.paused_by === "spend_cap" ? t("settingsPage.cloud.drawer.spendCapNote") : null);
 
   const footerMeta = [machineUptime(machine), machine.origin?.label].filter(Boolean).join(" · ");
 
@@ -1164,15 +1174,22 @@ function MachineDrawer({
       {totalGb !== null && (
         <div className="cloud-disk-block">
           <div className="cloud-disk-head">
-            <span className="cloud-kv-title">Disk</span>
+            <span className="cloud-kv-title">{t("settingsPage.cloud.drawer.disk")}</span>
             <span className="cloud-meter-fig">
-              {usedGb !== null ? `${usedGb} of ${totalGb} GB (${diskPct}%)` : `${totalGb} GB allocated`}
+              {usedGb !== null
+                ? t(
+                    "settingsPage.cloud.drawer.diskOf",
+                    usedGb,
+                    totalGb,
+                    intl.NumberFormat(locale(), { style: "percent" }).format(diskPct / 100),
+                  )
+                : t("settingsPage.cloud.drawer.diskAllocated", totalGb)}
             </span>
           </div>
           <div
             className="cloud-meter-track"
             role="progressbar"
-            aria-label="Disk usage"
+            aria-label={t("settingsPage.cloud.drawer.diskUsage")}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={diskPct}
@@ -1194,14 +1211,14 @@ function MachineDrawer({
       <div className="cloud-drawer-rows">
         <div className="cloud-drawer-row">
           <span className="cloud-kv-title" id={keepLabelId}>
-            Keep warm
+            {t("settingsPage.cloud.drawer.keepWarm")}
           </span>
           <Switch checked={Boolean(machine.keep)} disabled={busy} labelId={keepLabelId} onToggle={onToggleKeepWarm} />
         </div>
 
         <div className="cloud-drawer-row">
           <span className="cloud-kv-title" id={idleLabelId}>
-            Idle pause
+            {t("settingsPage.cloud.drawer.idlePause")}
           </span>
           <Select
             value={idleSelectValue}
@@ -1211,7 +1228,7 @@ function MachineDrawer({
           >
             {IDLE_HOURS_OPTIONS.map((hours) => (
               <option key={hours} value={String(hours)}>
-                {hours === 0 ? "Never" : `${hours} hours`}
+                {hours === 0 ? t("settingsPage.cloud.drawer.never") : t("settingsPage.cloud.drawer.hours", hours)}
               </option>
             ))}
           </Select>
@@ -1219,11 +1236,11 @@ function MachineDrawer({
 
         <div className="cloud-drawer-row">
           <div className="cloud-kv-inline">
-            <span className="cloud-kv-title">Snapshots</span>
+            <span className="cloud-kv-title">{t("settingsPage.cloud.drawer.snapshots")}</span>
             <span className="cloud-kv-count">{snapshots.length}</span>
           </div>
           <Button type="button" size="sm" variant="subtle" disabled={busy} onClick={onCreateSnapshot}>
-            New snapshot
+            {t("settingsPage.cloud.drawer.newSnapshot")}
           </Button>
         </div>
 
@@ -1240,7 +1257,7 @@ function MachineDrawer({
                   disabled={busy}
                   onClick={() => onRestoreSnapshot(snap)}
                 >
-                  Restore
+                  {t("settingsPage.cloud.machines.restore")}
                 </button>
               </div>
             ))}
@@ -1252,10 +1269,10 @@ function MachineDrawer({
         <span className="row-help">{footerMeta || machine.id}</span>
         <div className="row-control">
           <Button type="button" size="sm" variant="subtle" disabled={busy} onClick={onOpen}>
-            Open
+            {t("settingsPage.cloud.machines.open")}
           </Button>
           <Button type="button" size="sm" variant="ghost" danger disabled={busy} onClick={onDelete}>
-            Delete
+            {t("settingsPage.cloud.machines.delete")}
           </Button>
         </div>
       </div>
