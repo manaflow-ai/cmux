@@ -171,6 +171,11 @@ nonisolated enum CmuxFeatureFlagsWire {
         let exposures: [ExposureEntry]
     }
 
+    struct FetchedSnapshot: Sendable {
+        let snapshot: CmuxFeatureFlagsSnapshot
+        let encoded: Data?
+    }
+
     static func decodeSnapshot(_ data: Data) -> CmuxFeatureFlagsSnapshot? {
         try? JSONDecoder().decode(CmuxFeatureFlagsSnapshot.self, from: data)
     }
@@ -180,7 +185,7 @@ nonisolated enum CmuxFeatureFlagsWire {
         token: String?,
         payload: EvalPayload,
         transport: CmuxFeatureFlagsTransport
-    ) async -> (snapshot: CmuxFeatureFlagsSnapshot, encoded: Data?)? {
+    ) async -> FetchedSnapshot? {
         guard let body = try? JSONEncoder().encode(payload) else { return nil }
         var request = URLRequest(url: base.appending(path: "v1/flags/evaluate"))
         request.httpMethod = "POST"
@@ -191,16 +196,18 @@ nonisolated enum CmuxFeatureFlagsWire {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         request.httpBody = body
+        var fetched: FetchedSnapshot?
         do {
             let (data, http) = try await transport.send(request)
-            guard !Task.isCancelled else { return nil }
-            guard (200..<300).contains(http.statusCode) else { return nil }
-            let decoded = try JSONDecoder().decode(CmuxFeatureFlagsSnapshot.self, from: data)
-            let encoded = try? JSONEncoder().encode(decoded)
-            return (decoded, encoded)
+            if !Task.isCancelled, (200..<300).contains(http.statusCode) {
+                let decoded = try JSONDecoder().decode(CmuxFeatureFlagsSnapshot.self, from: data)
+                let encoded = try? JSONEncoder().encode(decoded)
+                fetched = FetchedSnapshot(snapshot: decoded, encoded: encoded)
+            }
         } catch {
-            return nil
+            fetched = nil
         }
+        return fetched
     }
 
     static func sendExposure(
