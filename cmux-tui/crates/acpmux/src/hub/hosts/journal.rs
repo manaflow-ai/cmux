@@ -22,22 +22,36 @@ impl Hub {
         // the append lock to take.
         self.catch_up(session);
         let settled = self.settled_seq(session);
-        // A withdrawal either precedes this snapshot in the log or waits
-        // on this lock until its recovered request has been admitted.
-        let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        // Folded before the permissions lock, not under it: every delivery reads that lock on
+        // the executor (`views.rs` `row_inputs` -> `pending_permissions`), and a chat whose last
+        // turn is open folds that whole turn here (a checkpoint ends before its start). Held
+        // across a long turn's fold, it blocked every worker for 17-31 s on each start of a
+        // daemon adopting about 60 working chats, long enough for the CLI to replace the
+        // daemon as hung (`connect.rs` `wait_on_holder`): restarts in a loop, and a chat whose
+        // steers waited as queued for 21 minutes.
         let (mut work, checkpoint) =
             self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
         // Requests after the resume point were replayed into the live
         // inbound loop and are handled there; only earlier ones were the
         // previous daemon's to answer.
         work.requests.retain(|(_, _, _, h)| h.is_none_or(|h| h <= resume_after));
+        let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        // A withdrawal is logged before its `withdraw_permission` runs (`inbound.rs`). One logged
+        // through `settled` is in the fold. One logged after it may have run before this lock,
+        // when nothing was active to cancel: read back from the log's tail here, under the lock,
+        // and kept as that call would have kept it. One not logged yet waits on this lock until
+        // its recovered request has been admitted.
+        let withdrawn_after = self.withdrawn_after(session, incarnation, settled);
         for (id, kind, _, _) in &work.requests {
             if kind == method::SESSION_REQUEST_PERMISSION
                 || kind == super::super::elicitation::METHOD
             {
-                state.active_requests.insert(
-                    super::super::permission_groups::AgentRequestKey::new(Some(incarnation), id),
-                );
+                let key =
+                    super::super::permission_groups::AgentRequestKey::new(Some(incarnation), id);
+                if withdrawn_after.contains(&id.to_string()) {
+                    state.cancelled_requests.insert(key.clone());
+                }
+                state.active_requests.insert(key);
             }
         }
         drop(state);
@@ -64,6 +78,34 @@ impl Hub {
         checkpoint.processes =
             Some(self.processes_through(session, work.processes.take(), checkpoint.seq));
         Some(checkpoint)
+    }
+
+    /// The agent request ids host `incarnation` withdrew in records after `after`: the log's
+    /// tail, which the fold before the permissions lock may not have read whole.
+    pub(super) fn withdrawn_after(
+        &self,
+        session: &Session,
+        incarnation: &str,
+        after: u64,
+    ) -> HashSet<String> {
+        let mut withdrawn = HashSet::new();
+        let _ = self.store.scan_back(
+            &session.id,
+            after,
+            u64::MAX,
+            &|dir, kind| dir != b"mux" || kind != b"permission_withdrawn",
+            &mut |e| {
+                if e.dir == "mux"
+                    && e.kind == "permission_withdrawn"
+                    && e.msg.get("incarnation").and_then(Value::as_str) == Some(incarnation)
+                    && let Some(id) = e.msg.get("agentRequestId")
+                {
+                    withdrawn.insert(id.to_string());
+                }
+                true
+            },
+        );
+        withdrawn
     }
 
     /// Folds `session`'s log for host `incarnation` once, from its adoption checkpoint when it
