@@ -19,7 +19,7 @@ public struct RestartToUpdatePaletteRows {
 
     /// The row's id and frecency key.
     public static let rowID = "updates.restartToUpdate"
-    /// DEV/NIGHTLY simulation row ids (Cmd+Shift+P).
+    /// DEV-only simulation row ids (Cmd+Shift+P).
     public static let simulateRelaunchRowID = "updates.simulateUpdateRelaunch"
     public static let simulatePendingRowID = "updates.simulatePendingUpdate"
     /// The install every Restart to Update runs.
@@ -31,23 +31,23 @@ public struct RestartToUpdatePaletteRows {
 
     /// The update that waits now, read on each palette open.
     let staged: @MainActor () -> Staged?
-    /// Runs a full simulated update relaunch in DEV/NIGHTLY builds.
+    /// Runs a full simulated update relaunch in DEV (`#if DEBUG`) builds.
     let simulateRelaunch: (@MainActor () -> Void)?
-    /// Stages a simulated pending update in the sidebar card in DEV/NIGHTLY builds.
+    /// Stages a simulated pending update in the sidebar card in DEV (`#if DEBUG`) builds.
     let simulatePending: (@MainActor () -> Void)?
-    /// Whether developer simulation rows are offered (DEV and NIGHTLY only).
-    let devToolsEnabled: Bool
+    /// Whether developer simulation rows are offered (DEV `#if DEBUG` builds only; never Nightly, RC, or Production).
+    let devBuildOnly: Bool
 
     /// Makes the rows over the updater's waiting update.
     /// - Parameter staged: Reads the update that waits now; nil lists no row and hides nothing.
     public init(staged: @escaping @MainActor () -> Staged?,
                 simulateRelaunch: (@MainActor () -> Void)? = nil,
                 simulatePending: (@MainActor () -> Void)? = nil,
-                devToolsEnabled: Bool = DevTools.isEnabled) {
+                devBuildOnly: Bool = DevTools.isDebugBuild) {
         self.staged = staged
         self.simulateRelaunch = simulateRelaunch
         self.simulatePending = simulatePending
-        self.devToolsEnabled = devToolsEnabled
+        self.devBuildOnly = devBuildOnly
     }
 
     /// The catalog rows to leave out of this palette open.
@@ -87,9 +87,9 @@ public struct RestartToUpdatePaletteRows {
         palette.hiddenActionIDs = { (hiddenBefore?() ?? []).union(self.hiddenActionIDs()) }
     }
 
-    /// DEV/NIGHTLY palette rows to simulate a nightly update relaunch or stage a pending update card.
+    /// DEV-only (`#if DEBUG`) palette rows to simulate an update relaunch or stage a pending update card.
     @MainActor func simulationRows() -> [PaletteItem] {
-        guard devToolsEnabled else { return [] }
+        guard devBuildOnly else { return [] }
         let section = RegistryPaletteProvider.section(for: .settings)
         var items: [PaletteItem] = []
         if let simulateRelaunch {

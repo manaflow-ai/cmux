@@ -261,7 +261,7 @@ final class AppServices {
             AgentPaneTunables.pointerInspector.value ? [] : ["agentPane.togglePointerInspector"]
         }
         // Restart to Update while a downloaded update waits, in place of Check for Updates… (Lawrence 2026-11-16).
-        RestartToUpdatePaletteRows(staged: { [weak self] in self?.updater.restartableUpdate.map { ($0.title, $0.version) } }, simulateRelaunch: { [weak self] in self?.updater.simulateUpdateRelaunch() }, simulatePending: { [weak self] in if let u = self?.updater { UpdateSimulation(updater: u).simulate() } }).install(into: palette, registry: registry)
+        RestartToUpdatePaletteRows(staged: { [weak self] in self?.updater.restartableUpdate.map { ($0.title, $0.version) } }, simulateRelaunch: DevTools.isDebugBuild ? { [weak self] in self?.updater.simulateUpdateRelaunch() } : nil, simulatePending: DevTools.isDebugBuild ? { [weak self] in if let u = self?.updater { UpdateSimulation(updater: u).simulate() } } : nil).install(into: palette, registry: registry)
         return palette
     }()  // first read in init (no IUO)
     private(set) lazy var previews: TabPreviewSource = TabPreviewSource(cache: cache, pages: pages, images: launchImages) { [weak self] in self?.madeAgentTabs?.existingView($0) }  // first read in init (no IUO)

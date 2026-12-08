@@ -108,7 +108,7 @@ public struct LaunchWindowFrameGuard: Sendable {
         let visible = WindowPlacementFallback.visible(frame, display: display)
         let target = LaunchDisplay.placed(visible, defaultSize: defaultSize) ?? visible
         let connected = NSScreen.screens
-        let displayGone = display.map { id in !connected.contains { WindowPlacementFallback.displayID(of: $0) == id } } ?? false
+        let displayGone = !connected.isEmpty && (display.map { id in !connected.contains { WindowPlacementFallback.displayID(of: $0) == id } } ?? false)
         guard Self.shouldReposition(
             currentFrame: window.frame,
             initialFrame: initialFrame,

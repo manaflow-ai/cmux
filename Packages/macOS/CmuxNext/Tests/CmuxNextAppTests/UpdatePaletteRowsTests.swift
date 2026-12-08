@@ -23,7 +23,7 @@ struct UpdatePaletteRowsTests {
         var simulatedRelaunches = 0
         var simulatedPending = 0
 
-        init(updater: UpdaterService, devToolsEnabled: Bool = false) {
+        init(updater: UpdaterService, devBuildOnly: Bool = false) {
             _ = NSApplication.shared
             registry = ActionRegistry.standard()
             palette = PaletteController(registry: registry, sources: PaletteSources(), frecencyPersistence: nil)
@@ -39,7 +39,7 @@ struct UpdatePaletteRowsTests {
                 staged: { [weak updater] in updater?.restartableUpdate.map { ($0.title, $0.version) } },
                 simulateRelaunch: { [weak self] in self?.simulatedRelaunches += 1 },
                 simulatePending: { [weak self] in self?.simulatedPending += 1 },
-                devToolsEnabled: devToolsEnabled
+                devBuildOnly: devBuildOnly
             ).install(into: palette, registry: registry)
         }
 
@@ -118,8 +118,8 @@ struct UpdatePaletteRowsTests {
         #expect(ids.contains("action:palette.checkForUpdates"), "\(ids.prefix(12))")
     }
 
-    @Test func simulateUpdateCommandsAppearInDevToolsAndRunTheirHooks() async throws {
-        let dev = Harness(updater: Self.updater(staged: false), devToolsEnabled: true)
+    @Test func simulateUpdateCommandsAppearOnlyInDevBuildsAndRunTheirHooks() async throws {
+        let dev = Harness(updater: Self.updater(staged: false), devBuildOnly: true)
         defer { dev.closePanels() }
         let rows = await dev.rows("simulate update")
         let relaunch = try #require(rows.first { $0.item.id == RestartToUpdatePaletteRows.simulateRelaunchRowID })
@@ -129,8 +129,8 @@ struct UpdatePaletteRowsTests {
         #expect(dev.simulatedRelaunches == 1)
         #expect(dev.simulatedPending == 1)
 
-        // Release / RC builds (devToolsEnabled == false) never list simulation rows.
-        let release = Harness(updater: Self.updater(staged: false), devToolsEnabled: false)
+        // Non-dev (Nightly / RC / Production) builds (devBuildOnly == false) never list simulation rows.
+        let release = Harness(updater: Self.updater(staged: false), devBuildOnly: false)
         defer { release.closePanels() }
         let releaseIDs = await release.rows("simulate update").map(\.item.id)
         #expect(!releaseIDs.contains(RestartToUpdatePaletteRows.simulateRelaunchRowID))
