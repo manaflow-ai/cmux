@@ -105,6 +105,7 @@ extension AgentPaneView {
         if toolbarMenuPresenter.closeIfOpen(button) { return true }
         MainRunLoopBlock.perform { [weak self, weak anchor] in
             guard let self, let anchor, anchor.window != nil,
+                  !anchor.isHiddenOrHasHiddenAncestor, AgentPageDrawnParking.holding(self) == nil,
                   let context = self.model.onNewTabToolbarMenu?() else { return }
             _ = self.toolbarMenuPresenter.present(button, context: context, anchor: anchor)
         }

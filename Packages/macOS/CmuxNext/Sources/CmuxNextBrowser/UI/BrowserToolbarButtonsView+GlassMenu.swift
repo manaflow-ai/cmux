@@ -42,19 +42,19 @@ extension BrowserToolbarButtonsView {
         weak var focused = window.firstResponder
         glass.onClose = { [weak self, weak window, weak glass] in
             if let self {
-                if self.openGlassMenu === glass {
+                if let glass, self.openGlassMenu === glass {
                     self.openGlassMenu = nil
                     self.openGlassButton = nil
                 }
                 let activeAnchor = self.openGlassButton.flatMap { self.anchor(for: $0) }
                 if activeAnchor !== pressed {
-                    pressed?.isMenuOpen = false
                     pressed?.pressTracker = nil
+                    pressed?.isMenuOpen = false
                 }
                 guard self.openGlassMenu == nil else { return }
             } else {
-                pressed?.isMenuOpen = false
                 pressed?.pressTracker = nil
+                pressed?.isMenuOpen = false
             }
             guard let window, let focused, window.firstResponder !== focused else { return }
             if let view = focused as? NSView, view.window !== window { return }

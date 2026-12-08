@@ -32,6 +32,8 @@ public struct AgentPaneNewTabToolbarMenuContext {
 final class AgentPaneNewTabToolbarPresenter {
     private var openGlass: (button: AgentPaneNewTabToolbarButton, menu: GlassMenu)?
     private var lastClosed: (button: AgentPaneNewTabToolbarButton, at: TimeInterval)?
+    /// Suppressed during explicit `dismiss()` (tab hide / teardown) so `onClose` never pulls focus back.
+    private var suppressFocusRestore = false
 
     private static let browserOnlyMoreActions: Set<ActionID> = [
         "find",
@@ -45,6 +47,7 @@ final class AgentPaneNewTabToolbarPresenter {
     ]
 
     func dismiss() {
+        suppressFocusRestore = true
         openGlass?.menu.close()
         openGlass = nil
     }
@@ -91,23 +94,37 @@ final class AgentPaneNewTabToolbarPresenter {
 
     private func showGlass(_ menu: NSMenu, for button: AgentPaneNewTabToolbarButton, anchor: NSView) -> Bool {
         guard let window = anchor.window else { return false }
+        suppressFocusRestore = false
         let glass = GlassMenu(menu: menu)
         let isNativeControl = anchor is any GlassMenuAnchorControl
         weak var focused = window.firstResponder
-        glass.onClose = { [weak self, weak window, weak glass] in
-            if let self, self.openGlass?.menu === glass {
+        glass.onClose = { [weak self, weak window, weak glass, weak anchor] in
+            if let self, let glass, self.openGlass?.menu === glass {
                 self.openGlass = nil
                 if !isNativeControl {
                     self.lastClosed = (button, ProcessInfo.processInfo.systemUptime)
                 }
             }
-            guard let window, let focused, window.firstResponder !== focused else { return }
-            if let view = focused as? NSView, view.window !== window { return }
+            guard self?.openGlass == nil, self?.suppressFocusRestore != true, let window, let focused, window.firstResponder !== focused else { return }
+            // Only restore focus when nothing else took it (e.g. Escape/toggle); never steal focus from an outside click or tab switch.
+            guard window.firstResponder == nil || window.firstResponder === window || window.firstResponder === anchor else { return }
+            if let view = focused as? NSView {
+                guard view.window === window, !view.isHiddenOrHasHiddenAncestor, !Self.isParked(view) else { return }
+            }
             FocusRoute(.person, "the New Tab More menu closed: back to the page it opened over").moveKeyboard(in: window, to: focused)
         }
         guard glass.show(from: anchor, trailing: true) else { return false }
         openGlass = (button, glass)
         return true
+    }
+
+    private static func isParked(_ view: NSView) -> Bool {
+        var current: NSView? = view
+        while let candidate = current {
+            if candidate is AgentPageDrawnParking { return true }
+            current = candidate.superview
+        }
+        return false
     }
 
     private static func moreMenu(context: AgentPaneNewTabToolbarMenuContext) -> NSMenu {
