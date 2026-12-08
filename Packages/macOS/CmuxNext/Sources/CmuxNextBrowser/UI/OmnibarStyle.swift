@@ -37,7 +37,7 @@ enum OmnibarStyle {
         if Metrics.paneBorder == .subtle {
             return (Metrics.paneBorderWidth ?? 1 / max(scale, 1)) + chromeGap(scale: scale)
         }
-        if CornerFlush.isShellActive, OmnibarPlacement.current == .separate {
+        if CornerFlush.isShellActive { // top padding whenever the omnibar sits in its own row below the tabs
             return chromeGap(scale: scale)
         }
         return 0

@@ -626,8 +626,12 @@ async fn antigravity_inband_warning_chunks_fail_the_turn_and_mark_chunks() {
     assert!(r.msg.get("errorText").is_none());
 }
 
+/// An Antigravity chat's in-band NOT_FOUND and network errors fail the turn and are never
+/// continued by themselves (#73605, `goal_watch::cut_plan`): agents prompting `agy` on a person's
+/// consumer Google sign-in can get the account restricted. Leo, 2026-12-03: "i dont wanna risk too
+/// much". The turn stays failed until a person acts, even with auto-resume configured.
 #[tokio::test]
-async fn antigravity_inband_not_found_and_network_errors_auto_resume() {
+async fn antigravity_inband_not_found_and_network_errors_are_not_continued() {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     for (idx, err_text) in [
         "NOT_FOUND (code 404): Requested entity was not found.",
@@ -652,7 +656,7 @@ async fn antigravity_inband_not_found_and_network_errors_auto_resume() {
         let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
         let hub = Hub::new(cfg, store);
         let mut c = connect(&hub).await;
-        let name = format!("agy-resume-{idx}");
+        let name = format!("agy-no-resume-{idx}");
         let id = new_session(&mut c, &name).await;
         let pid = format!("p-agy-{idx}");
         let res = c
@@ -667,27 +671,32 @@ async fn antigravity_inband_not_found_and_network_errors_auto_resume() {
             .await;
         assert_eq!(res.unwrap_err(), err_text);
 
-        let mut results = Vec::new();
-        for _ in 0..200 {
-            results = hub
-                .events(&id, 0, 10_000)
+        let settled = |hub: &Arc<Hub>| {
+            hub.events(&id, 0, 10_000)
                 .unwrap()
                 .into_iter()
-                .filter(|e| e.kind == "turn_result")
-                .collect();
-            if results.len() >= 2 {
+                .find(|e| e.kind == "auto_resume_settled")
+        };
+        let mut why = None;
+        for _ in 0..200 {
+            why = settled(&hub);
+            if why.is_some() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert_eq!(results.len(), 2, "expected automatic continuation for {err_text}");
+        let why = why.expect("the cut turn never settled");
+        assert_eq!(why.msg["why"], "not_retried", "{}", why.msg);
+        // Past the configured 50 ms wait: still no continuation.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let events = hub.events(&id, 0, 10_000).unwrap();
+        let results: Vec<_> = events.iter().filter(|e| e.kind == "turn_result").collect();
+        assert_eq!(results.len(), 1, "an Antigravity turn was continued for {err_text}");
         assert_eq!(results[0].msg["status"], "failed");
         assert_eq!(results[0].msg["errorSource"], "antigravity");
-        assert_eq!(results[1].msg["status"], "completed");
-        let events = hub.events(&id, 0, 10_000).unwrap();
-        assert!(events.iter().any(|e| e.kind == "auto_resume_scheduled"));
+        assert!(!events.iter().any(|e| e.kind == "auto_resume_scheduled"));
         let summary = hub.session_summary(&hub.resolve(&id).unwrap());
-        assert_eq!(summary["lastTurn"]["status"], "completed", "{summary}");
+        assert_eq!(summary["lastTurn"]["status"], "failed", "{summary}");
     }
 }
 

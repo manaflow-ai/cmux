@@ -176,7 +176,6 @@ const chatStart: Cmd = {
     environment: "s",
     env: "=environment",
     "git-token-file": "s",
-    "github-token-file": "s",
     "chat-name": "s",
     project: "s",
     "no-pool": "b",
@@ -201,7 +200,6 @@ const chatStart: Cmd = {
       ref: str(f.ref),
       environment: str(f.environment),
       git_token: await secretFile(str(f["git-token-file"])),
-      github_token: await secretFile(str(f["github-token-file"])),
       title: str(f["chat-name"]),
       project: str(f.project),
       use_pool: f["no-pool"] ? false : undefined,
@@ -990,7 +988,7 @@ const top: Record<string, Cmd> = {
     text: (r) => table((r.repos as Result[]).map((x) => ({ ...x, head: String(x.head ?? "").slice(0, 12) })), ["dir", "branch", "head", "url"]),
   },
   github: {
-    spec: { refresh: "b", "return-to": "s", "no-browser": "b", query: "s", q: "=query", installation: "s", "github-token-stdin": "b", "github-token-file": "s" },
+    spec: { refresh: "b", "return-to": "s", "no-browser": "b", query: "s", q: "=query", installation: "s" },
     async run(c) {
       const [sub, id] = c.pos;
       const f = c.flags;
@@ -1010,15 +1008,10 @@ const top: Record<string, Cmd> = {
           return c.ops.githubRepos({ query: str(f.query) ?? id, installation: f.installation ? integer(String(f.installation), "--installation") : undefined });
         case "thread":
           return c.ops.githubThread({ thread: threadSel(c, id) });
-        case "login": {
-          const token = (await secretFile(str(f["github-token-file"]))) ?? (f["github-token-stdin"] ? firstLine(await Bun.stdin.text()) : undefined);
-          if (!token) throw usage("usage: cloud-ts github login [THREAD|last] --github-token-stdin | --github-token-file PATH");
-          return c.ops.githubThreadLogin({ thread: threadSel(c, id), token });
-        }
         case "logout":
           return c.ops.githubThreadLogout({ thread: threadSel(c, id) });
       }
-      throw usage("usage: cloud-ts github status | connect | repos [QUERY] | disconnect ID | thread [THREAD] | login [THREAD] | logout [THREAD]");
+      throw usage("usage: cloud-ts github status | connect | repos [QUERY] | disconnect ID | thread [THREAD] | logout [THREAD]");
     },
     text(r) {
       if (typeof r.url === "string") return `Open ${r.url}`;
