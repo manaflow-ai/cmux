@@ -761,7 +761,6 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
     "claude",
     "copilot",
     "deepseek",
-    "gemini",
     "google",
     "grok",
     "kimi-code",
@@ -772,6 +771,8 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
   ]) {
     expect(all).toContain(id);
   }
+  // Antigravity covers the Google models: no Gemini plan here either (listedInConnectPicker).
+  expect(all).not.toContain("gemini");
   expect(document.querySelector('[data-models-choice="endpoint"]')).not.toBeNull();
   const search = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
   for (const [query, expected] of [
