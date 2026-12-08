@@ -8,8 +8,6 @@ import type {
   GithubAccount,
   GithubAccountInfo,
   GithubConnectResponse,
-  GithubDevicePoll,
-  GithubDeviceStart,
   GithubProxyMode,
   GithubProxyRegister,
   GithubProxyRequest,
@@ -571,8 +569,6 @@ export type GithubMeta = {
   accounts?: GithubThreadStatus["accounts"];
   /** The page that connects GitHub for the team, after `connect`. */
   connectUrl?: string;
-  /** A device sign-in in progress (`device`): the code to type at `verificationUri`. */
-  device?: { userCode: string; verificationUri: string; state: GithubDevicePoll["state"] };
 };
 
 /**
@@ -613,7 +609,6 @@ export class GithubLogin {
   /** When each thread's account info was last checked, and gh's `hosts.yml` then (`ghAccountsMark`). */
   private readonly compared = new Map<string, { at: number; mark: string }>();
   private readonly statuses = new Map<string, GithubMeta>();
-  private readonly devices = new Map<string, GithubDeviceStart & { state: GithubDevicePoll["state"] }>();
   /** Active threads served by this Mac's reverse proxy, keyed by threadId. */
   private readonly proxyThreads = new Map<string, ProxyThreadEntry>();
 
@@ -818,34 +813,13 @@ export class GithubLogin {
       ...(s.accounts ? { accounts: s.accounts } : {}),
       ...(connectUrl ? { connectUrl } : {}),
     };
-    const device = this.devices.get(threadId);
-    if (device) m.device = { userCode: device.userCode, verificationUri: device.verificationUri, state: device.state };
     this.statuses.set(threadId, m);
     return m;
   }
 
-  /** What the thread's repository has and needs now (and how a device sign-in stands). */
+  /** What the thread's repository has and needs now. */
   async status(threadId: string): Promise<GithubMeta> {
-    const d = this.devices.get(threadId);
-    if (d?.state === "pending") {
-      try {
-        d.state = (await this.client.call<GithubDevicePoll>("GET", `/v1/github/device/${d.pollId}`)).state;
-      } catch (e) {
-        this.log?.(`github device: ${(e as Error).message}`);
-      }
-    }
     return this.note(threadId, await this.client.call<GithubThreadStatus>("GET", `/v1/github/threads/${threadId}`));
-  }
-
-  /**
-   * GitHub's device sign-in, relayed by the control plane: the answer's `device` names the
-   * code the person types at GitHub's page; `status` says when it is done, and the login is
-   * then carried for this thread. For a computer with no gh login.
-   */
-  async device(threadId: string): Promise<GithubMeta> {
-    const d = await this.client.call<GithubDeviceStart>("POST", "/v1/github/device", { threadId });
-    this.devices.set(threadId, { ...d, state: "pending" });
-    return this.status(threadId);
   }
 
   /** The Connect GitHub button: the page to open, and the status to show beside it. */

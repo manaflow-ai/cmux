@@ -701,6 +701,7 @@ impl Brain {
         size: Option<&str>,
         machines: &[crate::place_route::Machine],
         family: crate::acpmux::Family,
+        harness: Option<&str>,
         taken: &[u64],
     ) -> Result<SpawnPlan, String> {
         if let Some(s) = size
@@ -747,6 +748,7 @@ impl Brain {
                 pressure_ok: true,
                 live_sessions: 0,
                 logins: Vec::new(),
+                harnesses: None,
             });
         }
         // A saved `control cloud off` means here until explicitly overridden.
@@ -755,7 +757,13 @@ impl Brain {
         let placements: Vec<Placement> = tasks
             .iter()
             .map(|task| {
-                let mut p = crate::place_route::pick(task, &machines, family, override_place)?;
+                let mut p = crate::place_route::pick_harness(
+                    task,
+                    &machines,
+                    family,
+                    harness,
+                    override_place,
+                )?;
                 if place.is_none() && override_place == Some("here") {
                     p.reason = "Cloud is off; staying here".into();
                 }

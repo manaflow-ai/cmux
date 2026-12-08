@@ -180,6 +180,19 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
         }
     }
 
+    /// Feeds a local in-terminal message (e.g. Ghostty-style PTY/launch failure text) directly
+    /// into Ghostty's VT parser on the lane without touching echo prediction or latency probes.
+    func renderInTerminalMessage(_ data: Data) {
+        guard !data.isEmpty else { return }
+        queue.async { [self] in
+            guard let surface, !closing.load(ordering: .relaxed) else { return }
+            data.withUnsafeBytes { buffer in
+                guard let base = buffer.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
+                ghostty_surface_process_output(surface, base, UInt(buffer.count))
+            }
+        }
+    }
+
     /// Runs `body` on the lane with the live surface, in stream order behind every chunk queued so far, and
     /// returns its value; nil after ``close(then:)`` (always resumes). For an output function that reads the
     /// parsed state (`ghostty_surface_screen_digest`).
