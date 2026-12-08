@@ -34,10 +34,13 @@ public import Foundation
     private var offeredNativeRowTools: Bool?
     /// Only a shared page host has the return event stream needed by native controls.
     var supportsNativeTools = false
-    public var nativeToolsEnabled: Bool { supportsNativeTools && ChromeTunables.nativeRowTools.value }
-    /// In Shell Islands (Shell / Connected Tab Sheet), keep the chat strictly inside the rounded card below
+    /// Native Swift header tools in the pane's tab strip: active in Flat mode (`!DesignSettings.shared.chromeStyle.drawsShell`)
+    /// when the page uses the shared page host and `chrome.tabs.nativeRowTools` is on. In Shell and
+    /// Connected Tab Sheet (`drawsShell == true`), React keeps its in-card header buttons.
+    public var nativeToolsEnabled: Bool { !DesignSettings.shared.chromeStyle.drawsShell && supportsNativeTools && ChromeTunables.nativeRowTools.value }
+    /// In Shell / Connected Tab Sheet, keep the chat strictly inside the rounded card below
     /// the tab strip so React renders the chat header and tool buttons inside the card without overlapping content.
-    private var keepsHeaderInCard: Bool { CornerFlush.isShellActive && !nativeToolsEnabled }
+    private var keepsHeaderInCard: Bool { DesignSettings.shared.chromeStyle.drawsShell }
 
     /// The page loaded again and has not reported since: its tools keep their place in the row until it does
     /// (``sharedWidth(zoom:)``). A report, 0 included, ends it.
@@ -125,27 +128,32 @@ public import Foundation
     /// somehow, like, shifting its layout"). A 0 the page reports is its tools leaving the row (a replay, a quick
     /// surface), and the tabs take the row back; a row offered anew gets the width again with no 0 (header/tabRow.ts).
     public func sharedWidth(zoom: CGFloat) -> CGFloat? {
-        if keepsHeaderInCard { return nil }
+        if keepsHeaderInCard || nativeToolsEnabled { return nil }
         if toolsWidth > 0 { return toolsWidth * max(0.25, zoom) }
         return awaitingReport ? sharedNeed(zoom: zoom) : nil
     }
 
     /// ``neededWidth`` in points at `zoom`; nil before the page reported (its first offer learns it).
     public func sharedNeed(zoom: CGFloat) -> CGFloat? {
-        if keepsHeaderInCard { return nil }
+        if keepsHeaderInCard || nativeToolsEnabled { return nil }
         guard neededWidth > 0 else { return nil }
         return neededWidth * max(0.25, zoom)
     }
 
     /// Offers `view`'s page the top `height` points of the pane, less `trailingInset` at the trailing
     /// end (0: no row), converted to CSS pixels; pushed only when it changed.
-    /// In Shell Islands (`keepsHeaderInCard`), the chat stays inside the rounded card below the tab strip
-    /// (height 0, nativeRowTools false) so React renders the header row above the transcript.
+    ///
+    /// - Flat mode with native tools (`nativeToolsEnabled` and `height > 0`): the chat sits cleanly
+    ///   below the tab strip (`shares = false`, zero `nativeHoles`, zero `holeFill`, `height: 0`),
+    ///   and React receives `nativeRowTools: true` so it publishes its tools to Swift's `PaneToolbarView`
+    ///   and omits its in-page `<header>` chrome.
+    /// - Shell / Connected Tab Sheet (`keepsHeaderInCard`) or no top strip (`height == 0`): the chat
+    ///   sits below the tab strip with `nativeRowTools: false`, so React renders its own in-card header.
     public static func offer(points height: CGFloat, trailingInset: CGFloat, to view: AgentPaneView) {
         let zoom = max(0.25, view.page.map { CGFloat($0.pageZoom) } ?? view.webView.pageZoom)
         let row = view.model.tabRow
-        let nativeRowTools = row.nativeToolsEnabled
-        let on = height > 0 && !row.keepsHeaderInCard
+        let nativeRowTools = height > 0 && row.nativeToolsEnabled
+        let on = height > 0 && !row.keepsHeaderInCard && !nativeRowTools
         let next = (height: on ? height / zoom : 0, trailingInset: on ? max(0, trailingInset) / zoom : 0,
                     soloTab: on && !row.tabsShown,
                     accessoryRoom: on ? accessoryRoomCSS(row.accessoryRoom / zoom) : nil)
@@ -155,10 +163,6 @@ public import Foundation
         row.holeFill = holeFill(chromium: view.chromiumPage != nil, shares: shares, tabsShown: row.tabsShown,
                                 page: view.performWithTheme { AgentPaneTheme.pageBackground(view.themeTokens, surface: view.surfaceKind) })
         if view.page != nil {
-            // A Chromium chat is a window above the pane: it leaves the pane's tabs and toolbar uncovered.
-            // The holes are worked out from the row's top-left corner; the chat view is not flipped, so
-            // each one is mirrored from its own maxY (a hole shorter than the row, the rim's, stays at the
-            // top; at y 0 they cut the composer's footer out of the page instead).
             let bounds = view.bounds, flipped = view.isFlipped
             let holes = shares ? nativeHoles(width: bounds.width, height: height, trailingInset: max(0, trailingInset),
                                              tools: min(row.sharedWidth(zoom: zoom) ?? 0, (row.sharedNeed(zoom: zoom) ?? .infinity) + row.accessoryRoom), tabs: row.tabsShown) : []
@@ -265,7 +269,7 @@ extension PaneTabRowSharing where Self: AgentPaneView {
     /// Itself for a frame of the pane's whole size (±2 pt of pixel rounding): the chat's own view at quit, sharing the
     /// row. A frame of another size was taken below the strip or in another layout, and leaves the row to the strip.
     public func sharer(paneSize: CGSize, imageSize: CGSize?) -> PaneTabRowSharing? {
-        guard !(CornerFlush.isShellActive && !ChromeTunables.nativeRowTools.value) else { return nil }
+        guard !DesignSettings.shared.chromeStyle.drawsShell, !ChromeTunables.nativeRowTools.value else { return nil }
         guard let imageSize, abs(imageSize.width - paneSize.width) <= 2, abs(imageSize.height - paneSize.height) <= 2 else { return nil }
         return self
     }
