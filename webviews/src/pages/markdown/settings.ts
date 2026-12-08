@@ -6,6 +6,7 @@
 // page does (pageBase.css), code the terminal font the host's appearance sets
 // (`--cmux-diff-code-font-family`, appearance.ts), as in the diff viewer.
 import type { DiffViewerAppearance } from "../../appearance";
+import { guardedStylesheet } from "../../surfaces/stylesheetGuard";
 
 /** Every `--cmux-md-*` property and its default. styles.css declares the same defaults. */
 export const MARKDOWN_STYLE_DEFAULTS = {
@@ -46,6 +47,7 @@ export const MARKDOWN_STYLE_DEFAULTS = {
   "--cmux-md-table-border": "1px solid var(--cmux-md-border-color)",
   "--cmux-md-table-header-background": "var(--cmux-md-code-background)",
   "--cmux-md-task-checked-color": "var(--cmux-diff-accent, var(--cmux-md-text-color))",
+  "--cmux-md-task-check-color": "var(--cmux-on-accent, var(--cmux-surface-solid, Canvas))",
   "--cmux-md-selection-color":
     "var(--cmux-text-selection, color-mix(in srgb, var(--cmux-md-link-color) 28%, transparent))",
   "--cmux-md-caret-color": "var(--cmux-caret, var(--cmux-md-text-color))",
@@ -414,7 +416,10 @@ export function markdownStyleVariables(settings: unknown): Partial<Record<Markdo
   put("--cmux-md-table-header-background", color(colors.tableHeader));
   put("--cmux-md-selection-color", color(colors.selection));
   put("--cmux-md-caret-color", color(colors.caret));
-  put("--cmux-md-task-checked-color", color(colors.taskChecked));
+  const taskChecked = color(colors.taskChecked);
+  put("--cmux-md-task-checked-color", taskChecked);
+  // The on-accent ink suits only the theme accent: a custom fill takes the page color as its check.
+  if (taskChecked) put("--cmux-md-task-check-color", "var(--cmux-surface-solid, Canvas)");
   return out;
 }
 
@@ -471,7 +476,13 @@ export function applyMarkdownLook(settings: unknown, themeCSS: string | undefine
     .join("\n");
   styleElement(doc, SETTINGS_STYLE).textContent = body ? `:root {\n${body}\n}\n` : "";
   const theme = styleElement(doc, THEME_STYLE);
-  if (themeCSS !== undefined) theme.textContent = themeCSS;
+  if (themeCSS !== undefined) {
+    // cmux.stylesheetGuard/1: a theme.css that would load something by address keeps the last good one.
+    delete theme.dataset.refused;
+    theme.textContent = guardedStylesheet(themeCSS, theme.textContent ?? "", (why) => {
+      theme.dataset.refused = why;
+    });
+  }
   const behavior = markdownBehavior(settings);
   doc.documentElement.dataset.cmuxMdToolbar = String(behavior.toolbar);
   doc.documentElement.dataset.cmuxMdTables = behavior.tables;

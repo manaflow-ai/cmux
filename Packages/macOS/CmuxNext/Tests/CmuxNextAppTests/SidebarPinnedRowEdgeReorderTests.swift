@@ -11,7 +11,8 @@ import Testing
 /// second neighbour as soon as it touched it, and a row dragged up had to reach its neighbour's top.
 ///
 /// The real list with the Pinned block's three rows (`SidebarHomePinnedDragHarness`), pressed and dragged with
-/// mouse events; the drop is the one move the document is sent.
+/// mouse events; the drop is the one move the document is sent. The rows are pinned links: this harness's table takes
+/// every drop, and a pinned workspace never leaves Pinned (`drag_begin`'s pin tier), so the drop-out tests drag links.
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct SidebarPinnedRowEdgeReorderTests {
     typealias Harness = SidebarHomePinnedDragHarness
@@ -53,11 +54,24 @@ struct SidebarPinnedRowEdgeReorderTests {
 
     static func sent(_ h: Harness) -> String { "\(h.drops.map { "\($0.0) -> \($0.1)" })" }
 
+    /// A pinned workspace drags among the pinned (2026-12-01: pinned workspaces could not be rearranged at all; a
+    /// drag only must never pin or unpin, which `drag_begin`'s pin tier keeps): the first pinned workspace dragged
+    /// down past the second goes between the second and third, still in Pinned.
+    @Test func aPinnedWorkspaceRowReordersAmongThePinned() throws {
+        defer { Motion.reduceMotionOverride = nil }
+        let h = Harness()
+        defer { h.close() }
+        let first = try Self.frame(h, 0), third = try Self.frame(h, 2)
+        try Self.drag(h, pin: 0, by: third.midY - 2 - first.maxY)
+        #expect(Self.place(h, moved: 0) == 1, "the pinned workspace is not between the second and third pinned rows: \(Self.sent(h))")
+        h.expectEveryRowAtRest("after a pinned workspace dragged down past one row")
+    }
+
     /// The first pinned row dragged down until its bottom is 2 pt short of the third row's middle: it passed the
     /// second row only (the third has not made way).
     @Test func aPinnedRowDraggedDownStaysBeforeARowItsBottomHasNotHalfCovered() throws {
         defer { Motion.reduceMotionOverride = nil }
-        let h = Harness()
+        let h = Harness(pinsAreLinks: true)
         defer { h.close() }
         let first = try Self.frame(h, 0), third = try Self.frame(h, 2)
         try Self.drag(h, pin: 0, by: third.midY - 2 - first.maxY)
@@ -68,7 +82,7 @@ struct SidebarPinnedRowEdgeReorderTests {
     /// 4 pt further, its bottom is past the third row's middle: it goes after the third row.
     @Test func aPinnedRowDraggedDownPassesARowWhenItsBottomPassesThatRowsMiddle() throws {
         defer { Motion.reduceMotionOverride = nil }
-        let h = Harness()
+        let h = Harness(pinsAreLinks: true)
         defer { h.close() }
         let first = try Self.frame(h, 0), third = try Self.frame(h, 2)
         try Self.drag(h, pin: 0, by: third.midY + 2 - first.maxY)
@@ -86,7 +100,7 @@ struct SidebarPinnedRowEdgeReorderTests {
     /// stays pinned (the list rows are drawn where they were: the gap holds the dragged row's place in the block).
     @Test func aPinnedRowStaysPinnedWhileItsBottomIsShortOfTheFirstListRowsMiddle() throws {
         defer { Motion.reduceMotionOverride = nil }
-        let h = Harness()
+        let h = Harness(pinsAreLinks: true)
         defer { h.close() }
         let first = try Self.frame(h, 0), below = try Self.firstListRow(h)
         try Self.drag(h, pin: 0, by: below.midY - 2 - first.maxY)
@@ -97,7 +111,7 @@ struct SidebarPinnedRowEdgeReorderTests {
     /// 5 pt further, its bottom is past the first list row's middle: it leaves Pinned for the list.
     @Test func aPinnedRowLeavesPinnedWhenItsBottomPassesTheFirstListRowsMiddle() throws {
         defer { Motion.reduceMotionOverride = nil }
-        let h = Harness()
+        let h = Harness(pinsAreLinks: true)
         defer { h.close() }
         let first = try Self.frame(h, 0), below = try Self.firstListRow(h)
         try Self.drag(h, pin: 0, by: below.midY + 3 - first.maxY)
@@ -108,7 +122,7 @@ struct SidebarPinnedRowEdgeReorderTests {
     /// The third pinned row dragged up until its top is 2 pt past the second row's middle: it goes before the second row.
     @Test func aPinnedRowDraggedUpPassesARowWhenItsTopPassesThatRowsMiddle() throws {
         defer { Motion.reduceMotionOverride = nil }
-        let h = Harness()
+        let h = Harness(pinsAreLinks: true)
         defer { h.close() }
         let second = try Self.frame(h, 1), third = try Self.frame(h, 2)
         try Self.drag(h, pin: 2, by: second.midY - 2 - third.minY)
@@ -119,7 +133,7 @@ struct SidebarPinnedRowEdgeReorderTests {
     /// 4 pt less, its top is short of the second row's middle: it stays where it was, and no move is sent.
     @Test func aPinnedRowDraggedUpStaysWhileItsTopIsShortOfTheMiddleAbove() throws {
         defer { Motion.reduceMotionOverride = nil }
-        let h = Harness()
+        let h = Harness(pinsAreLinks: true)
         defer { h.close() }
         let second = try Self.frame(h, 1), third = try Self.frame(h, 2)
         try Self.drag(h, pin: 2, by: second.midY + 2 - third.minY)

@@ -89,8 +89,7 @@ fn new_non_hook_session_can_start_after_hook_session_end() {
     assert_eq!(record.source, AgentSource::Socket);
     assert_eq!(record.session.as_deref(), Some("new-socket-session"));
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let reopened = open_persistent_test_mux("agent-hook-restart", &root);
     assert!(
         settled(&reopened).list_agents(None, None).is_empty(),
@@ -408,8 +407,7 @@ fn reopened_ended_hook_fence_rejects_late_transitions() {
     mux.apply_agent_hook_record(&ingress("SessionStart", Some("ended-session")), 1).unwrap();
     mux.apply_agent_hook_record(&ingress("SessionEnd", Some("ended-session")), 2).unwrap();
     assert!(settled(&mux).list_agents(Some(surface.id), None).is_empty());
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = open_persistent_test_mux("agent-ended-reopen", &root);
     assert!(settled(&reopened).list_agents(None, None).is_empty());
@@ -433,8 +431,7 @@ fn reopened_ended_hook_fence_rejects_late_transitions() {
             JournalHookTransition::Ignore
         ));
     }
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -615,8 +612,7 @@ fn w5r_kept_harness_session_ids_survive_a_daemon_restart() {
     append_journal_hook(&mux, &quit, "SessionEnd", Some(quit_session));
     append_journal_hook(&mux, &running, "SessionStart", Some(running_session));
     let _ = settled(&mux);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = open_persistent_test_mux(session, &root);
     let _ = settled(&reopened);
@@ -636,7 +632,6 @@ fn w5r_kept_harness_session_ids_survive_a_daemon_restart() {
         "the agent that quit can be resumed after the restart"
     );
     assert_eq!(kept(&running), Some(serde_json::json!(running_session)));
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(root);
 }

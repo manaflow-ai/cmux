@@ -99,7 +99,7 @@ export class AgentsGroupDefinition extends HttpApiGroup.make("agents")
             `The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. ` +
             `Defaults: scopes ${AGENT_SCOPES.join(", ")}, ttlSeconds ${AGENT_DEFAULTS.ttlSeconds} (at most ${AGENT_LIMITS.maxTtlSeconds}, never past the issuer's expiry), ` +
             `maxVms ${AGENT_DEFAULTS.maxVms} (at most ${AGENT_LIMITS.maxVms}), maxUsdPerHour ${AGENT_DEFAULTS.maxUsdPerHour} (at most ${AGENT_LIMITS.maxUsdPerHour}). ` +
-            "When it expires or is revoked, its VMs and their client sessions are deleted within minutes.",
+            "When it expires or is revoked, its VMs and their client sessions are deleted within minutes; a VM a client still holds a live client session for is kept up to 24 hours longer, then deleted.",
         }),
       ),
   )
@@ -115,7 +115,7 @@ export class AgentsGroupDefinition extends HttpApiGroup.make("agents")
         OpenApi.annotations({
           summary: "Revoke an agent key and delete its VMs",
           description:
-            "Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). " +
+            "Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). A VM a client still holds a live client session for is kept up to 24 hours, then deleted; revoke that session to free it sooner. " +
             "Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.",
         }),
       ),

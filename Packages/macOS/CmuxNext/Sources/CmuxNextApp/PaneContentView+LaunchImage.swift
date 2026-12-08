@@ -15,7 +15,7 @@ extension PaneContentView {
     /// shows empty at launch.
     func showLaunchImage(_ image: NSImage, limit: Duration = paneLaunchImageLimit) {
         clearLaunchImage()
-        let view = NSView(frame: contentHost.bounds)
+        let view = PassThroughView(frame: contentHost.bounds) // a picture: clicks reach the pane, over it too
         view.wantsLayer = true
         view.autoresizingMask = [.width, .height]
         view.layer?.contentsGravity = .topLeft
@@ -25,24 +25,25 @@ extension PaneContentView {
         launchImageView = view
         launchImageSizes = [contentHost.bounds.size, image.size]
         launchImageInvokesResizeCallback = true
+        // Last quit's content draws in the first frame, like a terminal's (held, it waited 1.5 s: startup-every-path).
+        launchReveal.release(contentHost)
         LaunchImageHold.shared.began()
         DebugTimings.markLaunch("agent_pane.launch_image_shown")
         launchImageDeadline.schedule(after: limit) { @MainActor [weak self] in
             guard let self else { return }
-            // The frame stands in for a page that has not drawn yet, so the limit alone does not
-            // take it: dropping it here used to hand the pane its empty loading state while the
-            // page was still inside its own first-paint budget, which is a chat that draws, goes
-            // dark for several seconds, then comes back (Leo 2026-10-22). What takes it instead is
-            // the page drawing over it, or the pane giving up on a page that never reports and
-            // showing it as it is (`AgentPaneLoadingView`), both of which end on the page. The
-            // give-up is still the earlier of the two budgets (about 8 s against the page's own
-            // ~10 s `CHAT_DRAW_HOLD_MS` after its handshake), so a daemon slow enough to miss it
-            // reveals the page while it is itself still blank. That narrows Leo's dark gap rather
-            // than closing it; closing it means moving one of the two budgets.
+            // The frame stands in for a page that has not drawn yet, so the limit alone does not take it: dropping it
+            // here handed the pane its empty loading state inside the page's own first-paint budget, a chat that draws,
+            // goes dark for seconds, then comes back (Leo 2026-10-22). The page drawing over it takes it, or the pane's
+            // give-up on a page that never reports (`AgentPaneLoadingView`, about 8 s against the page's ~10 s
+            // `CHAT_DRAW_HOLD_MS` after its handshake), so a daemon slow enough to miss it reveals a still-blank page:
+            // that narrows Leo's dark gap; closing it means moving one of the two budgets.
             guard launchImageMayClear?() ?? true else { return }
             clearLaunchImage()
         }
     }
+
+    /// Puts `image` (still showing) over the page, which shows before the window drew it and drew its empty document (`AgentPaneView.whenPageShowsOverPicture`).
+    func raiseLaunchImage(ifShowing image: NSView) { if launchImageView === image, image.superview === contentHost { contentHost.addSubview(image, positioned: .above, relativeTo: nil) } }
 
     /// A page's delayed reveal removes only the frame it stood behind. Another tab may have
     /// installed its own frame in this pane while that page was still loading.

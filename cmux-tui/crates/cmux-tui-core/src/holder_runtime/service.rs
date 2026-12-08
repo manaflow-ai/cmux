@@ -39,6 +39,10 @@ struct LinkSlot {
 pub(crate) struct HolderService {
     socket: PathBuf,
     token: [u8; 32],
+    /// The session's `<host root>/holder.token`, which the holder it starts
+    /// watches (`cmux_holder::TOKEN_FILE_ENV`): once it is gone, no daemon
+    /// can link that holder again, and it ends its terminals within minutes.
+    token_file: Option<PathBuf>,
     link: Mutex<LinkSlot>,
     /// Serializes connecting, launching and re-adopting. Its holder may
     /// take a surface's terminal lock (a re-adoption's prologue), so no
@@ -129,8 +133,10 @@ impl HolderService {
         if let Some(service) = services.get(host_root) {
             return Ok(service.clone());
         }
-        let service =
-            Arc::new(Self::new(socket_path(host_root)?, load_or_create_token(host_root)?));
+        let service = Arc::new(Self {
+            token_file: Some(host_root.join(TOKEN_FILE)),
+            ..Self::new(socket_path(host_root)?, load_or_create_token(host_root)?)
+        });
         services.insert(host_root.to_path_buf(), service.clone());
         Ok(service)
     }
@@ -140,6 +146,7 @@ impl HolderService {
         Self {
             socket,
             token,
+            token_file: None,
             link: Mutex::default(),
             connecting: Mutex::new(()),
             pending: Mutex::default(),
@@ -596,6 +603,14 @@ impl HolderService {
                 }
                 continue;
             }
+            // Its shell died with the old holder (a reboot ends both): a new
+            // holder that is not its parent could only report an unobserved
+            // end, a process end that ends the tab. A host loss respawns it.
+            if shell_gone(terminal.pid) {
+                terminal.sink.forget_adoption();
+                terminal.sink.lose_shell_gone();
+                continue;
+            }
             let adoption =
                 terminal.adoption(link.takes_rings(), super::terminal::ADOPT_PROLOGUE_MAX_BYTES);
             let sink = terminal.sink.clone() as Arc<dyn TerminalSink>;
@@ -752,12 +767,15 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
+/// The owner token's file under the host root.
+const TOKEN_FILE: &str = "holder.token";
+
 /// The owner token in `<host root>/holder.token` (0600), made on first use.
 /// A restarted daemon of the session reads it to reach the same holder.
 fn load_or_create_token(host_root: &Path) -> io::Result<[u8; 32]> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::create_dir_all(host_root)?;
-    let path = host_root.join("holder.token");
+    let path = host_root.join(TOKEN_FILE);
     if let Ok(text) = std::fs::read_to_string(&path)
         && let Some(token) = parse_hex(text.trim())
     {
@@ -794,3 +812,42 @@ fn parse_hex(hex: &str) -> Option<[u8; 32]> {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+/// Whether the shell `pid` is gone: no such process, or a zombie no new
+/// holder can adopt. A pid reused by another process reads as alive; the
+/// adoption then ends it as before (an unobserved end).
+pub(super) fn shell_gone(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 only checks that the process exists.
+    let missing = unsafe { libc::kill(pid, 0) } != 0
+        && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    missing || zombie(pid)
+}
+
+#[cfg(target_os = "linux")]
+fn zombie(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().is_some_and(|stat| {
+        stat.rfind(')')
+            .and_then(|close| stat.get(close + 1..))
+            .is_some_and(|rest| rest.trim_start().starts_with('Z'))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn zombie(pid: i32) -> bool {
+    // SAFETY: proc_bsdinfo is plain old data; all-zero is valid.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let Ok(size) = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()) else { return false };
+    // SAFETY: `info` is a writable buffer of `size` bytes for this flavor.
+    let written =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    // SZOMB (sys/proc.h).
+    written == size && info.pbi_status == 5
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn zombie(_pid: i32) -> bool {
+    false
+}

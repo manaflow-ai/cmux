@@ -21,15 +21,18 @@ import Testing
     /// Every item a press or click opened.
     private(set) var activated: [LayoutItemID] = []
 
-    init() {
+    /// `pinsAreLinks`: the Pinned rows are links (same ids) instead of workspaces. This table takes every drop, but the
+    /// reducer's never lets a pinned workspace out of Pinned (`drag_begin`'s pin tier), so a drop-out test drags links.
+    init(pinsAreLinks: Bool = false) {
         _ = NSApplication.shared
         let top = LayoutSection(id: SidebarLayoutDocument.topSectionID, region: .top, look: .builtIn, arrangement: .list, items: [Self.home])
-        let pinned = SidebarLayoutDocument.pinnedSection(items: Self.pins)
+        let pinItems = pinsAreLinks ? Self.pins.map { LayoutItem(id: $0.id, ref: .url("https://cmux.com/\($0.id.rawValue)")) } : Self.pins
+        let pinned = SidebarLayoutDocument.pinnedSection(items: pinItems)
         var infos: [LayoutItemID: SidebarItemInfo] = [Self.home.id: .fallback(for: Self.home)]
         for (pin, title) in zip(Self.pins, ["cmux Performance Lead", "cmux-chromium lead", "Chief TUI + fast iteration"]) {
             var info = SidebarItemInfo(title: title, symbol: "textformat")
             info.textOnly = true
-            info.workspace = WorkspaceID(pin.ref.value.replacingOccurrences(of: "local:", with: ""))
+            if !pinsAreLinks { info.workspace = WorkspaceID(pin.ref.value.replacingOccurrences(of: "local:", with: "")) }
             infos[pin.id] = info
         }
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)

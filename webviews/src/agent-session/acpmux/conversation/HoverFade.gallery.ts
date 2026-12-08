@@ -65,7 +65,7 @@ const received = () =>
         incoming: {
           kind: "message",
           message: {
-            name: "gcp-agent-lane-2/attach-final-loop",
+            name: "box-agent-lane-2/attach-final-loop",
             sessionId: "lane-2",
             text: ASK,
             raw: ASK,

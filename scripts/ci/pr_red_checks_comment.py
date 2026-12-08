@@ -61,6 +61,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402
 import pr_status  # noqa: E402
 
 LEGACY_MARKER = "<!-- cmux-red-checks -->"
@@ -73,6 +74,10 @@ TRACKED = (
     # characters cut to 97 and "...", and this one's `name:` is 101: the full name never matched its red.
     ("name", "cmux-next static checks (vt-link-graph, nightly static capabilities, defaults snapshot, page stri..."),
     ("name", "cmux-next checks (god files, concurrency, crash safety, l10n)"),  # cmux-next.yml checks job
+    # cmux-next.yml compile-status job: the PR head's Release compile in the nightly's config (cmux-next/compile).
+    # Marked, not required (Leo 12-05: "i just dont necessarily want to gate, you should still be able to merge if
+    # you really want, but certain ones can be marked"). A merge without its green is recorded (`unverified`).
+    ("name", "cmux-next fleet Release compile"),
 )
 RED = {"failure", "timed_out", "action_required", "startup_failure"}
 # The webview tests' own base comparison (ci-web.yml), and its annotations' title for each new red test.
@@ -82,7 +87,7 @@ NAMED = 3  # new red tests a line names before "(+N more)"
 # Jobs that only gather other jobs' verdicts, each with the jobs it gathers (its `needs`, as check names): never
 # compared with the base on their own. react-apps-check comes first: Web status gathers it too.
 AGGREGATES = {
-    "web / react-apps-check": re.compile(r"^web / (?:react-apps-(?:base-)?check \(\d+\)|react-doctor)$"),
+    "web / react-apps-check": re.compile(r"^web / react-apps-(?:base-)?check \(\d+\)$"),
     "web / Web status": re.compile(r"^web / (?!Web status$)"),  # it needs every routed web job
 }
 # A gathered job that ended with no verdict: the aggregate failed on it, and no base red explains that. Skipped is
@@ -108,6 +113,23 @@ def newest_runs(check_runs):
         if name not in newest or key > newest[name][0]:
             newest[name] = (key, run)
     return {n: r for n, (_, r) in newest.items()}
+
+
+# A marked check's newest run that is a verdict a merge may rest on.
+VERIFIED = {"success", "neutral", "skipped"}
+
+
+def unverified(check_runs):
+    """[(name, state)] of the tracked checks whose newest run is not green: "pending" while it runs, else its
+    conclusion (failure, cancelled when a newer push superseded it, ...). A tracked check with no run is not
+    listed: it was not routed for this change."""
+    out = []
+    for name, run in sorted(newest_runs(check_runs).items()):
+        if run.get("status") != "completed":
+            out.append((name, "pending"))
+        elif run.get("conclusion") not in VERIFIED:
+            out.append((name, run.get("conclusion") or "none"))
+    return out
 
 
 def is_red(run):
@@ -170,8 +192,9 @@ class GitHub:
                                      headers={"Authorization": f"Bearer {self.token}",
                                               "Accept": "application/vnd.github+json",
                                               "X-GitHub-Api-Version": "2022-11-28"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read() or b"null")
+        # A read is asked again on a passing refusal (gh_http); a write is sent once.
+        _, body, _ = gh_http.request(req, 30, raise_errors=True)
+        return json.loads(body or b"null")
 
     def pages(self, path, key=None):
         out, page = [], 1
@@ -393,7 +416,9 @@ def changed_files(pr, remote=None):
     ref = f"refs/ran-line/{int(pr)}"
     try:
         from ci_process_tree import run_bounded  # noqa: PLC0415 - a timeout stops git's whole tree
-        run_bounded(["git", "fetch", "--quiet", "--no-tags", "--depth=2", "--filter=blob:none", remote,
+        shallow = run_bounded(["git", "rev-parse", "--is-shallow-repository"], capture_output=True, text=True,
+                              timeout=60, check=True).stdout.strip() == "true"
+        run_bounded(["git", "fetch", "--quiet", "--no-tags", *(["--depth=2"] if shallow else []), "--filter=blob:none", remote,
                      f"+refs/pull/{int(pr)}/merge:{ref}"], capture_output=True, timeout=60, check=True)
         out = run_bounded(["git", "diff", "--no-renames", "--name-only", f"{ref}^1", ref], capture_output=True,
                           text=True, timeout=30, check=True).stdout
@@ -458,7 +483,18 @@ def main():
     return 0
 
 
+def unverified_main(sha):
+    """`unverified SHA`: print the marked checks a merged pull request's head did not pass, as JSON."""
+    gh = GitHub(os.environ.get("GITHUB_API_URL", "https://api.github.com"), os.environ["GITHUB_REPOSITORY"],
+                os.environ["GITHUB_TOKEN"])
+    runs = commit_runs(gh, sha, prefetch_runs(gh, sha, None))
+    print(json.dumps([{"name": n, "state": s} for n, s in unverified(runs)]))
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["unverified"] and len(sys.argv) == 3:
+        sys.exit(unverified_main(sys.argv[2]))
     try:
         sys.exit(main())
     except urllib.error.HTTPError as err:

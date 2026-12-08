@@ -168,7 +168,8 @@ impl Gate {
     fn save(&self) {
         let Some(path) = &self.path else { return };
         if let Ok(bytes) = serde_json::to_vec(&self.tallies) {
-            let _ = crate::config::write_atomic(path, &bytes);
+            // Off the caller's thread (`disk_writer.rs`): rewritten after each outcome.
+            crate::config::write_atomic_later(path, bytes);
         }
     }
 }
@@ -334,6 +335,6 @@ pub fn marked_taken(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/promptSuggestion").and_then(Value::as_str) == Some("taken")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "suggestion_gate_tests.rs"]
 mod tests;

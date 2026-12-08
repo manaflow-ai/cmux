@@ -20,12 +20,17 @@ impl Peer {
 
     /// Whether this peer has a hub path: the daemon runs the carrier or may start it (joined,
     /// and the node key is not the cmux link's: `HubCarrierSlot::for_daemon`), and
-    /// the peer names a hub `daemonId` or the running carrier has a route for it.
+    /// the peer names a hub `daemonId` or the running carrier has a route for it. With
+    /// `hubByName`, a saved peer also has one while the carrier is not up yet (its name is
+    /// resolved at the dial) or once it is and the hub lists a machine by that name.
     pub(crate) fn has_hub_path(&self) -> bool {
         self.hub_carrier.get().is_some_and(|(slot, daemon)| {
             slot.expected()
                 && (daemon.is_some()
-                    || slot.get().is_some_and(|carrier| carrier.route(&self.name).is_some()))
+                    || match slot.get() {
+                        Some(carrier) => hub_daemon(&carrier, slot.by_name(), &self.name).is_some(),
+                        None => slot.by_name(),
+                    })
         })
     }
 
@@ -36,8 +41,36 @@ impl Peer {
         let carrier = slot.get().ok_or_else(|| "the hub carrier is off".to_owned())?;
         let daemon = daemon
             .clone()
-            .or_else(|| carrier.route(&self.name))
+            .or_else(|| hub_daemon(&carrier, slot.by_name(), &self.name))
             .ok_or_else(|| "no hub route".to_owned())?;
-        carrier.dial(&daemon).await
+        match super::runtime_io::REPLACING_SILENT.try_with(|silent| *silent) {
+            Ok(silent) => carrier.dial_past_silent(&daemon, silent).await,
+            Err(_) => carrier.dial(&daemon).await,
+        }
     }
+
+    /// This peer's link over the hub carrier ended after `silent` with no byte in: the carrier
+    /// closes the kept circuit it rode if that circuit heard nothing either
+    /// (`HubCarrier::close_kept_silent_for`), so the redial does not wait on a dead one.
+    pub(crate) async fn hub_link_ended_silent(&self, silent: std::time::Duration) {
+        let Some((slot, daemon)) = self.hub_carrier.get() else { return };
+        let Some(carrier) = slot.get() else { return };
+        let Some(daemon) =
+            daemon.clone().or_else(|| hub_daemon(&carrier, slot.by_name(), &self.name))
+        else {
+            return;
+        };
+        carrier.close_kept_silent_for(&daemon, silent).await;
+    }
+}
+
+/// The hub `daemonId` a peer named `name` with no configured one is reached at: a route the
+/// carrier was given by name, else, with `by_name` (`hubByName`), the one machine the hub lists
+/// under that name ([`crate::hub_carrier::HubCarrier::lent_machine`]).
+fn hub_daemon(
+    carrier: &crate::hub_carrier::HubCarrier,
+    by_name: bool,
+    name: &str,
+) -> Option<String> {
+    carrier.route(name).or_else(|| by_name.then(|| carrier.lent_machine(name)).flatten())
 }

@@ -20,12 +20,15 @@ follow-up job that never holds the feed.
       Points every enclosure <github-prefix><N> in F at <public-base>/<N>.
       --if-public rewrites only names the public base serves at the enclosure's
       length (the delta republish, which may carry older GitHub-only builds).
-  write-feed --feed F [--same-build]
+  write-feed --feed F [--same-build [--expected-feed SNAPSHOT]]
       Replaces <prefix><basename F> only while the live feed's newest build is
       below this feed's newest build, with If-Match on the bytes it read, so two
       runs never move the feed back (a lost race re-reads and decides again).
       --same-build (the delta republish): only while the live feed's newest
-      build is this feed's. Either way the feed written keeps the live feed's
+      build is this feed's. With --expected-feed the revision must have been
+      prepared from those exact live bytes. On conflict, writes the latest bytes
+      to SNAPSHOT and exits 3 so the caller can prepare the revision again.
+      Either way the feed written keeps the live feed's
       newest earlier builds until it holds KEEP_BUILDS (2) builds, so a pull
       (nightly-next-rollback.yml) always has a published build to fall back
       to: every build on the live feed passed the publish gate, and a pulled
@@ -38,14 +41,17 @@ NIGHTLY_NEXT_FEED_BASE. Every key passes nightly-next-guard.py r2-key first.
 from __future__ import annotations
 
 import argparse
+import base64
 import concurrent.futures
 import datetime as dt
+import email.utils
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -67,6 +73,8 @@ FEED_CACHE = "no-cache, no-store, must-revalidate"
 CONFLICT = 3
 # The feed keeps this many builds: the new one and the newest earlier one, so a rollback can serve it.
 KEEP_BUILDS = 2
+KEEP_PUBLICATIONS = 3
+PUBLICATION_HISTORY = re.compile(rb"<cmux:publicationHistory\b[^>]*(?:/>|>.*?</cmux:publicationHistory\s*>)", re.S)
 ITEM = re.compile(rb"[ \t]*<item>.*?</item>[ \t]*\n?", re.S)
 ITEM_VERSION = re.compile(rb"<sparkle:version>\s*(\d+)\s*</sparkle:version>")
 ITEM_SOURCE = re.compile(rb"<cmux:sourceCommit(?:\s+[^>]*)?>\s*([0-9a-f]{7,40})\s*</cmux:sourceCommit>", re.I)
@@ -123,13 +131,22 @@ def stored_digest(key: str) -> tuple[int, str]:
     """(size, SHA-256) of the object's bytes as R2 stores them, read back through the S3 API.
 
     Straight from R2, not the public base: a CDN read can trickle (files.cmux.com served a binary at
-    4-35 KB/s), and upload-r2-object.py --download-to bounds each attempt and retries."""
+    4-35 KB/s), and upload-r2-object.py --download-to bounds each attempt and retries. A transient
+    read-back transport failure after the write is retried by upload_one."""
     with tempfile.TemporaryDirectory(prefix="nightly-next-r2-readback-") as scratch:
         copy = Path(scratch) / "object"
         subprocess.run([sys.executable, str(UPLOADER), "--endpoint-url", env("R2_ENDPOINT"),
                         "--bucket", env("NIGHTLY_NEXT_R2_BUCKET"), "--key", key, "--download-to", str(copy)],
                        check=True)
         return copy.stat().st_size, file_sha256(copy)
+
+
+def verification_attempts() -> int:
+    return max(1, int(os.environ.get("CMUX_R2_VERIFICATION_ATTEMPTS", "3")))
+
+
+def verification_retry_delay() -> float:
+    return float(os.environ.get("CMUX_R2_VERIFICATION_RETRY_DELAY", "5"))
 
 
 def upload_one(path: Path) -> str:
@@ -142,18 +159,42 @@ def upload_one(path: Path) -> str:
     elif path.suffix == ".txt":
         content_type = "text/plain; charset=utf-8"
     subprocess.run(uploader_args(path, key, IMMUTABLE_CACHE, content_type) + ["--write-once"], check=True)
+    written_at = time.monotonic()
     size, sha256 = path.stat().st_size, file_sha256(path)
-    # The stored bytes, not only a length: an object of the right length with other bytes (stale or
-    # corrupt) must not pass the readback.
-    stored = stored_digest(key)
-    if stored != (size, sha256):
-        raise RuntimeError(f"s3://{env('NIGHTLY_NEXT_R2_BUCKET')}/{key} holds {stored[0]} bytes with SHA-256 "
-                           f"{stored[1]}, expected {size} bytes with SHA-256 {sha256}")
+    hashed_at = time.monotonic()
     url = public_base() + path.name
-    served = public_length(url)
-    if served != size:
-        raise RuntimeError(f"{url} serves {served} bytes, expected {size}")
-    return f"{path.name}: {size} bytes, SHA-256 {sha256}, in {time.monotonic() - started:.1f} s, live at {url}"
+    attempts = verification_attempts()
+    delay = verification_retry_delay()
+    storage_verified_at = None
+    for attempt in range(1, attempts + 1):
+        if storage_verified_at is None:
+            try:
+                stored = stored_digest(key)
+            except subprocess.CalledProcessError:
+                if attempt == attempts:
+                    raise
+                print(f"{key}: R2 read-back attempt {attempt} of {attempts} failed; retrying in {delay * attempt:g}s",
+                      file=sys.stderr, flush=True)
+                _sleep(delay * attempt)
+                continue
+            if stored != (size, sha256):
+                raise RuntimeError(f"s3://{env('NIGHTLY_NEXT_R2_BUCKET')}/{key} holds {stored[0]} bytes with SHA-256 "
+                                   f"{stored[1]}, expected {size} bytes with SHA-256 {sha256}")
+            # The object is write-once. Keep its verified digest across public length retries.
+            storage_verified_at = time.monotonic()
+        served = public_length(url)
+        if served == size:
+            finished = time.monotonic()
+            return (f"{path.name}: {size} bytes, SHA-256 {sha256}, in {finished - started:.1f} s "
+                    f"(write {written_at - started:.1f} s, local hash {hashed_at - written_at:.1f} s, "
+                    f"R2 read-back {storage_verified_at - hashed_at:.1f} s, "
+                    f"public verification {finished - storage_verified_at:.1f} s), live at {url}")
+        if attempt == attempts:
+            raise RuntimeError(f"{url} serves {served} bytes, expected {size}")
+        print(f"{url}: public verification attempt {attempt} of {attempts} served {served} bytes; "
+              f"retrying in {delay * attempt:g}s", file=sys.stderr, flush=True)
+        _sleep(delay * attempt)
+    raise AssertionError("verification loop exhausted")
 
 
 def upload(files: list[Path]) -> int:
@@ -177,10 +218,112 @@ def upload(files: list[Path]) -> int:
 
 
 ENCLOSURE_URL = re.compile(r'(url=")([^"]+)(")')
+PQ_ALGORITHM = "ML-DSA-87"
+MLDSA87_SIGNATURE_SIZE = 4627
 
 
-def signature(feeds: list[Path], name: str, out: Path) -> int:
-    """Writes out from the item enclosures (not deltas) in feeds whose URL ends in /name."""
+def is_valid_archive_name(name: str) -> bool:
+    return bool(name) and name not in (".", "..") and not any(c in name for c in ("/", "\\", "\n", "\r"))
+
+
+def canonical_pq_message(name: str, length: int, sha256_hex: str, signed_at: int, ed_signature: str) -> bytes:
+    """Domain-separated canonical message matching ArchiveSignaturePQ.canonicalMessage in Swift."""
+    if not is_valid_archive_name(name):
+        raise ValueError(f"invalid archive name: {name!r}")
+    if "\n" in ed_signature or "\r" in ed_signature or not ed_signature:
+        raise ValueError("ed_signature must be a non-empty single-line value")
+    text = f"cmux-sparkle-archive-v1\n{name}\n{length}\n{sha256_hex.lower()}\n{signed_at}\n{ed_signature}"
+    return text.encode("utf-8")
+
+
+def _openssl_supports_mldsa87(binary: str) -> bool:
+    try:
+        probe = subprocess.run(
+            [binary, "list", "-signature-algorithms"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=10,
+        )
+        return probe.returncode == 0 and "ML-DSA-87" in probe.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def resolve_openssl_bin(explicit: str | None = None) -> str:
+    if explicit and explicit.strip():
+        return explicit.strip()
+    env_bin = os.environ.get("CMUX_OPENSSL_BIN", "").strip()
+    if env_bin:
+        return env_bin
+    fallback: str | None = None
+    for candidate in ("/opt/homebrew/opt/openssl@4/bin/openssl", "/opt/homebrew/opt/openssl@3/bin/openssl", "openssl"):
+        found = shutil.which(candidate) if "/" not in candidate else (candidate if os.access(candidate, os.X_OK) else None)
+        if not found:
+            continue
+        if fallback is None:
+            fallback = found
+        if _openssl_supports_mldsa87(found):
+            return found
+    return fallback or "openssl"
+
+
+def sign_mldsa87(message: bytes, key_pem: str, openssl_bin: str | None = None) -> str:
+    """Signs `message` with a FIPS 204 ML-DSA-87 private key PEM via OpenSSL pkeyutl -rawin."""
+    openssl = resolve_openssl_bin(openssl_bin)
+    with tempfile.TemporaryDirectory(prefix="cmux-sparkle-pq-") as scratch:
+        scratch_dir = Path(scratch)
+        msg_path = scratch_dir / "message.bin"
+        sig_path = scratch_dir / "signature.bin"
+        msg_path.write_bytes(message)
+        if key_pem.lstrip().startswith("-----BEGIN "):
+            key_path = scratch_dir / "key.pem"
+            pem_bytes = (key_pem if key_pem.endswith("\n") else key_pem + "\n").encode("utf-8")
+            fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(pem_bytes)
+        else:
+            if "\n" in key_pem or "\r" in key_pem or len(key_pem) > 256:
+                raise RuntimeError("ML-DSA-87 inline PEM is malformed (missing '-----BEGIN ' header)")
+            key_path = Path(key_pem)
+            if not key_path.is_file():
+                raise RuntimeError("ML-DSA-87 signing key file not found (or inline PEM missing '-----BEGIN ' header)")
+        proc = subprocess.run(
+            [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(key_path), "-in", str(msg_path), "-out", str(sig_path)],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"openssl ML-DSA-87 sign failed ({openssl}): {proc.stderr.strip()}")
+        raw_sig = sig_path.read_bytes()
+        if len(raw_sig) != MLDSA87_SIGNATURE_SIZE:
+            raise RuntimeError(f"unexpected ML-DSA-87 signature size {len(raw_sig)} (expected {MLDSA87_SIGNATURE_SIZE})")
+        return base64.b64encode(raw_sig).decode("ascii")
+
+
+def signature(
+    feeds: list[Path],
+    name: str,
+    out: Path,
+    *,
+    archive: Path | None = None,
+    pq_key_pem: str | None = None,
+    pq_key_id: str | None = None,
+    signed_at: int | None = None,
+    openssl_bin: str | None = None,
+) -> int:
+    """Writes out from the item enclosures (not deltas) in feeds whose URL ends in /name.
+
+    When `archive` is given, verifies its size against the enclosure length and records
+    `sha256` and `signedAt` (CUP-style freshness timestamp). When `pq_key_pem` and
+    `pq_key_id` (or env `CMUX_SPARKLE_PQ_SIGNING_KEY_PEM` + `CMUX_SPARKLE_PQ_KEY_ID`)
+    are also supplied, adds a hybrid FIPS 204 ML-DSA-87 signature (CMUX-2531).
+    """
+    if not is_valid_archive_name(name):
+        print(f"invalid archive name: {name!r}", file=sys.stderr)
+        return 1
     found = set()
     for feed in feeds:
         if not feed.is_file():
@@ -193,11 +336,49 @@ def signature(feeds: list[Path], name: str, out: Path) -> int:
         print(f"{len(found)} different enclosures name {name}, expected 1: {sorted(found)}", file=sys.stderr)
         return 1
     signed, length = found.pop()
-    if not signed or not length.isdigit():
-        print(f"the enclosure {name} has no sparkle:edSignature or length", file=sys.stderr)
+    if not signed or not length.isdigit() or "\n" in signed or "\r" in signed:
+        print(f"the enclosure {name} has no valid sparkle:edSignature or length", file=sys.stderr)
         return 1
-    out.write_text(json.dumps({"name": name, "edSignature": signed, "length": int(length)}) + "\n", encoding="utf-8")
-    print(f"{out.name}: {name}, {length} bytes")
+    length_int = int(length)
+    payload: dict[str, object] = {"name": name, "edSignature": signed, "length": length_int}
+
+    raw_key_pem = pq_key_pem if pq_key_pem is not None else os.environ.get("CMUX_SPARKLE_PQ_SIGNING_KEY_PEM", "")
+    raw_key_id = pq_key_id if pq_key_id is not None else os.environ.get("CMUX_SPARKLE_PQ_KEY_ID", "")
+    key_pem = raw_key_pem.strip() or None
+    key_id = raw_key_id.strip() or None
+    if bool(key_pem) != bool(key_id):
+        print("both --pq-key-pem/CMUX_SPARKLE_PQ_SIGNING_KEY_PEM and --pq-key-id/CMUX_SPARKLE_PQ_KEY_ID are required together", file=sys.stderr)
+        return 1
+    if key_pem and archive is None:
+        print("ML-DSA-87 signing requires --archive so sha256 can be bound into the signed envelope", file=sys.stderr)
+        return 1
+
+    if archive is not None:
+        if not archive.is_file():
+            print(f"archive not found: {archive}", file=sys.stderr)
+            return 1
+        actual_size = archive.stat().st_size
+        if actual_size != length_int:
+            print(f"archive {archive} is {actual_size} bytes, feed enclosure says {length_int}", file=sys.stderr)
+            return 1
+        archive_sha = file_sha256(archive)
+        ts = int(time.time()) if signed_at is None else int(signed_at)
+        payload["sha256"] = archive_sha
+        payload["signedAt"] = ts
+        if key_pem and key_id:
+            try:
+                msg = canonical_pq_message(name, length_int, archive_sha, ts, signed)
+                pq_sig = sign_mldsa87(msg, key_pem, openssl_bin=openssl_bin)
+            except Exception as error:
+                print(f"ML-DSA-87 signing failed: {error}", file=sys.stderr)
+                return 1
+            payload["pqAlgorithm"] = PQ_ALGORITHM
+            payload["pqKeyId"] = key_id
+            payload["pqSignature"] = pq_sig
+
+    out.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    pq_note = f", PQ={payload['pqAlgorithm']}:{payload['pqKeyId']}" if "pqSignature" in payload else ""
+    print(f"{out.name}: {name}, {length} bytes{pq_note}")
     return 0
 
 
@@ -291,6 +472,24 @@ def add_source(xml: bytes, source_sha: str) -> bytes:
     return bind_feed_prefixes(xml[:match.start()] + item + xml[match.end():])
 
 
+FULL_SOURCE = re.compile(r"[0-9a-f]{40}")
+
+
+def require_newest_source(xml: bytes, name: str) -> None:
+    """Detector: refuse a feed whose newest item carries no full cmux:sourceCommit.
+
+    Every reader that maps the nightly to a commit (install-static.sh nightly_commit,
+    hot-verify, bench, the build bisect, the release notes, the ring) reads this tag
+    off the newest item. A write without it would silently strand all of them, so the
+    writer refuses it here rather than leaving each reader to notice later.
+    """
+    build = newest_build(xml)
+    source = item_source(xml, build)
+    if source is None or not FULL_SOURCE.fullmatch(source):
+        raise RuntimeError(f"{name}: refusing to publish build {build} without a full cmux:sourceCommit "
+                           f"(found {source!r}); pass --source-sha, or revise a live item that has one")
+
+
 def bind_feed_prefixes(xml: bytes) -> bytes:
     """Declare on the <rss> root every feed prefix (sparkle:, cmux:) the feed uses.
 
@@ -310,14 +509,66 @@ def bind_feed_prefixes(xml: bytes) -> bytes:
     return xml[:root.start()] + opening + xml[root.end():]
 
 
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+
+
+def source_mirrors() -> list[str]:
+    """The host's verified git mirrors, the same ones the publish job reads scripts/ci from."""
+    named = os.environ.get("NIGHTLY_NEXT_SOURCE_MIRRORS")
+    if named is not None:
+        return [m for m in named.split(os.pathsep) if m]
+    fleet = os.environ.get("GLAEDA_GIT_MIRROR_DIR", "/Users/Shared/cmux-build-fleet/git")
+    return ["/var/lib/cmux-git/cmux.git", f"{fleet}/cmux.git"]
+
+
+def mirror_ready(mirror: Path) -> bool:
+    if (mirror / "cmux-ready").exists() and not Path("/var/lib/cmux-git/repair").exists():
+        return True
+    return (mirror / "glaeda-verified").is_file() and not (mirror / "glaeda-repair-pending").exists()
+
+
+def mirror_source_order(live_source: str, candidate_source: str) -> bool | None:
+    """Answer the source order from a local git mirror, with no GitHub call.
+
+    Ancestry is content-addressed, so a mirror holding both commits gives the
+    same answer as GitHub's compare (ahead or identical: True; behind or
+    diverged: False). None when no ready mirror holds both commits.
+    RFD 0265 (GitHub Zero): the feed write must not need api.github.com.
+    """
+    if not (SHA_RE.fullmatch(live_source) and SHA_RE.fullmatch(candidate_source)):
+        return None
+    for name in source_mirrors():
+        mirror = Path(name)
+        if not mirror.is_dir() or not mirror_ready(mirror):
+            continue
+        git = ["git", "--git-dir", str(mirror)]
+        try:
+            held = all(subprocess.run(git + ["cat-file", "-e", f"{sha}^{{commit}}"], check=False,
+                                      capture_output=True, timeout=30).returncode == 0
+                       for sha in (live_source, candidate_source))
+            if not held:
+                continue
+            ancestry = subprocess.run(git + ["merge-base", "--is-ancestor", live_source, candidate_source],
+                                      check=False, capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if ancestry.returncode in (0, 1):
+            print(f"source order read from the git mirror {mirror}, not GitHub")
+            return ancestry.returncode == 0
+    return None
+
+
 def source_order(live_source: str, candidate_source: str) -> bool:
     """Whether candidate_source is live_source or a descendant of it.
 
-    The feed's build number is a run id, not a source ordering. GitHub's
-    compare status is authenticated by the workflow token and is checked on
-    every CAS read, so a late run of an older source cannot win by having a
-    larger run id.
+    The feed's build number is a run id, not a source ordering. It is checked
+    on every CAS read, so a late run of an older source cannot win by having a
+    larger run id. A local git mirror answers first; GitHub's compare status,
+    authenticated by the workflow token, is the fallback.
     """
+    local = mirror_source_order(live_source.lower(), candidate_source.lower())
+    if local is not None:
+        return local
     repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
     if not repository or not os.environ.get("GH_TOKEN") and not os.environ.get("GITHUB_TOKEN"):
         raise RuntimeError("cannot compare nightly-next source commits without an authenticated GitHub token")
@@ -481,6 +732,91 @@ def keep_earlier_builds(ours: bytes, live: bytes, keep: int = KEEP_BUILDS) -> by
     return body[:end] + b"".join(added) + body[end:]
 
 
+def publication_receipt_valid(receipt: dict[str, str]) -> bool:
+    """Only complete published identities count toward the compatibility window."""
+    if not receipt.get("build", "").isdigit() or int(receipt["build"]) <= 0:
+        return False
+    if not FULL_SOURCE.fullmatch(receipt.get("sourceCommit", "")):
+        return False
+    if not receipt.get("enclosure", "").startswith("https://"):
+        return False
+    try:
+        published = email.utils.parsedate_to_datetime(receipt.get("pubDate", ""))
+        return published.tzinfo is not None
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
+def publication_receipts(xml: bytes, promoted_builds: set[int] | None = None) -> list[dict[str, str]]:
+    """Read the live receipt window, bootstrapping only from actual live items.
+
+    An incomplete release ends the provable window: skipping it would falsely
+    describe three older releases as the last three. Embedded receipts retain
+    the original publication fields across same-build metadata/delta revisions.
+    """
+    root = ET.fromstring(bind_feed_prefixes(xml))
+    channel = root.find("channel")
+    if channel is None:
+        return []
+    history = channel.find(f"{{{CMUX_NS}}}publicationHistory")
+    embedded = []
+    if history is not None and history.get("schemaVersion") == "1":
+        embedded = [dict(entry.attrib) for entry in history.findall(f"{{{CMUX_NS}}}publication")]
+    receipts = {entry.get("build"): entry for entry in reversed(embedded)}
+    for item in channel.findall("item"):
+        enclosure = item.find("enclosure")
+        build = (item.findtext(f"{{{SPARKLE_NS}}}version") or "").strip()
+        if not build.isdigit():
+            continue
+        if (item.findtext(f"{{{SPARKLE_NS}}}channel") not in (None, "cmux-next")
+                and int(build) not in (promoted_builds or set())):
+            continue
+        receipts.setdefault(build, {
+            "build": build,
+            "sourceCommit": (item.findtext(f"{{{CMUX_NS}}}sourceCommit") or "").strip(),
+            "pubDate": item.findtext("pubDate") or "",
+            "enclosure": enclosure.get("url", "") if enclosure is not None else "",
+        })
+    result = []
+    for build in sorted(receipts, key=lambda value: int(value) if value and value.isdigit() else 0, reverse=True):
+        receipt = receipts[build]
+        if not publication_receipt_valid(receipt):
+            break
+        result.append(receipt)
+        if len(result) == KEEP_PUBLICATIONS:
+            break
+    return result
+
+
+def add_publication_history(candidate: bytes, live: bytes | None, same_build: bool) -> bytes:
+    """Write the bounded receipt window in the appcast's existing atomic CAS.
+
+    Never trust candidate history/older items: a losing producer can carry
+    unpublished builds. Every retry derives predecessors from its fresh live
+    snapshot; only this write's newest item is a prospective publication.
+    """
+    nightly_builds = {build for item, build in item_builds(candidate) if nightly_item(item.group(0))}
+    # A ring promotion joins the history using that build's actual live item,
+    # not a revision's replacement source/date/URL. A Dev-only publication keeps
+    # the proven Nightly window intact until its build is promoted.
+    receipts = publication_receipts(live, promoted_builds=nightly_builds) if live is not None else []
+    newest = newest_build(candidate)
+    if not same_build and newest in nightly_builds:
+        # Strip candidate history before reading the prospective item.
+        clean = PUBLICATION_HISTORY.sub(b"", candidate)
+        current = next((entry for entry in publication_receipts(clean)
+                        if int(entry["build"]) == newest), None)
+        receipts = ([current] + [entry for entry in receipts if entry["build"] != current["build"]]
+                    if current is not None else [])
+    clean = PUBLICATION_HISTORY.sub(b"", candidate)
+    if not receipts:
+        return clean
+    history = ET.Element("cmux:publicationHistory", {"schemaVersion": "1"})
+    for receipt in receipts[:KEEP_PUBLICATIONS]:
+        ET.SubElement(history, "cmux:publication", receipt)
+    return bind_feed_prefixes(clean.replace(b"</channel>", ET.tostring(history, encoding="utf-8") + b"</channel>", 1))
+
+
 def _uploader_module():
     spec = importlib.util.spec_from_file_location("upload_r2_object", UPLOADER)
     module = importlib.util.module_from_spec(spec)
@@ -505,12 +841,13 @@ def read_live(key: str) -> bytes | None:
 
 
 def write_feed(feed: Path, github_output: str | None, same_build: bool = False, attempts: int = 5,
-               source_sha: str | None = None) -> int:
+               source_sha: str | None = None, expected_feed: Path | None = None) -> int:
     key = env("NIGHTLY_NEXT_R2_PREFIX") + feed.name
     guard_key(key)
     original = bind_feed_prefixes(feed.read_bytes())
     if source_sha:
         original = add_source(original, source_sha.lower())
+    expected = expected_feed.read_bytes() if expected_feed is not None else None
     ours = newest_build(original)
     for _ in range(attempts):
         live = read_live(key)
@@ -518,6 +855,11 @@ def write_feed(feed: Path, github_output: str | None, same_build: bool = False, 
             print(f"{feed.name}: no live feed to revise; left as it is")
             return 0
         if live is not None:
+            if expected_feed is not None and live != expected:
+                # The prepared revision includes metadata, ring state and pruned
+                # enclosures from a different read. Rebuild it from this one.
+                expected_feed.write_bytes(live)
+                return CONFLICT
             theirs = newest_build(live)
             if not same_build and theirs == ours and source_sha:
                 live_source = item_source(live, theirs) or signed_notes_source(theirs) or compiled_artifact_source(theirs)
@@ -571,8 +913,11 @@ def write_feed(feed: Path, github_output: str | None, same_build: bool = False, 
             mode = ["--write-once", "--conflict-exit-code", str(CONFLICT)]
         try:  # never publish a feed an XML reader refuses
             ET.fromstring(feed.read_bytes())
+            feed.write_bytes(add_publication_history(feed.read_bytes(), live, same_build))
         except ET.ParseError as error:
             raise RuntimeError(f"{feed.name}: refusing to publish a feed that does not parse: {error}") from error
+        if source_sha or same_build:  # the two paths the CLI allows
+            require_newest_source(feed.read_bytes(), feed.name)
         result = subprocess.run(uploader_args(feed, key, FEED_CACHE, "application/xml") + mode)
         if result.returncode == 0:
             print(f"{feed.name}: build {ours} is live at {public_base()}{feed.name}")
@@ -596,6 +941,11 @@ def main(argv: list[str]) -> int:
     sg.add_argument("--feed", action="append", type=Path, required=True)
     sg.add_argument("--name", required=True)
     sg.add_argument("--out", type=Path, required=True)
+    sg.add_argument("--archive", type=Path, help="local DMG path to hash (sha256 + signedAt + optional ML-DSA-87)")
+    sg.add_argument("--pq-key-pem", help="ML-DSA-87 private key PEM path (or inline PEM); defaults to CMUX_SPARKLE_PQ_SIGNING_KEY_PEM")
+    sg.add_argument("--pq-key-id", help="ML-DSA-87 key ID; defaults to CMUX_SPARKLE_PQ_KEY_ID")
+    sg.add_argument("--signed-at", type=int, help="UTC Unix epoch seconds for signedAt (default: now)")
+    sg.add_argument("--openssl-bin", help="explicit openssl binary path for ML-DSA-87 signing")
     rw = sub.add_parser("rewrite")
     rw.add_argument("--feed", type=Path, required=True)
     rw.add_argument("--name", action="append", default=[])
@@ -604,17 +954,33 @@ def main(argv: list[str]) -> int:
     wf.add_argument("--feed", type=Path, required=True)
     wf.add_argument("--github-output")
     wf.add_argument("--same-build", action="store_true")
+    wf.add_argument("--expected-feed", type=Path, help="snapshot used to prepare a same-build revision")
     wf.add_argument("--source-sha", help="full source commit for this feed's newest item")
     args = parser.parse_args(argv)
     if args.command == "upload":
         return upload(args.file)
     if args.command == "signature":
-        return signature(args.feed, args.name, args.out)
+        return signature(
+            args.feed,
+            args.name,
+            args.out,
+            archive=args.archive,
+            pq_key_pem=args.pq_key_pem,
+            pq_key_id=args.pq_key_id,
+            signed_at=args.signed_at,
+            openssl_bin=args.openssl_bin,
+        )
     if args.command == "rewrite":
         if not args.name and not args.if_public:
             parser.error("rewrite needs --name or --if-public")
         return rewrite(args.feed, set(args.name), args.if_public)
-    return write_feed(args.feed, args.github_output, args.same_build, source_sha=args.source_sha)
+    if not args.source_sha and not args.same_build:
+        parser.error("write-feed needs --source-sha (a new build) or --same-build (a revision that keeps the live "
+                     "item's source); a feed item without cmux:sourceCommit strands every commit reader")
+    if args.expected_feed is not None and not args.same_build:
+        parser.error("--expected-feed requires --same-build")
+    return write_feed(args.feed, args.github_output, args.same_build, source_sha=args.source_sha,
+                      expected_feed=args.expected_feed)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import Observation
 import QuartzCore
@@ -65,12 +66,16 @@ final class PaneOverlayView: NSView {
     /// The ring flashed when focus arrives without a click (`focus.flashOnMove`): its own layer, so
     /// the ring's opacity updates never cut the flash short.
     private let focusFlash = CALayer()
+    /// The wallpaper's rim light on the content edge (`appearance.wallpaperLighting`, ``WallpaperRimLayer``).
+    private lazy var wallpaperRim = WallpaperRimLayer(host: self)
     /// Chats sit directly on the window glass. These decorative layers otherwise draw above
     /// their page menus when the overlay plane is hosted above Chromium child windows.
     var showsContentFrame = true {
         didSet {
             guard showsContentFrame != oldValue else { return }
             for layer in [border, ring, glowClip, focusFlash] { layer.isHidden = !showsContentFrame }
+            wallpaperRim.suppressed = !showsContentFrame
+            accentGlowLayer?.isHidden = !showsContentFrame
         }
     }
     /// This pane was the focused one at the last update.
@@ -86,6 +91,10 @@ final class PaneOverlayView: NSView {
     /// (``setShape(padding:cornerRadius:bands:wholeCard:clip:)``).
     private var wholeCard = false
     private var focusRing = FocusRingSettings()
+    /// The theme's glow around the focused pane (`appearance.accentGlow.*`), `PaneOverlayView+AccentGlow`.
+    var accentGlow: ThemeFlourishes.Glow?
+    /// Its layer, made only once a theme sets a glow (none otherwise).
+    var accentGlowLayer: CALayer?
     private var ringAlphaOverride: CGFloat?
     private var attentionSettings = AttentionSettings()
     /// The attention ring glows (`notifications.attention.ringStyle` glow), `PaneOverlayView+Glow`.
@@ -93,7 +102,7 @@ final class PaneOverlayView: NSView {
     private var attentionMark: AttentionMark?
     /// The ring is drawn for the current mark. A mark that arrived while the look was
     /// `none` has no ring yet, so turning the look on still shows it.
-    private var attentionRingShown = false
+    private(set) var attentionRingShown = false
     /// The source color of the ring flashing out: the flash keeps it after its mark is gone.
     private var dismissingColor: ThemeRGB?
     /// The ring shown or flashing out marks an agent chat (`AttentionMark.agentChat`).
@@ -101,7 +110,7 @@ final class PaneOverlayView: NSView {
     /// The ring's strength (`AttentionHighlightLook`, Debug Settings; cx-epgo).
     private var attentionLook = AttentionHighlightLook.tunable.defaultValue
     /// One observation of the look is registered at a time.
-    private var observesAttentionLook = false
+    private var attentionLookRegistration: CancellableTracking.Held? // the Debug attention look's tracking; ends with the view
     private var borderStyle = Border(shows: false)
     private var dimFill = DimFill.pane
     private var excluded: [CGRect] = []
@@ -118,6 +127,7 @@ final class PaneOverlayView: NSView {
             sublayer.opacity = 0
             layer?.addSublayer(sublayer)
         }
+        layer?.addSublayer(wallpaperRim)
         glow.opacity = 1
         ring.borderWidth = 1
         applyRingGlow()
@@ -133,6 +143,13 @@ final class PaneOverlayView: NSView {
 
     /// The attention ring's running animations and model opacity (for tests and `debug.layers`).
     var attentionAnimationKeys: [String] { attention.animationKeys() ?? [] }
+    /// The attention ring (and its glow) draws nothing while held; its mark, pulse and dismiss blink go on underneath (cmux#46908).
+    var holdsAttention = false {
+        didSet {
+            guard holdsAttention != oldValue else { return }
+            CATransaction.begin(); CATransaction.setDisableActions(true); attention.isHidden = holdsAttention; CATransaction.commit()
+        }
+    }
     var attentionOpacity: Float { attention.opacity }
 
     /// Whether the focus ring or glow is showing (for `debug.layers`).
@@ -140,7 +157,7 @@ final class PaneOverlayView: NSView {
     /// Whether the hairline border is showing (for `debug.layers`).
     var showsBorder: Bool { showsContentFrame && border.opacity > 0 }
 
-    private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    private var scale: CGFloat { window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
 
     /// The layers follow the frame in the same call. The root sets this
     /// view's frame from the layout pass (or animation frame) that places
@@ -211,6 +228,9 @@ final class PaneOverlayView: NSView {
     var dimFrame: CGRect { dimLayer.frame }
     var dimCornerRadius: CGFloat { dimLayer.cornerRadius }
     var dimCorners: CACornerMask { dimLayer.maskedCorners }
+    /// The inactive dim's resting opacity, and whether it is fading there now (for tests).
+    var dimOpacity: Float { dimLayer.opacity }
+    var dimFades: Bool { dimLayer.animation(forKey: "opacity") != nil }
     /// The color the focus ring strokes with (for tests).
     var ringColor: CGColor? { ring.borderColor }
     /// The border's line width in points and color override (for tests).
@@ -243,6 +263,7 @@ final class PaneOverlayView: NSView {
             sublayer.cornerRadius = ringRadius
             sublayer.maskedCorners = ringCorners
         }
+        layoutAccentGlow(rect: rect, radius: ringRadius)
         dimLayer.frame = padded
         // The dim covers the whole padded rect. A whole card rounds all four
         // of its corners; any other pane only the corners the content area
@@ -272,6 +293,7 @@ final class PaneOverlayView: NSView {
         if glowPath != nil || glow.shadowPath != nil { glow.shadowPath = glowPath }
         attention.borderWidth = attentionSettings.width
         refreshAttentionShadowPath()
+        wallpaperRim.place(rect, cornerRadius: radius, lineWidth: max(1, border.borderWidth))
         CATransaction.commit()
     }
 
@@ -305,23 +327,11 @@ final class PaneOverlayView: NSView {
         excluded = rects
         excludedBounds = bounds
         guard let layer else { return }
-        guard !rects.isEmpty else {
-            layer.mask = nil
-            return
-        }
-        let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
-        // Subtracted, not even-odd: a docked column and a pane in front can overlap.
-        let path = rects.reduce(CGPath(rect: bounds, transform: nil)) { $0.subtracting(CGPath(rect: $1, transform: nil)) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        mask.fillRule = .nonZero
-        mask.frame = bounds
-        mask.path = path
-        CATransaction.commit()
-        if layer.mask !== mask { layer.mask = mask }
+        applyExclusionMask(rects, on: layer)
     }
 
-    func update(showsRing: Bool, dim: CGFloat, dimFill: DimFill = .pane, focusRing: FocusRingSettings, ringAlphaOverride: CGFloat? = nil,
+    func update(showsRing: Bool, dim: CGFloat, dimFill: DimFill = .pane, focusRing: FocusRingSettings,
+                accentGlow: ThemeFlourishes.Glow? = nil, ringAlphaOverride: CGFloat? = nil,
                 border borderStyle: Border, attention mark: AttentionMark?, attentionSettings: AttentionSettings,
                 readByEntry: Bool = false, focused: Bool = false, flashesFocus: Bool = false, animated: Bool) {
         self.dimFill = dimFill
@@ -330,11 +340,12 @@ final class PaneOverlayView: NSView {
         attentionAgentChat = mark?.agentChat ?? attentionMark?.agentChat ?? attentionAgentChat
         let attentionSettings = attentionSettings.surface(agentChat: attentionAgentChat)
         let shapeChanged = focusRing != self.focusRing || attentionSettings != self.attentionSettings
-            || borderStyle.width != self.borderStyle.width
+            || borderStyle.width != self.borderStyle.width || accentGlow != self.accentGlow
         let showsBorder = borderStyle.shows
         let glowChanged = attentionSettings.ringStyle != self.attentionSettings.ringStyle
         self.borderStyle = borderStyle
         self.focusRing = focusRing
+        self.accentGlow = accentGlow
         self.ringAlphaOverride = ringAlphaOverride
         self.attentionSettings = attentionSettings
         if shapeChanged { layoutLayers() }
@@ -370,6 +381,7 @@ final class PaneOverlayView: NSView {
         Motion.feedback.transaction(animated ? .focus : nil) {
             for ((layer, value), leaves) in zip(targets, leaving) where !leaves { layer.opacity = value }
         }
+        applyAccentGlowOpacity(shows: (showsRing || focused) && accentGlow != nil, animated: animated)
         Motion.feedback.transaction(animated ? .paneDim : nil) { dimLayer.opacity = Float(dim) }
         if Self.flashesFocus(wasFocused: isFocusedPane, focused: focused, requested: flashesFocus, ringShows: style != .none) {
             Motion.feedback.set(focusFlash, "opacity", to: Float(0), fade: .focusFlash, from: Float(1))
@@ -382,30 +394,19 @@ final class PaneOverlayView: NSView {
         applyColors()
     }
 
-    /// Whether the ring flashes on this pane: focus just arrived, the screen asked for the flash
-    /// (`ScreenContentView.requestsFocusFlash`, which also needs motion allowed) and no ring
-    /// already marks it.
-    static func flashesFocus(wasFocused: Bool, focused: Bool, requested: Bool, ringShows: Bool) -> Bool {
-        requested && focused && !wasFocused && !ringShows
-    }
-
-    /// The flash's stroke is at least this wide, so a 1 pt ring setting still reads at a glance.
-    static let flashMinimumWidth: CGFloat = 2
-
     /// Reads the highlight look and applies a Debug Settings change once,
     /// without replaying the ring's animation (no polling).
     private func observedAttentionLook() -> AttentionHighlightLook {
-        guard !observesAttentionLook else { return attentionLook }
-        observesAttentionLook = true
-        return withObservationTracking {
-            AttentionHighlightLook.tunable.value
-        } onChange: { [weak self] in
+        guard attentionLookRegistration == nil else { return attentionLook }
+        let (look, registration) = CancellableTracking.track { AttentionHighlightLook.tunable.value } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.attentionLookChanged() }
         }
+        attentionLookRegistration = registration.held
+        return look
     }
 
     private func attentionLookChanged() {
-        observesAttentionLook = false
+        attentionLookRegistration = nil
         attentionLook = observedAttentionLook()
         if attentionMark != nil, attentionSettings.drawsRing {
             Motion.feedback.transaction(.focus) { attention.opacity = Motion.attentionRestingOpacity(attentionSettings, look: attentionLook) }
@@ -423,39 +424,31 @@ final class PaneOverlayView: NSView {
         attentionLook = observedAttentionLook()
         guard let mark, attentionSettings.drawsRing else {
             attentionRingShown = false
+            let shownOpacity = (Motion.presentationValue(attention, "opacity") as? NSNumber)?.floatValue ?? attention.opacity
             attention.removeAnimation(forKey: "attention")
             // The look turned off (none) mid-flash: the flash and its glow go with it.
-            if !attentionSettings.drawsRing {
-                attention.removeAnimation(forKey: "attention-dismiss")
-                attention.removeAnimation(forKey: "attention-dismiss-glow")
-            }
-            if previous != nil, readByEntry, animated,
-               let flash = Motion.indicators.attentionDismissAnimation(attentionSettings, look: attentionLook) {
+            if !attentionSettings.drawsRing { attention.removeAnimation(forKey: "attention-dismiss"); attention.removeAnimation(forKey: "attention-dismiss-glow") }
+            if previous != nil, readByEntry, animated, let flash = Motion.indicators.attentionDismissAnimation(attentionSettings, look: attentionLook) {
                 dismissingColor = previous?.color
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                attention.opacity = 0
-                attention.add(flash, forKey: "attention-dismiss")
-                addFlashGlow(for: flash)
-                CATransaction.commit()
-                return
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                attention.removeAnimation(forKey: "opacity"); attention.opacity = 0; attention.add(flash, forKey: "attention-dismiss"); addFlashGlow(for: flash)
+                CATransaction.commit(); return
             }
-            Motion.feedback.transaction(animated ? .focus : nil) { attention.opacity = 0 }
+            if animated, shownOpacity > 0 { Motion.feedback.set(attention, "opacity", to: Float(0), fade: .focus, from: shownOpacity) }
+            else { Motion.feedback.transaction(nil) { attention.removeAnimation(forKey: "opacity"); attention.opacity = 0 } }
             return
         }
-        attention.removeAnimation(forKey: "attention-dismiss")
-        attention.removeAnimation(forKey: "attention-dismiss-glow")
+        attention.removeAnimation(forKey: "attention-dismiss"); attention.removeAnimation(forKey: "attention-dismiss-glow")
         dismissingColor = nil
         // Attention is on or off, not a queue (https://github.com/manaflow-ai/cmux/issues/25662): a
         // further event on a ring that already shows leaves it as it is, so it never comes back.
         guard !attentionRingShown else { return }
         attentionRingShown = true
         // Off to on: run the style's animation from the start and rest at its final opacity.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         refreshAttentionShadowPath() // the glow's outline at the current size (none was kept while no mark showed)
+        attention.removeAnimation(forKey: "opacity"); attention.removeAnimation(forKey: "attention")
         attention.opacity = Motion.attentionRestingOpacity(attentionSettings, look: attentionLook)
-        attention.removeAnimation(forKey: "attention")
         if !mark.quiet, let animation = Motion.indicators.attentionAnimation(attentionSettings, look: attentionLook) {
             attention.add(animation, forKey: "attention")
         }
@@ -477,6 +470,7 @@ final class PaneOverlayView: NSView {
             attention.borderColor = attentionColor.cgColor
             attention.shadowColor = attentionColor.cgColor
             border.borderColor = (borderStyle.color?.nsColor ?? Palette.paneBorder).cgColor
+            applyAccentGlowColor()
             // In glass windows the root backdrop owns the ground. An opaque
             // inactive-pane veil would hide the painting and reintroduce the
             // History/terminal mismatch; paneFill is clear in that mode.

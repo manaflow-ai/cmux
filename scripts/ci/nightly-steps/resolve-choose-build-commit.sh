@@ -14,14 +14,25 @@ echo "built_sha=$build_sha tip_sha=$TIP_SHA"
   echo "behind_hours=${BEHIND_HOURS:-0}"
 } >> "$GITHUB_OUTPUT"
 already_published=false
-if [[ "$SHOULD_PUBLISH" == true && "$FORCE_BUILD" != true && "$build_sha" == "$PUBLISHED_SHA" ]]; then
-  already_published=true
-  echo "::notice title=Nightly already published::the resolved build commit $build_sha is already published; nothing to build (force=true rebuilds it)"
+if [[ "$SHOULD_PUBLISH" == true && "$FORCE_BUILD" != true ]]; then
+  here="$(dirname "${BASH_SOURCE[0]}")"
+  # The feeds can be current before the GitHub release marker appears.
+  if [[ "$build_sha" == "$PUBLISHED_SHA" ]] ||
+      { [[ -n "${NIGHTLY_FEEDS:-}" ]] &&
+        bash "$here/../timeout.sh" 6 python3 "$here/../nightly_next_same_sha.py" "$build_sha"; }; then
+    already_published=true
+    echo "::notice title=Nightly already published::the resolved build commit $build_sha is already published; nothing to build (force=true rebuilds it)"
+  fi
 fi
 echo "already_published=$already_published" >> "$GITHUB_OUTPUT"
 {
   echo "### Nightly build commit"
-  echo "- build commit (app and cmux-tui daemon): \`$build_sha\`"
+  if [[ -n "${TREE_FROM:-}" ]]; then
+    read -r from from_behind from_hours < <(printf '%s\n' "$TREE_FROM")
+    echo "- build commit (app): \`$build_sha\`; its cmux-tui tree is not published, so the cmux-tui daemon is the tree of the older commit \`$from\` ($from_behind commits and $from_hours h behind it)"
+  else
+    echo "- build commit (app and cmux-tui daemon): \`$build_sha\`"
+  fi
   echo "- tip: \`$TIP_SHA\` (${BEHIND:-0} commits and ${BEHIND_HOURS:-0} h behind)"
   echo "- already published: $already_published"
 } >> "$GITHUB_STEP_SUMMARY"

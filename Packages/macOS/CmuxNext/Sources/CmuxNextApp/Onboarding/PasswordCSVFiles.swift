@@ -3,6 +3,7 @@ import CmuxNextDesign
 import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextBrowserImport
+import CmuxNextOnboarding
 import Foundation
 import UniformTypeIdentifiers
 import os
@@ -180,7 +181,7 @@ struct PasswordCSVFiles {
 
 enum PasswordCSVStrings {
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, table: "Passwords", bundle: .module)
+        String(localized: key, defaultValue: value, table: "Passwords", bundle: .module.inAppLanguage)
     }
 
     static var prompt: String { t("passwords.csv.prompt", "Choose a password CSV exported from a browser or password manager.") }

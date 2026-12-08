@@ -24,20 +24,35 @@ extension BookmarksBarView: NSDraggingSource {
         context == .withinApplication ? [.move, .copy] : .copy
     }
 
-    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        barDrag = nil
+        return draggingUpdated(sender)
+    }
 
-    public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let point = convert(sender.draggingLocation, from: nil)
-        let index = insertionIndex(at: point)
-        showIndicator(at: index)
-        return sender.draggingPasteboard.string(forType: Self.dragType) != nil ? .move : .copy
+    public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { // perf-hot: drag-frame
+        var drag = barDrag.flatMap { $0.sequence == sender.draggingSequenceNumber ? $0 : nil }
+            ?? BarDrag(sequence: sender.draggingSequenceNumber, isBarItem: sender.draggingPasteboard.string(forType: Self.dragType) != nil)
+        let index = insertionIndex(at: convert(sender.draggingLocation, from: nil))
+        if drag.shownIndex != index || dropLayer.isHidden {
+            showIndicator(at: index)
+            drag.shownIndex = index
+        }
+        barDrag = drag
+        return drag.isBarItem ? .move : .copy
     }
 
     public override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        barDrag = nil
         dropLayer.isHidden = true
     }
 
+    // NSView has no `draggingEnded:` of its own: no super call.
+    public override func draggingEnded(_ sender: any NSDraggingInfo) {
+        barDrag = nil
+    }
+
     public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        barDrag = nil
         dropLayer.isHidden = true
         let index = insertionIndex(at: convert(sender.draggingLocation, from: nil))
         let pasteboard = sender.draggingPasteboard

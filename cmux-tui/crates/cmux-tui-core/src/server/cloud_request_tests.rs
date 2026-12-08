@@ -30,7 +30,7 @@ fn cloud_mux() -> (Arc<Mux>, u64, Arc<FakeBackend>) {
     assert!(
         mux.install_cloud_conversations(CloudConversations::with_options(backend.clone(), options))
     );
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     (mux, client, backend)
 }
 
@@ -96,7 +96,7 @@ fn requests_list_needs_the_lease_and_a_trusted_local_connection() {
     let (mux, client, backend) = cloud_mux();
     let signed_out = reply(&mux, client, json!({"id":1,"cmd":"cloud-requests-list"}));
     assert_eq!(signed_out["error_code"], "cloud_signed_out", "{signed_out}");
-    let remote = mux.control_clients.register(ClientTransport::WebSocket, writer());
+    let remote = mux.control_clients().register(ClientTransport::WebSocket, writer());
     let error = run(&mux, remote, json!({"cmd":"cloud-requests-list"})).unwrap_err();
     assert!(error.to_string().contains("trusted local connection"), "{error}");
     assert!(backend.posted().is_empty());

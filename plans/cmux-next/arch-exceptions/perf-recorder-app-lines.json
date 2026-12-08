@@ -1,0 +1,11 @@
+{
+  "date": "2026-11-28",
+  "row": "app_lines",
+  "allow": 32,
+  "why": "The composition root's wiring for the DEBUG and bench flight recorder: AppProcessRoot keeps and adopts the PerfRecording that WatchdogReporting starts, AppControl registers debug.perf (its body lives in CmuxNextControl, and the recording in CmuxNextDesign), and the window, pane and layout call sites feed ResizeStepTimes. Each line is under #if DEBUG || CMUX_BENCH_HOOKS or is a call into the Design package.",
+  "author": "perf-recorder lane (claude opus)",
+  "owner": "perf-recorder lane (moves the recorder's state into an instance AppServices injects into ResizeStepTimes' callers when the resize call sites get an injection path)",
+  "receipt": "Review (independent Claude Opus subagent, not the author): SHIP at 5335b0e90edc2cddb630c403e762bd058a330ae5",
+  "expiry": "2026-12-28",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

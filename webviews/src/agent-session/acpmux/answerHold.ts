@@ -3,7 +3,7 @@
 // until the retried attempt reaches the transcript. The owner's change usually lands within a
 // second. When it never lands (the link dropped, the agent exited, the owner took the answer and
 // never said so), the mark used to stay forever: a card dimmed and deaf to clicks, a "Retrying…"
-// under a turn nothing retried (Leo, 2026-11-11: "This is bullshit state. We cannot have bullshit
+// under a turn nothing retried (Leo, 2026-11-11: "This is nonsense state. We cannot have nonsense
 // state."). Every such mark is held here instead, and lets go past its deadline: the ask is still
 // shown, so it takes an answer again, which is what is true.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";

@@ -25,14 +25,21 @@ fn families_and_methods() {
     assert_eq!(post["method"], "POST");
 }
 
-/// A new `app.*` op must be a decision: the supervisor keeps
-/// `app.storage.*`; anything else in the catalog would silently go to
-/// the provider's `app` family.
+/// A new `app.*` op must be a decision: the supervisor answers the ones
+/// `calls::supervisor_app_op` names (storage, the pane flow, a view's kept
+/// state); anything else in the catalog would silently go to the provider's
+/// `app` family. The list is the one the call path routes by, so an op the
+/// supervisor answers can never fail this test for want of a second copy.
 #[test]
 fn every_app_op_in_the_scope_table_has_a_known_owner() {
     for op in super::super::grants::ScopeTable::get().known_ops() {
         if family_of(&op) == "app" {
-            assert!(op.starts_with("app.storage."), "{op}: decide its owner before adding it");
+            assert!(
+                super::super::calls::supervisor_app_op(&op),
+                "{op}: decide its owner before adding it"
+            );
         }
     }
+    assert!(super::super::calls::supervisor_app_op("app.pane.close"));
+    assert!(!super::super::calls::supervisor_app_op("app.settings.set"));
 }

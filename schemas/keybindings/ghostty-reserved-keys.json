@@ -29,7 +29,7 @@
   },
   "scopedActions": ["omnibar.openInForegroundTab"],
   "approvedDeviations": [
-    {"key": "cmd+[", "ghostty": "goto_split:previous", "cmux": "focusHistoryBack", "why": "chief decision cx-442: focus history Back as in the shipping cmux"},
-    {"key": "cmd+]", "ghostty": "goto_split:next", "cmux": "focusHistoryForward", "why": "chief decision cx-442: focus history Forward as in the shipping cmux"}
+    {"key": "cmd+[", "ghostty": "goto_split:previous", "cmux": "browserBack", "why": "a web page's own Back (Chrome, Safari); elsewhere cmux consumes it (user 2026-09-30). Not Go Back since 2026-12-02 (Lawrence: only Opt-Cmd-, / .)"},
+    {"key": "cmd+]", "ghostty": "goto_split:next", "cmux": "browserForward", "why": "a web page's own Forward (Chrome, Safari); elsewhere cmux consumes it (user 2026-09-30). Not Go Forward since 2026-12-02 (Lawrence: only Opt-Cmd-, / .)"}
   ]
 }

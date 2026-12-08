@@ -37,6 +37,17 @@ import Testing
         #expect(ends.calls.isEmpty)
     }
 
+    /// The stream's RFB handshake asks cmux-vnc's rules; a session left without them fails every
+    /// connect with "no VNC rules channel" (the 11-22 reset dropped them on the phone).
+    @Test func theStreamsScreenCarriesTheVNCRules() throws {
+        let (service, _) = makeService()
+        let viewer = try #require(service.connect(to: mac(), scope: .full))
+        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .full)), scope: .full)
+        service.route(.sessionTicket(ticket("s1", scope: .full)))
+        let screen = try #require(viewer.screen)
+        #expect(screen.vncRules.installed)
+    }
+
     @Test func aTicketBeforeTheHTTPAnswerIsTakenAndTheAnswerChangesNothing() throws {
         let (service, _) = makeService()
         let viewer = try #require(service.connect(to: mac(), scope: .view))
@@ -176,7 +187,7 @@ import Testing
         #expect(ends.calls == [Ends.Call(session: "s10", reason: "failed")])
     }
 
-    /// conn-quiet (Leo, 2026-11-14: "shut the f*** up"): a dropped stream reattaches over its
+    /// conn-quiet (Leo, 2026-11-14: "be quiet"): a dropped stream reattaches over its
     /// last frame with no card, no failed flash and no layout jump until the notice bound.
     @Test func aDroppedStreamSaysNothingUnderTheNoticeBoundAndKeepsItsLayout() throws {
         let (service, _) = makeService()

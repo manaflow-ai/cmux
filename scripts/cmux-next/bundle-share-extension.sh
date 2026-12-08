@@ -105,7 +105,7 @@ stamp_plist() { # <app> <plist path>
   local values
   values="$(app_identity "$1")" || return 1
   local id name version short minimum
-  { read -r id; read -r name; read -r version; read -r short; read -r minimum; } <<< "$values"
+  { read -r id; read -r name; read -r version; read -r short; read -r minimum; } < <(printf '%s\n' "$values")
   write_plist "$2" "$id" "$name" "$version" "$short" "$minimum" || return 1
   echo "$id.share"
 }
@@ -132,7 +132,7 @@ work="${TARGET_TEMP_DIR:-${DERIVED_FILE_DIR:?}}/share-extension"
 stamp="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/bundle-share-extension.stamp"
 rm -f "$stamp"
 minimum="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
-read -r -a archs <<< "${ARCHS:-arm64}"
+read -r -a archs < <(printf '%s\n' "${ARCHS:-arm64}")
 mkdir -p "$work"
 
 # The executable: compiled again only when the source, archs, target or toolchain change.

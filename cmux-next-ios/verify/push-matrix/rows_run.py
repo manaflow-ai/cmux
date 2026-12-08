@@ -155,8 +155,8 @@ def finished_reply(name="finished-reply", prompt="Reply with exactly: ready", ki
 
 
 def error_reply():
-    # A failing turn needs the credit-free fake agent (net-fail-once); its mode is not one
-    # a phone may prompt (acpmux_policy PHONE_MODES), so the reply is refused with the reason.
+    # A failing turn needs the credit-free fake agent (net-fail-once). Since T45 hostd has no
+    # phone mode filter, so the reply reaches the chat whatever the agent's mode.
     global HARNESS
     HARNESS = "fake"
     finished_reply("error-reply", "net-fail-once: break this turn", "failed")

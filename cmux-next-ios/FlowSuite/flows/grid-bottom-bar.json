@@ -1,0 +1,19 @@
+{
+  "id": "grid-bottom-bar",
+  "title": "The tab grid keeps Safari's bottom bar in every toolbar placement: (+) bottom-left, \"1 Tab\" or \"N Tabs\" in the middle and Done bottom-right, with More in its top row",
+  "source": [
+    "pr:74130"
+  ],
+  "ui": [
+    "GridBottomBarUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/OverviewLayout.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitTheme.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceToolbarPlacement.swift",
+    "cmux-next-ios/UITests/GridBottomBarUITests.swift"
+  ]
+}

@@ -79,6 +79,32 @@ fn a_prompt_sent_now_carries_the_turn_it_ended_on() {
 }
 
 #[test]
+fn a_retry_that_failed_too_says_so_on_its_turn_end() {
+    let end = |seq: u64, id: &str, status: &str| {
+        mux(seq, "turn_result", &format!(r#"{{"turnId":"{id}","status":"{status}"}}"#))
+    };
+    let again = |id: &str, status: &str| {
+        let mut state = State::default();
+        let ops = run(&mut state, &[prompt(1, id), end(2, id, status)]);
+        turn_ends(&ops)[0].2.get("failedAgain").cloned()
+    };
+    assert_eq!(again("p~resume-1", "failed").as_deref(), Some("true"));
+    assert_eq!(again("p~resume-12", "error").as_deref(), Some("true"));
+    // The first attempt, a retry that worked, and ids that only look like an attempt's.
+    assert_eq!(again("p", "failed"), None);
+    assert_eq!(again("p~resume-1", "completed"), None);
+    assert_eq!(again("p~resume-1", "cancelled"), None);
+    assert_eq!(again("p~resume-", "failed"), None);
+    assert_eq!(again("p~resume-1x", "failed"), None);
+    // It is the turn's opening prompt that counts, and it holds across a restart.
+    let mut state = State::default();
+    run(&mut state, &[prompt(1, "p~resume-2")]);
+    let mut state = state.checkpoint().unwrap().restore().unwrap();
+    let ops = run(&mut state, &[end(2, "p~resume-2", "failed")]);
+    assert_eq!(turn_ends(&ops)[0].2["failedAgain"], "true");
+}
+
+#[test]
 fn the_continuation_holds_across_a_restart() {
     let mut state = State::default();
     let ops = run(&mut state, &sent_now("completed"));
@@ -279,10 +305,13 @@ fn a_waiting_steer_names_its_prompt_until_it_is_read() {
         ],
     );
     let ops = run(&mut state, &[mux(3, "steer_withdrawn", r#"{"promptId":"w"}"#)]);
+    // A prompt that never ran leaves by the leave op, never as a settled row.
+    assert!(!ops.iter().any(|op| matches!(&op.change,
+        Change::Row(row) if row.kind == RowKind::User && !row.open)));
     let gone = ops
         .iter()
         .find_map(|op| match &op.change {
-            Change::Row(row) if row.kind == RowKind::User && !row.open => Some(row.fields.clone()),
+            Change::Leave(row) if row.kind == RowKind::User => Some(row.fields.clone()),
             _ => None,
         })
         .unwrap();
@@ -394,6 +423,8 @@ fn a_turns_group_row_names_its_prompt_and_its_first_words() {
         .unwrap();
     assert_eq!(fields["prompt"], id.to_string());
     assert_eq!(fields["promptId"], "\"p\"");
+    // The group row is the turn header: it carries the turn's start, its phase says running.
+    assert!(fields["startMs"].parse::<u64>().is_ok(), "{fields:?}");
     let head: String = serde_json::from_str(&fields["head"]).unwrap();
     assert!(head.starts_with("Line one\nsecond \"quoted\" \u{1F600} é"), "{head:?}");
     assert!(head.len() <= user::HEAD_BYTES && head.len() > user::HEAD_BYTES - 2, "{}", head.len());
@@ -454,6 +485,8 @@ fn incoming_names_the_sender_the_record_proves() {
     assert_eq!(row["incoming"], r#"{"kind":"message","sender":{"unverified":true}}"#);
     // The hub's own: its message, its inbox notice, its bookkeeping.
     let (row, _) = said_by(r#"{"kind":"turn_cap"}"#, "");
+    assert_eq!(row["incoming"], r#"{"kind":"message","sender":{"name":"acpmux"}}"#);
+    let (row, _) = said_by(r#"{"kind":"surge_digest","digestId":"d","promptIds":["a"]}"#, "");
     assert_eq!(row["incoming"], r#"{"kind":"message","sender":{"name":"acpmux"}}"#);
     let (row, _) = said_by(r#"{"kind":"inbox_notice"}"#, "");
     assert_eq!(row["incoming"], r#"{"kind":"inbox"}"#);
@@ -595,4 +628,21 @@ fn every_held_state_full_at_once_fits_the_translators_segment() {
     assert_eq!(restored.asks.len(), state.asks.len());
     assert!(restored.continued.is_some());
     assert_eq!(restored.cards, state.cards);
+}
+
+#[test]
+fn the_turn_header_starts_at_the_turns_start_record_not_its_prompt() {
+    let mut state = State::default();
+    let said = r#"{"seq":1,"at":1000,"dir":"mux","kind":"user_message","msg":{"promptId":"p","turnId":"t","text":"hi"}}"#;
+    let ops = run(&mut state, &[said.into()]);
+    assert_eq!(group(&ops)["startMs"], "1000");
+    let started = r#"{"seq":2,"at":2500,"dir":"mux","kind":"turn_started","msg":{"turnId":"t","promptId":"p"}}"#;
+    let ops = run(&mut state, &[started.into()]);
+    assert_eq!(group(&ops)["startMs"], "2500");
+    // Another turn's start record leaves this turn's clock alone.
+    let other = r#"{"seq":3,"at":4000,"dir":"mux","kind":"turn_started","msg":{"turnId":"u"}}"#;
+    let ops = run(&mut state, &[other.into()]);
+    assert!(
+        !ops.iter().any(|op| matches!(&op.change, Change::Row(row) if row.kind == RowKind::Group))
+    );
 }

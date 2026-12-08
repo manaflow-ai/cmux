@@ -8,15 +8,20 @@ extension PageWebView {
     public func close() {
         isClosed = true
         overlayStartTimer.cancel()
+        endHeldCrashRetry(resetBackoff: true)
         _ = claimState.end()
         router.close()
-        bridge.uninstall()
+        webKitBridge?.uninstall()
         endChromium()
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: PagePaintProbe.handlerName, contentWorld: .page)
-        PageAccessibilityPress.uninstall(from: webView)
-        resumeLoadWaiters()
-        webView.stopLoading()
-        WebViewRetirement.retire(webView)
+        if let loadedWebView = webViewIfLoaded {
+            loadedWebView.configuration.userContentController.removeScriptMessageHandler(forName: PagePaintProbe.handlerName, contentWorld: .page)
+            PageAccessibilityPress.uninstall(from: loadedWebView)
+            resumeLoadWaiters()
+            loadedWebView.stopLoading()
+            WebViewRetirement.retire(loadedWebView)
+        } else {
+            resumeLoadWaiters()
+        }
         healthFeed?.pageClosed(self)
     }
 
@@ -64,12 +69,14 @@ extension PageWebView {
 
     // crash-allow: WebKit delegate signature uses nullable navigation handles.
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: any Error) {
+        navigationPending = webView.isLoading // a newer load that cancelled this one is still on its way
         resumeLoadWaiters()
         noteLoadFailed(error)
     }
 
     // crash-allow: WebKit delegate signature uses nullable navigation handles.
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: any Error) {
+        navigationPending = webView.isLoading // a newer load that cancelled this one is still on its way
         resumeLoadWaiters()
         noteLoadFailed(error)
     }
@@ -114,6 +121,8 @@ extension PageWebView {
     /// its host shows the crash notice instead (``reloadsAfterCrash``). Logged at error level
     /// either way, with what follows.
     func contentProcessTerminated() {
+        // Before anything else: the page shows nothing from here until a new document paints.
+        onDocumentWillChange?(rendererRestartPending ? .rendererRestart : .contentEnded)
         loaded = false
         router.reset()
         if rendererRestartPending {
@@ -134,16 +143,23 @@ extension PageWebView {
             // deadline armed: its fallback would load the page in WebKit by itself.
             chromiumSession?.deadline.cancel()
             let termination = lastTermination ?? .unknown
+            holdsCrash = true
             logger.error("page \(self.descriptor.id, privacy: .public) web content ended reason=\(termination.reason.rawValue, privacy: .public) pid=\(termination.pid); no automatic reload (the crash notice offers Reload)")
             onCrash?(self, false)
             return
         }
         let reloading = crashReloads.shouldReload(at: now())
         if reloading {
+            // Crashes back inside the limit: a later hold waits the shortest time again.
+            endHeldCrashRetry(resetBackoff: true)
             logger.error("page \(self.descriptor.id, privacy: .public) web content ended; reloading automatically cause=renderer-exit")
             reloadPage()
         } else {
-            logger.error("page \(self.descriptor.id, privacy: .public) keeps crashing; not reloaded")
+            holdsCrash = true
+            let termination = lastTermination ?? .unknown
+            logger.error("page \(self.descriptor.id, privacy: .public) keeps crashing; not reloaded reason=\(termination.reason.rawValue, privacy: .public) pid=\(termination.pid) crashes=\(PageCrashReloads.limit + 1) in \(Int(PageCrashReloads.window))s")
+            // No host shows this page a notice (a viewer): it loads again after a backoff, never stays blank.
+            scheduleHeldCrashRetry()
         }
         onCrash?(self, reloading)
     }
@@ -153,10 +169,15 @@ extension PageWebView {
     /// renderer); WebKit loads the document, which starts a new web content process (a `reload()`
     /// does nothing for a view whose process ended before its document committed: it has no URL).
     public func reloadAfterCrashes() {
+        if reloadCause == nil { reloadCause = .crashRetry }
         crashReloads = PageCrashReloads()
+        holdsCrash = false
+        endHeldCrashRetry(resetBackoff: true)
         guard chromiumSession == nil else { return reloadPage() }
         // Chromium ended while the notice showed: the page reopens in WebKit now.
         webKitLoadsOnReload = false
+        onDocumentWillChange?(.reload)
+        documentStarted()
         webView.load(URLRequest(url: descriptor.url(route: route)))
     }
 }

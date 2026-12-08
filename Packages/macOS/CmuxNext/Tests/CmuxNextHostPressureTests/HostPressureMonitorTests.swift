@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 @testable import CmuxNextHostPressure
 import Testing
 
@@ -8,6 +10,8 @@ private actor ScriptedSource: HostPressureSource {
     var shared: HostBudgetVerdict?
     var local = ScriptedSource.verdict()
     private(set) var localReads = 0
+    /// Each ask for acpmux's verdict: in the app, one `_acpmux/status` call to its daemon.
+    private(set) var acpmuxReads = 0
 
     static func verdict(load: Double = 2, pressure: HostMemoryPressure = .normal, swap: Double = 0) -> HostBudgetVerdict {
         HostBudgetVerdict(host: "gray", cores: 12, load1: load, pressure: pressure, availableRAMFraction: 0.5, swapMBPerMin: swap)
@@ -15,7 +19,10 @@ private actor ScriptedSource: HostPressureSource {
 
     func set(local: HostBudgetVerdict) { self.local = local }
     func set(shared: HostBudgetVerdict?) { self.shared = shared }
-    func acpmuxVerdict() -> HostBudgetVerdict? { shared }
+    func acpmuxVerdict() -> HostBudgetVerdict? {
+        acpmuxReads += 1
+        return shared
+    }
     func localVerdict() -> HostBudgetVerdict {
         localReads += 1
         return local
@@ -56,10 +63,12 @@ struct HostPressureMonitorTests {
         await monitor.memoryPressureChanged(.critical)
         #expect(await levels.next() == .critical)
 
-        // The normal event is one calm sample (the load still warns), the next read the second.
+        // The normal event and the read it brings are two calm samples: the level falls to the load's warning.
         await monitor.memoryPressureChanged(.normal)
-        #expect(await monitor.level == .critical)
+        #expect(await levels.next() == .warning)
         await source.set(local: ScriptedSource.verdict())
+        await monitor.read()
+        #expect(await monitor.level == .warning, "one calm read of two dropped the level")
         await monitor.read()
         #expect(await levels.next() == .normal)
         await monitor.stop()
@@ -146,8 +155,43 @@ struct HostPressureMonitorTests {
         await monitor.stop()
     }
 
+    /// The monitor read the host every 15 s (2 s leeway) for as long as a window was open: each read woke the idle
+    /// app and asked its acpmux for `_acpmux/status`, so both woke every 15 s with nothing to do (cmux20-bench
+    /// 2026-12-02: the app and both daemons woke together in a burst every 30 s of a 3-minute idle). Pressure is
+    /// event-driven now: one read when it starts, then only on a memory pressure event or an explicit refresh.
+    @Test func anIdleMonitorHasNoTimerAndAsksTheDaemonNothing() async throws {
+        let source = ScriptedSource()
+        await source.set(shared: ScriptedSource.verdict())
+        let monitor = HostPressureMonitor(source: source)
+        await monitor.start { _, _ in }
+        defer { Task { await monitor.stop() } }
+        #expect(await !monitor.hasRepeatingTimer, "the monitor reads the host on a repeating timer")
+        try await Task.sleep(for: .milliseconds(300))
+        let asked = await source.acpmuxReads
+        #expect(asked <= 1, "the monitor asked acpmux \(asked) times as it started")
+        try await Task.sleep(for: .seconds(1))
+        #expect(await source.acpmuxReads == asked, "an idle monitor asked acpmux again with no event")
+    }
+
+    /// With no timer, a memory pressure event is what reads the host again: the verdict it applies has the load and
+    /// swap of that moment, not of the start.
+    @Test func aMemoryPressureEventReadsTheHostAgain() async {
+        let source = ScriptedSource()
+        let monitor = HostPressureMonitor(source: source, ticks: false)
+        await monitor.start { _, _ in }
+        await monitor.read()
+        await source.set(local: ScriptedSource.verdict(load: 10))
+        let before = await source.localReads
+        await monitor.memoryPressureChanged(.warn)
+        await monitor.settled()
+        #expect(await source.localReads == before + 1, "a memory pressure event did not read the host")
+        #expect(await monitor.verdict?.load1 == 10)
+        #expect(await monitor.verdict?.pressure == .warn, "the event's own level lost to the sampled one")
+        await monitor.stop()
+    }
+
     @Test func theRealSourcesStartAndStop() async {
-        let monitor = HostPressureMonitor(source: ScriptedSource(), interval: .seconds(3600))
+        let monitor = HostPressureMonitor(source: ScriptedSource())
         await monitor.start { _, _ in }
         #expect(await monitor.isRunning)
         await monitor.stop()

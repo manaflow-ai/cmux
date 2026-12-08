@@ -6,7 +6,7 @@
 // page shows; nothing changes without a click.
 import { useCallback, useEffect, useId, useState } from "react";
 import { Button } from "../../../ui/Button";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
 import { AgentMcpServers } from "./AgentMcpServers";
 import type { McpServerRow, McpServersRun, McpServersState } from "../ops";
 import { t } from "../strings";
@@ -76,7 +76,6 @@ function Row({
         </div>
         <span className="row-control keys-control">
           <span className="accounts-status devices-status" data-tone={TONES[state]} data-mcp-status="">
-            <span className="accounts-dot" aria-hidden="true" />
             {t(`settingsWindow.mcpServers.state.${state}`)}
           </span>
           {offersSignIn && !confirming && (
@@ -136,7 +135,7 @@ function Row({
 
 export function McpServersCard() {
   const store = useStore();
-  const [state, setState] = useState<McpServersState | null>(null);
+  const [state, setState] = useCardMemory<McpServersState>("mcpServers");
   const [busy, setBusy] = useState<string | null>(null);
   const refresh = useCallback(async () => {
     setState(await store.runMcpServers({ action: "refresh" }));

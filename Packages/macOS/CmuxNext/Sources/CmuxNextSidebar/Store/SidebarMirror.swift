@@ -1,17 +1,22 @@
 public import Foundation
 import CCmuxLayoutReducerFFI
+import os
 
 /// The client's copy of the sidebar document, run by the same Rust reducer
 /// the daemon runs (cmux-layout-reducer-ffi `cmux_sidebar_mirror_*`): the
 /// confirmed document plus the pending intents. Swift calls it only on
 /// load, an echoed batch, an intent, a structural view rebuild and a drag's
 /// begin; never per mouse-move and never per status tick (CONTRACT.md).
+/// Its owner calls it on the main actor; `projection` alone may run off it (a structural rebuild is the slow call), so
+/// every FFI call holds `gate`.
 @MainActor
 public final class SidebarMirror {
     /// FFI calls this process made, by entry (`load`, `batch`, `intent`,
-    /// `view`, `drag_begin`), for `debug.sidebar_rows`: a drag adds one
+    /// `view`, `drag_begin`, `project`, and `project_main` for those made on the main thread), for `debug.sidebar_rows`: a drag adds one
     /// `drag_begin` and one `intent`, nothing per mouse-move.
     public private(set) static var calls: [String: Int] = [:]
+    /// Held for each FFI call: the Rust mirror is `&mut` per call, and `projection` runs off the main actor.
+    private nonisolated let gate = OSAllocatedUnfairLock()
 
     /// Why an intent was not applied (`cross_machine`, `provider_owned`, ...).
     public nonisolated struct Refusal: Error, Hashable, Sendable {
@@ -21,13 +26,13 @@ public final class SidebarMirror {
         public init(code: String) { self.code = code }
     }
 
-    /// The mirror handle. Used on the main actor only; the deinit frees it once nothing else can.
-    // crash-allow: the handle is never shared; only the owning mirror (main actor) and its deinit touch it.
+    /// The mirror handle. Used under `gate` only; the deinit frees it once nothing else can.
+    // crash-allow: the handle is never shared; only the owning mirror (under `gate`) and its deinit touch it.
     private nonisolated struct Handle: @unchecked Sendable { let pointer: OpaquePointer? }
     private let owned: Handle
     /// Never null (`cmux_sidebar_mirror_new` is `Box::into_raw`); every `cmux_sidebar_mirror_*` call answers null for
     /// a null handle anyway, which each call here reads as no reply.
-    private var handle: OpaquePointer? { owned.pointer }
+    private nonisolated var handle: OpaquePointer? { owned.pointer }
 
     /// A new, empty mirror.
     public init() {
@@ -41,11 +46,17 @@ public final class SidebarMirror {
     /// One typed call: JSON in, a reply the mirror owns (valid until the next typed call), read at once.
     private func call<Typed, Value>(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafePointer<Typed>?,
                                     _ request: Data, _ read: (Typed) -> Value?) -> Value? {
-        Self.calls[name, default: 0] += 1
-        return request.withUnsafeBytes { input in
-            entry(handle, input.bindMemory(to: UInt8.self).baseAddress, request.count).flatMap { read($0.pointee) }
+        count(name)
+        // The typed reply lives in the mirror until its next call: read it before the gate opens.
+        return gate.withLockUnchecked {
+            request.withUnsafeBytes { input in
+                entry(handle, input.bindMemory(to: UInt8.self).baseAddress, request.count).flatMap { read($0.pointee) }
+            }
         }
     }
+
+    /// Counts one FFI call in ``calls``. `projection` runs off the main actor, so its main-actor caller counts it.
+    func count(_ name: String) { Self.calls[name, default: 0] += 1 }
 
     /// The JSON load (`{ok, revision, dropped:[key]}`): the typed reply has no `dropped`. A load is rare.
     private func load(raw: Data) -> [String]? {
@@ -59,19 +70,23 @@ public final class SidebarMirror {
     /// One JSON call: JSON in, a reply string the caller frees, decoded at once.
     private func json(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
                       _ request: Data) -> JSONReply? {
-        json(name, entry, request, as: JSONReply.self)
+        count(name)
+        return json(name, entry, request, as: JSONReply.self)
     }
 
-    private func json<Value: Decodable>(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
+    private nonisolated func json<Value: Decodable>(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
                                         _ request: Data, as type: Value.Type) -> Value? {
         reply(name, entry, request).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
     }
 
     /// One JSON call's reply bytes.
-    private func reply(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
-                     _ request: Data) -> Data? {
-        Self.calls[name, default: 0] += 1
-        guard let text = request.withUnsafeBytes({ entry(handle, $0.bindMemory(to: UInt8.self).baseAddress, request.count) }) else { return nil }
+    private nonisolated func reply(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
+                                   _ request: Data) -> Data? {
+        let handle = handle
+        // The reply string is the caller's own (freed here), so only the call holds the gate.
+        guard let text = gate.withLockUnchecked({
+            request.withUnsafeBytes { entry(handle, $0.bindMemory(to: UInt8.self).baseAddress, request.count) }
+        }) else { return nil }
         defer { cmux_sidebar_mirror_string_free(text) }
         return Data(bytes: text, count: strlen(text))
     }
@@ -190,7 +205,8 @@ public final class SidebarMirror {
 
     /// The sections the rows of `request` draw, regrouped by the reducer (`sidebar_doc::project`) from the document as
     /// shown, pending intents included. One JSON call, only on a structural rebuild; its rows are the next drag's.
-    func projection(_ request: SidebarViewRequest) -> SidebarDocWire.Projection? {
+    /// Callable off the main actor (`SidebarDocStore.show(live:connectedRemotes:)` makes it there).
+    nonisolated func projection(_ request: SidebarViewRequest) -> SidebarDocWire.Projection? {
         SidebarPerfCounters.timedMirror {
             guard let body = try? JSONEncoder().encode(request) else { return nil }
             return json("project", cmux_sidebar_mirror_project, body, as: SidebarDocWire.Projection.self)
@@ -200,6 +216,7 @@ public final class SidebarMirror {
     /// The ops the reducer plans for `request` (`sidebar_doc::plan`: `{plan: "subgroup" | "host_group", ...}`) on the
     /// document as shown: the ops, or the refusal's code.
     func plan(_ request: [String: Any]) -> Result<[[String: Any]], Refusal> {
+        count("plan")
         guard let body = try? JSONSerialization.data(withJSONObject: request), let answer = reply("plan", cmux_sidebar_mirror_plan, body),
               let object = try? JSONSerialization.jsonObject(with: answer) as? [String: Any] else {
             return .failure(Refusal(code: "unavailable"))

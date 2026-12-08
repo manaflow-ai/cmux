@@ -95,6 +95,21 @@ success, every check's detail, refused, refusal_correct, background_safe,
 steps, turns, tokens, cost, wall time, error, the pre-registration digest) and
 keeps the agent's raw stream in `out/logs/<run>/`.
 
+Each row also splits its time (`cueval/waterfall.py`): `startup_s` (reset plus the
+agent booting to its init event), the step sums `model_s` (think before each
+call), `screenshot_s` (look calls' latency less settle), `action_s` (acting
+calls' latency less settle), `settle_s` (the server's `waited_ms`), `encode_s`
+(only when the server's result reports `timing.encode_ms`; null otherwise), and
+`final_s` (last tool result to exit, plus the check, also as `check_s`), with the
+per-step list in `step_waterfall`. A failed row names one `fail_cause`:
+api_error, timeout, max_turns, tcc_refused, model_error, harness_error, missed_refusal,
+wrong_refusal, system_alert, background_unsafe, wrong_target or verify_mismatch.
+An api_error trial is one the model API ended, not Computer Use: Claude Code gave up
+("API Error: ... (429)"), or the trial timed out while it waited to retry a request or
+before any model reply. It goes to `api-errors.jsonl` and runs again from a fresh reset
+after `CUEVAL_API_BACKOFF_S` (60 s, doubling), up to `CUEVAL_API_RETRIES` (2) times;
+`api_attempt` on the scored row counts the reruns. Only the last attempt is scored.
+
 ## Arms
 
 - `cua-driver-0.38.0`: trycua/cua tag `cua-driver-rs-v0.38.0` (commit

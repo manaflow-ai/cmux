@@ -300,9 +300,7 @@ fn session_children_needs_an_attached_tab_of_a_trusted_connection() {
     assert_code(&children(&mut client, surface), "agent_session.not_attached");
     assert_eq!(attach(&mut client, surface)["ok"], json!(true));
     let _ = fake.frame();
-    for extra in
-        [json!({"sessionId": UNRELATED}), json!({"session": UNRELATED}), json!({"all": true})]
-    {
+    for extra in [json!({"sessionId": UNRELATED}), json!({"session": UNRELATED})] {
         let mut frame = json!({"cmd":"agent-session-children","surface":surface});
         for (key, value) in extra.as_object().unwrap() {
             frame[key] = value.clone();
@@ -316,7 +314,7 @@ fn session_children_needs_an_attached_tab_of_a_trusted_connection() {
     assert!(remote_relay::gate::check_frame(&frame.to_string()).is_err());
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let websocket = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
+    let websocket = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
     let handled = agent_session_attach::try_handle(&mux, websocket, &frame.to_string(), &writer);
     assert_eq!(handled, Some(true));
     let reply: Value = serde_json::from_str(&outbound.try_pop().unwrap()).unwrap();

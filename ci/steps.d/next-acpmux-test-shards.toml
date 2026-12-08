@@ -1,0 +1,15 @@
+[step.next-acpmux-test-shards]
+job = "linux"
+timeout = 300
+title = "acpmux test modules carry their shard gate"
+about = "test_ci_acpmux_test_shards.py: no new acpmux lib test module or test fn without its shard's cfg (build.rs test_shards)"
+land_gate = true
+inputs = [
+  "cmux-tui/crates/acpmux/src/**/*.rs",
+  "cmux-tui/crates/acpmux/build.rs",
+  "tests/test_ci_acpmux_test_shards.py",
+  "scripts/ci/new_red_only.sh",
+]
+# Through new_red_only.sh like the other land gates: run bare, five ungated modules already on feat-cmux-next turned
+# every acpmux pull request's land gates red, though none of the five was its own.
+run = 'scripts/ci/new_red_only.sh next-acpmux-test-shards -- python3 -I tests/test_ci_acpmux_test_shards.py'

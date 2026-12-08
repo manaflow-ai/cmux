@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! Resident memory after 1 GiB of a chat's events reaches a reader that stopped reading (rework
 //! stage 3, `docs/design/acpmux-otp-rework.md` C1 to C4). Leo's Mac, 2026-11-12: the daemon grew to
 //! 11 GB within 15 minutes of starting, attached to a chat whose log is 1.09 GB.

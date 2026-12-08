@@ -260,6 +260,24 @@ describe("backgroundGroups", () => {
     expect(commandsGroup!.failed).toBe(1);
   });
 
+  test("a registry command acpmux cannot stop (an Antigravity command) keeps its id and has no stop", () => {
+    const commands: BackgroundCommand[] = [
+      {
+        id: "s/build",
+        command: "scripts/next-dogfood.sh wt tag",
+        description: "Build and launch the dev app",
+        state: "running",
+        processId: "s/build",
+        stoppable: false,
+        startedAt: 1_000,
+      },
+    ];
+    const [commandsGroup] = backgroundGroups(input([], {}, { commands }));
+    const [running] = commandsGroup!.running;
+    expect(running).toMatchObject({ title: "Build and launch the dev app", processId: "s/build" });
+    expect(running!.stop).toBeUndefined();
+  });
+
   test("a started chat is a group of its own that opens the chat", () => {
     const sessions = [{ sessionId: "s1", title: "Side quest", state: "running", createdAt: 2_000 } as StartedSession];
     const [chat] = backgroundGroups(input([], {}, { sessions }));
@@ -280,5 +298,32 @@ describe("backgroundGroups", () => {
     const ended = [group([agent("a", { state: "completed", endedAt: 2_000 })])];
     expect(anyRunning(backgroundGroups(input(ended)))).toBe(false);
     expect(anyRunning(backgroundGroups(input([group([agent("a")])])))).toBe(true);
+  });
+
+  test("subagents the page's rows lack come from acpmux's list: a group each, nested ones its tasks", () => {
+    const rows = [group([agent("a")])];
+    const listed = [
+      { id: "a", parent: null, title: "From rows", state: "done" as const, background: true },
+      {
+        id: "old",
+        parent: null,
+        title: "Started hours ago",
+        state: "running" as const,
+        background: true,
+        startedAt: 500,
+      },
+      { id: "kid", parent: "old", title: "Its helper", state: "running" as const, background: true, startedAt: 600 },
+      { id: "under-a", parent: "a", title: "A's own", state: "running" as const, background: true },
+      { id: "gone", parent: null, title: "Ended", state: "failed" as const, background: true, endedAt: 900 },
+    ];
+    const groups = backgroundGroups(input(rows, {}, { listed }));
+    expect(groups.map((g) => g.id)).toEqual(["agent:old", "agent:a", "agent:gone"]);
+    // The rows' own say wins for one both know.
+    expect(groups[1]!.state).toBe("running");
+    expect(groups[0]).toMatchObject({ name: "Started hours ago", agentId: "old", stop: { kind: "agent", id: "old" } });
+    expect(groups[0]!.running).toHaveLength(1);
+    expect(groups[0]!.running[0]).toMatchObject({ id: "kid", kind: "agent", agentId: "kid", title: "Its helper" });
+    expect(groups[2]).toMatchObject({ state: "failed", agentId: "gone" });
+    expect(groups[2]!.stop).toBeUndefined();
   });
 });

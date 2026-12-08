@@ -1,3 +1,7 @@
+#if DEBUG || CMUX_BENCH_HOOKS
+import CmuxNextDesign
+#endif
+
 /// The process root (plans/cmux-next/crash-elimination.md, P1b): the app's one
 /// `AppServices`, held here for the life of the process. Many service objects
 /// keep an `unowned` back-reference to `AppServices`; they are safe because their
@@ -24,4 +28,14 @@ final class AppProcessRoot {
     func adopt(hangReports controller: HangReportsController) {
         hangReports = controller
     }
+
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// This launch's performance flight recorder (`PerfRecording`, `debug.perf`); nil in tests and before launch.
+    private(set) var perfRecording: PerfRecording?
+
+    /// Holds `recording` for the rest of the process.
+    func adopt(perfRecording recording: PerfRecording) {
+        perfRecording = recording
+    }
+    #endif
 }

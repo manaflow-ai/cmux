@@ -40,7 +40,7 @@ if [ -z "$sha" ]; then
     echo "error: could not read run $run_id of build $build (${head//$'\n'/ })"
     exit 1
   fi
-  read -r sha branch path <<<"$head"
+  read -r sha branch path < <(printf '%s\n' "$head")
   if [[ ! "$sha" =~ ^[0-9a-f]{40}$ || "$branch" != nightly-next || "$path" != .github/workflows/nightly.yml ]]; then
     echo "error: run $run_id of build $build is not a nightly-next nightly.yml run ($head)"
     exit 1
@@ -67,7 +67,7 @@ git_ancestry() {
   # Bounded: a stalled connection falls back to the compare API instead of using up the job.
   if git init -q --bare "$dir" 2>/dev/null &&
     bounded "${NIGHTLY_LEGACY_GIT_SECONDS:-180}" \
-      git -C "$dir" -c protocol.version=2 fetch -q --no-tags --filter=tree:0 "$url" "$1" "$2" >/dev/null 2>&1; then
+      git -C "$dir" -c protocol.version=2 fetch --no-recurse-submodules -q --no-tags --filter=tree:0 "$url" "$1" "$2" >/dev/null 2>&1; then
     git -C "$dir" merge-base --is-ancestor "$1" "$2" 2>/dev/null
     rc=$?
   else

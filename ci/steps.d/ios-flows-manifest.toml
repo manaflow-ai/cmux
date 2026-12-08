@@ -1,0 +1,20 @@
+# The iOS flows proof (cmux ios verify) runs the suites cmux-next-ios/FlowSuite/flows.json names, and a shard stops at
+# its first step when one is gone. cmux#68290 deleted TerminalKeyRowOnDemandUITests and ComposerControlsGalleryUITests
+# and left the manifest naming them; select_flows.py --check reports exactly that, but no step ran it, so every iOS PR
+# whose flows reached either suite failed its proof after its simulator queue wait (cmux#70760: 43 min in). This runs
+# the check on the change that deletes or renames a test, so the deleting PR is the one that goes red.
+[step.ios-flows-manifest]
+job = "linux"
+timeout = 300
+title = "The iOS flows manifest names only tests that exist"
+about = "cmux-next-ios/FlowSuite/select_flows.py --check: every UI, kit and swift suite flows.json names exists in the tree, every regression row has a flow, every path matches something"
+# One directory each (no `**`), so a pull request's narrow route still reaches the deleting change: the UI suites
+# sit flat in UITests (select_flows.check reads UITests/*.swift), the kit suites one level under Tests.
+inputs = [
+  "cmux-next-ios/FlowSuite/*",
+  "cmux-next-ios/UITests/*.swift",
+  "cmux-next-ios/CmuxMobileKit/Tests/*/*.swift",
+]
+run = '''
+python3 -I cmux-next-ios/FlowSuite/select_flows.py --check
+'''

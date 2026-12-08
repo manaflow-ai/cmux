@@ -45,7 +45,7 @@ export const SOL_SEARCH_CATALOG: ModelPickerProps["catalog"] = [
       { id: "openrouter/openai/gpt-6.1-sol-nano", name: "OpenAI: GPT-6.1 Sol Nano (extended context)" },
     ],
   },
-  { id: "gemini", name: "Gemini CLI", models: [{ id: "gemini-3-pro", name: "Gemini 3 Pro" }] },
+  { id: "gemini", name: "Antigravity", models: [{ id: "gemini-3-pro", name: "Gemini 3 Pro" }] },
 ];
 
 export const SOL_SEARCH_QUERY = "sol 6.1";
@@ -81,5 +81,40 @@ export const DEEPSEEK_SEARCH_CATALOG: ModelPickerProps["catalog"] = [
       deepseek("openrouter/deepseek/deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017"),
     ],
   },
-  { id: "gemini", name: "Gemini CLI", models: [{ id: "gemini-3-pro", name: "Gemini 3 Pro" }] },
+  { id: "gemini", name: "Antigravity", models: [{ id: "gemini-3-pro", name: "Gemini 3 Pro" }] },
 ];
+
+// Lawrence 2026-12-03, searching "fable" (screenshot: Claude Code listed Fable 5.1, Fable 5.2, Fable
+// 5; OpenCode Claude Fable 5, 5.1, 5.2): "make search heuristic put bigger numbers first since usually
+// we want models with bigger numbers". His catalogs: Claude Code's own menu names Fable 5.1 (its
+// `top`); OpenCode's menu lists each version through OpenRouter, oldest first.
+export const FABLE_SEARCH_CATALOG: ModelPickerProps["catalog"] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    top: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1"],
+    models: [
+      ...claudeModels,
+      { id: "claude-fable-5-2", name: "Fable 5.2", family: "Fable" },
+      { id: "claude-fable-5-1", name: "Fable 5.1", family: "Fable" },
+      { id: "claude-fable-5", name: "Fable 5", family: "Fable" },
+    ],
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    // OpenCode's own model menu, as it reports it: oldest first.
+    top: [
+      "openrouter/anthropic/claude-fable-5",
+      "openrouter/anthropic/claude-fable-5.1",
+      "openrouter/anthropic/claude-fable-5.2",
+    ],
+    models: [
+      { id: "openrouter/anthropic/claude-fable-5", name: "OpenRouter/Claude Fable 5" },
+      { id: "openrouter/anthropic/claude-fable-5.1", name: "OpenRouter/Claude Fable 5.1" },
+      { id: "openrouter/anthropic/claude-fable-5.2", name: "OpenRouter/Claude Fable 5.2" },
+    ],
+  },
+];
+
+export const FABLE_SEARCH_QUERY = "fable";

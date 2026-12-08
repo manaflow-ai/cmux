@@ -14,30 +14,9 @@ struct AgentPaneCloudMachineRequestTests {
     @Test func decodesTheMachineMethods() {
         #expect(Self.request("cloudMachine.list", [:]) == .cloudMachine(.list))
         #expect(Self.request("cloudMachine.list") == .cloudMachine(.list))
-        #expect(Self.request("cloudMachine.recoveryList") == .cloudMachine(.recoveryList))
-        #expect(Self.request("cloudMachine.open", ["id": "vm-abc123"]) == .cloudMachine(.open(id: "vm-abc123")))
-        #expect(Self.request("cloudMachine.resume", ["id": "machine_0123"]) == .cloudMachine(.resume(id: "machine_0123")))
-        #expect(Self.request("cloudMachine.attach", ["id": "vm-1"]) == .cloudMachine(.attach(id: "vm-1")))
-        #expect(Self.request("cloudMachine.pause", ["id": "vm_0123"]) == .cloudMachine(.pause(id: "vm_0123")))
-        #expect(Self.request("cloudMachine.prewarm", ["id": "vm_0123"]) == .cloudMachine(.prewarm(id: "vm_0123")))
-        #expect(Self.request("cloudMachine.delete", ["id": "vm_0123"]) == .cloudMachine(.delete(id: "vm_0123")))
+        #expect(Self.request("cloudMachine.list", ["fresh": true]) == .cloudMachine(.freshList))
         for method in AgentPaneCloudMachineRequest.methods { #expect(AgentPageOps.methods[method] == method) }
-        #expect(String(describing: Self.request("cloudMachine.open", ["id": "vm-1"])) == "cloudMachine")
-    }
-
-    @Test func refusesAnIDOutsideTheContract() {
-        let refused: [[String: Any]] = [
-            ["id": ""], ["id": "vm 1"], ["id": "vm-1\n"], ["id": "vm/1"], ["id": "vm-é"], ["id": 7],
-            ["id": String(repeating: "a", count: 129)], ["id": "vm-1", "extra": true], [:],
-        ]
-        for params in refused {
-            #expect(Self.request("cloudMachine.open", params) == .unsupported("cloudMachine.open"))
-            #expect(Self.request("cloudMachine.resume", params) == .unsupported("cloudMachine.resume"))
-            #expect(Self.request("cloudMachine.attach", params) == .unsupported("cloudMachine.attach"))
-            #expect(Self.request("cloudMachine.pause", params) == .unsupported("cloudMachine.pause"))
-            #expect(Self.request("cloudMachine.prewarm", params) == .unsupported("cloudMachine.prewarm"))
-            #expect(Self.request("cloudMachine.delete", params) == .unsupported("cloudMachine.delete"))
-        }
+        #expect(String(describing: Self.request("cloudMachine.list")) == "cloudMachine")
     }
 
     @Test func aListWithParamsIsRefused() {
@@ -52,24 +31,19 @@ struct AgentPaneCloudMachineRequestTests {
         machines.list = {
             .init(signedIn: true, loaded: true, machines: [
                 .init(id: "vm-1", name: "build box", stage: "paused"),
-                .init(id: "vm-2", name: "gpu", stage: "ready"),
+                .init(id: "vm-2", name: "gpu", stage: "ready", cloudRegistryID: "registry-gpu"),
             ])
         }
         let reply = await AgentPaneCloudMachineRequest.list.reply(machines, gestures: gestures)
         let value = try #require(reply["value"] as? [String: Any])
         #expect(value["signedIn"] as? Bool == true && value["loaded"] as? Bool == true)
         let rows = try #require(value["machines"] as? [[String: String]])
-        #expect(rows == [["id": "vm-1", "name": "build box", "stage": "paused"], ["id": "vm-2", "name": "gpu", "stage": "ready"]])
+        #expect(rows == [["id": "vm-1", "name": "build box", "stage": "paused"],
+                         ["id": "vm-2", "name": "gpu", "stage": "ready", "cloudRegistryId": "registry-gpu"]])
         #expect(JSONSerialization.isValidJSONObject(reply))
         // Reading the list is not the person touching the page.
         let model = AgentPaneModel(host: NoHost())
         _ = await model.respond(to: .cloudMachine(.list))
-        #expect(!model.userTouched)
-        _ = await model.respond(to: .cloudMachine(.recoveryList))
-        #expect(!model.userTouched)
-        machines.prewarm = { _ in true }
-        model.cloudMachines = machines
-        _ = await model.respond(to: .cloudMachine(.prewarm(id: "vm-1")))
         #expect(!model.userTouched)
     }
 
@@ -79,44 +53,6 @@ struct AgentPaneCloudMachineRequestTests {
         let value = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
         #expect(value["signedIn"] as? Bool == false && value["loaded"] as? Bool == false)
         #expect((value["machines"] as? [Any])?.isEmpty == true)
-    }
-
-    @Test func openResumeAndPauseTakeOneGestureEach() async {
-        let machines = AgentPaneCloudMachines()
-        let gestures = AgentPaneUserGestures()
-        var ran: [String] = []
-        machines.open = { ran.append("open " + $0); return true }
-        machines.resume = { ran.append("resume " + $0); return true }
-        machines.pause = { ran.append("pause " + $0); return true }
-        // No click: nothing runs.
-        #expect(await AgentPaneCloudMachineRequest.resume(id: "vm-1").reply(machines, gestures: gestures)["ok"] as? Bool != true)
-        #expect(ran.isEmpty)
-        gestures.record(click: true)
-        #expect(await AgentPaneCloudMachineRequest.resume(id: "vm-1").reply(machines, gestures: gestures)["ok"] as? Bool == true)
-        // The click is spent.
-        #expect(await AgentPaneCloudMachineRequest.open(id: "vm-2").reply(machines, gestures: gestures)["ok"] as? Bool != true)
-        gestures.record(click: true)
-        #expect(await AgentPaneCloudMachineRequest.open(id: "vm-2").reply(machines, gestures: gestures)["ok"] as? Bool == true)
-        // Pause changes the machine too: no click, nothing runs; a click runs it once.
-        #expect(await AgentPaneCloudMachineRequest.pause(id: "vm-3").reply(machines, gestures: gestures)["ok"] as? Bool != true)
-        gestures.record(click: true)
-        #expect(await AgentPaneCloudMachineRequest.pause(id: "vm-3").reply(machines, gestures: gestures)["ok"] as? Bool == true)
-        #expect(ran == ["resume vm-1", "open vm-2", "pause vm-3"])
-    }
-
-    /// Delete Machine… (Leo, 2026-11-08: "how would I be able to shut it down?") takes the
-    /// person's click like Pause; the App's Kill Machine then asks before it deletes.
-    @Test func deleteTakesOneGesture() async {
-        let machines = AgentPaneCloudMachines()
-        let gestures = AgentPaneUserGestures()
-        var ran: [String] = []
-        machines.delete = { ran.append("delete " + $0); return true }
-        #expect(await AgentPaneCloudMachineRequest.delete(id: "vm-4").reply(machines, gestures: gestures)["ok"] as? Bool != true)
-        #expect(ran.isEmpty)
-        gestures.record(click: true)
-        #expect(await AgentPaneCloudMachineRequest.delete(id: "vm-4").reply(machines, gestures: gestures)["ok"] as? Bool == true)
-        #expect(await AgentPaneCloudMachineRequest.delete(id: "vm-4").reply(machines, gestures: gestures)["ok"] as? Bool != true)
-        #expect(ran == ["delete vm-4"])
     }
 
     @Test func theListCarriesTheDeleteDateWhenKnown() async throws {
@@ -151,85 +87,16 @@ struct AgentPaneCloudMachineRequestTests {
         #expect(rows[2]["size"] == nil)
     }
 
-    @Test func aMachineTheAppRefusesIsAVisibleFailure() async {
+    /// The size menu tags Settings > Cloud > Default Machine Size's row Default (https://github.com/manaflow-ai/cmux/issues/76080):
+    /// the list says it as `defaultSize`, and an App that does not wire it says none.
+    @Test func theListCarriesTheDefaultMachineSize() async throws {
         let machines = AgentPaneCloudMachines()
-        let gestures = AgentPaneUserGestures()
-        machines.resume = { _ in false }
-        gestures.record(click: true)
-        let reply = await AgentPaneCloudMachineRequest.resume(id: "vm-running").reply(machines, gestures: gestures)
-        #expect(reply["ok"] as? Bool != true)
-        #expect((reply["error"] as? [String: Any])?["code"] as? String == "unavailable")
-    }
-
-    @Test func typingPrewarmIsPassiveAndDoesNotConsumeAGesture() async {
-        let machines = AgentPaneCloudMachines()
-        let gestures = AgentPaneUserGestures()
-        var hinted: [String] = []
-        machines.prewarm = { id in hinted.append(id); return true }
-        gestures.record(click: true)
-        let reply = await AgentPaneCloudMachineRequest.prewarm(id: "vm-paused").reply(machines, gestures: gestures)
-        #expect(reply["ok"] as? Bool == true)
-        #expect(hinted == ["vm-paused"])
-        #expect(gestures.isAvailable)
-    }
-
-    @Test func withoutTheAppTheGestureIsKept() async {
-        let gestures = AgentPaneUserGestures()
-        gestures.record(click: true)
-        #expect(await AgentPaneCloudMachineRequest.open(id: "vm-1").reply(AgentPaneCloudMachines(), gestures: gestures)["ok"] as? Bool != true)
-        #expect(gestures.isAvailable)
-    }
-
-    @Test func recoveryAttachConsumesOneGestureAndDoesNotOpenAWorkspace() async {
-        let machines = AgentPaneCloudMachines()
-        let gestures = AgentPaneUserGestures()
-        var attached: [String] = []
-        machines.attach = { attached.append($0); return true }
-        machines.open = { _ in Issue.record("Recovery must not open a workspace"); return false }
-        let request = AgentPaneCloudMachineRequest.attach(id: "vm-1")
-        #expect(await request.reply(machines, gestures: gestures)["ok"] as? Bool != true)
-        gestures.record(click: true)
-        #expect(await request.reply(machines, gestures: gestures)["ok"] as? Bool == true)
-        #expect(await request.reply(machines, gestures: gestures)["ok"] as? Bool != true)
-        #expect(attached == ["vm-1"])
-    }
-
-    /// A send in a chat whose machine is paused wakes it with the Enter that sent the prompt: the
-    /// attach takes that gesture's scope-add credit and leaves its grant for the prompt itself.
-    @Test func aWakeLeavesTheSendsGrant() async {
-        let machines = AgentPaneCloudMachines()
-        let gestures = AgentPaneUserGestures()
-        machines.attach = { _ in true }
-        gestures.record()
-        #expect(await AgentPaneCloudMachineRequest.attach(id: "vm-1").reply(machines, gestures: gestures)["ok"] as? Bool == true)
-        #expect(gestures.consumeForSend())
-    }
-
-    /// Review of cmux#27031: a refresh that was superseded or failed leaves the earlier registry in
-    /// place, so the reply is complete only when the App says the list is this read's own answer.
-    @Test func theRecoveryListIsCompleteOnlyWhenTheAppSaysSo() async throws {
-        let machines = AgentPaneCloudMachines()
-        machines.recoveryList = { .init(signedIn: true, loaded: true, machines: [], account: ["user", nil]) }
-        var value = try #require(await AgentPaneCloudMachineRequest.recoveryList.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
-        #expect(value["complete"] as? Bool == false)
-        machines.recoveryList = { .init(signedIn: true, loaded: true, machines: [], account: ["user", nil], complete: true) }
-        value = try #require(await AgentPaneCloudMachineRequest.recoveryList.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
-        #expect(value["complete"] as? Bool == true)
-        // Cut at the row limit: never complete.
-        let many = (0...AgentPaneCloudMachineRequest.maximumListed).map { AgentPaneCloudMachines.Machine(id: "vm-\($0)", name: "m", stage: "ready") }
-        machines.recoveryList = { .init(signedIn: true, loaded: true, machines: many, account: ["user", nil], complete: true) }
-        value = try #require(await AgentPaneCloudMachineRequest.recoveryList.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
-        #expect(value["complete"] as? Bool == false)
-    }
-
-    @Test func anAttachTheAppRefusesAfterItsFreshReadIsAVisibleFailure() async {
-        let machines = AgentPaneCloudMachines()
-        let gestures = AgentPaneUserGestures()
-        machines.attach = { _ in await Task.yield(); return false }
-        gestures.record(click: true)
-        let reply = await AgentPaneCloudMachineRequest.attach(id: "vm-1").reply(machines, gestures: gestures)
-        #expect(reply["ok"] as? Bool != true)
-        #expect((reply["error"] as? [String: Any])?["code"] as? String == "unavailable")
+        machines.list = { .init(signedIn: true, loaded: true, machines: []) }
+        let unwired = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        #expect(unwired["defaultSize"] == nil)
+        machines.defaultMachineSize = { "lg" }
+        let value = try #require(await AgentPaneCloudMachineRequest.freshList.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        #expect(value["defaultSize"] as? String == "lg")
     }
 
     @Test func inventoryKeepsPersonalAccountScopeAsJSONNull() async throws {
@@ -264,23 +131,6 @@ struct AgentPaneCloudMachineRequestTests {
         machines.list = { .init(signedIn: false, loaded: false, machines: [], teams: [.init(id: "t0", name: "Personal", personal: true)]) }
         let out = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
         #expect(out["team"] == nil && out["teams"] == nil)
-    }
-
-    /// A picker's read re-reads the account's teams at most once per `teamsAge`, so a team the
-    /// account was removed from leaves the Cloud face without a relaunch.
-    @Test func aPickerReadReReadsTheTeamsAtMostOncePerAge() async {
-        let machines = AgentPaneCloudMachines()
-        let start = ContinuousClock.now
-        @MainActor final class Reads { var count = 0 }
-        let reads = Reads()
-        let read: @MainActor () async -> Void = { reads.count += 1 }
-        #expect(machines.readTeamsIfOld(now: start, read: read))
-        #expect(!machines.readTeamsIfOld(now: start.advanced(by: .seconds(30)), read: read))
-        #expect(machines.readTeamsIfOld(now: start.advanced(by: AgentPaneCloudMachines.teamsAge + .seconds(1)), read: read))
-        // A clock that went back (another instant's read) never holds the next read off.
-        #expect(machines.readTeamsIfOld(now: start, read: read))
-        for _ in 0..<50 where reads.count < 3 { await Task.yield() }
-        #expect(reads.count == 3)
     }
 
     private actor NoHost: AgentPaneHostProviding {

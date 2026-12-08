@@ -42,7 +42,7 @@ enum DebugAgentCursor {
             guard let host = controller.agentCursor.stack?.host else { return [] }
             return host.sessions.compactMap { session -> JSON? in
                 guard let cursor = host.cursorLayer(for: session) else { return nil }
-                let position = cursor.root.position
+                let position = cursor.tip
                 return .object([
                     "window": .string(controller.state.id), "session": .string(session),
                     "x": .number(position.x), "y": .number(position.y), "hidden": .bool(cursor.root.isHidden),

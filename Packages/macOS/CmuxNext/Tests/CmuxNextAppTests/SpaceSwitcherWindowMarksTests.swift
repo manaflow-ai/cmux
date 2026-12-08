@@ -53,7 +53,7 @@ import Testing
         #expect(click(.ring, Self.keys[1], elsewhere: SpaceElsewhere(windowID: "incognito", incognito: true)) == .goToWindow,
                 "one choice is no menu")
         #expect(click(.menu, Self.keys[0]) == .spaceMenu)
-        #expect(SpaceSwitcherStyle.tunable.defaultValue == .ring, "the gallery's pick is the default for the new marker only")
+        #expect(SpaceSwitcherStyle.tunable.defaultValue == .plain, "a click switches this window, as in Arc: windows are views of spaces")
     }
 
     // MARK: The bar
@@ -106,6 +106,20 @@ import Testing
         func choose(_ title: String, in menu: NSMenu) {
             (menu.items.first { $0.title == title } as? SwitcherMenuItem)?.fire()
         }
+    }
+
+    @Test func retainedAccessibilityButtonFollowsItsSpaceAcrossReorderAndRemoval() throws {
+        let bar = Bar(style: .plain)
+        defer { bar.window.closeAfterTest() }
+        let element = try #require(bar.view.accessibilityChildren()?[1] as? ProfileDotElement)
+        bar.model.profiles.swapAt(1, 2)
+        bar.view.refresh()
+        #expect(element.accessibilityPerformPress())
+        #expect(bar.intents == [.switchProfile(Self.keys[1])])
+        bar.model.profiles.removeLast()
+        bar.view.refresh()
+        #expect(!element.accessibilityPerformPress())
+        #expect(bar.intents == [.switchProfile(Self.keys[1])])
     }
 
     @Test func clickingAnotherWindowsSpaceOffersGoToWindowAndMoveHere() throws {
