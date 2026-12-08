@@ -30,12 +30,23 @@ import Testing
         }
     }
 
-    /// Moves the clock 30 s at a time (the loop's longest wait) until the list is live.
-    func untilLive(_ rig: WorkspacesChannelLostTests.Rig, _ what: String) async throws {
-        for _ in 0..<4 where rig.phase != .live {
-            rig.clock.advance(by: .seconds(30))
-            try await lost.letWokenTasksRun()
+    /// Runs the loop's turns `delays` apart, one at a time: each waits until the loop sleeps until it, moves the clock
+    /// there, and (`binds`) waits for that turn's one bind to open and end, so no turn finds the last one in flight
+    /// however slow the host is.
+    func turns(_ rig: WorkspacesChannelLostTests.Rig, _ delays: [Duration], binds: Bool = true) async throws {
+        for (index, delay) in delays.enumerated() {
+            let before = rig.dialer.daemonOpens
+            try await lost.nextTry(rig, in: delay, "the loop's turn \(index + 1)")
+            guard binds else { continue }
+            try await lost.eventually("turn \(index + 1)'s bind to open and end") {
+                rig.dialer.daemonOpens == before + 1 && rig.session.workspacesLoadsInFlight == 0
+            }
         }
+    }
+
+    /// The loop's next turn, `delay` away, binds the list.
+    func untilLive(_ rig: WorkspacesChannelLostTests.Rig, in delay: Duration, _ what: String) async throws {
+        try await turns(rig, [delay])
         try await lost.eventually(what) { rig.phase == .live && rig.session.workspaces.daemon != nil }
     }
 
@@ -83,14 +94,14 @@ import Testing
 
         // Well past the bounded rebind (about 30 s): it keeps opening the channel, with backoff.
         let opened = rig.dialer.daemonOpens
-        try await lost.pass(rig, through: [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), .seconds(30), .seconds(30)])
+        try await lost.eventually("Retry's bind to end") { rig.session.workspacesLoadsInFlight == 0 }
+        try await turns(rig, [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), .seconds(30), .seconds(30)])
         #expect(rig.dialer.daemonOpens == opened + 7, "one bind per turn: \(rig.dialer.daemonOpens - opened)")
         #expect(rig.session.workspacesRefusalRetry != nil, "never gives up while the link is up")
 
         // cmux on the Mac is back: the next try binds, and the words go.
         rig.dialer.refusesDaemon = false
-        try await lost.pass(rig, through: [.seconds(30)])
-        try await lost.eventually("the list once cmux answers") { rig.phase == .live }
+        try await untilLive(rig, in: .seconds(30), "the list once cmux answers")
         #expect(rig.store.workspacesRefusalNow("m1") == nil)
         #expect(rig.session.workspacesRefusalRetry == nil)
         #expect(rig.store.macLinkStatus["m1"] == "Connected")
@@ -121,11 +132,12 @@ import Testing
         let opened = rig.dialer.daemonOpens(on: next)
 
         // The new link's loop binds again by itself.
-        try await lost.pass(rig, through: [.seconds(1), .seconds(2)])
-        #expect(rig.dialer.daemonOpens(on: next) >= opened + 1, "the new link's loop never bound")
+        try await lost.eventually("the dial step's bind to end") { rig.session.workspacesLoadsInFlight == 0 }
+        try await turns(rig, [.seconds(1), .seconds(2)])
+        #expect(rig.dialer.daemonOpens(on: next) == opened + 2, "one bind per turn on the new link")
 
         rig.dialer.refusesDaemon = false
-        try await untilLive(rig, "the list on the new link once cmux answers")
+        try await untilLive(rig, in: .seconds(4), "the list on the new link once cmux answers")
         #expect(rig.session.currentLink === next)
         #expect(rig.store.workspacesRefusalNow("m1") == nil)
         #expect(rig.store.macWorkspacesRefusal["m1"] == nil)
@@ -151,13 +163,13 @@ import Testing
         #expect(rig.store.macLinkStatus["m1"] == MacWorkspacesRefusal.notAnswering.statusLine)
 
         // Past the rebind's whole schedule: one bind per loop turn, and the loop never gives up.
-        try await lost.pass(rig, through: [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), .seconds(30)])
+        try await turns(rig, [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), .seconds(30)])
         #expect(rig.dialer.daemonOpens == opened + 7, "one bind per turn: \(rig.dialer.daemonOpens - opened)")
         #expect(rig.session.workspacesRebind == nil, "a rebind ran beside the loop")
         #expect(rig.session.workspacesRefusalRetry != nil)
 
         rig.dialer.refusesDaemon = false
-        try await untilLive(rig, "the list bound by the loop, with no Retry")
+        try await untilLive(rig, in: .seconds(30), "the list bound by the loop, with no Retry")
         #expect(rig.store.workspacesRefusalNow("m1") == nil)
         #expect(rig.session.workspacesRefusalRetry == nil)
         #expect(rig.store.macLinkStatus["m1"] == "Connected")
@@ -176,7 +188,7 @@ import Testing
         let kept = rig.session.link.dialGeneration
         rig.session.link.send(.probeFailed(generation: kept, reason: "probe timed out"))
         let opened = rig.dialer.daemonOpens(on: link)
-        try await lost.pass(rig, through: [.seconds(1), .seconds(2), .seconds(4)])
+        try await turns(rig, [.seconds(1), .seconds(2), .seconds(4)], binds: false)
         #expect(rig.session.currentLink === link, "the link was replaced")
         #expect(rig.dialer.daemonOpens(on: link) == opened, "a turn bound on a link that was down")
         #expect(rig.session.workspacesRefusalRetry != nil, "the loop gave up while the link was down")
@@ -184,11 +196,9 @@ import Testing
         rig.dialer.refusesDaemon = false
         rig.dialer.silent = false
         rig.session.link.send(.standbyAlive(generation: kept, path: .direct, rttMillis: 9))
-        // Its backoff starts over: the next bind is 1 s away, not the 8 s it was waiting for.
-        try await lost.pass(rig, through: [.seconds(1)])
-        try await lost.eventually("the loop's bind on the link that came back, 1 s after it") {
-            rig.phase == .live && rig.session.workspaces.daemon != nil
-        }
+        // Its backoff starts over: the next bind is 1 s away, not the 8 s it was waiting for (no sleeper is due
+        // 1 s from now unless the loop was woken).
+        try await untilLive(rig, in: .seconds(1), "the loop's bind on the link that came back, 1 s after it")
         #expect(rig.session.currentLink === link)
         #expect(rig.dialer.daemonOpens(on: link) == opened + 1)
         #expect(rig.store.workspacesRefusalNow("m1") == nil)
