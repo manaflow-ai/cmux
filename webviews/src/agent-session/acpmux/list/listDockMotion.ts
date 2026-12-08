@@ -34,6 +34,7 @@ import {
   type FieldGrowthEvent,
   growthPendingIn,
   growthTranslate,
+  shiftTranslate,
 } from "../composer/fieldGrowthEvent";
 import { pageLanes } from "../schedule";
 import { TRAY_GHOST } from "../subagents/trayMotionModel";
@@ -82,7 +83,9 @@ export function watchDockMotion(
   /// The rows' move with the field.
   let rise: Animation | undefined;
   /// The rise the reader's wheel holds, and its timer and listener.
-  let held: { move: Animation; timer: ReturnType<typeof setTimeout> | undefined } | undefined;
+  /// `over`: a rise held before its room was taken (`deferred`), whose room went under it since; played
+  /// on, it goes on laid over by that much, so it lands on the room as an undeferred rise does.
+  let held: { move: Animation; timer: ReturnType<typeof setTimeout> | undefined; over?: number } | undefined;
   /// How far the thread is drawn from its layout, in px (the moves on it, composed).
   const drawnY = (rows: HTMLElement) => {
     const value = getComputedStyle(rows).translate;
@@ -97,7 +100,14 @@ export function watchDockMotion(
     clearTimeout(hold.timer);
     view.removeEventListener("scroll", scrolled);
     if (rise !== hold.move) return;
-    if (home) return hold.move.play();
+    if (home) {
+      const effect = hold.move.effect;
+      if (hold.over !== undefined && riseKeys && effect instanceof KeyframeEffect) {
+        effect.setKeyframes(shiftTranslate(riseKeys, hold.over));
+        effect.updateTiming({ fill: "none" });
+      }
+      return hold.move.play();
+    }
     const rows = thread();
     const before = rows ? drawnY(rows) : 0;
     hold.move.cancel();
@@ -120,8 +130,11 @@ export function watchDockMotion(
   const wheeled = (event: WheelEvent) => {
     if (!list || event.deltaY >= 0 || event.ctrlKey) return;
     if (held) return quietSoon();
-    // The room first: a held rise is one whose room is taken, so what it drew can go into the offset.
-    takeRoom();
+    // A rise whose room waits for the field (`deferred`) is held as drawn: taking the room now would
+    // redraw the rows' move in the wheel's frame. Its room goes under it once the field lands, the view
+    // off the latest row (`takeRoom`). Else the room first: a held rise is one whose room is taken, so
+    // what it drew can go into the offset.
+    if (!(deferred && rise?.playState === "running")) takeRoom();
     const move = rise;
     if (!move || move.playState !== "running") return;
     // A pause alone takes at the next frame, a frame of the rise later than the rows are drawn: the
@@ -195,6 +208,8 @@ export function watchDockMotion(
   /// The rise's keyframes from `start` px to `end` px on the growth's curve.
   const riseFrames = (detail: FieldGrowthDetail, start: number, end: number): Keyframe[] =>
     (detail.progress ?? [0, 1]).map((value) => ({ translate: `0 ${start + (end - start) * value}px` }));
+  /// The keyframes `rise` plays, so a room taken mid-growth replays them laid over (`takeRoom`).
+  let riseKeys: Keyframe[] | undefined;
   const playRise = (rows: HTMLElement, detail: FieldGrowthDetail, frames: Keyframe[], fill: FillMode) => {
     const move = rows.animate(frames, {
       duration: detail.duration,
@@ -204,6 +219,7 @@ export function watchDockMotion(
     });
     if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
     rise = move;
+    riseKeys = frames;
     move.addEventListener("finish", () => {
       if (rise !== move) return;
       if (!deferred) {
@@ -228,11 +244,31 @@ export function watchDockMotion(
     deferred = undefined;
     const rows = thread();
     if (!rows) return measure(toGrow());
+    if (held && rise === held.move) {
+      // The reader holds the rise up in the chat: the room goes in under the rows, which stay where drawn.
+      measure(toGrow());
+      held.over = growing.detail.to - growing.from;
+      return;
+    }
     const top = drawnAt(rows);
     const before = top();
-    rise?.cancel();
-    rise = undefined;
+    const riding = rise;
+    const keys = riseKeys;
+    // The room is taken under the rise as drawn, so what the render moved is the room's alone.
     measure(toGrow());
+    if (riding && rise === riding && keys && riding.playState === "running" && growth) {
+      // Mid-growth (a wheel, a resize): the same rise on the same clock, laid over by the room, draws
+      // the rows where they were in this frame and goes on with the field, so the wheel's hold pauses
+      // rows that never jumped.
+      const delta = before - top();
+      riding.cancel();
+      playRise(rows, growing.detail, shiftTranslate(keys, delta), "none");
+      return;
+    }
+    if (rise === riding) {
+      riding?.cancel();
+      rise = undefined;
+    }
     const delta = before - top();
     if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
     if (growth && growth.field.getAnimations().length > 0) {

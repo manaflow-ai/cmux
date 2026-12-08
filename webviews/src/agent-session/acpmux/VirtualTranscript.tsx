@@ -122,6 +122,7 @@ import {
   FIELD_GROWTH_EVENT,
   type FieldGrowthDetail,
   growthTranslate,
+  shiftTranslate,
   type FieldGrowthEvent,
   growthPendingIn,
 } from "./composer/fieldGrowthEvent";
@@ -2033,6 +2034,8 @@ function TranscriptView({
     /// The rise's keyframes from `start` px to `end` px on the growth's curve.
     const riseFrames = (detail: FieldGrowthDetail, start: number, end: number): Keyframe[] =>
       (detail.progress ?? [0, 1]).map((value) => ({ translate: `0 ${start + (end - start) * value}px` }));
+    /// The keyframes the rise plays, so a room taken mid-growth replays them laid over (`takeRoom`).
+    let riseKeys: Keyframe[] | undefined;
     const playRise = (rows: HTMLElement, detail: FieldGrowthDetail, frames: Keyframe[], fill: FillMode) => {
       const move = rows.animate(frames, {
         duration: detail.duration,
@@ -2042,6 +2045,7 @@ function TranscriptView({
       });
       if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
       rowsMove = move;
+      riseKeys = frames;
       move.addEventListener("finish", () => {
         if (rowsMove !== move) return;
         if (!deferred) {
@@ -2063,9 +2067,21 @@ function TranscriptView({
       const rows = thread.current;
       if (!rows) return take();
       const before = rows.getBoundingClientRect().top;
-      rowsMove?.cancel();
-      rowsMove = undefined;
+      const riding = rowsMove;
+      const keys = riseKeys;
+      // The room is taken under the rise as drawn, so what the render moved is the room's alone.
       take();
+      if (riding && rowsMove === riding && keys && riding.playState === "running" && growth) {
+        // Mid-growth (a wheel, a resize): the same rise on the same clock, laid over by the room, draws the rows where they were in this frame and goes on with the field.
+        const delta = before - rows.getBoundingClientRect().top;
+        riding.cancel();
+        playRise(rows, growing.detail, shiftTranslate(keys, delta), "none");
+        return;
+      }
+      if (rowsMove === riding) {
+        riding?.cancel();
+        rowsMove = undefined;
+      }
       const delta = before - rows.getBoundingClientRect().top;
       if (Math.abs(delta) < 0.5) return;
       if (growth && growth.field.getAnimations().length > 0) {

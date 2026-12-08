@@ -77,7 +77,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
   /// observers (a probe resized in each frame's callbacks, as composer-smooth-grow.test.ts reads).
   const sampler = ({ COMPOSER_MD_FIELD }: { COMPOSER_MD_FIELD: string }) => {
     const w = window as unknown as {
-      __sel: { frames: Frame[]; costs: unknown; start(): void; stop(): void };
+      __sel: { frames: Frame[]; costs: unknown; marks: Record<string, number>; start(): void; stop(): void };
     };
     // A scroller's thumb is drawn while it overflows with ink up: the stylesheet's ink (none at rest
     // under the app's fade, full while marked scrolling) or the fade's script-stepped one, both read
@@ -461,19 +461,15 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       fieldMarksSet: marks.field,
       viewScrollEvents: marks.viewScrolls,
       fieldScrollEvents: marks.fieldScrolls,
-      viewScrollHeights: [...new Set(frames.map((frame) => frame.viewScrollHeight))].length,
+      viewScrollHeights: new Set(frames.map((frame) => frame.viewScrollHeight)).size,
       // The thumb jumps: a frame where the followed transcript is off its end (the thumb drawn short of
       // the bottom), and the thumb's length changing from frame to frame.
       viewOffEndFrames: frames.filter(
         (frame) => frame.viewScrollHeight - frame.viewScrollTop - frame.viewClientHeight > 0.5,
       ).length,
-      viewThumbLengths: [
-        ...new Set(
-          frames.map(
-            (frame) => Math.round((frame.viewClientHeight ** 2 / Math.max(1, frame.viewScrollHeight)) * 2) / 2,
-          ),
-        ),
-      ].length,
+      viewThumbLengths: new Set(
+        frames.map((frame) => Math.round((frame.viewClientHeight ** 2 / Math.max(1, frame.viewScrollHeight)) * 2) / 2),
+      ).size,
       framesRead: frames.length,
     };
     console.log(`SHIFT-ENTER-LOAD ${JSON.stringify(result)}`);

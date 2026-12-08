@@ -56,3 +56,12 @@ export function growthTranslate(detail: FieldGrowthDetail, delta: number): Keyfr
   const progress = detail.progress ?? [0, 1];
   return progress.map((value) => ({ translate: `0 ${delta * (1 - value)}px` }));
 }
+
+/// `frames` (translate keyframes, as `growthTranslate` makes) moved by `by` px each: a move replayed on
+/// the same clock this far over draws where the first did, laid out `by` px higher.
+export function shiftTranslate(frames: readonly Keyframe[], by: number): Keyframe[] {
+  return frames.map((frame) => {
+    const y = Number.parseFloat(String(frame.translate ?? "0 0").split(" ")[1] ?? "") || 0;
+    return { ...frame, translate: `0 ${y + by}px` };
+  });
+}
