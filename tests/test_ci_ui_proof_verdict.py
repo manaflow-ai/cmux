@@ -809,16 +809,17 @@ python3() {
 }
 """
         nonvisual = "webviews/scripts/intro-walk.mjs"
-        for touched, failure, eligible in (
-            (nonvisual, "", False),
-            ("webviews/src/pane.tsx", "", True),
-            ("", "", True),
-            (nonvisual, "diff", True),
-            (nonvisual, "classifier", True),
+        for touched, failure, merged, eligible in (
+            (nonvisual, "", False, False),
+            ("webviews/src/pane.tsx", "", False, True),
+            ("", "", False, True),
+            (nonvisual, "diff", False, True),
+            (nonvisual, "classifier", False, True),
+            (nonvisual, "", True, True),
         ):
-            with self.subTest(touched=touched, failure=failure), tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(touched=touched, failure=failure, merged=merged), tempfile.TemporaryDirectory() as tmp:
                 output = Path(tmp) / "output"
-                env = dict(os.environ, BASE_REF="feat-cmux-next", PR="7", HEAD_SHA=HEAD, MERGED="false",
+                env = dict(os.environ, BASE_REF="feat-cmux-next", PR="7", HEAD_SHA=HEAD, MERGED=str(merged).lower(),
                            TOUCHED=touched, FAILURE=failure, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output),
                            GITHUB_STEP_SUMMARY=str(Path(tmp) / "summary"))
                 env.pop("BASH_ENV", None)
