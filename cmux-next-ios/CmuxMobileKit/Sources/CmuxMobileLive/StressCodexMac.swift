@@ -105,6 +105,7 @@ public actor StressCodexMac {
     /// The folder the recorded turns worked in: each chat's own folder takes its place.
     let recordedCwd: String
     private let speed: Double
+    private static let pageDelay = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_DELAY_MS"] ?? "") ?? 0
     /// Earlier turns a chat has when it first opens (`CMUX_MOBILE_STRESS_HISTORY`; nil: two).
     private let history: Int?
     private var stream: Stream
@@ -226,6 +227,9 @@ public actor StressCodexMac {
             ]))
             await opened(sessionID)
         case "_acpmux/events":
+            // `CMUX_MOBILE_STRESS_PAGE_DELAY_MS=N`: an older page takes that long to come, as it does
+            // from a Mac on a slow link (the transcript's top spinner, `ChatEdgeSpinners`).
+            if Self.pageDelay > 0 { try? await Task.sleep(for: .milliseconds(Self.pageDelay)) }
             let page = self.page(sessionID, params)
             reply(id, .object(["events": .array(page.events), "hasMore": .bool(page.hasMore)]))
         case "session/prompt":

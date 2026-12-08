@@ -741,6 +741,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Steady: the turns in the list, always the newest ones (a turn above them goes in once every
     /// row of it has its exact height).
     private var committedTurns: Set<String> = []
+    /// The spinners at the rows' top and bottom edges while a page is waited for (`placeEdgeSpinners`).
+    let edgeSpinners = ChatEdgeSpinners()
+    /// An edge waits for a page: the spinners are placed again as the list scrolls.
+    private var edgeWaits = false
     /// Steady: turns built but not in the list yet.
     private(set) var steadyWaitingTurns = 0
     /// Steady: turns after the last one in the list that wait for their heights (a page of newer
@@ -826,6 +830,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             guard let self, !self.surface.holdsTranscript else { return }
             self.reload()
         }
+        edgeSpinners.onDelay = { [weak self] in self?.placeEdgeSpinners() }
+        if source.pagesHistory { watchEdgeWaits() }
         collectionView.prefetchDataSource = self
         layout.followsBottom = { [weak surface] in surface?.following ?? true }
         layout.measuresSettle = { [weak self] item in self?.measureSettles(item) ?? true }
@@ -909,6 +915,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         holdFlingAtRows()
         scrollDelegate?.scrollViewDidScroll?(scrollView)
         readAheadIfNear()
+        if edgeWaits { placeEdgeSpinners() }
         steadyWarmNear()
         measureStreamIfNear()
     }
@@ -1022,6 +1029,84 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard steady != nil, source.pagesHistory, loaded, store.collapseToOldest() else { return false }
         topJump = landed
         return true
+    }
+
+    // MARK: Edge spinners
+
+    /// A page starts or stops being read (`AgentChatStore.isLoadingEarlier`, `isLoadingNewer`,
+    /// `isSeeking`): the spinners are placed again. Its own observation, so a page asked for
+    /// costs the list no reload.
+    private func watchEdgeWaits() {
+        withObservationTracking {
+            // Read whatever `placeEdgeSpinners` returns early on, so the next change is seen.
+            _ = store.isLoadingEarlier
+            _ = store.isLoadingNewer
+            _ = store.isSeeking
+            placeEdgeSpinners()
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.watchEdgeWaits() }
+        }
+    }
+
+    /// The spinner at the edge a page is waited for (`ChatEdgeSpinners`): at once for a page the
+    /// Mac reads, after `ChatEdgeSpinners.diskDelay` for one off this phone's disk or one whose
+    /// rows are being measured. Each sits in space the layout keeps already: the session line's
+    /// bottom padding (or the place kept for the line while a page waits above), the gap under
+    /// the last row, and, where the list is as long as the whole chat (`ChatListLength`) and the
+    /// reader is over the room kept for turns not held, the middle of what they see.
+    func placeEdgeSpinners() {
+        let list = collectionView
+        guard source.pagesHistory, loaded, !surface.holdsTranscript, !shownIDs.isEmpty else {
+            edgeSpinners.set(.top, wait: .none, center: nil, in: list)
+            edgeSpinners.set(.bottom, wait: .none, center: nil, in: list)
+            edgeWaits = false
+            return
+        }
+        let bounds = list.bounds
+        let inset = list.adjustedContentInset
+        let seen = CGRect(x: bounds.minX, y: bounds.minY + inset.top, width: bounds.width,
+                          height: max(0, bounds.height - inset.top - inset.bottom))
+        let before = layout.room.before
+        let rowsEnd = before + layout.rowsHeight
+        let overBefore = length != nil && seen.maxY <= before
+        let overAfter = length != nil && seen.minY >= rowsEnd && layout.room.after > 0
+
+        var top = ChatEdgeSpinners.Wait.none
+        if store.isLoadingEarlierFromMac {
+            top = .mac
+        } else if store.isLoadingEarlier || steadyWaitingTurns > 0 || (store.isSeeking && overBefore) {
+            top = .phone
+        }
+        var bottom = ChatEdgeSpinners.Wait.none
+        if (store.isLoadingNewer && !(store.isSeeking && overBefore)) || steadyWaitingBelow > 0 { bottom = .phone }
+
+        let space = ChatEdgeSpinners.space
+        var topCenter: CGPoint?
+        if top != .none {
+            if overBefore {
+                topCenter = CGPoint(x: seen.midX, y: seen.midY)
+            } else if shownIDs.first == "session-start", let lineTop = layout.top(of: "session-start"),
+                      let height = layout.height(of: "session-start"), height >= space + 8 {
+                topCenter = CGPoint(x: seen.midX, y: lineTop + height - space / 2)
+            } else if before >= space {
+                topCenter = CGPoint(x: seen.midX, y: before - space / 2)
+            }
+        }
+        var bottomCenter: CGPoint?
+        if bottom != .none {
+            if overAfter {
+                bottomCenter = CGPoint(x: seen.midX, y: seen.midY)
+            } else if layout.trailingGap >= space {
+                bottomCenter = CGPoint(x: seen.midX, y: rowsEnd - layout.trailingGap / 2)
+            }
+        }
+        // More than a screen away: nothing is drawn (and nothing turns) until the reader nears it.
+        let near = bounds.insetBy(dx: 0, dy: -bounds.height)
+        if let center = topCenter, !near.contains(center) { topCenter = nil }
+        if let center = bottomCenter, !near.contains(center) { bottomCenter = nil }
+        edgeSpinners.set(.top, wait: top, center: topCenter, in: list)
+        edgeSpinners.set(.bottom, wait: bottom, center: bottomCenter, in: list)
+        edgeWaits = top != .none || bottom != .none
     }
 
     /// Whether turns before the first one shown are still to come, for a reader who asked for
@@ -1704,6 +1789,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // A reader on their way to a far place (over the room, or held at the rows' end while page
         // after page goes in): the pages behind them go to disk.
         if length != nil, store.turns.count > 2 * AgentChatStore.windowTrigger { spillAroundReader(factor: 2) }
+        placeEdgeSpinners()
         // After the layout pass that places what this reload put in.
         if (source.pagesHistory && store.hasEarlierHistory && !store.isLoadingEarlier) || source.earlier?.canLoad() == true
             || (endsBeforeNewest && !store.isLoadingNewer) {

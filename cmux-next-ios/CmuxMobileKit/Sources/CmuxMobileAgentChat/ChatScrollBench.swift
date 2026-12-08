@@ -146,6 +146,8 @@ final class ChatScrollBench: NSObject {
         var blankFrames = 0
         var blankWorst = 0.0
         var blankAt = ""
+        /// Frames with the top or the bottom edge spinner drawn on screen (`ChatEdgeSpinners`).
+        var spinnerTop = 0, spinnerBottom = 0
         var heightJumps = 0
         var heightJumpTotal = 0.0, heightJumpWorst = 0.0
         var heightPaged = 0, heightStream = 0
@@ -1023,6 +1025,10 @@ final class ChatScrollBench: NSObject {
     /// The share of the transcript's visible band, where the content reaches, that no drawn row covers
     /// (the rows' own spacing aside: only a hole taller than ``rowGap`` counts).
     private func checkBlank(_ rows: [VisibleRow], offset: CGFloat, bandTop: CGFloat, bandBottom: CGFloat, height: CGFloat) {
+        if let list = port.list, let view = port.scrollView {
+            if let frame = list.edgeSpinners.frame(.top), frame.intersects(view.bounds) { stats.spinnerTop += 1 }
+            if let frame = list.edgeSpinners.frame(.bottom), frame.intersects(view.bounds) { stats.spinnerBottom += 1 }
+        }
         var top = max(offset + bandTop, 0), bottom = min(offset + bandBottom, height)
         // The content starts at the list's first row and ends at its last, as it does at 0 and at
         // `height` on a list as long as its rows: with room kept for turns not held
@@ -1078,6 +1084,7 @@ final class ChatScrollBench: NSObject {
                       "toTop": stats.topFollowFrames] as [String: Any],
             "resize": ["frames": stats.resizes, "worstPt": num(stats.resizeWorst, 1)] as [String: Any],
             "blank": ["frames": stats.blankFrames, "worst": num(stats.blankWorst), "at": stats.blankAt] as [String: Any],
+            "spinner": ["top": stats.spinnerTop, "bottom": stats.spinnerBottom] as [String: Any],
             "height": ["jumps": stats.heightJumps, "totalPt": num(stats.heightJumpTotal, 0), "worstPt": num(stats.heightJumpWorst, 0),
                        "paged": stats.heightPaged, "stream": stats.heightStream] as [String: Any],
             "slow": ["paged": stats.slowPaged, "working": stats.slowWorking, "held": stats.slowHeld, "asleep": stats.slowAsleep,
