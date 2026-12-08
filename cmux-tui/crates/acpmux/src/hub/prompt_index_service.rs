@@ -270,7 +270,9 @@ impl PromptIndexService {
             }
         }
 
-        let tx = leader_tx.expect("leader channel exists when not a follower");
+        let Some(tx) = leader_tx else {
+            return Err(RpcError::internal("prompt index leader channel missing"));
+        };
         // Guard removes the in-flight slot even if this future is cancelled mid-scan and shrinks
         // the map once idle so no hash buckets stay pinned.
         struct FlightGuard<'a> {
