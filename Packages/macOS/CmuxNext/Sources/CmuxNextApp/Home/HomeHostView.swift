@@ -585,9 +585,7 @@ extension HomeHostView {
             return index.flatMap(CloudMachineSecrets.index(from:)).map(CloudMachineSecrets.names(in:))
         }
         view.connections.source = .init(services.accounts.chiefConnections)
-        view.bindCloudComputers(services.registry) { [weak services] in
-            services?.machines.cloud.compactMap { $0.effectiveStatus == .destroyed ? nil : .init(id: $0.machineID, title: $0.machine.title) } ?? []
-        }
+        view.bindCloudComputers(services.registry) { [] }
     }
 
     private func followComputerControl() {

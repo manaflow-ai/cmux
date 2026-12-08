@@ -30,7 +30,6 @@ import Testing
         let io = DaemonTerminalIO(target: .init(attachment: attachment, initialSize: CellSize(cols: 80, rows: 24)), resizes: ResizeCoordinator(), visible: false,
                                   endpoint: { throw CancellationError() })
         services.cache.terminals[tab.id] = TerminalEntry(validity: "test", session: session, io: io,
-                                                         themeKey: TerminalThemeKey(machine: services.daemon.machineID, tab: tab),
                                                          store: services.daemon.store, surface: tab.surface)
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 480, height: 240), styleMask: [.borderless],
                               backing: .buffered, defer: false)
