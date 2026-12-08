@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { buildAgyTerminalReroutePayload } from "../src/agent-session/acpmux/agyTerminalReroute";
+import { inlineToken } from "../src/agent-session/acpmux/attachments";
 import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
 import { newTabScreenActions } from "../src/agent-session/acpmux/newtab/screenActions";
 
@@ -10,7 +11,7 @@ afterEach(() => {
 describe("buildAgyTerminalReroutePayload", () => {
   test("serializes prompt text, inline markdown data images, and all attachment kinds", () => {
     const payload = buildAgyTerminalReroutePayload(
-      "please inspect this\uFFFC and ![inline](data:image/png;base64,iVBORw0KGgo=)",
+      `please inspect this${inlineToken("img-1")} and ![inline](data:image/png;base64,iVBORw0KGgo=)`,
       [
         {
           id: "img-1",
