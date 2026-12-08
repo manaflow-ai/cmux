@@ -10,16 +10,19 @@ so the hedge, a signal that never gates publishing, sometimes took the Mac the b
   glaeda's start hook ("held by fast-0: ultra1-glaeda nightly-next-hedge (run 47196140840)").
 - run 47222493715: the hedge took ultra1 at +210 s; nightly-next-one queued until +687 s for cmux30.
 
-So the hedge now waits until nightly-next-one has a runner, and goes where it is not:
+The hedge waits for a diagnosed failure or a stalled phase on nightly-next-one. A successful Release compile or
+prebuilt install is already a useful verdict, so a healthy primary leaves the second Mac free. If the primary has
+a runner and needs a hedge, the hedge goes where the primary is not:
 
 1. the build's Mac is not the hedge's pick: the hedge keeps its pin (HEDGE_PIN), as before;
 2. the build took the hedge's Mac: the hedge takes the Mac the signer pick chose for the build (PICK_PIN), which
    was free when the pick ran and which the build did not take;
-3. else (no other picked Mac, the build still queued after WAIT_SECONDS because every signer is busy, the build
-   ended or was skipped, or a read failed): no hedge this run. The hedge never takes a signer the build waits for.
+3. else (no other picked Mac, no runner by WAIT_SECONDS, the build was skipped, or observation could not diagnose
+   a stall or failure): no hedge this run. The hedge never takes a signer the build waits for.
 
-Reads: this run attempt's jobs, one listing every POLL_SECONDS (about 2 reads: the build gets its runner seconds after
-the pick ends), as the job's GITHUB_TOKEN (actions: read). It reads its own run because nightly-next-one is still
+Reads: this run attempt's jobs, every 30 seconds for assignment, then every two minutes for progress. The 45-minute
+watch keeps the worst-case number of reads within the prior 10-minute, 15-second assignment wait. It reads its own run
+as the job's GITHUB_TOKEN (actions: read) because nightly-next-one is still
 running, so no needs output can carry its runner (tests/test_ci_no_github_token_own_run_reads.py lists it). A refusal
 is logged with GitHub's reason (github_refusal.describe). The script never fails its job.
 
@@ -34,6 +37,7 @@ import os
 import sys
 import time
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -45,8 +49,14 @@ from signing_runner import SIGNER_LABEL, member  # noqa: E402
 
 ONE_JOB = pick.ONE_JOB
 WAIT_SECONDS = 600
-POLL_SECONDS = 15
+ASSIGN_POLL_SECONDS = 30
+PROGRESS_POLL_SECONDS = 120
+OBSERVE_SECONDS = 45 * 60
+SETUP_STALL_SECONDS = 5 * 60
+BUILD_STALL_SECONDS = 30 * 60
 MAX_FAILED_READS = 3
+RELEASE_STEP = "Build nightly app (Release)"
+PREBUILT_STEP = "Install the prebuilt app"
 
 
 def runner_pin(pin: str) -> bool:
@@ -71,17 +81,41 @@ def place(one_host: str, pick_host: str, pick_pin: str, hedge_host: str, hedge_p
     return "", "", f"no hedge: nightly-next-one runs on {one_host} and no other picked signer Mac is free"
 
 
-def one_host(jobs: Any) -> tuple[str, bool]:
-    """(host, final): the host of this attempt's nightly-next-one once it has a runner; final when it never will."""
-    for job in (jobs or {}).get("jobs") or []:
-        if not isinstance(job, Mapping) or job.get("name") != ONE_JOB:
+def primary_job(jobs: Any) -> Mapping[str, Any]:
+    """The primary job from this attempt, or an empty row while it is being created."""
+    return next((job for job in (jobs or {}).get("jobs") or []
+                 if isinstance(job, Mapping) and job.get("name") == ONE_JOB), {})
+
+
+def primary_progress(job: Mapping[str, Any], now: datetime) -> tuple[str, str]:
+    """Return the placement decision and the primary phase that justifies it."""
+    conclusion = job.get("conclusion")
+    if job.get("status") == "completed" and conclusion in ("cancelled", "skipped"):
+        return "skip", f"nightly-next-one ended ({conclusion})"
+    steps = {step.get("name"): step for step in job.get("steps") or [] if isinstance(step, Mapping)}
+    for phase in (RELEASE_STEP, PREBUILT_STEP):
+        if steps.get(phase, {}).get("conclusion") == "success":
+            return "skip", f"nightly-next-one passed {phase}"
+    if steps.get(RELEASE_STEP, {}).get("conclusion") in ("failure", "timed_out"):
+        return "hedge", f"nightly-next-one failed {RELEASE_STEP}"
+    if job.get("status") == "completed":
+        if conclusion in ("failure", "timed_out"):
+            return "hedge", f"nightly-next-one ended {conclusion} before Release passed"
+        return "skip", f"nightly-next-one ended ({conclusion or 'unknown'})"
+    for step in reversed(tuple(steps.values())):
+        if step.get("status") != "in_progress":
             continue
-        runner = str(job.get("runner_name") or "")
-        if runner and member(runner):
-            return member(runner), True
-        if job.get("status") == "completed":
-            return "", True
-    return "", False
+        phase = step["name"]
+        limit = SETUP_STALL_SECONDS if phase == "Set up runner" else BUILD_STALL_SECONDS
+        try:
+            started = datetime.fromisoformat(str(step.get("started_at") or "").replace("Z", "+00:00"))
+            age = (now - started).total_seconds()
+        except (ValueError, TypeError):
+            break
+        if age >= limit:
+            return "hedge", f"nightly-next-one still in {phase} after {int(age)} s"
+        break
+    return "wait", ""
 
 
 def reader(token: str) -> Callable[[str], Any]:
@@ -97,24 +131,37 @@ def reader(token: str) -> Callable[[str], Any]:
 
 def wait_for_one(get: Callable[[str], Any], repo: str, run_id: str, attempt: str,
                  sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.monotonic) -> tuple[str, str]:
-    """(host, why): nightly-next-one's host, or ("", why) when it has none within WAIT_SECONDS or the reads fail."""
-    deadline = clock() + WAIT_SECONDS
+                 clock: Callable[[], float] = time.monotonic,
+                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> tuple[str, str]:
+    """(host, why): the primary host when it warrants a hedge, or ("", why) when none is needed."""
+    start = clock()
+    saw_runner = False
     failed = 0
     while True:
         try:
-            host, final = one_host(get(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"))
+            job = primary_job(get(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"))
         except Exception as error:  # noqa: BLE001 - any failed read is a no-hedge, never a red job
             failed += 1
             print(f"nightly-next hedge: read {failed} of this run's jobs failed: {describe(error)}")
             if failed >= MAX_FAILED_READS:
                 return "", f"this run's jobs could not be read ({describe(error)})"
-            host, final = "", False
-        if final:
-            return host, (f"nightly-next-one runs on {host}" if host else "nightly-next-one ended without a runner")
-        if clock() >= deadline:
-            return "", f"nightly-next-one still has no runner after {WAIT_SECONDS} s (every signer is busy)"
-        sleep(POLL_SECONDS)
+        else:
+            failed = 0
+            host = member(str(job.get("runner_name") or ""))
+            saw_runner = saw_runner or bool(host)
+            decision, reason = primary_progress(job, now())
+            if decision == "skip":
+                return "", reason
+            if decision == "hedge" and host:
+                return host, reason
+            if job.get("status") == "completed" and not host:
+                return "", "nightly-next-one ended without a runner"
+        remaining = start + (OBSERVE_SECONDS if saw_runner else WAIT_SECONDS) - clock()
+        if remaining <= 0:
+            if not saw_runner:
+                return "", f"nightly-next-one still has no runner after {WAIT_SECONDS} s (every signer is busy)"
+            return "", f"nightly-next-one showed no diagnostic stall or failure within {OBSERVE_SECONDS} s"
+        sleep(min(remaining, PROGRESS_POLL_SECONDS if saw_runner else ASSIGN_POLL_SECONDS))
 
 
 def pick_outputs(env: Mapping[str, str]) -> dict[str, str]:
@@ -134,8 +181,9 @@ def main(env: Mapping[str, str] = os.environ, get: Callable[[str], Any] | None =
         found, why = wait_for_one(get or reader(env.get("GITHUB_TOKEN", "")), env["GITHUB_REPOSITORY"],
                                   env["GITHUB_RUN_ID"], env.get("GITHUB_RUN_ATTEMPT") or "1", sleep)
         if found:
-            host, pin, why = place(found, picked.get("host", ""), picked.get("pin", ""),
-                                   picked.get("hedge_host", ""), picked.get("hedge_pin", ""))
+            host, pin, placement = place(found, picked.get("host", ""), picked.get("pin", ""),
+                                         picked.get("hedge_host", ""), picked.get("hedge_pin", ""))
+            why = f"{placement}. {why}"
         elif not why.startswith("no hedge"):
             why = f"no hedge: {why}"
     except Exception as error:  # noqa: BLE001 - the hedge is a signal; its placement never fails the run

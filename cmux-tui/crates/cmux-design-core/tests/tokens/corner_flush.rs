@@ -128,14 +128,27 @@ fn current_resolves_in_swift_order() {
 #[test]
 fn default_fits_only_the_stock_chrome() {
     let stock = DefaultFitsInputs {
-        chrome_style: "flat".into(),
+        chrome_style: "shell".into(),
         tab_bar_position: "top".into(),
         tab_bar_order: "aboveToolbar".into(),
         ..Default::default()
     };
     assert!(default_fits(&stock));
-    assert!(default_fits(&DefaultFitsInputs { chrome_style: "default".into(), ..stock.clone() }));
-    for style in ["card", "card-outlined", "flat-sidebar-line", "bare", "panes", "two-tone"] {
+    assert!(default_fits(&DefaultFitsInputs {
+        chrome_style: "connected-tab-sheet".into(),
+        ..stock.clone()
+    }));
+    for style in [
+        "flat",
+        "flat-no-border",
+        "default",
+        "card",
+        "card-outlined",
+        "flat-sidebar-line",
+        "bare",
+        "panes",
+        "two-tone",
+    ] {
         assert!(
             !default_fits(&DefaultFitsInputs { chrome_style: style.into(), ..stock.clone() }),
             "{style}"
@@ -167,9 +180,10 @@ fn default_fits_only_the_stock_chrome() {
         f(&mut i);
         assert!(!default_fits(&i));
     }
-    let ok = json!({"chromeStyle": "flat", "tabBarPosition": "top", "tabBarOrder": "aboveToolbar"});
+    let ok =
+        json!({"chromeStyle": "shell", "tabBarPosition": "top", "tabBarOrder": "aboveToolbar"});
     assert_eq!(op("corner_flush_default_fits", ok), json!(true));
-    let border = json!({"chromeStyle": "flat", "tabBarPosition": "top", "tabBarOrder": "aboveToolbar", "borderSet": true});
+    let border = json!({"chromeStyle": "shell", "tabBarPosition": "top", "tabBarOrder": "aboveToolbar", "borderSet": true});
     assert_eq!(op("corner_flush_default_fits", border), json!(false));
 }
 
