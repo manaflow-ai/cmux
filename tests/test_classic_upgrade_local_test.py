@@ -279,6 +279,7 @@ class MigrationVerificationTests(unittest.TestCase):
             public_key="PUBKEY==",
         )
         self.assertEqual(cleaned["CFBundleIdentifier"], "com.cmuxterm.app")
+        self.assertEqual(cleaned["CrProductDirName"], "com.cmuxterm.app/Chromium")
         self.assertEqual(cleaned["CFBundleShortVersionString"], "2.0.0")
         self.assertEqual(cleaned["CFBundleVersion"], "117")
         self.assertEqual(

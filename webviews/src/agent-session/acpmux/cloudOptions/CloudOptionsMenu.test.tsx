@@ -96,6 +96,7 @@ async function openMenu(
     calls.push({ method, params });
     if (noApp && method === "action.run") throw new Error("native.not_connected");
     if (method === "cloudMachine.list" && listReply !== undefined) return listReply;
+    if (method === "cloud.environment.list") return ENVIRONMENTS;
     if (method === "cloud.snapshot.list")
       return { snapshots: [{ id: "snap_1", name: "nightly", createdAt: "2026-11-30T00:00:00Z" }] };
     return {};
@@ -291,15 +292,42 @@ async function clickCapturingLinks(target: () => HTMLElement): Promise<string[]>
   return clicked;
 }
 
-test("Environment variables asks the app to open Settings > Projects & Setup", async () => {
+const ENVIRONMENTS = [
+  {
+    id: "env_default",
+    scope: "personal",
+    name: "Default",
+    is_default: true,
+    setup_script: null,
+    env_vars: [{ name: "DATABASE_URL", value: "postgres://db.internal/app" }],
+    secrets: [],
+    network: { mode: "full", package_managers: true, domains: [] },
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+    updated_by: "user_1",
+  },
+];
+
+test("Environment variables opens a panel of the start's variables, masked, beside a Vault label", async () => {
+  await openMenu();
+  await openSubmenu(translate("cloudOptions.env.title"));
+  await settle();
+  const panel = document.querySelector<HTMLElement>("[data-cloud-options-section='envQuick']")!;
+  expect(panel).not.toBeNull();
+  expect(panel.getAttribute("data-envq-environment")).toBe("env_default");
+  expect(panel.querySelector("[data-envq-vault]")?.textContent).toContain(translate("cloudOptions.envQuick.vault"));
+  const row = panel.querySelector<HTMLElement>("[data-envq-row='DATABASE_URL']")!;
+  expect(row.textContent).not.toContain("postgres://");
+});
+
+test("Open Projects & Setup asks the app to open Settings > Projects & Setup on the start's environment", async () => {
   // The app's own openSettings (action.run, on the click's gesture) opens the page, not a script-clicked link.
   const { calls } = await openMenu();
-  const envRow = document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!;
-  expect(envRow).not.toBeNull();
-  expect(envRow.getAttribute("aria-haspopup")).toBeNull();
-  const clicked = await clickCapturingLinks(() => envRow);
+  await openSubmenu(translate("cloudOptions.env.title"));
+  await settle();
+  const clicked = await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-envq-open-setup]")!);
   expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
-    { id: "openSettings", section: "projects" },
+    { id: "openSettings", section: "projects", environment: "env_default" },
   ]);
   expect(clicked).toEqual([]);
 });
@@ -314,15 +342,15 @@ test("Snapshot > Open Settings asks the app to open Settings > Cloud", async () 
   ]);
 });
 
-test("with no app, Environment variables falls back to a Settings link in the build's own scheme", async () => {
+test("with no app, Open Projects & Setup falls back to a Settings link in the build's own scheme", async () => {
   // A dev build answers only cmux-dev-<tag>://; a cmux:// link opened another installed cmux, or nothing.
   setLinkScheme("cmux-dev-envmaster");
   try {
     await openMenu(undefined, undefined, undefined, { noApp: true });
-    const clicked = await clickCapturingLinks(() =>
-      document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!,
-    );
-    expect(clicked).toEqual(["cmux-dev-envmaster://settings/projects"]);
+    await openSubmenu(translate("cloudOptions.env.title"));
+    await settle();
+    const clicked = await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-envq-open-setup]")!);
+    expect(clicked).toEqual(["cmux-dev-envmaster://settings/projects/env_default"]);
   } finally {
     setLinkScheme(undefined);
   }
@@ -442,4 +470,11 @@ test("opening the menu with the plan known reads nothing more", async () => {
   expect(calls.some((entry) => entry.method === "cloudMachine.list")).toBe(false);
   await openSubmenu(translate("cloudOptions.size"));
   expectMaxLocks();
+});
+
+test("MCP servers submenu is hidden in Cloud options while other sections stay visible", async () => {
+  await openMenu();
+  const labels = menuItems().map((el) => el.textContent ?? "");
+  expect(labels.some((text) => text.includes(translate("cloudOptions.env.title")))).toBe(true);
+  expect(labels.some((text) => text.includes(translate("cloudOptions.mcp.title")))).toBe(false);
 });

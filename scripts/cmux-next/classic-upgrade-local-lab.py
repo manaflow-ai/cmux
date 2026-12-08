@@ -883,6 +883,7 @@ def sanitize_next_info_plist(
     """Stamp a local cmux NEXT bundle as the stable app without dev LSEnvironment residue."""
     updated = dict(next_info)
     updated["CFBundleIdentifier"] = STABLE_BUNDLE_ID
+    updated["CrProductDirName"] = f"{STABLE_BUNDLE_ID}/Chromium"
     updated["CFBundleName"] = "cmux"
     updated["CFBundleDisplayName"] = "cmux"
     updated["CFBundleShortVersionString"] = next_version

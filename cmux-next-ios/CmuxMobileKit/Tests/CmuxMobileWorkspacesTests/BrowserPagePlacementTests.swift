@@ -21,12 +21,19 @@ import WebKit
         return defaults
     }
 
-    func native(_ preference: BrowserOpenDefault, readsFiles: Bool = true, saved: UserDefaults? = nil) -> NativeBrowserTabs {
-        let native = NativeBrowserTabs(defaults: saved ?? defaults())
+    /// `saved`: a database of its own, as the app's is, each change written at once (a relaunch
+    /// reads it); else a store kept for the test only.
+    func native(_ preference: BrowserOpenDefault, readsFiles: Bool = true, saved: URL? = nil) -> NativeBrowserTabs {
+        let native = saved.map { NativeBrowserTabs(disk: .database($0)) } ?? NativeBrowserTabs.unsaved()
         native.preference = { preference }
         native.seedWindow = .zero
         if readsFiles { native.readMacHTML = { _, _ in "<html><title>Report</title><h1>Report</h1></html>" } }
         return native
+    }
+
+    /// Where a test's database of browser tabs goes.
+    func file() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "browser-tabs-\(UUID().uuidString)", directoryHint: .isDirectory).appending(path: "tabs.sqlite")
     }
 
     func until(_ check: () -> Bool) async {
@@ -201,7 +208,7 @@ import WebKit
     }
 
     @Test func placementsAreRememberedAcrossLaunches() {
-        let saved = defaults()
+        let saved = file()
         let first = native(.automatic, saved: saved)
         first.listed(macID: "mac", browserTabs: [("old", URL(string: "https://example.com"))])
         first.listed(macID: "mac", browserTabs: [("old", nil), ("new", URL(string: "https://example.org"))])
@@ -232,7 +239,7 @@ import WebKit
     /// Placements saved before resource ids were kept: the next list notes them, so a restart
     /// after that still finds the tab.
     @Test func aTabPlacedBeforeResourceIDsAreKeptLearnsItsResourceID() {
-        let saved = defaults()
+        let saved = file()
         let first = native(.automatic, saved: saved)
         first.listed(macID: "mac", browserTabs: [("s4", URL(string: "https://example.com"))])
         let relaunched = native(.automatic, saved: saved)
