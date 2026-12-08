@@ -134,6 +134,10 @@ private final class BrowserEventsDemoConnection: BrowserStreamConnection, Sendab
         case "page-bg-legacy":
             // A Mac from before `background`: its `rb.page` has no such key.
             emit(Self.newsPage(background: nil))
+        case "video":
+            // A page that loaded, from a Mac from before `background`: the phone reads its first
+            // picture's top once for the color around it (verify: TopScrollEdgeUITests).
+            emit(#"{"t":"rb.page","url":"https://video.example.test/","title":"Match","loading":false,"can_go_back":false,"can_go_forward":false}"#)
         default: break
         }
     }

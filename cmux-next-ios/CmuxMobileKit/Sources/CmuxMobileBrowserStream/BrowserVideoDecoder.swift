@@ -141,10 +141,18 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
         queue.async { [self] in if let lastPixels { show(lastPixels) } }
     }
 
-    /// Reads the top of the next picture drawn (or of the picture on the layer, when one is
-    /// there and nothing newer comes) once, for `topColorSampled`.
+    /// Reads the top of the page's newest picture once, for `topColorSampled`: the one decoded
+    /// last when there is one (a page at rest sends no more frames, so waiting for the next would
+    /// wait for the person's next scroll), else the first picture drawn.
     public func sampleTopColor() {
-        queue.async { [self] in wantsTopSample = true }
+        queue.async { [self] in
+            if let pixels = heldPixels ?? lastPixels, let color = Self.topColor(of: pixels) {
+                wantsTopSample = false
+                topColorSampled(color.cgColor)
+            } else {
+                wantsTopSample = true
+            }
+        }
     }
 
     /// Drops the decoder (link gone, or the page stalled); the next keyframe

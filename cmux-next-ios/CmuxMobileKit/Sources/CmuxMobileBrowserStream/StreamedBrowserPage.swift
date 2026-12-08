@@ -446,9 +446,12 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
         didSet {
             guard pageColor != oldValue else { return }
             let color = UIColor(cgColor: pageColor ?? StreamPageFill.black)
+            held.backgroundColor = color.cgColor
+            // A page view made for a page that has its color takes it at once (a page rebuilt, a
+            // tab shown again), as `StreamPageFill` does; only a change on screen cross-fades.
+            guard window != nil, oldValue != nil else { backgroundColor = color; return }
             // motion: allow the same color cross-fade as `StreamPageFill` (nothing moves).
             UIView.animate(withDuration: StreamPageFill.crossFade) { self.backgroundColor = color }
-            held.backgroundColor = color.cgColor
         }
     }
     private var keyBar: StreamKeyBar?
