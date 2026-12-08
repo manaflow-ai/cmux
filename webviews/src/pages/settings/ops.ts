@@ -591,7 +591,16 @@ export type AccountsTeamDetails = {
   error: string | null;
   facts: Array<{ label: string; value: string }>;
   membersTitle: string;
-  members: Array<{ id: string; name: string; detail: string | null; role: string; you: string | null }>;
+  /** `avatar` is an inline `data:image/...` URL once loaded; `initials` its fallback (older hosts send neither). */
+  members: Array<{
+    id: string;
+    name: string;
+    detail: string | null;
+    role: string;
+    you: string | null;
+    avatar?: string | null;
+    initials?: string | null;
+  }>;
   /** Pending invitations; null unless admin. */
   invitationsTitle: string | null;
   invitations: Array<{ id: string; email: string; role: string; expires: string | null }> | null;
@@ -670,7 +679,15 @@ export type GitHubConnectionState = {
     canDisconnect: boolean;
     /** An active connection: Reconfigure opens its installation's GitHub page. */
     canReconfigure?: boolean;
+    /** The installation is active (not pending, suspended or failed); absent from an older host. */
+    active?: boolean;
   }>;
+  /**
+   * One row per GitHub identity (github.com and the login, any case): the App's installation and gh's
+   * login for the same account joined by the host (GitHubConnections+Identities.swift). Absent from an
+   * older host, which sends the two lists apart.
+   */
+  identities?: GitHubIdentity[];
   /** Sign In button title while signed out of cmux; null or absent otherwise. */
   signIn?: string | null;
   /** Optional personal GitHub CLI login shown below the App connection. */
@@ -678,6 +695,17 @@ export type GitHubConnectionState = {
   cliSignInDetail?: string;
   /** With `signIn`: the line under the button ("Signs in to cmux.com"). */
   signInBackend?: string | null;
+};
+
+/** One GitHub identity and what it grants: gh's login on this Mac (`cli`), the cmux GitHub App (`app`). */
+export type GitHubIdentity = {
+  /** `github.com/<login>`, lowercased. */
+  id: string;
+  login: string;
+  /** gh's active login, signed in. */
+  default: boolean;
+  cli: AccountRowWire | null;
+  app: GitHubConnectionState["connections"][number] | null;
 };
 
 /** One agent's team key: never the key, only whether set and its summary. */

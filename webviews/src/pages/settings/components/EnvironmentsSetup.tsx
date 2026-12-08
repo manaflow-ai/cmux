@@ -52,6 +52,8 @@ import { Icon } from "../icons";
 import { sectionHref } from "../router";
 import type { ConnectedGitHubRepo, SettingsState, SettingsStore, WorktreeProject } from "../store";
 import { t } from "../strings";
+import { CmuxAccountButtons } from "./CmuxAccountButtons";
+import { cmuxAccountView } from "./cmuxAccountView";
 import { GroupHeader } from "./GroupHeader";
 import { orderedEnvironments, projectSetupAccess, selectedEnvironment } from "./projectSetup";
 import { SettingsProjectIcon } from "./SettingsProjectIcon";
@@ -325,34 +327,27 @@ export function EnvironmentsSetup({ title, focus = null }: { title: string; focu
   );
 }
 
-/** Signed out: the account row's own actions (Sign In, or Open in Browser and Cancel while one runs). */
+/** Signed out: the account row's own actions (Sign In, or Open in Browser and Cancel while one runs), in its words. */
 function SignInPrompt() {
   const store = useStore();
   const cmux = useSettingsSelector(accountsOf)?.cmux;
+  const line = cmux ? (cmux.busy ? cmuxAccountView(cmux).title : cmux.note) : null;
   return (
     <div className="row" data-environments-unavailable="">
       <div className="row-main">
         <div className="row-label">
           <div className="row-title">{t("settingsPage.cloudEnvironments.unavailable")}</div>
-          {cmux?.note && <div className="row-help">{cmux.note}</div>}
+          {line && <div className="row-help">{line}</div>}
         </div>
-        <div className="row-control">
-          {cmux?.buttons
-            .filter((button) => !button.destructive)
-            .map((button) => (
-              <Button
-                key={button.id}
-                type="button"
-                className="button"
-                variant={button.id === "cmux.signIn" ? "solid" : "subtle"}
-                disabled={button.disabled || (cmux.busy && button.id === "cmux.signIn")}
-                data-account-button={button.id}
-                onClick={() => void store.runAccounts({ action: button.id })}
-              >
-                {button.title}
-              </Button>
-            ))}
-        </div>
+        {cmux && (
+          <div className="row-control">
+            <CmuxAccountButtons
+              buttons={cmux.buttons.filter((button) => !button.destructive)}
+              disabled={(button) => cmux.busy && button.id === "cmux.signIn"}
+              onRun={(id) => void store.runAccounts({ action: id })}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

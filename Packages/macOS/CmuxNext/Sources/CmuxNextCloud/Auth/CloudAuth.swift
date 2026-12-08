@@ -242,11 +242,7 @@ public final class CloudAuth {
         authDefaults = signIn.memoryOnly ? MemoryAuthKeyValueStore() : defaults
         client = Self.stackClient(configuration: configuration, tokenStore: fencedStore)
         #endif
-        let config = AuthConfig(
-            stack: CMUXAuthConfig(projectId: configuration.stackProjectID, publishableClientKey: configuration.stackPublishableClientKey),
-            magicLinkCallbackURL: configuration.authWebOrigin.appendingPathComponent("auth/callback").absoluteString,
-            apiBaseURL: configuration.apiBaseURL.absoluteString
-        )
+        let config = Self.authConfig(configuration)
         // The production client is composed above so the DEBUG capture branch
         // never constructs StackAuth's network client or touches Keychain.
         // Which launches sign in from which credentials is Rust's (``launchSignIn``); the account
@@ -400,11 +396,7 @@ public final class CloudAuth {
 
     private static func stackClient(configuration: CloudConfiguration,
                                     tokenStore: some StackAuthTokenStoreProtocol) -> any AuthClient {
-        let config = AuthConfig(
-            stack: CMUXAuthConfig(projectId: configuration.stackProjectID, publishableClientKey: configuration.stackPublishableClientKey),
-            magicLinkCallbackURL: configuration.authWebOrigin.appendingPathComponent("auth/callback").absoluteString,
-            apiBaseURL: configuration.apiBaseURL.absoluteString
-        )
+        let config = Self.authConfig(configuration)
         // A session adopted from cmux NIGHTLY, or imported from the shared item, is the other build's own: a
         // sign-out here leaves it alive on the server.
         var keepsServerSession: (@Sendable (String) async -> Bool)?

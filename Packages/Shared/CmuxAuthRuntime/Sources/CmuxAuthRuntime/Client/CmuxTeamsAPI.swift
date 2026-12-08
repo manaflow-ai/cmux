@@ -41,6 +41,40 @@ public struct CmuxTeamsAPI: Sendable {
             selectedTeamID: list.selectedTeamId)
     }
 
+    /// The user's teams with roles: ``memberships()``, or, when the origin has no list route (cmux.com
+    /// before the web deploy that adds `GET /api/teams` answers 405), each team of `teams` (the sign-in
+    /// service's list) with the role and permissions its own `GET /api/teams/:id` reports. A team whose
+    /// detail fails keeps an unknown role. A signed-out session is not retried.
+    public func memberships(
+        orEachOf teams: @Sendable () async throws -> [CMUXAuthTeam],
+        selectedTeamID: @Sendable () async -> String?
+    ) async throws -> CMUXTeamMemberships {
+        do {
+            return try await memberships()
+        } catch CMUXTeamError.signedOut {
+            throw CMUXTeamError.signedOut
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            let list = try await teams()
+            let roles = await withTaskGroup(of: (String, CMUXTeamDetail.Viewer?).self) { group in
+                for team in list {
+                    group.addTask { (team.id, try? await self.detail(teamID: team.id).viewer) }
+                }
+                var roles: [String: CMUXTeamDetail.Viewer] = [:]
+                for await (id, viewer) in group { roles[id] = viewer }
+                return roles
+            }
+            return CMUXTeamMemberships(
+                teams: list.map { team in
+                    guard let viewer = roles[team.id] else { return CMUXTeamMembership(team: team) }
+                    return CMUXTeamMembership(id: team.id, displayName: team.displayName, role: viewer.role,
+                                              permissions: viewer.permissions)
+                },
+                selectedTeamID: await selectedTeamID())
+        }
+    }
+
     /// `GET /api/teams/:id`: the team, the user's role, members, pending invitations and billing.
     public func detail(teamID: String) async throws -> CMUXTeamDetail {
         try await send("GET", ["api", "teams", teamID])

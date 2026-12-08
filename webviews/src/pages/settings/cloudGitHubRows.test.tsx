@@ -12,7 +12,7 @@ import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, ops, renderPage, rowElement, settle } = await import("./testing");
+const { changeValue, click, githubRowAction, ops, renderPage, rowElement, settle } = await import("./testing");
 const { sectionReads } = await import("./sectionQueries");
 const { settingsKeys } = await import("./queries");
 
@@ -231,9 +231,9 @@ describe("Settings > Cloud GitHub controls", () => {
     });
     const connRow = page.container.querySelector<HTMLElement>('[data-github-connection="inst-1"]')!;
     expect(connRow.textContent).toContain("manaflow-ai");
-    expect(connRow.querySelector('[data-github-method="app"]')?.textContent).toBe("GitHub App");
-    const reconfigureBtn = connRow.querySelector<HTMLButtonElement>('[data-github-action="reconfigure"]')!;
-    await act(async () => reconfigureBtn.click());
+    // The identity's grants line names the App; Reconfigure is in the row's More menu.
+    expect(connRow.querySelector("[data-github-grants]")?.textContent).toContain("GitHub App");
+    await githubRowAction(connRow, "reconfigure");
     await settle();
     expect(page.provider.accountRuns.at(-1)).toEqual({ action: "githubReconfigure", account: "inst-1" });
     page.unmount();
@@ -301,8 +301,10 @@ describe("Settings > Cloud GitHub controls", () => {
     });
 
     const card = page.container.querySelector<HTMLElement>('[data-card="github-connection"]')!;
-    expect(card.querySelector('[data-github-method="app"]')?.textContent).toBe("GitHub App");
-    expect(card.querySelector('[data-github-method="cli"]')?.textContent).toBe("GitHub CLI");
+    // One row per identity; each says inline what it grants (the App, the GitHub CLI).
+    const grants = [...card.querySelectorAll("[data-github-grants]")].map((node) => node.textContent ?? "");
+    expect(grants.some((text) => text.includes("GitHub App"))).toBe(true);
+    expect(grants.some((text) => text.includes("GitHub CLI"))).toBe(true);
     const summary = card.querySelector<HTMLElement>("[data-github-cloud-summary]")!;
     expect(summary.textContent).toContain("Cloud");
     expect(summary.textContent).toContain("GitHub App");
@@ -375,12 +377,9 @@ describe("Settings > Cloud GitHub controls", () => {
     const appRows = [...card.querySelectorAll<HTMLElement>("[data-github-connection]")];
     expect(appRows.map((row) => row.dataset.githubConnection)).toEqual(["conn_2", "conn_4"]);
 
-    // Signed-in GitHub CLI row does not repeat "GitHub CLI" in its subtitle under the GitHub CLI badge,
-    // and the add-account row below it omits the redundant intro copy.
+    // The signed-in GitHub CLI login is its own identity row, listed once, and says what it grants.
     const cliRow = card.querySelector<HTMLElement>('[data-sign-in-account="github-1"]')!;
-    expect(cliRow.querySelector(".row-help")).toBeNull();
-    const addRow = card.querySelector<HTMLElement>('[data-sign-in-add="github"]')!;
-    expect(addRow.textContent).toContain("Add another GitHub CLI account");
-    expect(addRow.textContent).not.toContain("Optional personal login for gh and git.");
+    expect(cliRow.querySelector("[data-github-grants]")?.textContent).toBe("GitHub CLI");
+    expect(card.querySelectorAll('[data-sign-in-account="github-1"]').length).toBe(1);
   });
 });

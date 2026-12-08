@@ -27,7 +27,7 @@ public final class SettingsAgentConfig: PageProvider {
     nonisolated static let timeout: Duration = .seconds(30)
 
     /// One CLI run: arguments in, exit status, stdout and stderr out.
-    public typealias Runner = @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
+    public typealias Runner = @concurrent @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
     /// Opens one existing file in the person's default app.
     public typealias Opener = @MainActor (URL) -> Void
     /// Whether a file exists (off the main thread in the app's).

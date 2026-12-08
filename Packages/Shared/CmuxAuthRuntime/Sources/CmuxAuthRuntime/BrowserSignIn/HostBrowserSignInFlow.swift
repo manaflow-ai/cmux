@@ -494,9 +494,12 @@ public final class HostBrowserSignInFlow {
             // Browser launched: keep the attempt parked so the
             // eventual cmux://auth-callback resumes it. A parked handoff that
             // never gets its callback ends after the handoff wait, not the
-            // popup's longer one.
+            // popup's longer one. A page in the app's own tab keeps the attempt's
+            // full deadline: the person is on it (a passkey, a phone, a second
+            // factor), and ending it at the handoff wait showed "did not finish"
+            // beside the page they were still signing in on.
             handedOffAttemptID = attemptID
-            scheduleAttemptTimeout(attemptID, after: browserHandoffTimeout)
+            if !opened { scheduleAttemptTimeout(attemptID, after: browserHandoffTimeout) }
         } else {
             // No browser launched, so nothing will call back.
             // End the attempt with a failure instead of parking
@@ -588,7 +591,12 @@ public final class HostBrowserSignInFlow {
             // A retryable browser failure: the UI names the browser step, and the
             // detail reads `browser_timeout` for a bug report.
             self.lastFailure = .browserSignInFailed("browser_timeout")
+            // The wait ends, not the sign-in: its page may still be open, so its state stays
+            // issued (a fresh lifetime, single use) and finishing there late still signs in
+            // and clears this failure. Cancel, sign-out and a newer attempt still revoke it.
+            let lateState = self.activeCallbackState
             self.cancelActiveAttempt()
+            if let lateState { self.issueCallbackState(lateState) }
         }
     }
 
