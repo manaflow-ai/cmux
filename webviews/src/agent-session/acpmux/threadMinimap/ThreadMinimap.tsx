@@ -667,6 +667,17 @@ function ThreadMinimapView({
     },
     [sessionId],
   );
+  useEffect(() => {
+    if (scrubJumpFrame.current !== undefined) {
+      cancelAnimationFrame(scrubJumpFrame.current);
+      scrubJumpFrame.current = undefined;
+    }
+    if (scrubJumpTimer.current !== undefined) {
+      clearTimeout(scrubJumpTimer.current);
+      scrubJumpTimer.current = undefined;
+    }
+    scrubJumpIndex.current = undefined;
+  }, [sessionId]);
   useEffect(
     () => () => {
       if (railTargetTimer.current !== undefined) clearTimeout(railTargetTimer.current);
@@ -1293,29 +1304,64 @@ function ThreadMinimapView({
             return;
           }
           pending.held = true;
-          // If loading the target page removed the tick (e.g. a withdrawn steer from an older daemon),
-          // clear `waiting.current` so a later render cannot fire a stale jump.
-          if (waiting.current === pending) {
-            const { turns: now } = live.current;
-            if (pending.backboneIndex !== undefined) {
-              const bound = now.at(pending.backboneIndex);
-              if (!bound) drop();
+          if (waiting.current !== pending) return;
+          // Resolve immediately if `load(seq)` returned `true` without triggering a new `turns`
+          // commit (e.g. v2 window already holds the seq range, or turns committed synchronously).
+          const { turns: now } = live.current;
+          if (pending.backboneIndex !== undefined) {
+            const bound = now.at(pending.backboneIndex);
+            if (bound && bound.index >= 0) {
+              waiting.current = undefined;
+              jump(pending.backboneIndex, pending.how);
               return;
             }
-            const foundHeld =
-              now.findHeld(
-                (item) =>
-                  (item.id === pending.id ||
-                    (pending.key !== undefined && item.key === pending.key) ||
-                    item.members?.includes(pending.id) === true) &&
-                  item.index >= 0,
-              ) >= 0;
-            const stillUnloaded =
-              !foundHeld &&
-              ((pending.key !== undefined && now.keyIndex(pending.key) !== undefined) ||
-                now.keyIndex(`${pending.sessionId ?? ""}#${pending.id}`) !== undefined);
-            if (!foundHeld && !stillUnloaded) drop();
+            if (now.boundIndices && now.boundIndices.length > 0) {
+              // Wait one microtask/frame for a pending React commit before falling back to nearest bound.
+              requestAnimationFrame(() => {
+                if (waiting.current !== pending || !rail.current?.isConnected || live.current.sessionId !== pending.sessionId)
+                  return;
+                const latest = live.current.turns;
+                const exact = latest.at(pending.backboneIndex!);
+                if (exact && exact.index >= 0) {
+                  waiting.current = undefined;
+                  jump(pending.backboneIndex!, pending.how);
+                  return;
+                }
+                if (latest.boundIndices && latest.boundIndices.length > 0) {
+                  let nearest = latest.boundIndices[0]!;
+                  let bestDist = Math.abs(nearest - pending.backboneIndex!);
+                  for (const candidate of latest.boundIndices) {
+                    const dist = Math.abs(candidate - pending.backboneIndex!);
+                    if (dist < bestDist) {
+                      bestDist = dist;
+                      nearest = candidate;
+                    }
+                  }
+                  waiting.current = undefined;
+                  pinRailTarget(nearest, true);
+                  jump(nearest, pending.how);
+                  return;
+                }
+                drop();
+              });
+              return;
+            }
+            if (!bound) drop();
+            return;
           }
+          const foundHeld =
+            now.findHeld(
+              (item) =>
+                (item.id === pending.id ||
+                  (pending.key !== undefined && item.key === pending.key) ||
+                  item.members?.includes(pending.id) === true) &&
+                item.index >= 0,
+            ) >= 0;
+          const stillUnloaded =
+            !foundHeld &&
+            ((pending.key !== undefined && now.keyIndex(pending.key) !== undefined) ||
+              now.keyIndex(`${pending.sessionId ?? ""}#${pending.id}`) !== undefined);
+          if (!foundHeld && !stillUnloaded) drop();
         }, drop);
         return undefined;
       }
@@ -1427,6 +1473,7 @@ function ThreadMinimapView({
             }
           }
           waiting.current = undefined;
+          pinRailTarget(nearest, true);
           if (moverNow.current) {
             jump(nearest, pending.how);
           } else {
@@ -1455,7 +1502,7 @@ function ThreadMinimapView({
       const at = findPendingIndex(live.current.turns);
       if (at >= 0) jump(at, pending.how);
     });
-  }, [turns, jump, advance, sessionId, clearRailTarget]);
+  }, [turns, jump, advance, sessionId, clearRailTarget, pinRailTarget]);
 
   // Previous/Next Turn (Ctrl-Opt-Up/Down) and Previous/Next Bookmarked Prompt (palette) are bridge commands raising these events. They work with the rail hidden too.
   useEffect(() => {
@@ -1470,6 +1517,7 @@ function ThreadMinimapView({
         pending.tick !== undefined && performance.now() < pending.until ? tickIndex(keys, pending.tick) : -1;
       const top = Math.min(layoutScrollTop(node), Math.max(0, total - node.clientHeight));
       let reading: number;
+      let startOverride: number | undefined;
       if (stepping >= 0) {
         reading = stepping;
       } else if (all.boundIndices) {
@@ -1478,11 +1526,24 @@ function ThreadMinimapView({
         if (all.boundIndices.length > 0) {
           const firstBound = all.boundIndices[0]!;
           const firstTurn = all.at(firstBound);
-          const below = filtered && firstTurn !== undefined && turnScrollTop(firstTurn, tops) > top + LANDING_OFFSET;
-          reading = below ? -1 : firstBound;
-          for (const idx of all.boundIndices) {
-            const turn = all.at(idx);
-            if (turn && turn.index >= 0 && turnScrollTop(turn, tops) <= top + 1) reading = idx;
+          const firstTop = firstTurn && firstTurn.index >= 0 ? turnScrollTop(firstTurn, tops) : undefined;
+          if (firstTop !== undefined && firstTop > top + 1) {
+            // Scrolled above the first bound turn: Next lands on `firstBound`, Previous steps to `firstBound - 1`.
+            reading = firstBound;
+            startOverride =
+              firstBound === 0 && filtered && firstTop > top + LANDING_OFFSET
+                ? by > 0
+                  ? 0
+                  : -1
+                : by > 0
+                  ? firstBound
+                  : firstBound - 1;
+          } else {
+            reading = firstBound;
+            for (const idx of all.boundIndices) {
+              const turn = all.at(idx);
+              if (turn && turn.index >= 0 && turnScrollTop(turn, tops) <= top + 1) reading = idx;
+            }
           }
         } else if (all.ownerIndex !== undefined) {
           reading = all.ownerIndex;
@@ -1491,27 +1552,42 @@ function ThreadMinimapView({
         }
       } else {
         // A filtered rail's first kept prompt can lie below the view (model.ts filterTurns): with none at or above the top, forward goes to it (-1) and back has nowhere to go. Unfiltered, that is only the chat's top.
-        const first = all.at(all.pendingCount);
-        const below = filtered && first !== undefined && first.index >= 0 && turnScrollTop(first, tops) > top + LANDING_OFFSET;
-        reading = below ? -1 : Math.max(0, all.pendingCount - 1);
-        for (let index = all.pendingCount; index < all.length; index += 1) {
-          const turn = all.at(index);
-          if (turn && turn.index >= 0 && turnScrollTop(turn, tops) <= top + 1) reading = index;
+        const firstLoaded = all.heldStart;
+        const first = all.at(firstLoaded);
+        const firstTop = first && first.index >= 0 ? turnScrollTop(first, tops) : undefined;
+        if (firstTop !== undefined && firstTop > top + 1) {
+          reading = firstLoaded;
+          startOverride =
+            firstLoaded === 0 && filtered && firstTop > top + LANDING_OFFSET
+              ? by > 0
+                ? 0
+                : -1
+              : by > 0
+                ? firstLoaded
+                : firstLoaded - 1;
+        } else {
+          reading = Math.max(0, firstLoaded - 1);
+          for (let index = firstLoaded; index < all.length; index += 1) {
+            const turn = all.at(index);
+            if (turn && turn.index >= 0 && turnScrollTop(turn, tops) <= top + 1) reading = index;
+          }
         }
       }
       const readingTurn = reading >= 0 ? all.at(reading) : undefined;
       const start =
-        reading < 0
-          ? by > 0
-            ? 0
-            : -1
-          : by > 0 ||
-              stepping >= 0 ||
-              !readingTurn ||
-              readingTurn.index < 0 ||
-              turnScrollTop(readingTurn, tops) >= top - 1
-            ? reading + by
-            : reading;
+        startOverride !== undefined
+          ? startOverride
+          : reading < 0
+            ? by > 0
+              ? 0
+              : -1
+            : by > 0 ||
+                stepping >= 0 ||
+                !readingTurn ||
+                readingTurn.index < 0 ||
+                turnScrollTop(readingTurn, tops) >= top - 1
+              ? reading + by
+              : reading;
       for (let index = start; index >= 0 && index < all.length; index += by) if (matches(index)) return index;
       return undefined;
     };
@@ -2335,6 +2411,7 @@ function ThreadMinimapView({
               // jump at 1 per frame, while unloaded ticks coalesce on a short dwell timer (and fire
               // immediately on pointerup in `endScrub`) instead of flooding RPCs every 16 ms.
               scrubJumpIndex.current = index;
+              const targetSession = live.current.sessionId;
               const targetTurn = live.current.turns.at(index);
               if (targetTurn && targetTurn.index < 0) {
                 if (scrubJumpFrame.current !== undefined) {
@@ -2346,7 +2423,7 @@ function ThreadMinimapView({
                   scrubJumpTimer.current = undefined;
                   const latest = scrubJumpIndex.current;
                   scrubJumpIndex.current = undefined;
-                  if (latest !== undefined) jump(latest, "scrub");
+                  if (latest !== undefined && live.current.sessionId === targetSession) jump(latest, "scrub");
                 }, 120);
               } else {
                 if (scrubJumpTimer.current !== undefined) {
@@ -2361,7 +2438,7 @@ function ThreadMinimapView({
                     scrubJumpFrame.current = undefined;
                     const latest = scrubJumpIndex.current;
                     scrubJumpIndex.current = undefined;
-                    if (latest !== undefined) jump(latest, "scrub");
+                    if (latest !== undefined && live.current.sessionId === targetSession) jump(latest, "scrub");
                   });
                 }
               }

@@ -416,6 +416,8 @@ fn read_seek_window_reader<R: Read>(
     let mut fold = Fold::new(fold_family, true);
     let mut turn_spans: Vec<(u64, u64, bool)> = Vec::new();
     let mut item_spans: Vec<(u64, u64, bool)> = Vec::new();
+    let mut logical_turns = 0usize;
+    let mut prev_logical_from_event: Option<bool> = None;
 
     let mut broke_on_lookahead = false;
     while pos < max_end {
@@ -428,11 +430,10 @@ fn read_seek_window_reader<R: Read>(
         pos += n as u64;
         read_bytes += n as u64;
 
-        let is_codex_event = family == TranscriptFamily::Codex
-            && memchr::memmem::find(&line, b"\"event_msg\"").is_some();
         let prev_turns = fold.turns_seen();
         let prev_items = fold.items_seen();
         fold.line(&line);
+        let is_codex_event = family == TranscriptFamily::Codex && fold.last_from_event_msg();
         let mut next_turns = fold.turns_seen();
         let next_items = fold.items_seen();
 
@@ -460,11 +461,37 @@ fn read_seek_window_reader<R: Read>(
         }
 
         let started_new = next_turns > prev_turns || next_items > prev_items;
-        let collected = next_turns.max(next_items);
-        if collected > SEEK_WINDOW_TURNS
-            || (started_new && collected > 1 && read_bytes >= SEEK_SOFT_BYTES)
+        let mut started_non_dup = false;
+        if started_new {
+            let mut is_cross_stream_dup = false;
+            if family == TranscriptFamily::Codex && next_turns > prev_turns {
+                let (_, held) = fold.held(false);
+                if held.len() >= 2 && prev_logical_from_event == Some(!is_codex_event) {
+                    let prev_t = &held[held.len() - 2];
+                    let curr_t = &held[held.len() - 1];
+                    if prev_t.prompt.trim() == curr_t.prompt.trim()
+                        && (prev_t.prompt_at.is_none()
+                            || curr_t.prompt_at.is_none()
+                            || (prev_t.prompt_at.unwrap_or(0) / 1000)
+                                .abs_diff(curr_t.prompt_at.unwrap_or(0) / 1000)
+                                <= 5)
+                    {
+                        is_cross_stream_dup = true;
+                    }
+                }
+            }
+            if !is_cross_stream_dup {
+                logical_turns += 1;
+                started_non_dup = true;
+                prev_logical_from_event = Some(is_codex_event);
+            }
+        }
+        // Only break on a genuinely new logical turn past `SEEK_WINDOW_TURNS` (never on the paired
+        // cross-stream duplicate of the last turn, which carries that turn's tools/reply).
+        if (started_non_dup && logical_turns > SEEK_WINDOW_TURNS)
+            || (started_non_dup && logical_turns > 1 && read_bytes >= SEEK_SOFT_BYTES)
         {
-            broke_on_lookahead = started_new;
+            broke_on_lookahead = true;
             break;
         }
         if read_bytes >= PAGE_MAX_BYTES {
@@ -479,11 +506,8 @@ fn read_seek_window_reader<R: Read>(
     if broke_on_lookahead && raw_turns.len() > 1 {
         raw_turns.pop();
     }
-    if raw_turns.len() > SEEK_WINDOW_TURNS {
-        raw_turns.truncate(SEEK_WINDOW_TURNS);
-    }
 
-    let mut out: Vec<SeekTurn> = Vec::with_capacity(raw_turns.len());
+    let mut out: Vec<SeekTurn> = Vec::with_capacity(raw_turns.len().min(SEEK_WINDOW_TURNS));
     let mut last_from_event: Option<bool> = None;
     for (turn, (offset, end, from_event)) in raw_turns.into_iter().zip(spans.into_iter()) {
         // Match `prompt_index_scan`: skip hidden harness-queued / auto-resume turns (except if
@@ -514,7 +538,7 @@ fn read_seek_window_reader<R: Read>(
             if !turn.harness.is_empty() {
                 prev.turn.harness.extend(turn.harness);
             }
-            if !turn.answer.is_empty() {
+            if !turn.answer.is_empty() && prev.turn.answer.trim() != turn.answer.trim() {
                 if !prev.turn.answer.is_empty() {
                     prev.turn.answer.push_str("\n\n");
                 }
@@ -522,6 +546,9 @@ fn read_seek_window_reader<R: Read>(
                 prev.turn.answer_at = turn.answer_at.or(prev.turn.answer_at);
             }
             continue;
+        }
+        if out.len() >= SEEK_WINDOW_TURNS {
+            break;
         }
         last_from_event = Some(from_event);
         out.push(SeekTurn { turn, offset, end });
