@@ -31,6 +31,10 @@ Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
   idle_wheel_fling               the main thread, one event at a time. The phased scenarios are kept beside it, each
                                  with `points_sent` against `rows_realized`: a gesture whose events AppKit dropped
                                  is an error, not a row of frames
+  stress_wheel_fling_pointer     the wheel fling with the pointer resting over the list, where a hand on a mouse has
+                                 it: before every wheel event the tracking areas under POINT get the pointer's event
+                                 at that same place (`debug.mouse` `hover`), as AppKit sends one when rows pass under
+                                 a still pointer. Against stress_wheel_fling it is the cost of hover during a scroll
   stress_burst                   the suite's sidebar burst steps (flings, jumps, short scrolls; `debug.sidebar_wheel`,
                                  many events per call, sent back to back) under the same load, with frames
   collapsed_flick                every group collapsed (`workspaceGroup.collapseAll`), then expanded again
@@ -230,10 +234,12 @@ def fling_plan() -> list:
     return plan
 
 
-def fling(times, delivered, arm, phased=True):
+def fling(times, delivered, arm, phased=True, pointer=False):
     """The plan's events, one per call. `phased`: a trackpad gesture (precise deltas, began/changed/ended). Not
     phased: wheel events (no phase, no precise deltas), which AppKit scrolls on the main thread event by event
-    (`discreteScrollWithEvent`, where the person's own sample of 2026-12-07 spent its scroll time)."""
+    (`discreteScrollWithEvent`, where the person's own sample of 2026-12-07 spent its scroll time). `pointer`: the
+    pointer rests over the list, so each event is preceded by the pointer's own event at POINT (`debug.mouse` `hover`:
+    the list's tracking area gets a mouse moved there), inside the same sixtieth of a second."""
     for deltas in fling_plan():
         for index, dy in enumerate(deltas):
             phase = "began" if index == 0 else "ended" if index == len(deltas) - 1 else "changed"
@@ -241,6 +247,10 @@ def fling(times, delivered, arm, phased=True):
             if phased:
                 params["phase"] = phase
             began = time.perf_counter()
+            if pointer:
+                hovered = arm.call("debug.mouse", {"action": "hover", "x": POINT[0], "y": POINT[1]}, timeout=60)
+                if hovered.get("error") or not hovered.get("delivered"):
+                    raise RuntimeError(f"the pointer's event reached no tracking area at {POINT}: {str(hovered)[:160]}")
             reply = arm.call("debug.mouse", params, timeout=60)
             took = time.perf_counter() - began
             times.append(round(took * 1000, 2))
@@ -254,11 +264,18 @@ def wheel_fling(times, delivered, arm):
     fling(times, delivered, arm, phased=False)
 
 
+def wheel_fling_pointer(times, delivered, arm):
+    try:
+        fling(times, delivered, arm, phased=False, pointer=True)
+    finally:
+        arm.call("debug.mouse", {"action": "leave"}, timeout=60)  # the pointer off the window again
+
+
 FLING_POINTS = sum(abs(dy) for deltas in fling_plan() for dy in deltas)
 # Points the gestures of a scenario ask the list to travel; a list that realized under one row per TRAVEL_POINTS_PER_ROW
 # of them did not scroll as asked (events dropped on the way: a gesture AppKit tracks itself takes the first event of
 # a hand-delivered gesture and drops the rest), and the scenario is an error, never a measurement.
-POINTS_SENT = {"fling": FLING_POINTS, "wheel_fling": FLING_POINTS, "flick": 2 * FLICK[0] * FLICK[1] * FLICK_ROUNDS, "slow": 2 * SLOW[0] * SLOW[1]}
+POINTS_SENT = {"fling": FLING_POINTS, "wheel_fling": FLING_POINTS, "wheel_fling_pointer": FLING_POINTS, "flick": 2 * FLICK[0] * FLICK[1] * FLICK_ROUNDS, "slow": 2 * SLOW[0] * SLOW[1]}
 TRAVEL_POINTS_PER_ROW = 300.0
 
 
@@ -358,6 +375,7 @@ def run(arm) -> dict:
         try:
             time.sleep(4)  # the first turns have started
             scenario("stress_wheel_fling", wheel_fling)
+            scenario("stress_wheel_fling_pointer", wheel_fling_pointer)
             scenario("stress_fling", fling)
             scenario("stress_flick", flick)
             scenario("stress_slow", slow)
@@ -393,7 +411,7 @@ def run(arm) -> dict:
         json.dump(out, handle)
     # The report keeps the frames' strip of the headline scenarios only (two numbers per frame, a few thousand frames).
     for name, row in rows.items():
-        if name not in ("stress_wheel_fling", "idle_wheel_fling", "stress_fling"):
+        if name not in ("stress_wheel_fling", "stress_wheel_fling_pointer", "idle_wheel_fling", "stress_fling"):
             row.pop("per_frame", None)
     out["summary"] = summary(rows)
     return out

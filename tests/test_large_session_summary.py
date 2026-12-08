@@ -265,6 +265,35 @@ class ScrollLane(unittest.TestCase):
         self.assertEqual(self.lane.summary({"stress_wheel_fling": {"frames": 900, "dropped_pct": 3.0, "error": "did not scroll"}}),
                          {"stress_wheel_fling": {}})
 
+    def test_the_pointer_fling_sends_the_pointer_before_every_wheel_event_and_takes_it_away(self):
+        class Arm:
+            def __init__(self, hover):
+                self.calls, self.hover = [], hover
+
+            def call(self, method, params=None, timeout=120):
+                self.calls.append((method, dict(params or {})))
+                return self.hover if (params or {}).get("action") == "hover" else {"delivered_to": "WorkspaceRowView"}
+
+        lane, real_sleep = self.lane, self.lane.time.sleep
+        lane.time.sleep = lambda seconds: None
+        try:
+            arm, times, delivered = Arm({"delivered": 2}), [], set()
+            lane.wheel_fling_pointer(times, delivered, arm)
+            actions = [params["action"] for _, params in arm.calls]
+            events = sum(len(deltas) for deltas in lane.fling_plan())
+            self.assertEqual(actions, ["hover", "scroll"] * events + ["leave"])
+            self.assertEqual(len(times), events)  # one timed tick per wheel event: the pointer's event is inside it
+            self.assertTrue(all("phase" not in params for _, params in arm.calls))  # wheel events: no phase
+            self.assertEqual({(params["x"], params["y"]) for _, params in arm.calls if "x" in params}, {lane.POINT})
+            self.assertEqual(lane.POINTS_SENT["wheel_fling_pointer"], lane.POINTS_SENT["wheel_fling"])
+            # A pointer event no tracking area took is an error (no number), and the pointer still leaves.
+            deaf = Arm({"delivered": 0})
+            with self.assertRaises(RuntimeError):
+                lane.wheel_fling_pointer([], set(), deaf)
+            self.assertEqual([params["action"] for _, params in deaf.calls], ["hover", "leave"])
+        finally:
+            lane.time.sleep = real_sleep
+
     def test_a_window_with_no_frame_is_unmeasured_not_zero(self):
         row = self.lane.frame_metrics({"error": "unknown method"})
         self.assertIsNone(row["frames"])
