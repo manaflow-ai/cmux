@@ -273,7 +273,7 @@ fn fallback_action_params(request: &NativeSshRequest) -> Value {
     if let Some(name) = &request.name {
         args.insert("name".into(), json!(name));
     }
-    let mut params = app::action_run_params("remote.connect", app::ActionName::Id, "cli");
+    let mut params = app::action_run_params("remote.connect", app::ActionName::Any, "cli");
     params.insert("focus".into(), json!(request.focus));
     params.insert("arguments".into(), Value::Object(args));
     Value::Object(params)
