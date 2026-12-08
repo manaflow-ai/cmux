@@ -462,10 +462,12 @@ inputs = [
   "tests/test_nightly_*",
   "tests/test_cmux_tui_*",
   "tests/test_ci_recovery_runs_after_a_timeout.py",
+  "scripts/ci/nightly_golden.py",
   "scripts/ci/nightly_guard_steps.py",
   "tests/test_nightly_guard_steps.py",
 ]
 run = '''
+python3 tests/test_nightly_golden.py
 python3 tests/test_nightly_guard_steps.py
 python3 scripts/ci/nightly_guard_steps.py
 '''
@@ -564,6 +566,7 @@ inputs = [
   "tests/test_ci_linux_single_size.py",
   "tests/test_ci_no_single_size_pins.py",
   "tests/test_ci_workflow_file_size.py",
+  "scripts/ci/new_red_only.sh",
 ]
 run = '''
 # At once: each reads the whole workflow tree (about 20 s alone); one after another they took 2.5 min.
@@ -578,8 +581,16 @@ done
 python3 scripts/cmux-next/check-single-host-fallbacks.py --advisory > "$CI_TOOLS/shape-fallbacks.log" 2>&1 &
 pids+=("$!:fallbacks")
 status=0
+# A red guard runs again through new_red_only.sh, one at a time: it fails only on a red the base lacks, the same base
+# comparison python-tests-reading-changes makes, so a base red never blocks an unrelated pull request (12-08: the
+# no_shallow_dev_fetch red at base 6dc02c050769 failed every .github change's land gates).
 for p in "${pids[@]}"; do
-  if ! wait "${p%%:*}"; then status=1; echo "::error title=workflow shape guard red::${p#*:}"; cat "$CI_TOOLS/shape-${p#*:}.log"; fi
+  t="${p#*:}"
+  wait "${p%%:*}" && continue
+  if [[ "$t" == fallbacks ]]; then
+    status=1; echo "::error title=workflow shape guard red::$t"; cat "$CI_TOOLS/shape-$t.log"; continue
+  fi
+  scripts/ci/new_red_only.sh "workflow shape guard $t" -- python3 "tests/test_ci_$t.py" || status=1
 done
 exit "$status"
 '''
@@ -710,6 +721,10 @@ inputs = [
   "skills/cmux-customization/templates/**",
   "workers/device-hub/src/**",
   "docs/privacy.md",
+  # docs/privacy.md's connects table is generated from hosts.txt: an edit to either side must run the check
+  # (#75214 edited the table by hand and left feat-cmux-next red; a hosts.txt-only edit ran nothing).
+  "cmux-tui/crates/cmux-egress/hosts.txt",
+  "scripts/privacy_hosts_from_gate.py",
   "docs/network-requirements.md",
   "config/network/allowlist.json",
   "config/iroh/managed-relay-catalog.json",
@@ -898,7 +913,7 @@ tier = "push"
 needs = ["zlib"]
 timeout = 300
 title = "CEF shim C++ tests"
-about = "the CEF shim's header-only rules (downloads, password reveal, switches, local files, agent URLs, proxies, DevTools, cmux-page://, the host wire, file chooser, helper signals, Web Store), compiled and run with clang++"
+about = "the CEF shim's header-only rules (downloads, password reveal, switches, local files, agent URLs, proxies, DevTools, cmux-page://, the host wire, file chooser, helper signals, Web Store, frame identifiers), compiled and run with clang++"
 inputs = [
   "Packages/macOS/CmuxNext/CEFShim/**",
   "scripts/cmux-next/test-shim-downloads-cpp.sh",
@@ -922,6 +937,8 @@ inputs = [
   "scripts/cmux-next/test-shim-file-dialog-cpp.sh",
   "scripts/cmux-next/test-shim-helper-signals-cpp.sh",
   "scripts/cmux-next/test-shim-webstore-cpp.sh",
+  "scripts/cmux-next/test-shim-cookie-import-cpp.sh",
+  "scripts/cmux-next/test-shim-frame-identifier-cpp.sh",
   "scripts/cmux-next/lib/cxx.sh",
   "tests/test_cmux_next_shim_cpp_linux.py",
 ]
@@ -945,6 +962,8 @@ rc=0
 ./scripts/cmux-next/test-shim-file-dialog-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-helper-signals-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-webstore-cpp.sh || rc=1
+./scripts/cmux-next/test-shim-cookie-import-cpp.sh || rc=1
+./scripts/cmux-next/test-shim-frame-identifier-cpp.sh || rc=1
 exit "$rc"
 '''
 
@@ -3701,9 +3720,9 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/workflow_activity/*",
   "cmux-tui/crates/acpmux/src/hub/worktree_care/*",
   "cmux-tui/crates/acpmux/src/hypervisor/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/bwrap/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/supervisor/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/bwrap/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/supervisor/*",
   "cmux-tui/crates/acpmux/src/live_models/*",
   "cmux-tui/crates/acpmux/src/login_env/*",
   "cmux-tui/crates/acpmux/src/mcp_pool/*",
@@ -3755,6 +3774,7 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/auto_journey/*",
   "cmux-tui/crates/acpmux/tests/auto_machine/*",
   "cmux-tui/crates/acpmux/tests/auto_session/*",
+  "cmux-tui/crates/acpmux/tests/deny_tests/*",
   "cmux-tui/crates/acpmux/tests/durable_agents/*",
   "cmux-tui/crates/acpmux/tests/durable_watch_lifecycle/*",
   "cmux-tui/crates/acpmux/tests/fixtures/*",
@@ -3774,6 +3794,7 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/peer_integration/*",
   "cmux-tui/crates/acpmux/tests/request_stack/*",
   "cmux-tui/crates/acpmux/tests/sim/*",
+  "cmux-tui/crates/acpmux/tests/stand_in_tests/*",
   "cmux-tui/crates/acpmux/tests/support/*",
   "cmux-tui/crates/acpmux/tests/transfer_cli/*",
   "cmux-tui/crates/acpmux/tests/windows_daemon/*",
@@ -3840,6 +3861,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/live_auto/*",
   "cmux-tui/crates/cmux-tui-core/src/model/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/*",
+  "cmux-tui/crates/cmux-tui-core/src/mux/journal_maintenance/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/notifications/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/pending_terminals/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/personal/*",

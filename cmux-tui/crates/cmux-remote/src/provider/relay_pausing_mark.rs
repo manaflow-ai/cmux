@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 /// the pause was asked for.
 pub(super) const PAUSING_FILE: &str = "/run/cmux-pausing";
 /// How often the watcher looks at the mark.
-pub(super) const LOOK_EVERY: Duration = Duration::from_millis(250);
+pub(super) const LOOK_EVERY: Duration = Duration::from_millis(50);
 /// A mark older than this when first seen is an old pause's, not this one's.
 pub(super) const FRESH: Duration = Duration::from_secs(30);
 /// How long the watcher waits for the relay to answer each registration's pausing Ping.

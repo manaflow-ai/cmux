@@ -23,6 +23,10 @@ export type MuseumArtResult = {
 };
 
 /** A workspace's own background (null follows appearance.background). */
+/** A theme level of the active window: its space (`room`) or its workspace. A terminal has no level
+ * of its own; it takes its workspace's theme. */
+export type ThemeLevel = "room" | "workspace";
+
 export type WorkspaceBackground = { workspace: string; title: string; value: string | null; opacity?: number | null };
 
 export type ManagedInfo = { source: string; reason: string; team?: string | null };
@@ -244,14 +248,14 @@ export type HostLists = {
   browser_profiles: BrowserProfile[];
   profile_colors: Array<{ name: string; swatch: string; fill: string }>;
   /**
-   * Theme levels of the active window (`room`, `workspace`, `terminal`) with each theme; a level's
+   * Theme levels of the active window (`room`, `workspace`) with each theme; a level's
    * theme overrides appearance.theme there (P4). `config` is the Ghostty config's own theme colors,
    * sent while appearance.theme is unset (preview of "Use Ghostty Config"). App theme is
    * appearance.appTheme.
    */
   theme?: {
-    levels: string[];
-    current: Record<string, string | null>;
+    levels: ThemeLevel[];
+    current: Partial<Record<ThemeLevel, string | null>>;
     config?: GhosttyTheme | null;
     /** The Mac's own light/dark (side of a pair terminals use). The page's prefers-color-scheme
      * is its window's, set by a light or dark App Theme. */
@@ -659,6 +663,8 @@ export type GitHubConnectionState = {
   connections: Array<{
     id: string;
     account: string;
+    /** Canonical installation/account key (`github:installation:<id>`) when reported by the host. */
+    accountKey?: string | null;
     status: string;
     permissions: string[];
     canDisconnect: boolean;
@@ -857,9 +863,11 @@ export interface AccountUsage {
   /** A per-seat plan's seats. `can_manage`: the reader may add or remove one (a team admin). */
   seats?: { used: number; total: number; can_manage?: boolean } | null;
   bars: AccountUsageBar[];
-  /** Top-up credits: one balance for machine time and model usage alike. An older backend answers one wallet
-   * per kind; the page then shows their sum. */
+  /** Top-up credits for model usage (with `machine_credits`), or, on a backend with one balance, for machine time
+   * and model usage alike. An older backend answers one wallet per kind; the page then shows their sum. */
   credits: AccountCredits | AccountCreditWallet[];
+  /** Machine minutes bought apart from model usage, in vCPU-minutes; absent where the backend has one balance. */
+  machine_credits?: { minutes: number; can_buy?: boolean; expires_at?: number | null } | null;
   /** How much of the team's credits the reader may draw, where the team sets a limit per member. */
   credit_draw?: { used: number; limit: number | null } | null;
   retained: {
@@ -881,7 +889,16 @@ export interface AccountUsage {
     max_cap_usd: number;
     used_usd: number;
   };
-  packs: { id: string; price_usd: number; credits: number }[];
+  /** `kind` and `minutes`: a pack of machine minutes, where the backend sells them apart; `grants`: the credits
+   * the pack adds where that is more than the cents paid. */
+  packs: {
+    id: string;
+    price_usd: number;
+    credits: number;
+    grants?: number;
+    kind?: AccountCreditKind;
+    minutes?: number;
+  }[];
   can_grant: boolean;
 }
 
@@ -3236,6 +3253,7 @@ export function errorCode(error: WireError): ErrorCode {
 /** Only catalog actions Settings may run via `cmux.app.action.run`; the page bridge and mock refuse all others. */
 export const settingsPageActions = [
   "palette.openCmuxSettingsFile",
+  "palette.openGhosttySettings",
   "openSettings",
   "browserProfile.new",
   "server.addServer",
