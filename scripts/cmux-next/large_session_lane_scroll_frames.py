@@ -34,7 +34,15 @@ Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
   stress_wheel_fling_pointer     the wheel fling with the pointer resting over the list, where a hand on a mouse has
                                  it: before every wheel event the tracking areas under POINT get the pointer's event
                                  at that same place (`debug.mouse` `hover`), as AppKit sends one when rows pass under
-                                 a still pointer. Against stress_wheel_fling it is the cost of hover during a scroll
+                                 a still pointer. Against stress_wheel_fling it is the cost of hover during a scroll.
+                                 When it ends the pointer is taken off the list (`pointer_off`): `leave` alone moved
+                                 only the layout's pointer, the hover cards kept POINT as the pointer for the rest of
+                                 the run (the Mac's own pointer never moves), and a card that opened at a rest was
+                                 laid out again on every later scroll tick, which a person's wheel never pays (a real
+                                 wheel event dismisses the card; the lane's is handed straight to the view). Found by
+                                 the scroll-after probe, run 20261208T055428Z-54457: 20.2 % dropped with the card
+                                 against 4.0 % without, for the same flick. Every row now says whether a card showed
+                                 or was laid out inside it (`hover_card`), and one that did is flagged (`card_warning`)
   idle_flick, idle_slow,         a steady scroll down and back: 180 pt per event (10,800 pt/s) and 10 pt per event
   stress_flick, stress_slow      (600 pt/s), idle and under the same load
   stress_burst                   the suite's sidebar burst steps (flings, jumps, short scrolls; `debug.sidebar_wheel`,
@@ -76,6 +84,7 @@ from __future__ import annotations
 import json, os, statistics, subprocess, sys, threading, time
 
 POINT = (120, 400)          # window points from the top left: over the sidebar's list, as the suite's wheel calls
+OFF_LIST = (700, 400)       # over the pane, when the app names no focused pane: off every row
 EVENT_HZ = 60.0             # a trackpad's event rate
 FLICK = (240, 180.0)        # events each way, points per event: 43,200 pt in 4 s (1,500 rows of about 30 pt)
 SLOW = (300, 10.0)          # 3,000 pt in 5 s
@@ -567,7 +576,16 @@ def unpaced(name: str) -> bool:
 
 def measured(arm, name: str, body, points: float | None = None, slice_s: float | None = None) -> dict:
     """`body(times, delivered)` under the frame probe, the sidebar's counters and the stall journal. `slice_s`: the
-    window is also told per slice of that length (`slices`)."""
+    window is also told per slice of that length (`slices`). `hover_card`: whether a hover card showed before or
+    after the window (read outside it) or its window was laid out inside it; a row that carried one is flagged."""
+    card_before = cards(arm)
+    if card_before.get("showing") or card_before.get("pending_target"):
+        try:  # as a person's first wheel event dismisses it; the row still says a card was there before its window
+            arm.call("debug.hover_cards", {"dismiss": True}, timeout=60)
+            time.sleep(0.5)
+            card_before["dismissed_before_the_window"] = not cards(arm).get("showing")
+        except Exception as failure:  # noqa: BLE001
+            card_before["dismiss_error"] = f"{type(failure).__name__}: {failure}"[:160]
     arm.call("debug.sidebar_perf", {"reset": True})
     window = arm.hang_window()
     arm.call("debug.frames", {"action": "start"})
@@ -585,6 +603,11 @@ def measured(arm, name: str, body, points: float | None = None, slice_s: float |
     stalls = full_stalls(arm, window["after"])
     hangs = arm.hang_close(window)
     row = frame_metrics(stats)
+    row["hover_card"] = card = card_told(card_before, cards(arm), card_passes(stats))
+    if card["carried"]:
+        passes = (card["window_passes"] or {}).get("passes")
+        row["card_warning"] = (f"a hover card showed or was laid out in this scenario (its window: {passes} layout passes): the lane's wheel "
+                               "event does not dismiss a card as a person's does, so this row holds a cost a person does not pay")
     row["host"] = host_state()  # after the window: the Mac's load and memory as the scenario ended
     frames = row.get("frames") or 0
     counts = {key: number(counters.get(key)) for key in COUNTERS if number(counters.get(key)) is not None}
@@ -625,6 +648,7 @@ def measured(arm, name: str, body, points: float | None = None, slice_s: float |
             f"long {row.get('long_frames')} (>33 ms {row.get('very_long_frames')}) worst {row.get('worst_ms')} ms "
             f"main p95 {row.get('main_p95_ms')} ms, stalls {row.get('stalls')} ({row.get('stall_ms')} ms), "
             f"rows made/walked per frame {row.get('rows_made_per_frame')}/{row.get('rows_walked_per_frame')}"
+            + (f" CARD {json.dumps(card)[:240]}" if card["carried"] else "")
             + (f" ERROR {error}" if error else ""))
     return row
 
@@ -686,7 +710,74 @@ def wheel_fling_pointer(times, delivered, arm):
     try:
         fling(times, delivered, arm, pointer=True)
     finally:
-        arm.call("debug.mouse", {"action": "leave"}, timeout=60)  # the pointer off the window again
+        arm.call("debug.mouse", {"action": "leave"}, timeout=60)  # the layout's pointer off the window; `pointer_off` does the rest
+
+
+def cards(arm) -> dict:
+    """What the hover cards say right now (`debug.hover_cards`): whether a card shows or is about to. Told, never raised."""
+    try:
+        said = arm.call("debug.hover_cards", timeout=60) or {}
+    except Exception as failure:  # noqa: BLE001  a read beside a scenario must not lose it
+        return {"error": f"{type(failure).__name__}: {failure}"[:160]}
+    return card_state(said)
+
+
+def card_state(said: dict) -> dict:
+    """`debug.hover_cards`' reply as the lane keeps it (pure). The app answers in strings."""
+    if not isinstance(said, dict) or said.get("error") or "card_showing" not in said:
+        return {"error": str((said or {}).get("error") if isinstance(said, dict) else said)[:160] or "debug.hover_cards said nothing of a card"}
+    target = lambda key: None if str(said.get(key) or "-") == "-" else str(said.get(key))[:80]  # noqa: E731
+    return {"showing": str(said.get("card_showing")) == "true", "shown_target": target("shown_target"),
+            "pending_target": target("pending_target"), "phase": str(said.get("phase"))[:60]}
+
+
+def card_passes(stats: dict) -> dict | None:
+    """The hover card window's layout passes inside one frame probe window (`debug.frames`: `window_passes`, by window
+    role; pure). None when the app gives no passes by role: unknown, never a zero."""
+    roles = stats.get("window_passes") if isinstance(stats, dict) else None
+    if not isinstance(roles, dict):
+        return None
+    passes = frames = 0
+    for role, told in roles.items():
+        if "HoverCard" in str(role) and isinstance(told, dict):
+            passes += int(number(told.get("passes")) or 0)
+            frames += int(number(told.get("frames")) or 0)
+    return {"passes": passes, "frames": frames}
+
+
+def card_told(before: dict, after: dict, passes: dict | None) -> dict:
+    """A scenario's hover-card record (pure): the cards' state before and after its window, the card window's layout
+    passes inside it, and `carried`: True when a card showed at either end or its window was laid out, False when
+    neither, None when the app told none of it."""
+    known = [value for value in (before.get("showing"), after.get("showing")) if value is not None]
+    if passes is not None:
+        known.append(passes["passes"] > 0)
+    return {"before": before, "after": after, "window_passes": passes, "carried": any(known) if known else None}
+
+
+def pointer_off(arm) -> dict:
+    """Takes the lane's pointer off the list for the rest of the run, outside every measured window. The pointer's own
+    event at the middle of the focused pane (the list's tracking area gets its exit, and the hover cards a pointer that
+    is over no row), then `leave` (the layout's pointer out of the window), then a card that still shows or is about
+    to is dismissed as an app action dismisses one. What each step said is told; nothing here is raised."""
+    out: dict = {}
+    try:
+        moved = arm.call("debug.mouse", {"action": "hover", "pane": "focused"}, timeout=60) or {}
+        if moved.get("error"):
+            out["no_focused_pane"] = str(moved.get("error"))[:120]
+            moved = arm.call("debug.mouse", {"action": "hover", "x": OFF_LIST[0], "y": OFF_LIST[1]}, timeout=60) or {}
+        out["over_pane"] = {key: moved.get(key) for key in ("x", "y", "delivered", "crossings", "error") if key in moved}
+        out["list_got_its_exit"] = any("exited:SidebarListView" in str(c) for c in moved.get("crossings") or [])
+        arm.call("debug.mouse", {"action": "leave"}, timeout=60)
+        out["card_before_dismiss"] = before = cards(arm)
+        if before.get("showing") or before.get("pending_target"):
+            arm.call("debug.hover_cards", {"dismiss": True}, timeout=60)
+            time.sleep(0.5)  # the card's own way out
+        out["card_after"] = cards(arm)
+    except Exception as failure:  # noqa: BLE001
+        out["error"] = f"{type(failure).__name__}: {failure}"[:200]
+    arm.say(f"scroll_frames pointer off the list: {json.dumps(out)[:400]}")
+    return out
 
 
 FLING_POINTS = sum(abs(dy) for deltas in fling_plan() for dy in deltas)
@@ -897,6 +988,8 @@ def run(arm) -> dict:
                                    ("stress_flick", flick), ("stress_slow", slow), ("stress_burst", burst), ("stress_still", still)):
                     scenario(name, body)
                     rows[name]["turns_still_running"] = load.driver.poll() is None  # the chats were taking turns to its end
+                    if name == "stress_wheel_fling_pointer":
+                        out["pointer_off"] = pointer_off(arm)  # outside every window: no later row may carry its card
                 # Appended after everything compared (2026-12-08), so no compared scenario moved: the first fling's
                 # events again, late in the window, and a minute of the still, told per 15 s; the app is sampled in
                 # the minute's last slice only (the sampler stops the app for every sample: that slice says its cost).
@@ -1010,10 +1103,20 @@ def run(arm) -> dict:
 
 
 def summary(rows: dict) -> dict:
-    """The gated numbers of each scenario, flat (pure). None of a scenario with an error or one that does not apply."""
-    return {name: {} if row.get("error") or row.get("not_applicable") else
-            {key: row.get(key) for key in ("frames", "expected_frames", *GATED) if number(row.get(key)) is not None}
-            for name, row in rows.items() if isinstance(row, dict) and name != FILMED}
+    """The gated numbers of each scenario, flat (pure). None of a scenario with an error or one that does not apply.
+    `hover_card`: 1 when the scenario carried a hover card, 0 when it did not, absent when the app did not say."""
+    out = {}
+    for name, row in rows.items():
+        if not isinstance(row, dict) or name == FILMED:
+            continue
+        if row.get("error") or row.get("not_applicable"):
+            out[name] = {}
+            continue
+        out[name] = {key: row.get(key) for key in ("frames", "expected_frames", *GATED) if number(row.get(key)) is not None}
+        carried = (row.get("hover_card") or {}).get("carried")
+        if carried is not None:
+            out[name]["hover_card"] = 1 if carried else 0
+    return out
 
 
 def after_relaunch(arm, began) -> dict:

@@ -191,7 +191,7 @@ SCROLL_BLOCK = ("idle_wheel_fling", "idle_flick", "idle_slow", "stress_wheel_fli
                 "ramp2_still", "ramp2_wheel_fling", "launch_flick")
 SCROLL_SHOWN = ("frames", "expected_frames", "dropped_pct", "main_ms_per_frame", "main_p95_ms", "frame_p95_ms", "worst_ms", "stalls",
                 "stall_ms", "turns_still_running", "error", "not_applicable", "warning", "slices", "sampled_slice", "unsampled_dropped_pct",
-                "stall_owners")
+                "stall_owners", "hover_card", "card_warning")
 
 
 def scroll_block(report: dict) -> dict:
@@ -242,8 +242,8 @@ def scroll_noise(sides: list, factor: float = 1.5) -> dict:
     for side in sides:
         for metric, values in side.items():
             values = [v for v in values if number(v) is not None]
-            if ".scroll_frames." not in metric or len(values) < 3:
-                continue
+            if ".scroll_frames." not in metric or metric.endswith(".hover_card") or len(values) < 3:
+                continue  # hover_card is a flag (a scenario that carried a card is not judged), never a threshold
             mid, wide = statistics.median(values), max(values) - min(values)
             entry = seen.setdefault(metric, {"pct": 0.0, "abs": 0.0, "runs": 0, "medians": []})
             entry["abs"] = max(entry["abs"], wide)
@@ -270,7 +270,7 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
         arm, _, scenario, key = metric.split(".", 3)
         if base.get("n") and not head.get("n") and scenario in SCROLL_REQUIRED and key == "dropped_pct":
             missing.append(metric)
-        if not rule or scenario not in SCROLL_GATED or not base.get("n") or not head.get("n"):
+        if not rule or scenario not in SCROLL_GATED or key == "hover_card" or not base.get("n") or not head.get("n"):
             continue
         judged.append(metric)
         delta = head["median"] - base["median"]
@@ -278,6 +278,12 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
         if delta > allowed and head["min"] > base["max"]:
             bad.append({"metric": metric, "base": base["median"], "head": head["median"], "allowed_over_base": round(allowed, 3),
                         "delta_pct": round(delta / abs(base["median"]) * 100, 1) if base["median"] else None})
+    # A scenario that carried a hover card holds a cost a person does not pay (the lane's wheel event does not dismiss
+    # a card as a real one does): every such scenario is named, and a gated one never passes.
+    carried = sorted(f"{metric.rsplit('.', 1)[0]} ({side})" for metric in names if metric.endswith(".hover_card")
+                     for side in ("base", "head") if ((metrics[metric].get(side) or {}).get("max") or 0) > 0)
+    judged = [m for m in judged if not any(c.startswith(m.rsplit(".", 1)[0] + " ") for c in carried)]
+    bad = [b for b in bad if b["metric"] in judged]
     headline = {}
     for metric in names:
         arm, _, scenario, key = metric.split(".", 3)
@@ -285,7 +291,8 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
             headline[metric] = {s: (metrics[metric].get(s) or {}).get("median") for s in ("base", "head")}
             headline[metric]["gated"] = scenario in SCROLL_GATED and metric in rules
     return {"ran": ran, "judged": len(judged), "thresholds": len(rules), "worse": sorted(bad, key=lambda r: -(r["delta_pct"] or 0)),
-            "not_measured": missing, "headline": headline, "gated_scenarios": list(SCROLL_GATED)}
+            "not_measured": missing, "headline": headline, "gated_scenarios": list(SCROLL_GATED), "carried_card": carried,
+            "carried_card_gated": [c for c in carried if c.split(" ")[0].split(".")[2] in SCROLL_GATED]}
 
 
 HIGHER_IS_BETTER = ("steps_per_s", "turns_per_s")
@@ -348,7 +355,10 @@ def verify(summary: dict, stable: list | None, target: str | None, pr: str | Non
                        f"{first['metric']} ({first['base']:g} then {first['head']:g}, allowed {first['allowed_over_base']:g} over base)")
     if frames["not_measured"]:
         reasons.append(f"sidebar scroll frames: not measured on head ({', '.join(frames['not_measured'][:3])}); not measured never passes")
-    if frames["ran"] and not frames["judged"]:
+    if frames["carried_card_gated"]:
+        reasons.append(f"sidebar scroll frames: a hover card was laid out inside a gated scenario ({', '.join(frames['carried_card_gated'][:3])}): "
+                       "the row holds a cost a person does not pay and is not judged; not judged never passes")
+    elif frames["ran"] and not frames["judged"]:
         reasons.append("sidebar scroll frames ran and no threshold judged them (large_session_scroll_noise.json unread or empty)")
     if target and not out["target"]["moved_as_claimed"]:
         reasons.append(f"the target row {target} did not move by more than the noise" if out["target"]["found"] else f"no metric named {target}")
@@ -437,7 +447,9 @@ def scroll_section(runs: list) -> str:
         return ""
     parts = ["<h2>Sidebar scroll frames</h2><p>Every scenario of the lane per run, in the order it ran. Dropped: the share of "
              "display refreshes the main thread did not serve. The gate judges " + ", ".join(SCROLL_GATED) + "; the others are told. "
-             "A scenario after the first load window (between_ramps, ramp2) is a second ramp on an app that has been through the first.</p>"]
+             "A scenario after the first load window (between_ramps, ramp2) is a second ramp on an app that has been through the first. "
+             "A row marked as carrying a hover card had a card shown or laid out inside it, a cost a person's wheel does not pay "
+             "(a real wheel event dismisses the card): it is told and never judged.</p>"]
 
     def cell(row):
         if not row:
@@ -449,7 +461,8 @@ def scroll_section(runs: list) -> str:
         return (f"<b>{fmt(row.get('dropped_pct'))}%</b><br><small>main {fmt(row.get('main_ms_per_frame'))} ms a frame, worst {fmt(row.get('worst_ms'))} ms, "
                 f"stalls {fmt(row.get('stalls'))} ({fmt(row.get('stall_ms'))} ms)"
                 + (f"; before the sampled slice {fmt(row['unsampled_dropped_pct'])}%" if row.get("unsampled_dropped_pct") is not None else "")
-                + ("" if row.get("turns_still_running") is not False else "; the chats' turns had ended") + "</small>")
+                + ("" if row.get("turns_still_running") is not False else "; the chats' turns had ended") + "</small>"
+                + ("<br><b class='fail'>carried a hover card</b>" if row.get("card_warning") else ""))
 
     for arm in arms:
         seen = [name for r in runs for name in (r.get("scroll") or {}).get(arm, {})]

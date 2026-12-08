@@ -252,6 +252,45 @@ class ScrollFrames(unittest.TestCase):
         self.assertEqual(check["scroll_frames"]["not_measured"], ["large.scroll_frames.stress_wheel_fling.dropped_pct"])
         self.assertEqual(check["verdict"], "fail")
 
+    def test_a_hover_card_is_read_from_the_cards_and_from_its_window_s_passes(self):
+        import importlib
+        lane = importlib.import_module("large_session_lane_scroll_frames")
+        self.assertEqual(lane.card_state({"card_showing": "true", "shown_target": "workspace(1)", "pending_target": "-", "phase": "shown"}),
+                         {"showing": True, "shown_target": "workspace(1)", "pending_target": None, "phase": "shown"})
+        self.assertIn("error", lane.card_state({"error": "unknown method"}))
+        self.assertIn("error", lane.card_state({}))  # an app that says nothing of a card: unknown, never "no card"
+        self.assertIsNone(lane.card_passes({"intervals_ms": [16.7]}))
+        self.assertEqual(lane.card_passes({"window_passes": {"ShellWindow 3": {"passes": 9, "frames": 9}}}), {"passes": 0, "frames": 0})
+        self.assertEqual(lane.card_passes({"window_passes": {"HoverCardPanel 7": {"passes": 363, "frames": 300}, "HoverCardPanel 8": {"passes": 2, "frames": 2}}}),
+                         {"passes": 365, "frames": 302})
+        none, shown, unknown = {"showing": False}, {"showing": True}, {"error": "x"}
+        self.assertIs(lane.card_told(none, none, {"passes": 0, "frames": 0})["carried"], False)
+        self.assertIs(lane.card_told(none, none, {"passes": 3, "frames": 3})["carried"], True)   # opened and closed inside the window
+        self.assertIs(lane.card_told(none, shown, None)["carried"], True)
+        self.assertIs(lane.card_told(unknown, unknown, None)["carried"], None)                    # the app told nothing: unknown
+        self.assertIs(lane.card_told(unknown, unknown, {"passes": 0, "frames": 0})["carried"], False)
+        rows = {"a": {"frames": 10, "dropped_pct": 1.0, "hover_card": {"carried": True}}, "b": {"frames": 10, "dropped_pct": 1.0, "hover_card": {"carried": None}}}
+        self.assertEqual((lane.summary(rows)["a"]["hover_card"], "hover_card" in lane.summary(rows)["b"]), (1, False))
+
+    def test_a_gated_scenario_that_carried_a_hover_card_is_not_judged_and_never_passes(self):
+        runs = scroll_runs([10.0], [14.0])
+        for run in runs:
+            lane = run["report"]["arms"]["large"]["competitors"]["scroll_frames"]
+            for name in lane["summary"]:
+                lane["summary"][name]["hover_card"] = 1 if (run["side"], name) == ("head", "stress_wheel_fling") else 0
+        made = summary.summarize(runs)
+        made["launch"] = {"launch_ok": True, "crash_reports": []}
+        check = summary.verify(made, None, None, "1", scroll=self.RULES)
+        frames = check["scroll_frames"]
+        self.assertEqual(frames["carried_card_gated"], ["large.scroll_frames.stress_wheel_fling (head)"])
+        self.assertEqual([w["metric"] for w in frames["worse"]], ["large.scroll_frames.idle_wheel_fling.dropped_pct"])  # the clean one is still judged
+        self.assertEqual(check["verdict"], "fail")
+        self.assertTrue(any("hover card" in reason for reason in check["reasons"]))
+        # hover_card is a flag: the noise tool makes no threshold of it, and the gate judges no such row.
+        self.assertEqual(summary.scroll_noise([{"large.scroll_frames.stress_flick.hover_card": [0, 0, 1]}]), {})
+        clean = summary.scroll_gate(summary.summarize(scroll_runs([10.0], [12.5]))["metrics"], self.RULES)
+        self.assertEqual((clean["carried_card"], clean["carried_card_gated"]), ([], []))
+
     def test_a_check_without_the_lane_judges_no_scroll_frames(self):
         made = summary.summarize([{"side": "base", "n": 1, "report": report()}, {"side": "head", "n": 1, "report": report()}])
         gate = summary.scroll_gate(made["metrics"], self.RULES)
@@ -513,6 +552,7 @@ Binary Images:
                 self.created, self.bench_ws, self.far_ws = ["bench", "far", "a", "b"], "bench", "far"
                 self.bench = type("Bench", (), {"process": type("P", (), {"pid": 1})()})()
                 self.moves = self.collapsed = 0
+                self.card = False  # a hover card shows: opened by the pointer over a row, as the app's stays without a real wheel
 
             def say(self, text):
                 self.said.append(text)
@@ -549,14 +589,28 @@ Binary Images:
                 params = params or {}
                 self.calls.append((method, params.get("action")))
                 if method == "debug.mouse":
+                    if params.get("action") == "hover":
+                        over_pane = params.get("pane") == "focused"
+                        left = ["exited:SidebarListView"] if over_pane and self.card else []
+                        self.card = not over_pane
+                        return {"delivered": 1, "crossings": left}
+                    if params.get("action") == "leave":
+                        return {}
                     self.moves += 0 if self.collapsed else 1
                     return {"delivered_to": "WorkspaceRowView", "delivered": 1}
+                if method == "debug.hover_cards":
+                    if params.get("dismiss"):
+                        self.card = False
+                    return {"card_showing": "true" if self.card else "false", "shown_target": "workspace(1)" if self.card else "-",
+                            "pending_target": "-", "phase": "shown" if self.card else "idle"}
                 if method == "debug.sidebar_perf":
                     if params.get("reset"):
                         self.moves = 0
                     return {"scroll_realizes": self.moves, "row_configures": self.moves}
                 if method == "debug.frames":
-                    return {"refresh_ms": 16.667, "intervals_ms": [16.667] * 50 + [33.333] * 10, "main_ms": [2.0] * 60} if params.get("action") == "stop" else {}
+                    passes = {"ShellWindow 3": {"passes": 60, "frames": 60}, "HoverCardPanel 9": {"passes": 40 if self.card else 0, "frames": 40 if self.card else 0}}
+                    return ({"refresh_ms": 16.667, "intervals_ms": [16.667] * 50 + [33.333] * 10, "main_ms": [2.0] * 60, "window_passes": passes}
+                            if params.get("action") == "stop" else {})
                 if method == "debug.hangs":
                     return {"records": [{"sequence": 1, "duration_ms": 80.0, "cpu_ms": 70.0, "start_uptime_ns": 5,
                                          "frames": ["CEFTab.setContentVisible(_:) (in CmuxNextApp) (CEFTab.swift:887)"] + ["AppKit x + 1"] * 70}]}
@@ -607,13 +661,29 @@ Binary Images:
         test.assertEqual(written["scenarios"]["ramp2_wheel_fling"]["stall_owners"][0]["stalls"], 1)
         test.assertGreaterEqual(arm.named, 1)
         test.assertEqual(out["at_top_before_the_precheck"]["tries"], 1)
+        # The pointer scenario's card: that row says it carried one; the pointer then goes over the pane (the list gets
+        # its exit), and no later row carries a card or a pass of its window.
+        pointer = out["scenarios"]["stress_wheel_fling_pointer"]
+        test.assertTrue(pointer["hover_card"]["carried"])
+        test.assertEqual(pointer["hover_card"]["window_passes"], {"passes": 40, "frames": 40})
+        test.assertIn("a person does not pay", pointer["card_warning"])
+        test.assertTrue(out["pointer_off"]["list_got_its_exit"])
+        test.assertFalse(out["pointer_off"]["card_after"]["showing"])
+        for name in names:
+            if name != "stress_wheel_fling_pointer":
+                test.assertIs(out["scenarios"][name]["hover_card"]["carried"], False, name)
+                test.assertNotIn("card_warning", out["scenarios"][name], name)
+        test.assertEqual((out["summary"]["stress_wheel_fling_pointer"]["hover_card"], out["summary"]["stress_flick"]["hover_card"]), (1, 0))
+        # The cards are read outside the measured window: after the pointer scenario's frame probe has stopped.
+        left = arm.calls.index(("debug.mouse", "leave"))
+        test.assertLess(arm.calls.index(("debug.frames", "stop"), left), arm.calls.index(("debug.hover_cards", None), left))
         # The page shows the whole block, the owners and the slices of that run.
         body = report()
         body["arms"]["large"]["competitors"] = {"scroll_frames": out}
         made = summary.summarize([{"side": "head", "n": 1, "report": body}])
         text = summary.page(dict(made, launch={}))
         for word in ("Sidebar scroll frames", "stress_wheel_fling_late", "ramp2_still", "CEFTab.setContentVisible", "not applicable at this seed",
-                     "per slice", "no sampler in a test"):
+                     "per slice", "no sampler in a test", "carried a hover card"):
             test.assertIn(word, text)
 
 
