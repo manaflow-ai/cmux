@@ -112,7 +112,7 @@ final class MacFolderBrowserBarUITests: XCTestCase {
             XCTAssertFalse(terminal.isEnabled, "\(name): New Terminal waits for the listing")
             XCTAssertEqual(chat.label, Self.chatTitle, "\(name): the title shows while loading")
             XCTAssertEqual(terminal.label, Self.terminalTitle, "\(name): the title shows while loading")
-            if chat.exists, terminal.exists, let pixels = Pixels(shot, screenWidth: app.frame.width) {
+            if chat.exists, terminal.exists, let pixels = Pixels(shot, screenWidth: Self.screenWidth(shot)) {
                 let gap = Self.gapRead(pixels, chat: chat.frame, terminal: terminal.frame)
                 print("FOLDERBAR \(name) chat=\(chat.frame) terminal=\(terminal.frame) gap=\(gap.description)")
                 XCTAssertFalse(gap.shared, "\(name): the two disabled titles share one capsule (\(gap.description))")
@@ -157,15 +157,16 @@ final class MacFolderBrowserBarUITests: XCTestCase {
                        titles named: (chat: String, terminal: String) = (MacFolderBrowserBarUITests.chatTitle, MacFolderBrowserBarUITests.terminalTitle)) {
         let shot = XCUIScreen.main.screenshot()
         attach(shot.image, name)
-        let screen = app.frame
+        let screenWidth = Self.screenWidth(shot)
+        let window = Self.window(app)
         let chat = barButton(app, "folders.openAgent"), terminal = barButton(app, "folders.open")
         let items = agents ? [chat, terminal] : [terminal]
         let titles = agents ? [named.chat, named.terminal] : [named.terminal]
         let frames = items.map { $0.exists ? $0.frame : .zero }
         let band = frames.filter { !$0.isEmpty }.reduce(CGRect.null) { $0.union($1) }
         if !band.isNull {
-            attach(Self.crop(shot.image, to: CGRect(x: 0, y: band.minY - 16, width: screen.width, height: band.height + 32),
-                             screenWidth: screen.width), "\(name)-bar")
+            attach(Self.crop(shot.image, to: CGRect(x: window.minX, y: band.minY - 16, width: window.width, height: band.height + 32),
+                             screenWidth: screenWidth), "\(name)-bar")
         }
         // Any other button of the browser in the buttons' band: an overflow menu, or an item cut down.
         // Only the sheet's own buttons (the tab bar under the sheet sits at the same height), and not
@@ -176,7 +177,7 @@ final class MacFolderBrowserBarUITests: XCTestCase {
                 && !["folders.openAgent", "folders.open"].contains(other.identifier)
                 && !other.identifier.hasPrefix("folders.row.")
         }.map { "\($0.identifier)|\($0.label)|\($0.frame)" }
-        var line = "FOLDERBAR \(name) screen=\(screen)"
+        var line = "FOLDERBAR \(name) screen=\(CGRect(x: 0, y: 0, width: screenWidth, height: shot.image.size.height)) window=\(window)"
         for (item, title) in zip(items, titles) {
             line += " [\(title): exists=\(item.exists) label=\(item.exists ? item.label : "") frame=\(item.exists ? item.frame : .zero) hittable=\(item.exists && item.isHittable)]"
         }
@@ -194,8 +195,8 @@ final class MacFolderBrowserBarUITests: XCTestCase {
             let frame = item.frame
             XCTAssertGreaterThanOrEqual(frame.width, frame.height * Self.minAspect,
                                         "\(name): \(title) is cut down to a round item (\(frame.width) x \(frame.height)), its title hidden: \(line)")
-            XCTAssertGreaterThanOrEqual(frame.minX, screen.minX, "\(name): \(title) starts on screen: \(line)")
-            XCTAssertLessThanOrEqual(frame.maxX, screen.maxX, "\(name): \(title) ends on screen: \(line)")
+            XCTAssertGreaterThanOrEqual(frame.minX, window.minX, "\(name): \(title) starts in the app's window: \(line)")
+            XCTAssertLessThanOrEqual(frame.maxX, window.maxX, "\(name): \(title) ends in the app's window: \(line)")
         }
         if agents, chat.exists, terminal.exists {
             // Side by side when both titles fit, New Agent Chat first and New Terminal, the prominent
@@ -209,7 +210,7 @@ final class MacFolderBrowserBarUITests: XCTestCase {
         }
         XCTAssertTrue(others.isEmpty, "\(name): another button sits in the bar's row (an overflow menu?): \(line)")
 
-        if let pixels = Pixels(shot, screenWidth: screen.width) {
+        if let pixels = Pixels(shot, screenWidth: screenWidth) {
             var reads: [String] = []
             for (item, title) in zip(items, titles) where item.exists {
                 let read = Self.edgeRead(pixels, frame: item.frame)
@@ -405,6 +406,24 @@ final class MacFolderBrowserBarUITests: XCTestCase {
     @MainActor
     private func barButton(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         element(app, "folders.sheet").buttons[id].firstMatch
+    }
+
+    /// The whole screen's width in points, to read the screenshot by. Not `app.frame`: on an iPad
+    /// this iPhone app runs in a window of iPhone size in the middle of the screen, and the app's
+    /// frame is that window's size while the screenshot is the whole screen. The screenshot's image
+    /// carries the screen's scale, so its size is in points.
+    @MainActor
+    static func screenWidth(_ shot: XCUIScreenshot) -> CGFloat {
+        if shot.image.scale > 1 { return shot.image.size.width }
+        return XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.width
+    }
+
+    /// The app's window in screen points: the whole screen on an iPhone, the iPhone-size window in the
+    /// middle of the screen on an iPad.
+    @MainActor
+    static func window(_ app: XCUIApplication) -> CGRect {
+        let window = app.windows.firstMatch
+        return window.exists && !window.frame.isEmpty ? window.frame : app.frame
     }
 
     /// `image` cut to `rect` (points, from the top left), when the screenshot has a CGImage.
