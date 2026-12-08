@@ -267,6 +267,14 @@ class Numbers(unittest.TestCase):
         self.assertEqual((row["main_stalls"], row["main_stall_max_ms"], row["main_stall_frames"]), (1, 70.0, 4))
         self.assertNotIn("main_stalls", TOOL.analyze(trace(0, 0), take())["acts"][0])
 
+    def test_a_create_is_no_pane_act(self):
+        # create-split: the maker keys before the split change no pane, so only the split has a row.
+        made = take()
+        made["acts"][:0] = [{"kind": "create", "label": f"create {n + 1}", "chord": "ctrl+`", "sent_s": 100.0 + (10 + n) * FRAME / 1000} for n in range(3)]
+        report = TOOL.analyze(trace(0, 0), made)
+        self.assertEqual((report["failures"], [row["label"] for row in report["acts"]]), ([], ["split 1"]))
+        self.assertEqual(TOOL.case_of({"scenario": "create-split", "program": "shell", "runs": []})[1], "shell")
+
     def test_a_typed_key_is_no_pane_act(self):
         made = take()
         made["acts"].append({"kind": "type", "label": "type in zoom", "where": "zoom", "sent_s": made["acts"][0]["sent_s"] + 0.06})

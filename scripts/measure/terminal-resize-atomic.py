@@ -37,6 +37,11 @@ What it runs (one launch, each run in a workspace of its own, closed at the run'
           it has `stroke_ms` and no `reply_ms` (no own turn).
           In both a pane's rect changes in each frame of its move (the app lays it out at each tick), so each frame
           is judged as a frame of its own, and `blank_frames` says what the program showed while it had not redrawn.
+  create-split (by name only) one terminal; the maker key Ctrl-` (a new terminal tab) --creates times, --create-gap-ms
+          from key-down to key-down (a held key's repeats), each on a call of its own, then Shift-Cmd-D one gap after
+          the last. The split is the one pane act. `creates` in the report: each create's send time and how long the
+          app took to answer it, and `unanswered_at_the_split`, the creates that the app had not answered when the
+          split key went.
 The terminals that exist before the acts run --program:
   shell      the person's shell at its prompt, with about 12 lines above it (`ls`, `pwd`, a line that wraps;
              --wrapped-lines N: N numbered lines of 321 characters, for a film of the reflow);
@@ -172,6 +177,7 @@ shows in the window of the next key (it came while the motion before it ran) has
   terminal-resize-atomic.py --app APP --scenario zoom-type|zoom-stream [--repeats 5] [--settle-ms 700] --out DIR
   terminal-resize-atomic.py --app APP --scenario key-resize|divider-drag [--program altscreen] [--repaint-ms 0|40|200]
       [--repeats 5] --out DIR
+  terminal-resize-atomic.py --app APP --scenario create-split [--creates 20] [--create-gap-ms 30] --out DIR
   terminal-resize-atomic.py --app APP --stress [N] [--stress-agents 200] [--mock PATH] --scenario ... --out DIR
   terminal-resize-atomic.py --attach TAG_OR_SOCKET ...   an app that already runs (BenchApp has no attach: this is
       the socket alone; the script launches nothing, quits nothing, and closes only the workspace that it made)
@@ -190,7 +196,7 @@ same text and --compare-out the same cells as numbers.
            it, with ` stress` after its name. `column` has a row for the splits and a row for the closes of each
            case, `zoom` a row for the zooms and a row for the unzooms (by each act's `change` and label; acts
            that say neither are a row `other acts`). `zoom-type` and `zoom-stream` have one row for each case.
-           `key-resize` and `divider-drag` have one row for each program case, its acts together.
+           `key-resize`, `divider-drag` and `create-split` have one row for each program case, its acts together.
   columns  one group for each label, in the order given: runs, acts, frames, wrong-size frames
            (size_mismatch_frames) and their mean and max per act, covered frames, wrong-picture frames, lag frames
            p50 / max, wait taken (the acts with `wait_taken` of the acts whose trace has the counter, as `3/14`),
@@ -233,7 +239,10 @@ import argparse, collections, csv, importlib.util, json, os, plistlib, shutil, s
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAMS, SCENARIOS = ("shell", "eraser", "altscreen", "stream"), ("column", "zoom")
 RESIZE_SCENARIOS = ("key-resize", "divider-drag")  # two terminals side by side whose sizes change; no pane is made or closed
-MORE_SCENARIOS = ("zoom-type", "zoom-stream") + RESIZE_SCENARIOS  # asked for by name only: `all` is column and zoom
+PROGRAM_SCENARIOS = RESIZE_SCENARIOS + ("create-split",)  # the by-name scenarios that run --program, as column and zoom do
+MORE_SCENARIOS = ("zoom-type", "zoom-stream") + PROGRAM_SCENARIOS  # asked for by name only: `all` is column and zoom
+NOT_PANE_ACTS = ("type", "create")  # an act's `kind` that changes no pane: a typed key, a new tab
+CREATE_CHORD = "ctrl+`"  # create-split: the maker key (a new terminal tab in the pane)
 SPLIT_CHORD, CLOSE_CHORD = "cmd+shift+d", "cmd+w"
 GROW_CHORD, SHRINK_CHORD = "ctrl+shift+l", "ctrl+shift+h"  # key-resize: the keys of the films script's P11
 DRAG_PX, DRAG_STROKE_S = 160, 0.5  # divider-drag: how far a stroke takes the divider, and in how long
@@ -513,7 +522,7 @@ def host_state(run):
 def analyze(trace, take, ink=None):
     """The rows of the pane acts of one trace. `trace`: the app's `trace_stop` report. `take`: `acts` (each with
     `sent_s`, the script's clock at the key's send; `change`, the pane count's change that the act must make;
-    `motion_ms`, the app's span of it, or None; an act with `kind: "type"` is no pane act and has no row here),
+    `motion_ms`, the app's span of it, or None; an act with `kind: "type"` or `"create"` is no pane act and has no row here),
     `scale`, `tolerance_px`, `act_window_ms`, `program_pane`, `stalls` (the watchdog's records: `start_s`,
     `duration_ms`). `ink`: None, or a function (frame index, pane id) -> (the pixels of the pane's terminal rect that
     are not ground in the movie, the rect's pixels), or None. Returns {"acts", "stats", "failures"}.
@@ -547,7 +556,7 @@ def analyze(trace, take, ink=None):
         if isinstance(host, dict) else None
     shows = [sum(1 for p in panes.values() if p["shows"]) for panes, _, _ in states]
     t0 = float(trace.get("t0_s") or 0)
-    acts = [dict(act) for act in take.get("acts") or [] if not act.get("ignored") and act.get("kind") != "type"]
+    acts = [dict(act) for act in take.get("acts") or [] if not act.get("ignored") and act.get("kind") not in NOT_PANE_ACTS]
     keys = [(act["sent_s"] - t0) * 1000 for act in acts]
     window_cap = float(take.get("act_window_ms") or 1000)
     first_key = next((i for i, t in enumerate(times) if keys and t > keys[0] - interval), len(times))
@@ -1353,6 +1362,46 @@ class Take:
             act["stroke_ms"] = round((time.monotonic() - sent) * 1000, 1)
             time.sleep(self.opts.settle_ms / 1000)  # sleep-ok: the settle after the stroke, in the trace
 
+    def create_split(self):
+        """The maker key --creates times, --create-gap-ms from key-down to key-down, then the split key one gap after
+        the last. Each create goes on a call of its own at its time: the app answers a key's call only after it ran
+        the key, so the creates before it are still unanswered when the next one goes. Returns `creates` of the take."""
+        count, gap, before = self.opts.creates, self.opts.create_gap_ms / 1000, self.panes()[0]
+        names = CREATE_CHORD.split("+")
+        start, made, at = time.monotonic() + 0.05, [], len(self.acts)
+
+        def create(index):
+            wait_until(start + index * gap)
+            act = {"kind": "create", "label": f"create {index + 1}", "chord": CREATE_CHORD, "by": "debug.key", "sent_s": time.monotonic()}
+            made.append(act)
+            try:
+                reply = self.rpc("debug.key", {"key": names[-1], "modifiers": names[:-1]})
+            except Exception as error:  # noqa: BLE001  given to the take's own thread below, as the app's refusal is
+                reply = {"error": repr(error)}
+            reply = reply if isinstance(reply, dict) else {"error": f"debug.key: {reply}"}
+            error = reply.get("error") or (reply.get("refused_action") and f"the app did not run {reply['refused_action']}")
+            act.update(answered_s=time.monotonic(), app_said=f"{reply.get('handled_by')}: {reply.get('action')}", **({"error": str(error)[:300]} if error else {}))
+        threads = [threading.Thread(target=create, args=(index,), daemon=True) for index in range(count)]
+        for thread in threads:
+            thread.start()
+        wait_until(start + count * gap)
+        split = self.key(SPLIT_CHORD, "split after creates", 1)
+        for thread in threads:
+            thread.join(30)
+        made.sort(key=lambda act: act["sent_s"])
+        self.acts[at:at] = made
+        late = [act["label"] for act in made if act.get("answered_s", float("inf")) > split["sent_s"]]
+        for act in made:
+            act["reply_ms"] = round((act.pop("answered_s") - act["sent_s"]) * 1000, 1) if "answered_s" in act else None
+        refused = [f"{act['label']}: {act['error']}" for act in made if act.get("error")]
+        if refused:
+            raise RunFailed(f"the app refused {len(refused)} of the {count} creates: {refused[:3]}")
+        time.sleep(self.opts.settle_ms / 1000)  # sleep-ok: the settle after the split, in the trace
+        self.expect(f"the pane count after the creates and the split (it was {before})", lambda: self.panes()[0], before + 1)
+        return {"asked": count, "gap_ms": self.opts.create_gap_ms, "chord": CREATE_CHORD, "said": sorted({act.get("app_said") for act in made}),
+                "unanswered_at_the_split": len(late), "unanswered": late, "reply_ms": spread([act.get("reply_ms") for act in made]),
+                "split_after_last_create_ms": round((split["sent_s"] - made[-1]["sent_s"]) * 1000, 1) if made else None}
+
     def host_end(self, take):
         """Stops the host's watch, once, and gives the take what it saw: the samples, the wall clock and the load."""
         watch, self.watch = self.watch, None
@@ -1385,7 +1434,7 @@ class Take:
                 raise RunFailed("the new workspace has no pane")
             take["program_pane"] = first
             tab = self.start_program(first, program)
-            if self.scenario != "column":
+            if self.scenario not in ("column", "create-split"):
                 verb = opts.split_verb or ("splitRight" if self.scenario in RESIZE_SCENARIOS else "splitDown")
                 second = st.split(self.workspace, first, verb)
                 if not second:
@@ -1430,6 +1479,8 @@ class Take:
                 self.burst(SHRINK_CHORD, "shrink", opts.repeats, 0)
             elif self.scenario == "divider-drag":
                 self.divider_drag()
+            elif self.scenario == "create-split":
+                take["creates"] = self.create_split()
             else:
                 self.zoom(first, repeats=1 if self.scenario == "zoom" else opts.repeats, typed=self.scenario == "zoom-type")
             time.sleep(TAIL_S)  # sleep-ok: the still tail of the trace after the last settle
@@ -1499,7 +1550,7 @@ def measure(take, out, ffmpeg):
     # The app's `layout` span of each act, by its time: the first span that starts from 20 ms before the act's key to
     # the next key. `at_ms` is from the app's `start`, which the script's clock has within the call's time.
     acts, begun = take.get("acts") or [], (take.get("motion_start_s") or [None])[0]
-    live = [act for act in acts if not act.get("ignored") and act.get("kind") != "type"]
+    live = [act for act in acts if not act.get("ignored") and act.get("kind") not in NOT_PANE_ACTS]
     for index, act in enumerate(live):
         until = live[index + 1]["sent_s"] if index + 1 < len(live) else act["sent_s"] + 1.0
         act["motion_ms"] = next((span.get("ms") for span in take.get("spans") or []
@@ -1538,7 +1589,7 @@ def measure(take, out, ffmpeg):
                                                 or motion.get("pane_animations") is False or "panes" in (motion.get("disabled_categories") or [])):
         failures.append(f"the app animates no pane motion: {motion}")
     report = {key: take.get(key) for key in ("scenario", "program", "repaint_ms", "gap_ms", "name", "movie", "panes_before", "panes_after",
-                                             "motion", "recorder", "reduce_motion_asked")}
+                                             "motion", "recorder", "reduce_motion_asked", "creates")}
     grew = any(stat.get("terminals_grew") for stat in stats)
     at_rest = [value for stat in stats for value in stat.get("main_ms_per_frame_rest_values") or []]
     report.update(
@@ -1634,6 +1685,8 @@ def summary(report, run):
         said += f", host: no build beside it in {host.get('samples')} samples, max load {host.get('load_max')}"
     else:
         said += f", {HOST_NOT_RECORDED}"
+    if isinstance(report.get("creates"), dict):
+        said += f", creates {report['creates'].get('asked')}, unanswered at the split {report['creates'].get('unanswered_at_the_split')}"
     typing, stream = report.get("typing"), report.get("stream")
     if isinstance(typing, dict):
         for place, found in typing.get("by_place", {}).items():
@@ -1783,7 +1836,7 @@ def case_of(document):
     """The case of a report: (its place in the table, its words, its facts). The place: the program (shell, alt
     screen, eraser, stream), then the repaint ms (none last), then a stress run after the same case without it."""
     scenario, program, stress, repaint = document.get("scenario"), document.get("program"), bool(document.get("stress")), None
-    if scenario in MORE_SCENARIOS and scenario not in RESIZE_SCENARIOS:
+    if scenario in MORE_SCENARIOS and scenario not in PROGRAM_SCENARIOS:
         words, place = scenario, 0
     else:
         if program in ("eraser", "altscreen"):
@@ -1800,7 +1853,7 @@ def case_of(document):
 def pane_acts(run):
     """The rows of the pane acts of one run of a report (a run that failed has its take's acts: the typed keys and
     the keys that changed nothing are no rows)."""
-    return [row for row in run.get("acts") or [] if isinstance(row, dict) and row.get("kind") != "type" and not row.get("ignored")]
+    return [row for row in run.get("acts") or [] if isinstance(row, dict) and row.get("kind") not in NOT_PANE_ACTS and not row.get("ignored")]
 
 
 def act_kind(scenario, row):
@@ -2161,6 +2214,8 @@ def main():
     parser.add_argument("--host-sample-s", type=float, default=3, help="how often a take reads the host's load and its build processes (`host` in each run)")
     parser.add_argument("--app-env", action="append", default=[], metavar="KEY=VALUE",
                         help="one more environment value of the launched app (repeat it), in each run's facts as `app_env`; not with --stress")
+    parser.add_argument("--creates", type=int, default=20, help="create-split: how many times the maker key goes before the split")
+    parser.add_argument("--create-gap-ms", type=float, default=30, help="create-split: from one maker key to the next, and from the last to the split key")
     parser.add_argument("--program", default="shell", choices=PROGRAMS)
     parser.add_argument("--split-verb", choices=("splitDown", "splitRight"),
                         help="how the second terminal is made (not column): splitRight puts it beside the first, so a zoom changes the first one's width and its wrapped lines reflow")
