@@ -44,11 +44,11 @@ public final class DaemonParkableTerminals {
                     // agent work and a question for the person keep the workspace.
                     workspaceKept: facts.pinned || working || facts.needsAttention,
                     // A running command clears the prompt: only a shell at its prompt has one.
-                    promptSince: tab.commandSinceMs == nil ? date(tab.promptSinceMs) : nil,
+                    promptSince: tab.runningCommandSinceMs == nil ? date(tab.promptSinceMs) : nil,
                     lastOutput: date(tab.lastOutputMs),
                     programReported: !tab.programStatus.isEmpty || tab.agent != nil,
                     local: tab.remote == nil, ended: tab.dead, runsAgent: tab.agent != nil,
-                    agentResumable: resumable(tab), commandSince: date(tab.commandSinceMs))
+                    agentResumable: resumable(tab), commandSince: date(tab.runningCommandSinceMs))
             }
         }
     }
