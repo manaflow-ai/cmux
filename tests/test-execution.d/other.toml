@@ -443,6 +443,10 @@ path = "tests/test_gallery_select.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_gate_read_errors.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_generated_files_guard.py"
 lane = "linux-guard"
 
