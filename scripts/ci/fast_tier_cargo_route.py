@@ -7,7 +7,7 @@ request runs it when a changed path is
 - inside the crate folder of a cargo entry's own package (cmux-tui/crates/<dir>/ whose Cargo.toml names it);
 - a file of the workspace root that reaches every crate (WORKSPACE_ROOT_INPUTS: Cargo.toml, Cargo.lock, the
   toolchain pin, .cargo/) or the ghostty-next gitlink the core links;
-- a script entry or one of its inputs (an entry without explicit inputs uses its folder);
+- in a script entry's folder;
 - a file the job's steps or the script entries run (JOB_INPUTS, SCRIPT_INPUTS);
 - or the pull request carries the full-ci label and the change can reach the entries' inputs (graph_inputs): a
   crate the entries' packages depend on (path dependencies, transitively), a file outside those crates that their
@@ -69,8 +69,7 @@ JOB_INPUTS = (
     "scripts/ci/tests/pool-warm-target.test.sh",
     "scripts/blacksmith-testbox-source-mtimes.py",
 )
-# The perf suite reads these files and the benchmark tree. Its sibling shell fixtures have their own static checks.
-PERF_COMPLETENESS_SCRIPT = "scripts/cmux-next/tests/test_perf_completeness.py"
+# What the script entries import or read outside their own folder (test_perf_completeness.py: the perf gate).
 SCRIPT_INPUTS = ("scripts/cmux-next/perf-budgets.py", "scripts/cmux-next/perf-budgets.json", "scripts/perf-bench/")
 FORCE_LABELS = {"full-ci"}
 
@@ -78,12 +77,6 @@ FORCE_LABELS = {"full-ci"}
 def _under(path: str, prefix: str) -> bool:
     """A prefix ending in / is a folder; any other is one file (or a submodule's gitlink)."""
     return path.startswith(prefix) if prefix.endswith("/") else path == prefix
-
-
-def script_inputs(path: str) -> tuple[str, ...]:
-    # Keep the directory fallback for script entries whose reads are still implicit.
-    entry = path if path == PERF_COMPLETENESS_SCRIPT else path.rsplit("/", 1)[0] + "/"
-    return (entry, *SCRIPT_INPUTS)
 
 
 def package_dir(root: Path, workspace: str, package: str) -> str | None:
@@ -106,7 +99,7 @@ def inputs(root: Path) -> list[str] | None:
         registry = json.loads((root / REGISTRY).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    prefixes = list(JOB_INPUTS) + list(LINKED)
+    prefixes = list(JOB_INPUTS) + list(SCRIPT_INPUTS) + list(LINKED)
     for entry in registry.get("entries", []):
         path = (entry.get("path") or "").rstrip("/")
         if entry.get("kind") == "cargo" and path:
@@ -114,7 +107,7 @@ def inputs(root: Path) -> list[str] | None:
             own = package_dir(root, path, entry["package"]) if entry.get("package") else None
             prefixes.append(own or path + "/")
         elif entry.get("kind") == "script" and path:
-            prefixes.extend(script_inputs(path))
+            prefixes.append(path.rsplit("/", 1)[0] + "/")
     return prefixes
 
 
