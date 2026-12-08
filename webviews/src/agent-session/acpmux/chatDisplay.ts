@@ -186,8 +186,6 @@ export type TrayHandleSide = "left" | "middle" | "right";
 export const UNREAD_BANNER_KEY = "agentPane.display.unreadBanner";
 /// Settings > Agent Chat > Chat Minimap (Swift AgentPaneDisplaySettingsSchema has the same row).
 export const MINIMAP_KEY = "agentPane.display.minimap";
-/// The Chat Minimap's removed Full Map value (schemas/settings/source/agent-pane-display.json `aliases`).
-const RETIRED_FULL_MAP = "full";
 /// Settings > Updates > Show Feature Tips (featureTips.tsx), off unless true. Sent with the chat's keys
 /// (Swift AgentPaneDisplaySetting.followedAppPaths). Not in ChatDisplay.
 export const FEATURE_TIPS_KEY = "updates.showFeatureTips";
@@ -353,10 +351,10 @@ const family = (value: unknown): string | null => {
   return trimmed;
 };
 
-/// The Chat Minimap key's arm, or null to let the experiment decide. The key was once an on/off toggle: `true` meant the full map, and off (like no value now) left it to the experiment. The full map is removed (Leo, 2026-12-08), so `true` and a stored `full` read as the rail. Swift reads it the same (AgentPaneDisplaySettingsSchema `pageValue`), and so does the daemon (the row's `aliases`).
+/// The Chat Minimap key's arm, or null to let the experiment decide. The key was once an on/off toggle: `true` meant the full map, and off (like no value now) left it to the experiment. Swift reads it the same (AgentPaneDisplaySettingsSchema `pageValue`).
 export function resolveThreadMinimapArm(raw: unknown): ThreadMinimapArm | null {
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Values)[MINIMAP_KEY] : undefined;
-  const arm = value === true || value === RETIRED_FULL_MAP ? threadMinimapLayout.defaultArm : value;
+  const arm = value === true ? "full" : value;
   return isArm(threadMinimapLayout, arm) ? arm : null;
 }
 
