@@ -80,6 +80,8 @@ pub(crate) fn is_cheap_read(method: &str) -> bool {
             // its socket up when this goes unanswered for 15 s, so behind a huge chat's replay a
             // busy but alive daemon had every pane cut and reattach at once.
             | "_acpmux/peers"
+            // Its replacement as the probe: answered by the reader, so only the lane can hold it.
+            | method::MUX_PING
     )
 }
 
