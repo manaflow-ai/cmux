@@ -1,4 +1,4 @@
-import CmuxNextSettings
+public import CmuxNextSettings
 import Foundation
 
 /// Parsed parameters for the `remote.ssh` control socket RPC (`cmux ssh [user@]host` inside cmux NEXT).
