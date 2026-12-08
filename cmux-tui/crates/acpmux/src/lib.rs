@@ -259,6 +259,7 @@ pub mod launch_credential;
 pub mod launch_policy;
 pub mod left_on_mac;
 pub mod link_v2;
+pub(crate) mod machine_env_files;
 #[cfg(target_os = "linux")]
 pub(crate) use acpmux_sandbox::linux_sandbox;
 pub mod list_bytes;

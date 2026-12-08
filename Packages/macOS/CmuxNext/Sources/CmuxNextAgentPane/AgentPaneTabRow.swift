@@ -147,7 +147,11 @@ public import Foundation
         let zoom = max(0.25, view.page.map { CGFloat($0.pageZoom) } ?? view.webView.pageZoom)
         let row = view.model.tabRow
         let nativeRowTools = row.nativeToolsEnabled
-        let on = height > 0 && !row.keepsHeaderInCard
+        // A New Tab page's omnibar row sits between the pane's tabs and the page (``AgentPaneTopBar``): the page is
+        // never in the tab row then. The pane offers a row to every view whose tools' need fits, and an offered page
+        // cleared its background in the row's band, which showed the window's dark ground as a strip under the
+        // omnibar, in no color of the theme (Lucas 2026-12-07).
+        let on = height > 0 && !row.keepsHeaderInCard && !view.topBar.shows
         let next = (height: on ? height / zoom : 0, trailingInset: on ? max(0, trailingInset) / zoom : 0,
                     soloTab: on && !row.tabsShown,
                     accessoryRoom: on ? accessoryRoomCSS(row.accessoryRoom / zoom) : nil)

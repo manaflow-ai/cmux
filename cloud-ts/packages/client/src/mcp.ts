@@ -380,7 +380,6 @@ export const MCP_TOOLS: readonly McpTool[] = [
       ref: refProp,
       environment: str("The Cloud environment (its env_ id or name): a new machine boots from its snapshot with the repo and its dependencies in place."),
       git_token: str("A git credential for this chat's clone and its session only. Never stored."),
-      github_token: str("The caller's own GitHub token, carried for this chat only (kept in memory, never stored)."),
       title: str("The chat's name."),
       wait: bool("Wait for the turn to end and answer the reply. Default false."),
       timeout_s: timeout,
@@ -625,17 +624,17 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: "github_thread_status",
-    description: "Which GitHub credential serves a chat's repo (source: app or login), and what the chat needs when none does.",
+    description: "Which GitHub pathway serves a chat's repo (source: app or login via Mac reverse proxy), and what the chat needs when none does.",
     inputSchema: obj({ thread }, ["thread"]),
     annotations: ann("GitHub status of a chat", "read", true, true),
     run: (ops, a) => ops.githubThread(a),
   },
   {
-    name: "github_thread_login",
-    description: "Carry the caller's own GitHub token for one chat, so git and gh on its machine act as that person. Kept in memory only; clear: true forgets it.",
-    inputSchema: obj({ thread, token: str("The GitHub token to carry."), clear: bool("Forget the carried login instead. Default false.") }, ["thread"]),
-    annotations: ann("Carry a GitHub login", "write", true, true),
-    run: (ops, a) => (a.clear ? ops.githubThreadLogout(a) : ops.githubThreadLogin(a)),
+    name: "github_thread_logout",
+    description: "Disable the opt-in Mac GitHub reverse proxy for one chat and clear proxy state on its machine.",
+    inputSchema: obj({ thread }, ["thread"]),
+    annotations: ann("Disable Mac GitHub proxy", "write", true, true),
+    run: (ops, a) => ops.githubThreadLogout(a),
   },
 ];
 
