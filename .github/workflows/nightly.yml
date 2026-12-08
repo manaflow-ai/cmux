@@ -2425,8 +2425,23 @@ jobs:
 
       - name: Pause before attesting again
         if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
-        timeout-minutes: 16
-        run: sleep 900
+        # A fixed 15 min was not enough: run 47972178136 (1c88fdfdf, 12-08) was refused at 02:43Z and again at
+        # 02:58Z, inside the same rate-limit hour, and the built NIGHTLY failed. Wait for the job token's own reset
+        # instead (the rate_limit endpoint costs nothing), at least 1 min, at most 40 (the job has 90); 15 min when it is unreadable.
+        timeout-minutes: 42
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          reset="$(gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || true)"
+          if [[ "$reset" =~ ^[0-9]+$ ]]; then
+            wait_s=$(( reset - $(date +%s) + 15 ))
+            if (( wait_s < 60 )); then wait_s=60; fi
+            if (( wait_s > 2400 )); then wait_s=2400; fi
+          else
+            wait_s=900
+          fi
+          echo "Attesting again in ${wait_s}s (the token's rate limit resets at ${reset:-unknown})"
+          sleep "$wait_s"
 
       - name: Attest immutable SSH daemon assets (again)
         if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
