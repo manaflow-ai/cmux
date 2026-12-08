@@ -406,7 +406,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         services.windows.recordSaver.geometryDidChange(state)
     }
     func windowDidChangeScreen(_ notification: Notification) {
-        services.windows.recordSaver.geometryDidChange(state)
+        services.windows.recordSaver.geometryDidChange(state, moved: false)
         BackdropImageStore.shared.desktop.windowDidChange()
         if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }
     }
@@ -523,7 +523,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     /// Every frame stays on the test screen in an agent screenshot launch, whichever path sets it
     /// (`WindowPlacement.containedOnTestScreen`), and is kept as given with no display (`constrainsToScreen`).
     override func setFrame(_ frameRect: NSRect, display flag: Bool) { ResizeStepTimes.windowStep(self) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) } }
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: screen) : frameRect }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: WindowPlacementFallback.screenContaining(frameRect, fallback: screen)) : frameRect }
 
     /// The traffic lights, found once (`StandardWindowButtons`, cx-8w027.25).
     private var standardButtons = StandardWindowButtons()
