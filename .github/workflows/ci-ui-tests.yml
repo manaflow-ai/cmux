@@ -57,6 +57,8 @@ jobs:
       actions: write
       contents: read
       pull-requests: read
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Reads come from the org's route App on its own rate limit when it is
       # configured; the dispatch and cancel stay on GITHUB_TOKEN.

@@ -134,6 +134,7 @@ jobs:
       # pending-notarization resume, so a timeout restarts the whole job. Wait up
       # to 4h, inside a job limit just under Blacksmith's 6h; the thin-variant
       # step keeps a shorter wait because its helpers process alongside this one.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_HELPER_WAIT_TIMEOUT: 240m
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)

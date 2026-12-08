@@ -79,6 +79,8 @@ jobs:
     outputs:
       # An owned label (glaeda-...) or empty.
       label: ${{ steps.pool.outputs.label }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Only this repository's own code may run on an owned Mac: a `ref` that
       # is not the head of one of its branches (resolve-dispatch-ref.yml's

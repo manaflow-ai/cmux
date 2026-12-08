@@ -170,9 +170,9 @@ class BlindSpots(unittest.TestCase):
             esac
             """)
 
-    def spill_step(self, script: str, pool: str = "pool-a pool-b") -> subprocess.CompletedProcess:
+    def spill_step(self, script: str, pool: str = "pool-a pool-b", **extra_env: str) -> subprocess.CompletedProcess:
         return self.step(script, extra_env={"GH_TOKEN": "job-token", "GITHUB_REPOSITORY": "o/r",
-                                            "CI_READ_POOL_TOKENS": pool})
+                                            "CI_READ_POOL_TOKENS": pool, **extra_env})
 
     def test_a_read_on_the_job_token_spills_to_the_pool_token_with_most_left(self) -> None:
         self.spill_gh()
@@ -184,6 +184,7 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(len(named), 3, named)
         self.assertTrue(all(" spill=" in c[-1] for c in named), named)
         self.assertNotIn("pool-b", done.stderr.replace("ran with pool-b", ""))
+        self.assertEqual(list((self.temp / "api-call-log").glob("pace-*")), [])
 
     def test_writes_other_repositories_and_unnamed_repos_stay_on_the_job_token(self) -> None:
         self.spill_gh()
@@ -192,6 +193,24 @@ class BlindSpots(unittest.TestCase):
                                " gh api repos/o/r/pulls/1 --input - </dev/null; gh run download 5 -R o/r; gh api graphql -f query=q")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 8)
+        self.assertFalse(any(" spill=" in c[-1] for c in self.lines(done)))
+
+    def test_ambiguous_arguments_keep_the_job_token(self) -> None:
+        self.spill_gh()
+        commands = (
+            "gh api repos/o/r/pulls/1 -XPATCH",
+            "gh api repos/o/r/pulls/1 -ftitle=t",
+            "gh api repos/o/r/pulls/1 -X GET -F payload=@- </dev/null",
+            "gh api repos/o/r/pulls/1 -X GET --field=payload=@- </dev/null",
+            "gh api repos/o/r/../different/pulls/1",
+            "gh pr view -R o/r https://github.com/o/different/pull/1",
+            "gh issue view -R o/r https://github.com/o/different/issues/1",
+            "gh pr view -R o/r user:head-branch",
+            "GH_HOST=enterprise.example gh api repos/o/r/pulls/1",
+        )
+        done = self.spill_step("; ".join(commands))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * len(commands))
         self.assertFalse(any(" spill=" in c[-1] for c in self.lines(done)))
 
     def test_a_job_token_on_a_bigger_hour_or_no_pool_never_spills(self) -> None:
@@ -213,7 +232,10 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.splitlines(), ["ran with job-token", "status=0"])
         self.assertNotIn("403", done.stderr)
-        self.assertTrue(any(c[-1].startswith("spill-miss") for c in self.lines(done)), self.lines(done))
+        calls = self.lines(done)
+        (miss,) = [call[-1] for call in calls if call[-1].startswith("spill-miss")]
+        (pace,) = list((self.temp / "api-call-log").glob("pace-*"))
+        self.assertEqual(miss, f"spill-miss [gh tok={pace.name.removeprefix('pace-')}]")
 
     def test_a_path_without_curl_or_python_still_has_neither(self) -> None:
         # workers/iroh-v2's deploy guard refuses when `command -v curl` fails; a wrapper function named curl made it
@@ -415,7 +437,7 @@ def read_pool_jobs(document: dict) -> set[str]:
 
     events = document.get("on") or {}
     triggers = {events} if isinstance(events, str) else set(events)
-    if triggers & {"pull_request_target", "workflow_call"}:
+    if triggers & {"pull_request", "pull_request_target", "workflow_call"}:
         return set()
 
     shared_env = document.get("env", {})
@@ -451,7 +473,7 @@ class ReadSpillWiring(unittest.TestCase):
 
             # A wired job has one env key and three secret references. Any extra
             # reference could pass the pool into a reusable workflow or another job.
-            if len(re.findall(r"\bCI_READ_POOL_TOKEN(?:S|_[123])\b", text, re.IGNORECASE)) != placed * 4:
+            if len(re.findall(r"\bCI_READ_POOL_TOKEN(?:S|_[0-9]+)\b", text, re.IGNORECASE)) != placed * 4:
                 leaked.append(path.name)
 
         self.assertEqual(leaked, [], "read pool references belong only in eligible job env blocks")

@@ -110,6 +110,8 @@ jobs:
       # that attempt: a re-run of failed jobs keeps attempt 1's outputs, so
       # its build sees an older attempt here and takes retry_label.
       picked_attempt: ${{ github.run_attempt }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # The helper comes from this workflow's revision, not the tested one,
       # which may predate it.

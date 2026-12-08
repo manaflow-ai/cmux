@@ -81,6 +81,8 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
       source_pr: ${{ steps.resolve.outputs.source_pr }}
       has_sdk: ${{ steps.resolve.outputs.has_sdk }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Every workflow shares one installation API budget an hour; run 43888568476
       # (2026-11-16) died on its first gh read with "API rate limit exceeded for

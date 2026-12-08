@@ -125,6 +125,7 @@ jobs:
     # Every gh rate-limit wait in this job stops at 5 minutes: a 3600 s default wait
     # cannot finish inside the 40-minute bound above.
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "300"
     steps:
       # Leo's checkout-429 order: 0 github.com git fetches. The four checkouts below were this job's (a branch
@@ -815,6 +816,8 @@ jobs:
       # actions: write cancels a stuck run and re-runs a cancelled tip.
       actions: write
       contents: read
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Leo's checkout-429 order: 0 github.com git fetches. The host's cmux mirror serves this workflow's commit
       # as .tick-tooling, a checkout that borrows its objects and keeps an origin (nightly_next_cancelled_tip.sh
