@@ -408,6 +408,29 @@ func TestTmuxCorpusNewSessionAndNewWindowCommandsDispatchShellText(t *testing.T)
 	}
 }
 
+func TestTmuxNewWorkspaceAliasesKeepTitlesAndOutput(t *testing.T) {
+	tests := []struct {
+		alias string
+		args  []string
+		want  string
+	}{
+		{"new", []string{"-n", "window", "-s", "session", "-P", "-F", "#{window_name}"}, "window\n"},
+		{"neww", []string{"-n", "window", "-P", "-F", "#{window_name}"}, "window\n"},
+		{"neww", []string{"-P"}, "@22222222-2222-4222-8222-222222222222\n"},
+	}
+	for _, tc := range tests {
+		recorder := startTmuxCorpusRPCRecorder(t)
+		rc := &rpcContext{socketPath: recorder.socketPath}
+		var err error
+		got := captureStdout(t, func() {
+			err = dispatchTmuxCommand(rc, tc.alias, tc.args)
+		})
+		if err != nil || got != tc.want {
+			t.Errorf("%s %v: output %q, error %v; want output %q", tc.alias, tc.args, got, err, tc.want)
+		}
+	}
+}
+
 // Regression: Claude Code agent-team teammate panes respawn with
 // `respawn-pane -k -t %<paneID> <command>`. The Swift/local `__tmux-compat`
 // path supports this, but the Go relay path used for SSH sessions did not,

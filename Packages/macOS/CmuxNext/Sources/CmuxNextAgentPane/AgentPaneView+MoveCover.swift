@@ -131,7 +131,7 @@ extension AgentPaneView {
         chromiumMove = nil
         let drawn = !move.requiresFrame && Self.near(rest.size, move.parkedSize, within: 1)
         guard !(drawn && landed) else {
-            if holdsPageAway { holdsPageAway = false; pageContent.frame = frame; applyNativeRects() }
+            if holdsPageAway { pageContent.frame = frame; holdsPageAway = false; applyNativeRects() }
             pageContent.layoutSubtreeIfNeeded(); move.moved(); return movedPageShown()
         }
         holdsPageAway = true
@@ -170,7 +170,7 @@ extension AgentPaneView {
         if !whenMovedPageShows(body) { redraw.when(self, body) }
     }
 
-    private func movedPageShown() {
+    func movedPageShown() {
         let waiting = movedPageWaiters
         movedPageWaiters = []
         waiting.forEach { $0() }
@@ -226,7 +226,7 @@ extension AgentPaneView {
         wait.deadline.cancel()
         guard holdsPageAway, !(drawsUnseenForHold && !movedPageWaiters.isEmpty) else { return movedPageShown() }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        holdsPageAway = false; pageContent.frame = topBar.pageFrame(in: bounds); applyNativeRects()
+        pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; applyNativeRects()
         pageContent.layoutSubtreeIfNeeded(); wait.move.moved(); needsLayout = true; movedPageShown()
         CATransaction.commit()
     }
@@ -268,8 +268,8 @@ extension AgentPaneView: PanePaintHoldUnseen {
         drawsUnseenForHold = false
         // A move's wait that is not over (the hold's limit passed): the page shows when it drew, as without a hold.
         guard holdsPageAway, chromiumMoveWait == nil else { return }
-        holdsPageAway = false
         pageContent.frame = topBar.pageFrame(in: bounds)
+        holdsPageAway = false
         applyNativeRects() // the tab row's holes, taken while it was away, follow it back
         pageContent.layoutSubtreeIfNeeded()
         page?.chromiumWindowMoved()

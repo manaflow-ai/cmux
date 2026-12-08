@@ -92,4 +92,83 @@ import Testing
         let pinned = pane.chrome.contentContainer.constraints.filter { $0.firstItem === pane.a.contentView || $0.secondItem === pane.a.contentView }
         #expect(pinned.count == 4, "the page is pinned to the page area once, not once per switch: \(pinned.count)")
     }
+
+    @Test func switchingBetweenBlankAndWebPageUpdatesAnnotatePageImmediately() throws {
+        let engine = MockBrowserEngine(kind: .cef)
+        let webURL = try #require(URL(string: "https://example.com/"))
+        let blank = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        let web = engine.makeMockTab(BrowserTabConfiguration(initialURL: webURL))
+        let recreated = engine.makeMockTab(BrowserTabConfiguration(initialURL: webURL))
+        let stateBlank = BrowserChromeTabState(), stateWeb = BrowserChromeTabState(), stateRecreated = BrowserChromeTabState()
+        let chrome = BrowserChromeView(tab: blank)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            window.close()
+            BrowserPageRetirement(tab: recreated, chrome: chrome).retire()
+            blank.close()
+            web.close()
+        }
+        chrome.frame = window.contentLayoutRect
+        window.contentView = chrome
+        chrome.bind(blank, state: stateBlank)
+        #expect(chrome.addressBar.annotateButton.isHidden, "blank tab hides Annotate Page")
+
+        // Switching from blank -> web must show Annotate Page right away (onFacts must not read the stale leaving tab).
+        chrome.bind(web, state: stateWeb)
+        #expect(!chrome.addressBar.annotateButton.isHidden, "web tab shows Annotate Page immediately after binding from blank")
+
+        // Switching from web -> blank must hide Annotate Page right away (never leaking the leaving web tab's state).
+        chrome.bind(blank, state: stateBlank)
+        #expect(chrome.addressBar.annotateButton.isHidden, "blank tab hides Annotate Page immediately after leaving a web tab")
+
+        // Retiring the bound web tab drops chrome to a blank DeferredBrowserTab; rebinding a replacement web tab must restore Annotate Page.
+        chrome.bind(web, state: stateWeb)
+        #expect(!chrome.addressBar.annotateButton.isHidden)
+        BrowserTabRetirement(tab: web, state: stateWeb).retire()
+        #expect(chrome.addressBar.annotateButton.isHidden)
+        chrome.bind(recreated, state: stateRecreated)
+        #expect(!chrome.addressBar.annotateButton.isHidden, "replacement web tab restores Annotate Page immediately after retirement")
+    }
+
+    @Test func wakingAddressPreservesTrailingOmnibarIconsAcrossPendingAndBlankStates() throws {
+        let engine = MockBrowserEngine(kind: .cef)
+        let pageURL = try #require(URL(string: "https://example.com/app"))
+        let otherURL = try #require(URL(string: "https://other.example/"))
+        let waking = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        let state = BrowserChromeTabState()
+        state.bookmarkStar = .off
+        state.egressSwitch = { _ in BrowserEgressSwitch(choice: .local, leavesFromCloud: false, machineName: "Cloud") }
+        let chrome = BrowserChromeView(tab: waking)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            window.close()
+            BrowserPageRetirement(tab: waking, chrome: chrome).retire()
+        }
+        chrome.frame = window.contentLayoutRect
+        window.contentView = chrome
+        chrome.bind(waking, state: state)
+        chrome.holdAddress(whileWaking: BrowserTabState(url: pageURL, title: "Example", security: .secure))
+
+        let bar = chrome.addressBar
+        #expect(bar.displayedText == "example.com/app")
+        #expect(!bar.egressButton.isHidden)
+        #expect(!bar.annotateButton.isHidden)
+        #expect(!bar.starButton.isHidden)
+
+        // A freshly created Chromium tab applies `.addressPending(pageURL)` before its native browser attaches and may
+        // then emit `about:blank` while starting: the hold must survive `.addressPending` and keep every trailing icon.
+        waking.simulate(.addressPending(pageURL))
+        waking.simulate(.urlChanged(try #require(URL(string: "about:blank"))))
+        #expect(bar.displayedText == "example.com/app")
+        #expect(!bar.egressButton.isHidden)
+        #expect(!bar.annotateButton.isHidden)
+        #expect(!bar.starButton.isHidden)
+
+        // Once a real load commits a different URL, the hold ends and the live address takes over.
+        waking.load(otherURL)
+        #expect(bar.displayedText == "other.example")
+        #expect(!bar.annotateButton.isHidden)
+    }
 }
