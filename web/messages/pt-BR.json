@@ -3640,6 +3640,8 @@
         }
       },
       "demosTitle": "Veja em ação",
+      "demosPrevious": "Anterior",
+      "demosNext": "Próximo",
       "demos": {
         "columns": {
           "caption": "As colunas rolam para o lado; cada uma mantém sua largura.",
