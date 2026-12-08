@@ -153,6 +153,8 @@ CMUX_LINUX_TAILS = (
     CMUX_LINUX_TAIL,
     """|| fromJSON('["cmux-linux","cmux-has-netem"]') }}""",
     """|| fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}""",
+    # A Docker-only job asks for a one-job VM by cmux-has-docker; netem stays for jobs that shape links.
+    """|| fromJSON('["cmux-linux","cmux-has-docker"]') }}""",
 )
 
 # `vars.LINUX_RUNNER` exactly; `vars.LINUX_RUNNER_DARWIN_CROSS` is its own knob.

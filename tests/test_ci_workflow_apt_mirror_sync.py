@@ -132,7 +132,7 @@ exit 0
             write_stub(stubs, "dpkg", "exit 0\n")  # never the host's own dpkg
             env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0"}
             result = subprocess.run(["bash", str(SCRIPT), "-y", "python3"], env=env, text=True,
-                                    capture_output=True, check=False)
+                                    capture_output=True, check=False, stdin=subprocess.DEVNULL)
             return result.returncode, int(state.read_text()), installs.read_text()
 
     def test_clean_run_updates_and_installs_once(self) -> None:

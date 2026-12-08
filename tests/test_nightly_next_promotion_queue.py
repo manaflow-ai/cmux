@@ -285,7 +285,7 @@ def run_promotions(requests: list[dict], dispatch_runs: list[dict], *,
         env={**os.environ, "SCENARIO": json.dumps(scenario), "GITHUB_WORKSPACE": str(ROOT)},
         check=False,
         capture_output=True,
-        text=True,
+        text=True, stdin=subprocess.DEVNULL
     )
     if result.returncode:
         raise RuntimeError(result.stderr)

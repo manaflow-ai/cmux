@@ -1149,7 +1149,7 @@ class Rerun(unittest.TestCase):
                         contextlib.redirect_stdout(io.StringIO()):
                     placement.main(values)
                 subprocess.run(["bash", "-e", "-c", shell], check=True,
-                               env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **values})
+                               env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **values}, stdin=subprocess.DEVNULL)
                 lines = dict(line.split("=", 1) for line in output.read_text().splitlines())
                 # The idle mini races for the canary; the scheme compile gets 12 vCPU either way.
                 self.assertEqual(lines["owned_jobs"], " fast-tier ")
@@ -1202,7 +1202,7 @@ class Rerun(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()):
                 placement.main(values)
             subprocess.run(["bash", "-e", "-c", shell], check=True, cwd=ROOT,
-                           env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **values})
+                           env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **values}, stdin=subprocess.DEVNULL)
             return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
     def test_the_rerun_counts_idle_minis_only_on_the_label_it_asks_for(self):
@@ -1314,7 +1314,7 @@ class Rerun(unittest.TestCase):
                     output.write_text("")
                     subprocess.run(["bash", "-e", "-c", self.step_run(place)], check=True, cwd=tmp, capture_output=True,
                                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GITHUB_OUTPUT": str(output),
-                                        "GITHUB_RUN_ATTEMPT": attempt, "SIDE_LABEL": SIDE})
+                                        "GITHUB_RUN_ATTEMPT": attempt, "SIDE_LABEL": SIDE}, stdin=subprocess.DEVNULL)
                     self.assertEqual(output.read_text(), written)
 
     def test_a_placement_with_no_gui_decision_sends_the_gui_jobs_to_the_last_resort(self):
@@ -1339,7 +1339,7 @@ class Rerun(unittest.TestCase):
                                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GITHUB_OUTPUT": str(output),
                                         "GITHUB_RUN_ATTEMPT": "1", "SIDE_LABEL": SIDE,
                                         "GUI_LAST_RESORT": evaluate(place["env"]["GUI_LAST_RESORT"],
-                                                                    self.route_context("1", "teamleaderleo"))})
+                                                                    self.route_context("1", "teamleaderleo"))}, stdin=subprocess.DEVNULL)
                     # GitHub keeps an output's last value.
                     step = dict(line.split("=", 1) for line in output.read_text().splitlines())
                     context = self.route_context("1", "teamleaderleo")
@@ -2645,7 +2645,6 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "auto-resume-nightly-notarization.yml staple-stapled: runs-on[0]",
         "auto-resume-nightly-notarization.yml verify-stapled: runs-on[0]",
         "auto-resume-nightly-notarization.yml generate-deltas: runs-on[0]",
-        "cloud-rd-link-readback.yml readback: runs-on[0]",
         "cloud-chat-proof.yml proof-staging: runs-on[0]",
         "cloud-chat-proof.yml proof-prod: runs-on[0]",
         # The staging agent account signs in on an ephemeral VM (#49943), as cloud-rd-link-readback.
@@ -2669,8 +2668,8 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "ios-internal-nightly.yml archive: runs-on[0]",
         "ios-internal-nightly.yml upload: runs-on[0]",
         "ios-review-gate.yml reviewer-path: runs-on[0]",
-        "ios-streamed-validate.yml validate: runs-on[0]",
         "ios-testflight.yml upload: runs-on[0]",
+        "ios-streamed-validate.yml validate: runs-on[0]",
         "machine-vault-e2e.yml e2e: runs-on[0]",
         "release.yml build-sign-notarize: runs-on[0]",
         "release.yml build-sign-notarize-blacksmith: runs-on[0]",

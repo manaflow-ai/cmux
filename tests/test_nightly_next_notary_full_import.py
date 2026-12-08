@@ -65,7 +65,7 @@ def decide(env: dict[str, str], track: str = "nightly-next") -> dict[str, str]:
     )
     full_env = {"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
                 "NIGHTLY_NEXT_BROWSER_DATA_IMPORT": "compiled-out", **env}
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, env=full_env, check=True)
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, env=full_env, check=True, stdin=subprocess.DEVNULL)
     return json.loads(out.stdout)
 
 
