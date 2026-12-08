@@ -55,12 +55,13 @@ const storeChange = (rendered: Rendered, done: () => boolean) =>
     });
   });
 
-test("Cloud models sits alongside GitHub auth controls; Environments is the page's last card", async () => {
+test("Cloud models sits alongside GitHub auth controls; Environments is the page's last card and the legacy Environment vault is gone", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
   expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
+  expect(rendered.container.querySelector('[data-card="environmentVault"]')).toBeNull();
   // Projects & Setup folded into Cloud (Settings audit, Leo 2026-12-08): its environments are Cloud's last card.
   const cards = Array.from(rendered.container.querySelectorAll<HTMLElement>("[data-card-slot]"));
   expect(cards.at(-1)?.dataset.cardSlot).toBe("cloudEnvironments");
@@ -1027,7 +1028,7 @@ test.each(["claude", "chatgpt", "openai"])("an explicit Models add focus opens %
 });
 
 test.each(["deepseek", "openrouter"])("Cloud Add links open the Cloud %s form", async (provider) => {
-  const rendered = await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
+  await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
   expect(panel()?.dataset.modelsDialog).toBe(provider);
 });
 

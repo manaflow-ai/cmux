@@ -131,11 +131,15 @@ test("Open Settings from the composer's Environment variables opens Cloud on the
   // The app's route is `#/settings/cloudEnvironments?focus=<id>` (AgentPaneModel `settingsRoute`); CloudOptionsMenu's
   // fallback still opens `<scheme>://settings/projects/<environment id>`, the page's name before it folded into
   // Cloud. Both open Cloud, scrolled to its Environments card, which picks the environment (EnvironmentsSetup).
-  for (const path of ["cloudEnvironments/env_01JABC", "projects/env_01JABC"]) {
+  for (const [path, id] of [
+    ["cloudEnvironments/env_01JABC", "env_01JABC"],
+    ["projects/env_01JABC", "env_01JABC"],
+    ["projects/env_01JABC-network", "env_01JABC-network"],
+  ]) {
     const { section, focus } = splitSettingsPath(path);
     expect(resolveSettingsLink(section, focus)).toMatchObject({
       section: "cloud",
-      focus: "env_01JABC",
+      focus: id,
       target: '[data-card-slot="cloudEnvironments"]',
       missing: null,
     });

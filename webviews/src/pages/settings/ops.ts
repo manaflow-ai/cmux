@@ -666,6 +666,8 @@ export type GitHubConnectionState = {
   connections: Array<{
     id: string;
     account: string;
+    /** Canonical installation/account key (`github:installation:<id>`) when reported by the host. */
+    accountKey?: string | null;
     status: string;
     permissions: string[];
     canDisconnect: boolean;
@@ -3037,11 +3039,15 @@ export type SettingsOps = {
   /** Native, person's click: a local key's value is deleted (record stays, revoked); a provider
    * key is deleted at the provider. */
   "cmux.settings.keys.revoke": [{ id: string }, unknown];
-  /** Native: Settings > Agents > Worktree Setup: session host's `project.list`, `git.worktree.setup`
-   * and (on click) `project.update` field `worktree`, on the app's own connection; a page can't reach them. */
+  /** Native: Settings > Agents > Worktree Setup & Settings > Environments: session host's `project.list`,
+   * `git.worktree.setup`, (on click) `project.update` field `worktree`, project/GitHub icon lookup,
+   * native macOS folder picker, and connected GitHub repositories list. */
   "cmux.settings.worktree.list": [{ limit?: number }, unknown];
   "cmux.settings.worktree.read": [{ path: string }, unknown];
   "cmux.settings.worktree.save": [Mutation<{ path: string; worktree: WorktreeRecipe | null }>, unknown];
+  "cmux.settings.worktree.icon": [{ path?: string; repo?: string }, { src?: string; glyph?: string }];
+  "cmux.settings.worktree.pick_folder": [Record<string, never>, unknown];
+  "cmux.settings.worktree.github_repos": [{ query?: string }, unknown];
   /** Native: Settings > Extensions: daemon `apps.settings.list` and (on click or key)
    * `apps.settings.set {app, values}`. A `null` value resets the setting; the daemon refuses
    * values the manifest disallows (`cmux.apps.settings.invalid`). */
