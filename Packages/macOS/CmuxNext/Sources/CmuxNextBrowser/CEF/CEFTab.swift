@@ -346,9 +346,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         return view
     }()
 
-    /// The remote-localhost derived store, nil for the profile's own store.
     @ObservationIgnored public internal(set) var machineStore: BrowserMachineStore?
     @ObservationIgnored var navigationGuard: BrowserNavigationGuard = .none
+    @ObservationIgnored var pendingRerouteURL: URL?
 
     init(id: BrowserTabID, profile: BrowserProfileID, host: CEFPaneHost, runtime: CEFRuntime) {
         self.id = id
