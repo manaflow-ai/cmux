@@ -256,6 +256,20 @@ class ScreenShareNetemSetupTests(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", route)
         self.assertIn('"$status" -eq 3', workflow, "the step names a setup failure, not a failed drop")
 
+    def test_the_drop_gate_needs_no_password_for_root(self):
+        # The cmux-has-netem guest's sudo asks for a password for anything but tc (run 47981345666).
+        root = PATH.parents[4]
+        workflow = (root / ".github/workflows/screen-share-drop-gate.yml").read_text(encoding="utf-8")
+        self.assertNotIn("sudo -E python3", workflow)
+        self.assertIn("unshare --user --map-root-user --net --mount", workflow)
+        for line in workflow.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("sudo ") and "apt-get" in stripped:
+                continue
+            if stripped.startswith("sudo "):
+                self.fail(f"a bare sudo the guest would ask a password for: {stripped}")
+        self.assertIn("elif sudo -n true", workflow, "apt and the sudo fallback run only without a password")
+
 
 if __name__ == "__main__":
     unittest.main()
