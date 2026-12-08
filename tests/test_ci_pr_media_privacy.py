@@ -1350,6 +1350,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("refs/pr-media-privacy/scanned", text)
         self.assertIn("secrets.PR_MEDIA_PRIVATE_TERMS", text)
         self.assertIn("vars.PR_MEDIA_AGENT_AUTHORS", text)
+        self.assertIn("PR_MEDIA_SCAN_CHUNK_COMMITS", text)
+        self.assertIn("|| '1'", text)
+        self.assertIn("|| '300'", text)
         for forbidden in ("gh pr comment", "gh issue", "statuses", "check-runs"):
             self.assertNotIn(forbidden, text)
 
