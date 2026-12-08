@@ -100,8 +100,10 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
     }
 
     /// Whether `state` keeps an agent-started session drawn while `hidesStarted` hides the rest: a question or a
-    /// permission waits on the person. Nothing waiting on them is ever hidden.
-    public static func needsPerson(_ state: SidebarAgentState) -> Bool { state == .blocked }
+    /// permission waits on the person (nothing waiting on them is ever hidden), or a turn runs. Leo 2026-12-06, of
+    /// his coordinator's "16 sessions are working": "just show these on my sidebar and give them proper names". A
+    /// working agent session draws while it works and hides again once its turn ends.
+    public static func needsPerson(_ state: SidebarAgentState) -> Bool { state == .blocked || state == .running }
 
     /// The agent-started sessions `hidesStarted` leaves out of the list, as indices into `ids` (one list's workspaces,
     /// nil: a group or an item); none while it is off. `state` reads a row's state by index. A kept row (it needs the
@@ -236,7 +238,10 @@ public final class SidebarSessionTree {
         guard liveState != nil, liveState?.states[id] != agent else { return }
         let needed = liveState?.needsPerson.contains(id) == true
         withMutation(keyPath: \.state) { liveState?.setState(agent, for: id) }
-        if needed != (agent.map { SidebarSessionTreeState.needsPerson($0) } ?? false) { shapeRevision &+= 1 } else { statesRevision &+= 1 }
+        // Only an agent-started row shows or hides when it starts or stops needing the person or working; a person's
+        // own chat starting or ending a turn (many a second) stays on the cheap state revision.
+        let started = liveState?.parents[id] != nil
+        if started, needed != (agent.map { SidebarSessionTreeState.needsPerson($0) } ?? false) { shapeRevision &+= 1 } else { statesRevision &+= 1 }
     }
     /// The lineage drawn last while acpmux's lanes were live (child to parent), kept across launches: the last run's,
     /// then this run's. While the lanes are not live (a launch before the watch's first page, a watch gap) the feed

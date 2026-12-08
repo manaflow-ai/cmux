@@ -431,7 +431,7 @@ impl SessionTree {
         let mut kept: HashSet<&str> = HashSet::new();
         for (index, id) in ids.iter().enumerate() {
             let Some(id) = id.as_deref() else { continue };
-            let blocked = states.get(index) == Some(&AgentState::Blocked);
+            let blocked = states.get(index).is_some_and(|s| draws_while_hidden(*s));
             if !self.parents.contains_key(id) || !(self.keeps.contains(id) || blocked) {
                 continue;
             }
@@ -1064,3 +1064,10 @@ pub fn respond(request: &Request) -> Response {
 #[cfg(test)]
 #[path = "sidebar_list_rules_tests.rs"]
 mod tests;
+
+/// Whether an agent-started row in `state` draws while `hides_started` hides the rest: it waits on the person, or a
+/// turn runs (Leo 2026-12-06, of his coordinator's "16 sessions are working": "just show these on my sidebar and give
+/// them proper names"). `SidebarSessionTreeState.needsPerson` in the app.
+fn draws_while_hidden(state: AgentState) -> bool {
+    matches!(state, AgentState::Blocked | AgentState::Running)
+}
