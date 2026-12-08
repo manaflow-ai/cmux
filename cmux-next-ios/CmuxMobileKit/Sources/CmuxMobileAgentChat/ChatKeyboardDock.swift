@@ -1440,7 +1440,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func landAtTop() {
         view.setNeedsLayout()
         view.layoutIfNeeded()
-        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: -pinnedTop) }
+        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: list.layout.room.before - pinnedTop) }
         lastOffsetY = scrollView.contentOffset.y
         updateJump()
     }
