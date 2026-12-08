@@ -1,5 +1,5 @@
-//! Materializes Cloud environment files staged under `~/.config/cmux/environment-files/`
-//! (written by `cmux-platform`'s `writeMachineFilesInput` beside `machine.env`) into a Cloud
+//! Materializes Cloud environment files staged beside `machine.env`
+//! (written by `cmux-platform`'s `writeMachineFilesInput`) into a Cloud
 //! chat's project root under `$HOME/work/<project>` before an agent starts.
 //!
 //! Covers local-folder Cloud chats (`--from-folder`, synced into `$HOME/work/<name>-<6hex>`
@@ -44,8 +44,12 @@ pub(crate) fn apply_in(_home: &Path, _cwd: &Path) {}
 pub(crate) fn apply_in(home: &Path, cwd: &Path) {
     use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 
-    let manifest_path = home.join(".config/cmux/environment-files.manifest");
-    let stage_dir = home.join(".config/cmux/environment-files");
+    let Some(config_dir) = crate::login_env::machine_env_path(home).parent().map(Path::to_path_buf)
+    else {
+        return;
+    };
+    let manifest_path = config_dir.join("environment-files.manifest");
+    let stage_dir = config_dir.join("environment-files");
 
     let euid = unsafe { libc::geteuid() };
 

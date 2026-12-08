@@ -180,7 +180,6 @@
   background: transparent;
   color: inherit;
   white-space: nowrap;
-  cursor: pointer;
 }
 
 .cloud-options-envq-dir-tab {
@@ -209,7 +208,6 @@
 .cloud-options-envq-dir-close {
   width: 16px;
   opacity: 0.45;
-  border-radius: 4px;
 }
 
 .cloud-options-envq-dir-close:hover {

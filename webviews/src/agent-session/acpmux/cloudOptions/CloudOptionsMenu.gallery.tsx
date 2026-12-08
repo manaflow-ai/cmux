@@ -45,12 +45,6 @@ const open: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector('[role="menu"]') !== null);
 };
 
-const openEnvSubmenu: Play = async (ctx) => {
-  await open(ctx);
-  await ctx.click({ role: "menuitem", name: /Environment variables/ });
-  await ctx.waitFor(() => ctx.document.querySelector("[data-envq-row]") !== null);
-};
-
 const openSizeSubmenu: Play = async (ctx) => {
   await open(ctx);
   await ctx.click({ role: "menuitem", name: /Machine size/ });
@@ -68,7 +62,6 @@ export default componentEntry<Props>({
   covers: [
     "agent-session/acpmux/cloudOptions/CloudOptionsMenu.tsx#CloudOptionsMenu",
     "agent-session/acpmux/cloudOptions/MachineSizeSection.tsx#MachineSizeSection",
-    "agent-session/acpmux/cloudOptions/EnvQuickSection.tsx#EnvQuickSection",
   ],
   load: async () => {
     const { CloudOptionsMenu } = await import("./CloudOptionsMenu");
@@ -111,14 +104,9 @@ export default componentEntry<Props>({
     Promise.all([import("../styles.css"), import("../composerControls.css"), import("../composerLocation.css")]),
   variants: {
     open: {
-      note: "Plus plan: compact Capy-style cascading menu with Team, Machine size, Snapshot, Env vars, MCP servers.",
+      note: "Plus plan: compact menu with Team, Machine size, and direct Projects & Setup shortcuts.",
       props: { plan: { state: "active", id: "next_plus", maxSize: "md" } },
       play: open,
-    },
-    "env-vars": {
-      note: "Environment variables: the Default's variables masked, a network secret by name, the Vault label, the paste field and Open Projects & Setup.",
-      props: { plan: { state: "active", id: "next_plus", maxSize: "md" } },
-      play: openEnvSubmenu,
     },
     "size-submenu": {
       note: "Plus plan with Machine size submenu open: 2/4 CPU unlocked (2 CPU tagged Default), 8/16/32 CPU locked with tier pills.",
