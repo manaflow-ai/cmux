@@ -94,9 +94,10 @@ export function activeZdrTrial(tiers: InferenceTiers | undefined): ZdrTrial | un
   return trial && trial.remaining > 0 ? trial : undefined;
 }
 
-/** True when the free plan's ZDR trial has 0 prompts left and shared-data mode is off. */
+/** True when the free plan's ZDR trial has 0 prompts left, shared-data mode is off, and ZDR is not served (e.g. via credits). */
 export function isZdrTrialExhausted(tiers: InferenceTiers | undefined): boolean {
   if (!tiers || tiers.state === "unavailable" || tiers.retention?.active || !isFreeInferencePlan(tiers)) return false;
+  if (tiers.default?.tier === "zdr") return false;
   const trial = zdrTrialOf(tiers);
   return trial !== undefined && trial.remaining <= 0;
 }

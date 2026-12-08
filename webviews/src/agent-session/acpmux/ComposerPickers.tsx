@@ -1829,8 +1829,8 @@ export function ComposerPickers({
   // App.tsx: it is also what the backend preselects).
   const pickerHarness = includedEntryOf(included, harness, shown ?? predictedModel) ?? harness;
   const askLocalCmuxConsent = (targetHarness: string | undefined, targetModel: string | undefined) => {
-    if (!isLocalCmuxId(targetHarness) || !targetModel) return;
-    const localOffer = includedAll.find((offer) => offer.model === targetModel);
+    if (!isLocalCmuxId(targetHarness)) return;
+    const localOffer = targetModel ? includedAll.find((offer) => offer.model === targetModel) : includedAll[0];
     if (localOffer && includedNeedsConsent(cloudInference.get(), localOffer)) void cloudInference.askConsent();
   };
   const pickIncludedCombo = (picked: ModelCombo) => {
@@ -1844,6 +1844,7 @@ export function ComposerPickers({
     pickHarness &&
     ((picked: string, pickedModel?: string, options?: Readonly<Record<string, string>>) => {
       const to = includedPick(included, picked, pickedModel);
+      if (!to.offer) askLocalCmuxConsent(picked, pickedModel);
       pickHarness(to.harness, to.model, options);
     });
   const hintIncludedHarness =

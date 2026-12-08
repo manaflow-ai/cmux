@@ -349,7 +349,7 @@ export function withLocalCmuxEntry<
     const existing = entry.models ?? [];
     // The built-in `cmux` harness (acpmux `add_cmux_models`):
     // - When `offers === undefined` (backend hasn't answered yet / unavailable), keep its static declared models
-    //   so local ("On This Mac") tabs show all 4 Particle models immediately on click #1 (omit only if empty).
+    //   so local ("On This Mac") tabs show Particle-1 immediately on click #1 (omit only if empty).
     // - When `offers` is explicitly empty (`[]`, backend answered `off` or `none`), omit it to keep deployments
     //   without included models clean.
     // - When `offers.length > 0`, list all backend offers in order with friendly names, efforts, and tier notes.

@@ -2,7 +2,9 @@ import { cloudStartBegun, cloudStartEnded, type CloudStartProgress } from "./clo
 import { cloudV2RefusalAnswer, isCloudV2Chat, type CloudV2Meta } from "./cloudV2";
 import { cloudLimit, type CloudLimit } from "./cloudLimit";
 import { cloudSetupName } from "./cloudSetup";
+import { isLocalCmuxId } from "./cloudV2Inference";
 import { translate } from "./i18n";
+import { isZdrTrialExhausted, zdrTrialOf, type InferenceTiers } from "./inferenceConsent";
 import { isAgentHome } from "./sessionList";
 
 /// A Cloud v2 start refused after Cloud let it in. The plan gates answer before any machine (cloudV2.ts
@@ -106,6 +108,28 @@ export function cloudV2TurnRefusal(
     ...(refusal.code === "cloud_inference_consent_needed" ? { consent: true as const } : {}),
     ...(zdrTrialExhausted ? { zdrTrialExhausted: true as const } : {}),
     ...(limit ? { limit } : {}),
+  };
+}
+
+/// A local built-in `cmux` chat whose 5-prompt ZDR trial has ended: surfaces the same two-choice lock notice above
+/// the composer ("Use Free · Non-ZDR" vs "Pay for ZDR") as Cloud v2 chats.
+export function localCmuxTrialRefusal(
+  sessionId: string | undefined,
+  summary: { harness?: string } | undefined,
+  prompts: number,
+  working: boolean | undefined,
+  tiers: InferenceTiers | undefined,
+): CloudV2TurnRefusal | undefined {
+  if (!sessionId || !isLocalCmuxId(summary?.harness) || prompts < 1 || working) return undefined;
+  if (!isZdrTrialExhausted(tiers)) return undefined;
+  const trial = zdrTrialOf(tiers);
+  const provider = tiers?.retention?.providers?.[0] ?? "Particle";
+  return {
+    key: `${sessionId}:${prompts}:local_cmux_zdr_trial_exhausted`,
+    message: translate("cloudIncluded.settings.zdrTrialEndedNote", { limit: trial?.limit ?? 5, provider }),
+    setUp: false,
+    consent: true,
+    zdrTrialExhausted: true,
   };
 }
 

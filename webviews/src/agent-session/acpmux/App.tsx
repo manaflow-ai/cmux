@@ -148,6 +148,7 @@ import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
 import {
   CLOUD_INFERENCE_OPTION,
   cloudInference,
+  isLocalCmuxId,
   includedNeedsConsent,
   includedOffer,
   includedIsDefault,
@@ -627,6 +628,7 @@ import {
   cloudV2RefusedKey,
   cloudV2StartRefused,
   cloudV2TurnRefusal,
+  localCmuxTrialRefusal,
 } from "./cloudV2StartRefused";
 import {
   CLOUD_V2_OPTION,
@@ -5413,13 +5415,26 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const cloudV2Ready = cloudV2On(snapshot.catalog);
   const cloudIncludedOffer = cloudPicked && cloudV2Ready ? includedOffer(cloudIncluded) : undefined;
   const cloudV2Picked = cloudPicked && cloudV2Ready;
+  const localCmuxFinishedPrompts =
+    isLocalCmuxId(snapshot.summary?.harness) && !snapshot.isWorking && promptCount > 0 ? promptCount : 0;
   useEffect(() => {
     if (!cloudV2Ready) return;
     // Ask for included models once Cloud v2 is in the catalog (so both Cloud and This Mac's built-in `cmux`
-    // entry receive all offered Particle models) and again when switching onto Cloud. Deduplicated in-flight
-    // and capped on repeated failures (CloudInferenceStore.refresh).
+    // entry receive offered Particle models), when switching onto Cloud, and after each local `cmux` turn finishes
+    // so the 5-prompt ZDR trial counter updates immediately. Deduplicated in-flight and capped on repeated failures.
     void cloudInference.refresh();
-  }, [cloudV2Ready, cloudV2Picked]);
+  }, [cloudV2Ready, cloudV2Picked, localCmuxFinishedPrompts]);
+  const localCmuxTurnSaid = localCmuxTrialRefusal(
+    snapshot.sessionId ?? undefined,
+    snapshot.summary,
+    promptCount,
+    snapshot.isWorking,
+    cloudIncluded,
+  );
+  const effectiveTurnNotice =
+    cloudV2TurnNotice ?? (localCmuxTurnSaid?.key === cloudV2TurnDismissed ? undefined : localCmuxTurnSaid);
+  const dismissEffectiveTurnNotice = () =>
+    setCloudV2TurnDismissed((cloudV2TurnSaid ?? localCmuxTurnSaid)?.key);
   /// The included model is the new Cloud chat's model for everyone it is offered to, until they pick one for
   /// Cloud themselves (`includedIsDefault`): held as the page's Cloud pick, never remembered (it is the backend's
   /// default, not theirs). Before paint, so the chip never draws another agent first once the offer is known.
@@ -12248,8 +12263,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     startInWorktree,
     setWorktreeError,
     btwFailure,
-    cloudV2TurnNotice,
-    dismissCloudV2TurnNotice,
+    cloudV2TurnNotice: effectiveTurnNotice,
+    dismissCloudV2TurnNotice: dismissEffectiveTurnNotice,
     setBtwFailure,
     sandboxUncheckedNotice,
     sandboxUnchecked,
