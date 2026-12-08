@@ -65,13 +65,22 @@ public struct LaunchSnapshot: Sendable {
         do { file = try JSONDecoder().decode(File.self, from: data) } catch { throw .undecodable(String(describing: error)) }
         guard file.schemaVersion == schemaVersion else { throw .otherSchema(file.schemaVersion) }
         guard file.session == session else { throw .otherSession(file.session) }
-        let record = file.frontendProjections?.first { projection in
-            projection.frontend == frontend && projection.scope == ProjectionScope.personal.rawValue
-                && projection.subjectKey == windowsSubject
+        let projection = { (subject: String) in
+            file.frontendProjections?.first { projection in
+                projection.frontend == frontend && projection.scope == ProjectionScope.personal.rawValue
+                    && projection.subjectKey == subject
+            }
         }
-        let windows = record.flatMap { record -> WindowStateDocument? in
+        let record = projection(windowsSubject)
+        var windows = record.flatMap { record -> WindowStateDocument? in
             guard record.schemaVersion == WindowStateDocument.schemaVersion, record.projection != .null else { return nil }
             return try? WindowStateDocument(jsonValue: record.projection)
+        }
+        // The head document, while nobody wrote the whole one since (`WindowStateStore.load`): the app stopped
+        // without its quit's write, and the windows' frames and shown workspaces are the head document's.
+        if let stored = projection(WindowHeadDocument.subject(of: windowsSubject)), stored.schemaVersion == WindowHeadDocument.schemaVersion,
+           let head = try? WindowHeadDocument(jsonValue: stored.projection), head.wholeRevision == record?.projectionRevision ?? 0 {
+            windows = head.provisional(over: windows ?? WindowStateDocument())
         }
         var tree = file.tree
         tree.personal = file.personal

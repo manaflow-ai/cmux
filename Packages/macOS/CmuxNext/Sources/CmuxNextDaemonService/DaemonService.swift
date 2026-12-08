@@ -365,7 +365,7 @@ public final class DaemonService {
             }
             await connection.observePaneNotReady(self.paneNotReadyReporter)
             self.didConnect(connection, identity: identity)
-            self.windowState = WindowStateStore(connection: connection)
+            self.windowState = WindowStateStore(connection: connection, keepsEveryList: { [weak self] in await self?.supports(DaemonCapability.windowRecordPagedParts.rawValue) == true })
             logger.info("cmux-tui \(identity.version, privacy: .public) session \(identity.session, privacy: .public)")
             // task-owner: one hop to read the endpoint; the store run below owns the connection
             Task { await self.rememberSocket(identity, connection: connection) }

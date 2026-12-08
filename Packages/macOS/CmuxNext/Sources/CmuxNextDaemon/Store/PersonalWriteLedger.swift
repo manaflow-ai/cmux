@@ -58,7 +58,7 @@ public final class PersonalWriteLedger {
 
     /// Whether `error` leaves the write's outcome unknown, so sending it again can tell: a missed deadline, no
     /// connection, a connection that closed or restarted, or a refusal the daemon marked retryable.
-    public static func isUnanswered(_ error: any Error) -> Bool {
+    public nonisolated static func isUnanswered(_ error: any Error) -> Bool {
         guard let error = error as? DaemonError else { return false }
         if error.isLostConnection { return true }
         if case .command(_, _, _, _, let retryable) = error { return retryable == true }

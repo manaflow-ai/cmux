@@ -19,6 +19,8 @@ struct WindowRecordSaves {
     var tickets: [CommandTicket] = []
     /// The task draining saves, so the quit flush can await it.
     var drain: Task<Void, Never>?
+    /// The quit's flush: its saves write the whole document (`WindowStateStore.save`).
+    var whole = false
 }
 
 /// Writes the window records in the daemon's `personal` projection (state-ownership.md 3): tab per
@@ -145,8 +147,8 @@ final class WindowRecordSaver {
     /// Writes the records once more after any write in flight, so an older one cannot land after it (quit).
     func flushSaves() async {
         commitShowedFocus()
-        requestSave()
-        await saves.drain?.value
+        saves.whole = true; requestSave()
+        await saves.drain?.value; saves.whole = false
     }
 
     private func drainSaves() async {
@@ -189,33 +191,29 @@ final class WindowRecordSaver {
         // (they must survive until it reconnects).
         let live = Set(services.machines.allWorkspaces.compactMap(\.0.key))
             .union(records.flatMap(\.workspaceKeys).filter { !manager.isDead($0.rawValue) })
-        do {
-            try await windowState.update { document in
-                document.windows = records
+        let kept = WindowStateDocument.kept(records, liveWorkspaces: live) // the documents and the records hold the same windows
+        do { // the lists go to the window records; a record the daemon refused fails the save (`WindowStateStore.save`)
+            let whole = saves.whole || recordMirror.takesSeveralPatches(kept, pagedParts: services.daemon.supports(DaemonCapability.windowRecordPagedParts.rawValue))
+            return try await windowState.save(whole: whole, writeLists: { [weak self] in await self?.mirror($0) ?? WindowListsWrite() }) { document in
+                document.windows = kept
                 document.spaceInstances = instances
-                document.prune(liveWorkspaces: live)
-                if let front {
-                    document.lastFrame = front.frame
-                    document.lastDisplay = front.display
-                }
+                if let front { (document.lastFrame, document.lastDisplay) = (front.frame, front.display) }
             }
-            return await mirror(records) // a record the daemon refused fails the save (`WindowRecordMirror`)
         } catch {
             services.daemon.logger.error("window state save failed: \(String(describing: error), privacy: .public)")
             return error
         }
     }
 
-    /// Mirrors the windows into the daemon's window records (`WindowRecordMirror`).
-    private func mirror(_ records: [WindowRecord]) async -> (any Error)? {
-        guard let services else { return nil }
+    /// Mirrors the windows into the daemon's window records (`WindowRecordMirror`); `install` when they then hold every list.
+    private func mirror(_ records: [WindowRecord]) async -> WindowListsWrite {
+        guard let services else { return WindowListsWrite() }
         let daemon = services.daemon
         guard daemon.supports(DaemonCapability.windowRecords.rawValue), let connection = daemon.connection,
-              let install = try? await services.cloud.installID() else { return nil }
-        let patches = daemon.supports(DaemonCapability.windowRecordPatch.rawValue)
-        return await recordMirror.sync(records, installID: install, client: connection.state, patches: patches) { message in
-            daemon.logger.error("\(message, privacy: .public)")
-        }
+              let install = try? await services.cloud.installID() else { return WindowListsWrite() }
+        let failure = await recordMirror.sync(records, installID: install, client: connection.state, patches: daemon.supports(DaemonCapability.windowRecordPatch.rawValue),
+                                              pagedParts: daemon.supports(DaemonCapability.windowRecordPagedParts.rawValue)) { daemon.logger.error("\($0, privacy: .public)") }
+        return WindowListsWrite(failure: failure, install: recordMirror.storesEveryList ? install : nil)
     }
 
     /// Front first by the registry's recency (`WindowManager.windowDidOrder`): a save never asks the
