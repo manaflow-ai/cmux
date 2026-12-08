@@ -2,11 +2,10 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { installDom } from "../../settings/testDom";
-import {
-  ImmersiveOnboardingRoot,
-  type ImmersiveClassicImportPayload,
-  type ImmersivePayload,
-} from "./ImmersiveOnboarding";
+import { createStrings } from "../../shared/i18n";
+import table from "../generated/strings.json";
+import { ImmersiveOnboardingRoot, type ImmersiveClassicImportPayload } from "./ImmersiveOnboarding";
+import { basePayload } from "./testPayload";
 
 const restore = installDom();
 const mounted: Array<{ root: Root; el: HTMLElement }> = [];
@@ -19,54 +18,6 @@ afterEach(async () => {
   document.documentElement.classList.remove("cmux-immersive");
 });
 afterAll(restore);
-
-function basePayload(classicImport?: ImmersiveClassicImportPayload | null): ImmersivePayload {
-  return {
-    immersive: true,
-    surface: "overlay",
-    stage: "Import",
-    stageIndex: 4,
-    isExpandingFromSplash: false,
-    beat: 1,
-    tourCounter: "1 / 4",
-    tourTitle: "",
-    tourSubtitle: "",
-    tourInteractiveComplete: false,
-    tourAutoAdvance: false,
-    isCurrentBeatGated: false,
-    nudgeToken: 0,
-    isMuted: false,
-    showDevBar: false,
-    safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
-    showcaseRect: { x: 0, y: 0, width: 1000, height: 600 },
-    memberName: "EXPLORER",
-    detectedAgentCount: 1,
-    agentsLoaded: true,
-    agents: [],
-    launchAtLogin: false,
-    accessibilityGranted: true,
-    screenRecordingGranted: true,
-    allPermissionsGranted: true,
-    importer: {
-      phase: "ready",
-      rows: [],
-      editable: true,
-      targetChoices: [],
-      targetFixed: false,
-      kindChoices: [],
-      kinds: [],
-      keepsHistoryInSync: false,
-      offersPasswordCSV: false,
-    },
-    importerCanStart: false,
-    classicImport,
-    workStyle: "gui",
-    density: "default",
-    densities: [],
-    backgrounds: [],
-    cues: [],
-  };
-}
 
 async function mount(classicImport?: ImmersiveClassicImportPayload | null) {
   const calls: { op: string; params: unknown }[] = [];
@@ -82,7 +33,15 @@ async function mount(classicImport?: ImmersiveClassicImportPayload | null) {
   document.body.append(el);
   const reactRoot = createRoot(el);
   mounted.push({ root: reactRoot, el });
-  await act(async () => reactRoot.render(<ImmersiveOnboardingRoot client={client} initial={basePayload(classicImport)} />));
+  await act(async () =>
+    reactRoot.render(
+      <ImmersiveOnboardingRoot
+        client={client}
+        initial={basePayload(classicImport)}
+        strings={createStrings(table, ["en"])}
+      />,
+    ),
+  );
   return { root: el, calls };
 }
 
@@ -102,7 +61,11 @@ test("shows cmux Classic import card when available and sends importClassic on c
   const btn = card!.querySelector<HTMLButtonElement>("button");
   expect(btn?.textContent?.trim()).toBe("Import");
   await act(async () => btn!.click());
-  expect(calls.some((c) => c.op === "cmux.onboarding.immersive" && (c.params as { action?: string })?.action === "importClassic")).toBe(true);
+  expect(
+    calls.some(
+      (c) => c.op === "cmux.onboarding.immersive" && (c.params as { action?: string })?.action === "importClassic",
+    ),
+  ).toBe(true);
 });
 
 test("shows progress and disables Continue while cmux Classic is importing", async () => {

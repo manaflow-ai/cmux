@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Tooltip, TooltipProvider } from "../../../ui/Tooltip";
+import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
+import { ImmersiveAgentsList, type ImmersiveAgentsState } from "./ImmersiveAgents";
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
 import { Button } from "../../../ui/Button";
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
@@ -175,15 +177,10 @@ export interface ImmersivePayload {
   appIcon?: string | null;
   computerUseIcon?: string | null;
   splashReplayNonce?: number;
-  agentsLoaded: boolean;
-  agents: Array<{
-    id: string;
-    name: string;
-    installed: boolean;
-    signedIn: boolean;
-    installState?: "installing" | "failed" | null;
-    icon?: string | null;
-  }>;
+  /** The card's Agents rows (ops.ts `AgentsState`), drawn by the card's own list (ImmersiveAgents.tsx). */
+  agents: ImmersiveAgentsState["agents"];
+  signInAccounts?: ImmersiveAgentsState["signInAccounts"];
+  signInReadiness?: ImmersiveAgentsState["signInReadiness"];
   launchAtLogin: boolean;
   accessibilityGranted: boolean;
   screenRecordingGranted: boolean;
@@ -290,7 +287,12 @@ const PRACTICE_SHORTCUTS = [
   { id: "newSurface", keys: "⌃ `", label: "Open Terminal" },
 ] as const;
 
-export function ImmersiveOnboardingRoot(props: { client: PageClient; initial: ImmersivePayload }) {
+export function ImmersiveOnboardingRoot(props: {
+  client: PageClient;
+  initial: ImmersivePayload;
+  /** The onboarding page's strings (main.tsx), for the card's Agents list. */
+  strings: Strings;
+}) {
   // One tooltip group for the page: the hover delay of the title tooltips it replaced (ui/hoverIntent.ts).
   return (
     <TooltipProvider>
@@ -299,7 +301,15 @@ export function ImmersiveOnboardingRoot(props: { client: PageClient; initial: Im
   );
 }
 
-function ImmersiveOnboardingPage({ client, initial }: { client: PageClient; initial: ImmersivePayload }) {
+function ImmersiveOnboardingPage({
+  client,
+  initial,
+  strings,
+}: {
+  client: PageClient;
+  initial: ImmersivePayload;
+  strings: Strings;
+}) {
   const [state, setState] = useState<ImmersivePayload>(initial);
   const [finaleLaunching, setFinaleLaunching] = useState(false);
   const [scrubHidesTopChrome, setScrubHidesTopChrome] = useState(false);
@@ -427,7 +437,7 @@ function ImmersiveOnboardingPage({ client, initial }: { client: PageClient; init
           onScrubTopChromeHiddenChange={setScrubHidesTopChrome}
         />
       )}
-      {state.stageIndex === 2 && <AgentsStage state={state} send={send} />}
+      {state.stageIndex === 2 && <AgentsStage state={state} send={send} client={client} strings={strings} />}
       {state.stageIndex === 3 && <PermissionsStage state={state} send={send} />}
       {state.stageIndex === 7 && <MobileQRStage state={state} send={send} />}
       {state.stageIndex === 4 && <ImportStage state={state} send={send} />}
@@ -902,57 +912,17 @@ function TourBottomHUD({
   );
 }
 
-const HIDDEN_AGENT_IDS = new Set(["chief", "codex-acp", "codex-app-server", "opencode-v2"]);
-
-const AGENT_DISPLAY_NAMES: Record<string, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  "github-copilot": "GitHub Copilot",
-  opencode: "OpenCode",
-  antigravity: "Antigravity",
-  gemini: "Gemini CLI",
-  amp: "Amp",
-};
-
-const AGENT_PRIORITY: Record<string, number> = {
-  claude: 0,
-  codex: 1,
-  "github-copilot": 2,
-  opencode: 3,
-  antigravity: 4,
-};
-
-function curateAgents(agents: ImmersivePayload["agents"]): ImmersivePayload["agents"] {
-  const seen = new Set<string>();
-  const filtered = agents.filter((agent) => {
-    const id = agent.id.toLowerCase();
-    if (HIDDEN_AGENT_IDS.has(id)) return false;
-    if (id.endsWith("-acp") || id.endsWith("-app-server") || id.endsWith("-v2")) return false;
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  });
-
-  return filtered
-    .map((agent) => ({
-      ...agent,
-      name: AGENT_DISPLAY_NAMES[agent.id.toLowerCase()] ?? agent.name,
-    }))
-    .sort((a, b) => {
-      // 1. Ready / Connected first
-      const aReady = a.installed && a.signedIn ? 0 : a.installed ? 1 : 2;
-      const bReady = b.installed && b.signedIn ? 0 : b.installed ? 1 : 2;
-      if (aReady !== bReady) return aReady - bReady;
-      // 2. Priority agents (Claude Code, Codex, ...)
-      const aPrio = AGENT_PRIORITY[a.id.toLowerCase()] ?? 50;
-      const bPrio = AGENT_PRIORITY[b.id.toLowerCase()] ?? 50;
-      if (aPrio !== bPrio) return aPrio - bPrio;
-      return a.name.localeCompare(b.name);
-    });
-}
-
-function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  const visibleAgents = curateAgents(state.agents);
+function AgentsStage({
+  state,
+  send,
+  client,
+  strings,
+}: {
+  state: ImmersivePayload;
+  send: SendFn;
+  client: PageClient;
+  strings: Strings;
+}) {
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card">
@@ -962,74 +932,12 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
           <p className="imm-card-sub">cmux automatically detected your coding agents and CLIs.</p>
         </div>
 
-        <div className="imm-row-list">
-          {!state.agentsLoaded && visibleAgents.length === 0 ? (
-            <div className="imm-row" style={{ justifyContent: "center", padding: "24px 14px" }}>
-              <span className="imm-row-detail">Checking installed coding agents…</span>
-            </div>
-          ) : visibleAgents.length === 0 ? (
-            <div className="imm-row" style={{ flexDirection: "column", padding: "20px 14px", textAlign: "center" }}>
-              <span className="imm-row-title">No local agent CLIs detected yet</span>
-              <span className="imm-row-detail">You can use Cloud agents or install Claude Code and Codex anytime.</span>
-            </div>
-          ) : (
-            visibleAgents.map((agent) => (
-              <div key={agent.id} className="imm-row">
-                <div className="imm-row-left">
-                  {agent.icon ? (
-                    <img className="imm-agent-icon" src={agent.icon} alt="" />
-                  ) : (
-                    <span
-                      className="imm-agent-icon"
-                      style={{
-                        background:
-                          "rgba(255,255,255,0.12)" /* colour-allow: approved immersive onboarding studio palette */,
-                      }}
-                    />
-                  )}
-                  <div>
-                    <div className="imm-row-title">{agent.name}</div>
-                    <div className="imm-row-detail" data-ok={agent.signedIn}>
-                      {agent.installState === "installing"
-                        ? "Installing…"
-                        : agent.installState === "failed"
-                          ? "Install failed"
-                          : !agent.installed
-                            ? "Available to install"
-                            : agent.signedIn
-                              ? "Connected"
-                              : "Installed"}
-                    </div>
-                  </div>
-                </div>
-
-                {agent.installState === "installing" ? (
-                  <span className="imm-row-detail">Installing…</span>
-                ) : !agent.installed ? (
-                  <Button
-                    bare
-                    type="button"
-                    className="imm-subtle-capsule"
-                    onClick={() => send("agentInstall", { id: agent.id })}
-                  >
-                    Install
-                  </Button>
-                ) : agent.signedIn ? (
-                  <span className="imm-status-ok">✓ Ready</span>
-                ) : (
-                  <Button
-                    bare
-                    type="button"
-                    className="imm-subtle-capsule"
-                    onClick={() => send("agentSignIn", { id: agent.id })}
-                  >
-                    Sign In
-                  </Button>
-                )}
-              </div>
-            ))
-          )}
-        </div>
+        <ImmersiveAgentsList
+          client={client}
+          strings={strings}
+          state={state}
+          onOpenLink={(url) => void client.call("cmux.onboarding.agents.openPage", { url }).catch(() => {})}
+        />
 
         <div className="imm-row">
           <div>

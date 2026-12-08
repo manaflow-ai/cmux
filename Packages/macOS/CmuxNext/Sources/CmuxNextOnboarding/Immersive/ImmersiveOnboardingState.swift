@@ -191,11 +191,7 @@ public final class ImmersiveOnboardingState {
     public var simulatedAccessibilityGranted = false
     public var simulatedScreenRecordingGranted = false
     public var launchAtLogin = false
-    /// Non-blocking check for Claude Code CLI's local `~/.claude.json` `oauthAccount` entry
-    /// (since `acpmux` reports Keychain-backed Claude auth as `.unknown` until a session runs).
-    public var claudeCLISignedIn = false
     public var backdropThumbnails: [String: NSImage] = [:]
-    public var agentIcons: [String: NSImage] = [:]
     public var appIcon: NSImage
     public var computerUseIcon: NSImage?
     /// Incremented whenever the Splash Bezel Bounce animation should replay from frame 0.
@@ -296,19 +292,9 @@ public final class ImmersiveOnboardingState {
         effectiveAccessibilityGranted && effectiveScreenRecordingGranted
     }
 
-    public var detectedAgentCount: Int {
-        let hidden: Set<String> = ["chief", "codex-acp", "codex-app-server", "opencode-v2"]
-        return model.agents.agents.filter { agent in
-            let id = agent.id.lowercased()
-            return !hidden.contains(id) && !id.hasSuffix("-acp") && !id.hasSuffix("-app-server") && !id.hasSuffix("-v2")
-        }.count
-    }
-
-    public func isAgentSignedIn(_ agent: OnboardingAgent) -> Bool {
-        if model.agents.countsAsSignedIn(agent) { return true }
-        if agent.id.lowercased() == "claude", agent.installed, claudeCLISignedIn { return true }
-        return false
-    }
+    /// The agents the Agents stage lists as installed (the source already leaves out Chief and second
+    /// profiles, ``OnboardingAgent/listsAsAgent(_:among:)``).
+    public var detectedAgentCount: Int { model.agents.agents.count }
 
     /// Next uncompleted shortcut on Beat 2 (nil once all 5 are done).
     public var nextRequiredShortcutID: String? {
@@ -431,9 +417,7 @@ public final class ImmersiveOnboardingState {
         lastKnownAccessibility = model.computerUse.permissions.accessibility
         lastKnownScreenRecording = model.computerUse.permissions.screenRecording
         startPermissionWatcher()
-        loadAgentIcons()
         loadBackdropThumbnails()
-        refreshClaudeCLISignIn()
     }
 
     public func stop(preserveAudioRingOut: Bool = false) {
@@ -665,8 +649,8 @@ public final class ImmersiveOnboardingState {
         if target == .agents {
             host?.setPersonalizeBackgroundComposerHidden(false)
             model.agents.refresh(recheck: true)
-            loadAgentIcons()
-            refreshClaudeCLISignIn()
+            // task-owner: one read of the providers' sign-ins for the stage shown; it ends with the read.
+            Task { [model] in await model.agents.source?.onboardingSignIn?.refresh() }
         } else if target == .importData {
             host?.setPersonalizeBackgroundComposerHidden(false)
             if model.importer.phase == .idle { model.importer.detect() }
@@ -1019,34 +1003,8 @@ public final class ImmersiveOnboardingState {
         }
     }
 
-    public func loadAgentIcons() {
-        guard let host else { return }
-        for agent in model.agents.agents + model.agents.installable {
-            if agentIcons[agent.id] == nil, let icon = host.agentIcon(agent, side: 24) {
-                agentIcons[agent.id] = icon
-            }
-        }
-    }
-
     public func probeClassicImportIfNeeded() { classicImportRunner.probeIfNeeded(host: host) }
     public func startClassicImport() { classicImportRunner.start(host: host, sound: sound) }
-
-    public func refreshClaudeCLISignIn() {
-        Task { [weak self] in
-            let signedIn = await Task.detached(priority: .utility) { () -> Bool in
-                let path = URL.homeDirectory.appendingPathComponent(".claude.json")
-                guard let data = try? Data(blockingContentsOf: path),
-                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    return false
-                }
-                if let acct = obj["oauthAccount"] as? [String: Any], !acct.isEmpty {
-                    return true
-                }
-                return false
-            }.value
-            self?.claudeCLISignedIn = signedIn
-        }
-    }
 
     private func loadBackdropThumbnails() {
         let curatedIDs = [

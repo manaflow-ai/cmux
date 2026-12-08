@@ -11111,6 +11111,33 @@
         }
       }
     },
+    "onboarding.agents.more": {
+      "comment": "The Agents step: the heading over agents cmux can install that are not on this Mac yet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "More agents"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "وكلاء آخرون"}},
+        "bs": {"stringUnit": {"state": "translated", "value": "Još agenata"}},
+        "da": {"stringUnit": {"state": "translated", "value": "Flere agenter"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Weitere Agents"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Más agentes"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Autres agents"}},
+        "it": {"stringUnit": {"state": "translated", "value": "Altri agenti"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "その他のエージェント"}},
+        "km": {"stringUnit": {"state": "translated", "value": "ភ្នាក់ងារបន្ថែម"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "다른 에이전트"}},
+        "nb": {"stringUnit": {"state": "translated", "value": "Flere agenter"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Więcej agentów"}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Mais agentes"}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Другие агенты"}},
+        "th": {"stringUnit": {"state": "translated", "value": "เอเจนต์เพิ่มเติม"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "Diğer ajanlar"}},
+        "uk": {"stringUnit": {"state": "translated", "value": "Інші агенти"}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Tác tử khác"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "更多代理"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "更多代理"}}
+      }
+    },
     "onboarding.agents.installing": {
       "comment": "An agent CLI being installed (the install step may follow).",
       "extractionState": "manual",

@@ -38,6 +38,7 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         let name: String
         let auth: String
         let offersSignIn: Bool
+        let problem: String? // Why acpmux could not check it (a failed `--version`): its status; absent when none.
         let icon: Image?
         /// An agent cmux can install that is not on this Mac; nil (absent) for an installed one.
         let install: Install?
@@ -48,18 +49,17 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
             try c.encode(name, forKey: .name)
             try c.encode(auth, forKey: .auth)
             try c.encode(offersSignIn, forKey: .offersSignIn)
+            try c.encodeIfPresent(problem, forKey: .problem)
             try c.encodeNullable(icon, forKey: .icon)
             try c.encodeIfPresent(install, forKey: .install)
         }
 
-        private enum Keys: String, CodingKey { case id, name, auth, offersSignIn, icon, install }
+        private enum Keys: String, CodingKey { case id, name, auth, offersSignIn, problem, icon, install }
     }
 
     /// A missing agent's Install: at rest (`idle`), running, or what went wrong, with the vendor's page.
     struct Install: Encodable, Equatable {
-        let state: String
-        let message: String?
-        let vendorURL: String?
+        let state: String, message: String?, vendorURL: String?
 
         func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
@@ -422,17 +422,17 @@ extension OnboardingPageState {
         }
     }
 
-    @MainActor
-    private static func agents(_ model: AgentsStepModel, _ images: OnboardingPageImages) -> Agents {
+    @MainActor // The card's and the immersive Agents stage's rows (`ops.ts` `AgentsState`).
+    static func agents(_ model: AgentsStepModel, _ images: OnboardingPageImages) -> Agents {
         let installed = model.agents.map { agent in
-            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: agent.offersSignIn,
+            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: agent.offersSignIn, problem: agent.problem,
                      icon: images.agent(agent, source: model.source), install: nil)
         }
         let installable = model.installable.map { agent in
-            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: false,
+            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: false, problem: nil,
                      icon: images.agent(agent, source: model.source), install: install(model.installs[agent.id], page: agent.installPage))
         }
-        return Agents(rows: installed + installable, loaded: model.loaded, signingIn: model.signingIn, signInFailed: model.signInFailed)
+        return Agents(rows: OnboardingAgent.claudeAndCodexFirst(installed) { $0.id } + OnboardingAgent.claudeAndCodexFirst(installable) { $0.id }, loaded: model.loaded, signingIn: model.signingIn, signInFailed: model.signInFailed)
     }
 
     nonisolated static func install(_ install: AgentsStepModel.Install?, page: URL?) -> Install {

@@ -1,0 +1,77 @@
+// The immersive Agents stage's list: the card's own Agents list (../AgentsStep.tsx), not a second one.
+// The host sends the card's `agents`, `signInAccounts` and `signInReadiness` in the immersive state and
+// answers the card's ops (`cmux.onboarding.agents.signIn`, `.install`, `cmux.onboarding.accounts.run`),
+// so a missing agent offers Install, a signed-out one Sign In (in place where the provider can, else its
+// terminal tab), with Settings > Agents > Harnesses' reader and acpmux's status behind every row.
+// immersive.css dresses it for the glass card. Each Sign In or Install steps the stage aside through
+// the host's one hand-off route, so the login, the browser page or the Terminal opens in front.
+import { useEffect, useMemo, useRef } from "react";
+import type { Strings } from "../../shared/i18n";
+import type { PageClient } from "../../shared/pageClient";
+import { AgentsStep } from "../AgentsStep";
+import type { AgentsState, OnboardingState } from "../ops";
+import { OnboardingContext } from "../parts";
+import { useOnboardingReadiness } from "../signInReadiness";
+import { OnboardingStore } from "../store";
+
+/** The part of the immersive state the list reads: the card's own keys. */
+export interface ImmersiveAgentsState {
+  agents: AgentsState | null;
+  signInAccounts?: OnboardingState["signInAccounts"];
+  signInReadiness?: OnboardingState["signInReadiness"];
+}
+
+export function ImmersiveAgentsList({
+  client,
+  strings,
+  state,
+  onOpenLink,
+}: {
+  client: PageClient | null;
+  strings: Strings;
+  state: ImmersiveAgentsState;
+  /** A vendor's install page: the host opens it through the hand-off route (the stage steps aside). */
+  onOpenLink: (url: string) => void;
+}) {
+  // Not started: the immersive root already follows the host's stream; this store only carries the
+  // card's gestures and holds the newest state for the sign-in controller's fallback.
+  const store = useMemo(() => new OnboardingStore(client), [client]);
+  const shared = state as unknown as OnboardingState;
+  useEffect(() => {
+    store.set(shared);
+  }, [store, shared]);
+  const readiness = useOnboardingReadiness(store, shared);
+  const value = useMemo(() => ({ strings, store }), [strings, store]);
+  // Back on the stage (after a Sign In, an Install's guide, a sign-in page): the host checks the agents
+  // and the providers' sign-ins again, as the card does on focus.
+  useEffect(() => {
+    const focused = () => void client?.call("cmux.onboarding.focused", {}).catch(() => {});
+    window.addEventListener("focus", focused);
+    return () => window.removeEventListener("focus", focused);
+  }, [client]);
+  // A vendor's setup guide link goes to the host, which opens it with the stage stepped aside.
+  const box = useRef<HTMLDivElement>(null);
+  const open = useRef(onOpenLink);
+  useEffect(() => {
+    open.current = onOpenLink;
+  });
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const click = (event: MouseEvent) => {
+      const href = (event.target as Element | null)?.closest?.("a[href]")?.getAttribute("href");
+      if (!href) return;
+      event.preventDefault();
+      open.current(href);
+    };
+    el.addEventListener("click", click, true);
+    return () => el.removeEventListener("click", click, true);
+  }, []);
+  return (
+    <OnboardingContext.Provider value={value}>
+      <div className="imm-agents" ref={box}>
+        <AgentsStep agents={state.agents} look="list" readiness={readiness} />
+      </div>
+    </OnboardingContext.Provider>
+  );
+}

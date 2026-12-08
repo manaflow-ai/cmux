@@ -1044,6 +1044,93 @@ html.cmux-immersive cmux-live-note {
   color: #6ce094;
 }
 
+/* The card's Agents list (ImmersiveAgents.tsx, ../AgentsStep.tsx) on the glass card: the same rows,
+   dressed as the stage's own rows. The card's measures are scoped to .onboarding, so they are set here. */
+.imm-agents {
+  --onb-agent-row: 50px;
+  --onb-agent-icon: 24px;
+  --onb-card-fill: transparent;
+  --onb-card-rim: transparent;
+  --page-text: rgba(255, 255, 255, 0.94); /* colour-allow: approved immersive onboarding studio palette */
+  --page-text-2: rgba(255, 255, 255, 0.5); /* colour-allow: approved immersive onboarding studio palette */
+  --page-text-3: rgba(255, 255, 255, 0.5); /* colour-allow: approved immersive onboarding studio palette */
+  --page-separator: transparent;
+  display: flex;
+  flex-direction: column;
+  color: var(--page-text);
+}
+.imm-agents ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.imm-agents .onb-scroll {
+  max-height: 240px;
+}
+.imm-agents .onb-agent-list[data-look="list"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+}
+.imm-agents .onb-agent-list[data-look="list"] .onb-agent {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.055); /* colour-allow: approved immersive onboarding studio palette */
+  border: 0.5px solid rgba(255, 255, 255, 0.08); /* colour-allow: approved immersive onboarding studio palette */
+}
+.imm-agents .onb-agent-list[data-look="list"] .onb-agent + .onb-agent {
+  border-top: 0.5px solid rgba(255, 255, 255, 0.08); /* colour-allow: approved immersive onboarding studio palette */
+}
+.imm-agents .onb-agent-icon {
+  border-radius: 6px;
+}
+.imm-agents .onb-agent-name {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.imm-agents .onb-agents-more {
+  margin: 14px 0 8px;
+  padding-inline: 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--page-text-2);
+}
+.imm-agents .onb-capsule.ui-btn {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.18); /* colour-allow: approved immersive onboarding studio palette */
+  background: rgba(255, 255, 255, 0.12); /* colour-allow: approved immersive onboarding studio palette */
+  color: rgba(255, 255, 255, 0.92); /* colour-allow: approved immersive onboarding studio palette */
+  font-size: 12px;
+  font-weight: 500;
+}
+.imm-agents .onb-capsule.ui-btn:hover {
+  background: rgba(255, 255, 255, 0.2); /* colour-allow: approved immersive onboarding studio palette */
+}
+.imm-agents .onb-link {
+  color: rgba(255, 255, 255, 0.58); /* colour-allow: approved immersive onboarding studio palette */
+  font-size: 11.5px;
+  text-decoration: none;
+}
+.imm-agents .onb-link:hover {
+  color: rgba(255, 255, 255, 0.92); /* colour-allow: approved immersive onboarding studio palette */
+}
+.imm-agents .onb-status {
+  display: block;
+  min-height: 0;
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--page-text-3);
+}
+.imm-agents .onb-status:empty {
+  display: none;
+}
+
 .imm-subtle-capsule {
   height: 26px;
   padding: 0 12px;

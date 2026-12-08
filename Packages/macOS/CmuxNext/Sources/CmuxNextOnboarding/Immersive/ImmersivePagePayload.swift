@@ -1,3 +1,4 @@
+import CmuxNextSettings
 import Foundation
 
 nonisolated struct ImmersivePagePayload: Encodable, Equatable {
@@ -13,15 +14,6 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
         var y: Double
         var width: Double
         var height: Double
-    }
-
-    nonisolated struct AgentItem: Encodable, Equatable, Sendable {
-        var id: String
-        var name: String
-        var installed: Bool
-        var signedIn: Bool
-        var installState: String?
-        var icon: String?
     }
 
     nonisolated struct DensityItem: Encodable, Equatable, Sendable {
@@ -78,8 +70,9 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var appIcon: String?
     var computerUseIcon: String?
     var splashReplayNonce: Int
-    var agentsLoaded: Bool
-    var agents: [AgentItem]
+    var agents: OnboardingPageState.Agents
+    var signInAccounts: JSONValue
+    var signInReadiness: JSONValue
     var launchAtLogin: Bool
     var accessibilityGranted: Bool
     var screenRecordingGranted: Bool

@@ -28,28 +28,10 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
     }
 
     private func payload() -> ImmersivePagePayload {
+        // The Agents stage draws the card's own Agents list (webviews onboarding/AgentsStep.tsx) from the
+        // card's own state: the same rows, Install, Sign In and in-place sign-in as Settings' harnesses.
         let agentsModel = state.model.agents
-        let allAgents = agentsModel.agents + agentsModel.installable
-        let agentPayloads = allAgents.map { agent -> ImmersivePagePayload.AgentItem in
-            let installState: String? = switch agentsModel.installs[agent.id] {
-            case .installing: "installing"
-            case .failed: "failed"
-            case nil: nil
-            }
-            let iconURI: String? = if let img = state.agentIcons[agent.id] {
-                dataURI(for: img, cacheKey: "agent:\(agent.id)", side: 48)
-            } else {
-                nil
-            }
-            return .init(
-                id: agent.id,
-                name: agent.name,
-                installed: agent.installed,
-                signedIn: state.isAgentSignedIn(agent),
-                installState: installState,
-                icon: iconURI
-            )
-        }
+        let signIn = state.stage == .agents ? agentsModel.source?.onboardingSignIn?.state() : nil
 
         let curatedBackdrops: [(id: String?, name: String)] = [
             (nil, "None"),
@@ -136,8 +118,9 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             appIcon: dataURI(for: state.appIcon, cacheKey: "appIcon", side: 152),
             computerUseIcon: state.computerUseIcon.flatMap { dataURI(for: $0, cacheKey: "cuIcon", side: 128) },
             splashReplayNonce: state.splashReplayNonce,
-            agentsLoaded: agentsModel.loaded,
-            agents: agentPayloads,
+            agents: OnboardingPageState.agents(agentsModel, importImages),
+            signInAccounts: signIn?.accounts ?? .null,
+            signInReadiness: signIn?.readiness ?? .null,
             launchAtLogin: state.launchAtLogin,
             accessibilityGranted: state.effectiveAccessibilityGranted,
             screenRecordingGranted: state.effectiveScreenRecordingGranted,
@@ -167,13 +150,14 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         if op == "cmux.onboarding.state" { return try Self.json(payload()) }
         if op == "cmux.onboarding.focused" {
             state.model.agents.refresh(recheck: true)
-            state.loadAgentIcons()
             state.onRefreshFeatureFlags?()
+            if state.stage == .agents { await state.model.agents.source?.onboardingSignIn?.refresh() }
             if state.stage == .importData, state.model.importer.needsFullDiskAccess {
                 state.model.importer.redetect()
             }
             return [:]
         }
+        if let reply = try await agentsCall(op, params) { return reply }
         guard op == "cmux.onboarding.immersive" else { throw PageError.unknownOp(op) }
         let action = params["action"]?.stringValue ?? ""
         switch action {
@@ -238,16 +222,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             state.tourAutoAdvanceEnabled.toggle()
         case "toggleLaunchAtLogin":
             state.toggleLaunchAtLogin()
-        case "agentSignIn":
-            if let id = params["id"]?.stringValue {
-                state.sound.play(.interact)
-                state.model.agents.signIn(id)
-            }
-        case "agentInstall":
-            if let id = params["id"]?.stringValue {
-                state.sound.play(.interact)
-                state.model.agents.install(id)
-            }
         case "allowPermission":
             if let raw = params["pane"]?.stringValue, let pane = ComputerUsePermissionPane(rawValue: raw) {
                 state.sound.play(.interact)
@@ -373,6 +347,33 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             throw PageError.invalidParams("unknown immersive action: \(action)")
         }
         return [:]
+    }
+
+    /// The card's Agents ops, which the shared list sends (`ops.ts` `OPS.signIn`, `OPS.install`,
+    /// `OPS.accountsRun`): only on the Agents stage. Nil for any other op.
+    private func agentsCall(_ op: String, _ params: JSONValue) async throws -> JSONValue? {
+        let agents = state.model.agents
+        switch op {
+        case "cmux.onboarding.agents.signIn", "cmux.onboarding.agents.install":
+            guard state.stage == .agents else { throw PageError.invalidParams("\(op) is the Agents stage's") }
+            guard let id = params["id"]?.stringValue, !id.isEmpty else { throw PageError.invalidParams("id is required") }
+            state.sound.play(.interact)
+            if op.hasSuffix(".signIn") { agents.signIn(id) } else { agents.install(id) }
+            return [:]
+        case "cmux.onboarding.agents.openPage":
+            // A missing agent's setup guide (the vendor's install page beside Install): only those pages, in
+            // another app, so the stage steps aside for it first (the hand-off route's external link).
+            guard let raw = params["url"]?.stringValue, let url = URL(string: raw),
+                  OnboardingAgent.installPages.values.contains(url) else { throw PageError.invalidParams("not an agent's install page") }
+            state.model.handoff.begin(.externalLink)
+            state.model.services.openExternal(url)
+            return [:]
+        case OnboardingSignIn.op:
+            guard state.stage == .agents, let signIn = agents.source?.onboardingSignIn else { throw PageError.unknownOp(op) }
+            return try await signIn.forward(params)
+        default:
+            return nil
+        }
     }
 
     func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,

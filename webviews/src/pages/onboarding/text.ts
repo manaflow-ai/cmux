@@ -157,6 +157,8 @@ export function agentDetail(strings: Strings, row: AgentRow): string {
         : strings.t("onboarding.agents.notInstalled");
     return strings.t("onboarding.agents.notInstalled");
   }
+  // Installed, but acpmux could not check it: what went wrong is its status (the row stays, with its Sign In).
+  if (row.problem) return row.problem;
   return strings.t(AUTH_KEYS[row.auth] ?? AUTH_KEYS.unknown);
 }
 
