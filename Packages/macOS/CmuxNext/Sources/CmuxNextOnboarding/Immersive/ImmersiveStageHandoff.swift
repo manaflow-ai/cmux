@@ -27,6 +27,8 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     private var home: NSScreen?
     /// The stage must be laid out on return (it went back to its display, or the cmux window came forward).
     private var needsLayout = false
+    /// Another app's window the hand-off moved onto onboarding's display; it goes back when the hand-off ends.
+    private var moved: HandoffMovedWindow?
     /// How long another app, panel or alert may take to come in front before the stage comes back.
     static let leaveBoundMs = 4000
 
@@ -84,7 +86,7 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
 
     func stop() {
         snapshot = nil
-        home = nil
+        goHome() // a walk ending mid hand-off restores the window against its own display, not the one it followed to
         needsLayout = false
         _ = state.end()
         tearDown()
@@ -177,6 +179,7 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     private func tearDown() {
         task?.cancel()
         task = nil
+        if let moved { self.moved = nil; Task { await HandoffWindowAX.moveBack(moved) } } // task-owner: one AX move, bounded by its messaging timeout
         watchingStageKey = false
         for window in stageWindows { (window as? ImmersiveStageWindow)?.onBecomeKey = nil }
         publish()
@@ -208,6 +211,9 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         guard !Task.isCancelled, let controller else { return }
         if case .other(let target) = placement {
             followDisplay(target, reason: reason)
+        } else if case .moved(let window) = placement {
+            moved = window
+            state.placed(.moved)
         } else {
             state.placed(placement.value)
         }

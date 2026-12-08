@@ -108,4 +108,65 @@ import Testing
         let gone = ImmersivePriorSelection([(window: "win-main", workspace: "ws-closed"), (window: "win-gone", workspace: "ws-leo")], launchMade: nil)
         #expect(gone.reselections(now: now, exists: { $0 != "ws-closed" }).isEmpty)
     }
+
+    // Review of #77124 and #77011: the exit put an external display's window onto the pointer's display, left
+    // native full screen off, wrote back stale snapshots, left a moved browser window where the walk put it,
+    // could move the wrong window, and re-selected over the person's later choice.
+
+    @Test func aWindowOnAnExternalDisplayGoesBackThereNotOntoThePointersDisplay() {
+        let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let external = CGRect(x: 1512, y: -200, width: 3008, height: 1692)
+        let onExternal = CGRect(x: 1700, y: 100, width: 2400, height: 1300)
+        #expect(ImmersiveWindowHome.frame(saved: onExternal, displays: [laptop, external]) == onExternal, "own display, own frame, not shrunk")
+        #expect(ImmersiveWindowHome.frame(saved: onExternal, displays: [laptop]) == nil, "its display is gone: the caller fits it")
+        let onLaptop = CGRect(x: 40, y: 60, width: 1200, height: 800)
+        #expect(ImmersiveWindowHome.frame(saved: onLaptop, displays: [laptop, external]) == onLaptop)
+    }
+
+    @Test func aWindowTheWalkTookOutOfFullScreenGoesBackIntoIt() {
+        #expect(ImmersiveWindowHome.reentersFullScreen(wasFullScreen: true, isFullScreen: false))
+        #expect(!ImmersiveWindowHome.reentersFullScreen(wasFullScreen: true, isFullScreen: true), "already there")
+        #expect(!ImmersiveWindowHome.reentersFullScreen(wasFullScreen: false, isFullScreen: false))
+        #expect(!ImmersiveWindowHome.reentersFullScreen(wasFullScreen: nil, isFullScreen: false), "never locked")
+    }
+
+    @Test func aStaleOrUnversionedSnapshotIsDroppedNotWrittenBackOverNewerSettings() async throws {
+        let settings = try await makeSettings()
+        let paths = SettingsController.pathsWritten(by: ImmersiveDemoContent.tourDemoResetPaths)
+        let snapshot = try await settings.fileValues(at: paths)
+        let now = Date()
+
+        let old = freshDefaults()
+        #expect(ImmersiveTourSettingsStore(defaults: old).keep(snapshot, now: now.addingTimeInterval(-ImmersiveTourSettingsStore.maxAge - 60)))
+        #expect(!(await ImmersiveTourSettingsStore(defaults: old).restorePending(into: settings, now: now)), "too old to put back")
+        #expect(old.data(forKey: ImmersiveTourSettingsStore.key) == nil, "and dropped")
+
+        let legacy = freshDefaults()
+        legacy.set(try snapshot.stored(), forKey: ImmersiveTourSettingsStore.key) // no saved time or format recorded
+        #expect(ImmersiveTourSettingsStore(defaults: legacy).pending(now: now) == nil)
+        #expect(legacy.data(forKey: ImmersiveTourSettingsStore.key) == nil)
+
+        let fresh = freshDefaults()
+        #expect(ImmersiveTourSettingsStore(defaults: fresh).keep(snapshot, now: now.addingTimeInterval(-60)))
+        #expect(ImmersiveTourSettingsStore(defaults: fresh).pending(now: now) == snapshot, "a walk cut short minutes ago still comes back")
+    }
+
+    @Test func theHandoffMovesOnlyTheWindowItSawAndRemembersItToMoveBack() {
+        let positions: [CGPoint?] = [CGPoint(x: 0, y: 0), nil, CGPoint(x: 500, y: 300)]
+        #expect(HandoffPlacementMath.windowIndex(at: CGPoint(x: 501, y: 299), in: positions) == 2)
+        #expect(HandoffPlacementMath.windowIndex(at: CGPoint(x: 900, y: 900), in: positions) == nil, "no fallback to another window")
+        let moved = HandoffMovedWindow(pid: 42, from: CGPoint(x: 2000, y: 100), to: CGPoint(x: 400, y: 200))
+        #expect(HandoffWindowMover.Outcome.moved(moved).value == .moved)
+        #expect(HandoffWindowMover.Outcome.moved(moved) != .placed(.moved), "the move is kept so it can be undone")
+    }
+
+    @Test func aLaterChoiceOfThePersonsIsNotUndone() {
+        let prior = ImmersivePriorSelection([(window: "win-main", workspace: "ws-leo")], launchMade: nil)
+        let migrated: Set<String> = ["ws-imported"]
+        let from: (String?) -> Bool = { $0.map(migrated.contains) ?? false }
+        #expect(prior.reselections(now: [(window: "win-main", workspace: "ws-imported")], exists: { _ in true }, from: from).map(\.workspace) == ["ws-leo"],
+                "the migration moved it: back to the person's own")
+        #expect(prior.reselections(now: [(window: "win-main", workspace: "ws-picked-later")], exists: { _ in true }, from: from).isEmpty,
+                "the person picked another since: left as is")
+    }
 }

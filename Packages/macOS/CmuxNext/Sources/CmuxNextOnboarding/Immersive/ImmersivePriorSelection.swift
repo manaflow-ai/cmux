@@ -19,21 +19,22 @@ nonisolated public struct ImmersivePriorSelection: Sendable, Equatable {
         }
     }
 
-    /// The windows to show their prior workspace again: still open, now showing another, and that workspace
-    /// still there (`exists`). A window that already shows it, or whose workspace closed, is left as it is.
-    public func reselections(now: [(window: String, workspace: String?)],
-                             exists: (String) -> Bool) -> [(window: String, workspace: String)] {
+    /// The windows to show their prior workspace again: still open, now showing another that `from` allows
+    /// moving off, and that prior workspace still there (`exists`). A window that already shows it, whose
+    /// workspace closed, or that shows one `from` refuses (the person's later choice) is left as it is.
+    public func reselections(now: [(window: String, workspace: String?)], exists: (String) -> Bool,
+                             from: (String?) -> Bool = { _ in true }) -> [(window: String, workspace: String)] {
         windows.compactMap { prior in
             guard let current = now.first(where: { $0.window == prior.window }),
-                  current.workspace != prior.workspace,
+                  current.workspace != prior.workspace, from(current.workspace),
                   exists(prior.workspace) else { return nil }
             return (prior.window, prior.workspace)
         }
     }
 
-    /// Shows each of ``reselections(now:exists:)`` through `select(window, workspace)`.
+    /// Shows each of ``reselections(now:exists:from:)`` through `select(window, workspace)`.
     public func reselect(now: [(window: String, workspace: String?)], exists: (String) -> Bool,
-                         select: (String, String) -> Void) {
-        for (window, workspace) in reselections(now: now, exists: exists) { select(window, workspace) }
+                         from: (String?) -> Bool = { _ in true }, select: (String, String) -> Void) {
+        for (window, workspace) in reselections(now: now, exists: exists, from: from) { select(window, workspace) }
     }
 }
