@@ -257,8 +257,17 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         COMPOSER_MD_FIELD,
         { timeout: 10_000 },
       );
-      // fixed-wait: the thumb's fade out after the mark goes (--cmux-scroller-fade-out).
-      await page.waitForTimeout(400);
+      // And past its fade: no ink left on the field.
+      await page.waitForFunction(
+        (selector) =>
+          !(
+            Number.parseFloat(
+              getComputedStyle(document.querySelector(selector)!).getPropertyValue("--cmux-shown-scroller-ink"),
+            ) > 0
+          ),
+        COMPOSER_MD_FIELD,
+        { timeout: 10_000 },
+      );
       const perf = "/perf.ts";
       await page.evaluate(async (url) => (await import(/* @vite-ignore */ url)).acpmuxPerf.resetRenders(), perf);
       if (throttle > 1) {
@@ -388,6 +397,17 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       const first = moving[0];
       if (first && Math.abs(growth) > 0.5)
         firstFrameShare = Math.max(firstFrameShare, Math.abs(first.card - before) / Math.abs(growth));
+    }
+    // Each time a thumb comes or goes, ms from the first key: where a flicker falls against the keys.
+    for (const key of ["viewThumb", "fieldThumb"] as const) {
+      const turns = frames.flatMap((frame, index) =>
+        index === 0 || frame[key] !== frames[index - 1]![key]
+          ? [`${Math.round(frame.t - (pressedAt[0] ?? 0))}:${frame[key] ? "on" : "off"}`]
+          : [],
+      );
+      console.log(
+        `SHIFT-ENTER-TURNS ${name} ${key} keys=${JSON.stringify(pressedAt.map((at) => Math.round(at - (pressedAt[0] ?? 0))))} ${JSON.stringify(turns)}`,
+      );
     }
     const flashes = (key: "viewThumb" | "fieldThumb") =>
       frames.reduce((sum, frame, index) => sum + (frame[key] && !(index && frames[index - 1]![key]) ? 1 : 0), 0);
