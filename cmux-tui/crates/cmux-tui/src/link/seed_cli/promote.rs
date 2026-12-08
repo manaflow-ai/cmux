@@ -13,7 +13,15 @@
 //! `--undo` (no `--socket` needed) clears `promoted`, so the next push resumes into the Cloud
 //! copy as a partial folder's push does. Both are idempotent.
 //!
-//! Output: one JSON line, `{"ok":true,"promoted":bool,"unchanged":bool}`, exit 0; a refusal
+//! A promote, and a promote of a folder already promoted, keeps the pair's store root alive
+//! (step 4, `sync_cli::keep_root_alive`): the root a push of it last registered is registered
+//! again, so the Cloud copy's blobs outlive the 90-day expiry while the folder stays promoted. A
+//! refused push of a promoted pair refreshes it too. `--undo` does not: from then on the root
+//! lives only as long as the pushes that resume register it.
+//!
+//! Output: one JSON line, `{"ok":true,"promoted":bool,"unchanged":bool,"root":WHAT}`, exit 0,
+//! where WHAT is what the store root got (`registered`, `fresh`, `no_store`, `not_in_store`,
+//! `failed`; absent after `--undo`); a refusal
 //! `{"ok":false,"error","error_code"}`, exit 1: `seed.no_previous` (no record),
 //! `seed.not_candidate` (the words say why and what to do instead), or the machine's own code.
 
@@ -106,10 +114,11 @@ fn find(local: &Path, remote: &str) -> anyhow::Result<Option<(PathBuf, Record)>>
     Ok(None)
 }
 
-/// Whether the person kept the Cloud copy of `local` at `remote` as the source: a push of
-/// that pair refuses [`sync_cli::SEED_PROMOTED`]. A record that cannot be read is not promoted.
-fn promoted(local: &Path, remote: &str) -> bool {
-    keys(local).iter().any(|key| {
+/// The path the record of `local` at `remote` is kept under, when the person kept its Cloud copy
+/// as the source: a push of that pair refuses [`sync_cli::SEED_PROMOTED`]. A record that cannot
+/// be read is not promoted.
+fn promoted_key(local: &Path, remote: &str) -> Option<PathBuf> {
+    keys(local).into_iter().find(|key| {
         record::load(key, remote).ok().flatten().is_some_and(|kept| kept.promoted.is_some())
     })
 }
@@ -157,12 +166,26 @@ fn promote(
         record::save(&key, remote, &kept)
             .map_err(|error| SeedError::new("sync_failed", format!("{error:#}")))?;
     }
-    Ok(json!({"ok": true, "promoted": kept.promoted.is_some(), "unchanged": unchanged}))
+    let mut line = json!({"ok": true, "promoted": kept.promoted.is_some(), "unchanged": unchanged});
+    if keeps_root(undo, kept.promoted.is_some()) {
+        let root = sync_cli::keep_root_alive(&key, remote, now);
+        cmux_json::JsonSet::set(&mut line, "root", json!(root.name()));
+    }
+    Ok(line)
 }
 
-/// The refusal a push of a promoted pair answers, before it dials.
+/// Whether a promote's result keeps the pair's store root alive: only a folder left promoted,
+/// never an `--undo`.
+pub(super) fn keeps_root(undo: bool, promoted: bool) -> bool {
+    !undo && promoted
+}
+
+/// The refusal a push of a promoted pair answers, before it dials. The push it refuses still
+/// keeps the pair's store root alive (module docs), at most once a day.
 pub(in crate::link) fn refusal(local: &Path, remote: &str) -> Option<anyhow::Error> {
-    promoted(local, remote).then(|| sync_cli::promoted_error(local))
+    let key = promoted_key(local, remote)?;
+    let _ = sync_cli::keep_root_alive(&key, remote, sync_cli::now_secs());
+    Some(sync_cli::promoted_error(local))
 }
 
 #[cfg(test)]
