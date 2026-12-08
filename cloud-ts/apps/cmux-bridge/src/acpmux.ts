@@ -1,6 +1,6 @@
 import { connect } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { AgentKind } from "@cloud-ts/protocol";
 import { HARNESS_ID } from "./config.ts";
 
@@ -42,32 +42,41 @@ export interface LocalChats {
 /** Harness families a Cloud v2 machine runs under another name. */
 const FAMILY_AGENT: Record<string, AgentKind> = { claude: "claude", codex: "codex", gemini: "gemini", opencode: "opencode", pi: "pi", cursor: "cursor" };
 
-/** The longest Unix socket path every host binds (cmux-unix-socket `PORTABLE_MAX_PATH_BYTES`): macOS's `sun_path` less its NUL. */
-const MAX_SOCKET_PATH_BYTES = 103;
+/** The longest Unix socket path every OS binds and connects (macOS sun_path is 104 bytes with its NUL):
+ * cmux-unix-socket `PORTABLE_MAX_PATH_BYTES`. */
+export const PORTABLE_MAX_PATH_BYTES = 103;
 
-/** FNV-1a 64 over the UTF-8 bytes, as 16 hex digits (cmux-agent-pane-policy `fnv1a64`). */
-function fnv1a64Hex(text: string): string {
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of new TextEncoder().encode(text)) hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
-  return hash.toString(16).padStart(16, "0");
+/** acpmux's socket for this env, by the rule acpmux binds it (cmux-agent-pane-policy
+ * `environment::socket_path`): `ACPMUX_SOCKET`, else `<ACPMUX_HOME or ~/.acpmux>/acpmux.sock`. A path
+ * the OS cannot bind (an absolute `ACPMUX_SOCKET` past 103 bytes, a home whose socket is 96 or more)
+ * is acpmux's short alias `/tmp/acpmux-<uid>/<fnv1a64>.sock`, or connect fails EINVAL. */
+export function socketPath(env: Record<string, string | undefined> = process.env, uid: number = process.getuid?.() ?? 0): string {
+  if (env.ACPMUX_SOCKET) return socketFor(env.ACPMUX_SOCKET, uid);
+  const home = resolve(env.ACPMUX_HOME || join(homedir(), ".acpmux"));
+  const preferred = join(home, "acpmux.sock");
+  if (process.platform === "win32" || Buffer.byteLength(preferred) < 96) return preferred;
+  return shortAlias(home, uid);
 }
 
-const shortAlias = (key: string, uid: number) => `/tmp/acpmux-${uid}/${fnv1a64Hex(key)}.sock`;
-const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+/** A named socket (`ACPMUX_SOCKET`, `--socket`) as acpmux binds it: absolute, its short alias when too long. */
+export function socketFor(configured: string, uid: number = process.getuid?.() ?? 0): string {
+  const path = resolve(configured);
+  if (process.platform === "win32" || Buffer.byteLength(path) <= PORTABLE_MAX_PATH_BYTES) return path;
+  return shortAlias(path, uid);
+}
 
-/**
- * The daemon socket, as acpmux binds it and every other client resolves it (cmux-agent-pane-policy
- * `environment::socket_path`, tests/cases/environment.json): `ACPMUX_SOCKET` when set, except an
- * absolute path past the Unix socket limit, which maps to the short alias acpmux binds; else
- * `<home>/acpmux.sock`, or the alias of the home when that is 96 bytes or longer. A long home (a CI
- * step's HOME) once left the bridge dialing a path no socket can have: `connect EINVAL`.
- */
-export function socketPath(env: Record<string, string | undefined> = process.env, uid: number = process.getuid?.() ?? 0): string {
-  const configured = env.ACPMUX_SOCKET;
-  if (configured) return configured.startsWith("/") && utf8Bytes(configured) > MAX_SOCKET_PATH_BYTES ? shortAlias(configured, uid) : configured;
-  const home = env.ACPMUX_HOME || join(homedir(), ".acpmux");
-  const preferred = join(home, "acpmux.sock");
-  return utf8Bytes(preferred) < 96 ? preferred : shortAlias(home, uid);
+function shortAlias(key: string, uid: number): string {
+  return `/tmp/acpmux-${uid}/${fnv1a64(key).toString(16).padStart(16, "0")}.sock`;
+}
+
+/** cmux-agent-pane-policy `environment::fnv1a64` over the UTF-8 bytes. */
+export function fnv1a64(text: string): bigint {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of Buffer.from(text, "utf8")) {
+    hash ^= BigInt(byte);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash;
 }
 
 type Summary = {
