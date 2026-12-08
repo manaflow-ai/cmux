@@ -579,18 +579,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     [recordProgrammaticWrite],
   );
 
-  const quietTopRef = useRef<number | undefined>(undefined);
-  const quietOffset = useCallback((offset: number) => quietTopRef.current !== undefined && Math.abs(offset - quietTopRef.current) < 0.5, []);
   const [riseView] = useState(() => ({
     follows: () => followingRef.current,
-    moveBy: (delta: number, quiet = false) => {
+    moveBy: (delta: number) => {
       const node = scroller.current;
       if (!node || !delta) return 0;
       const before = node.scrollTop;
       const next = Math.max(0, before + delta);
       writeScrollTop(node, next, "lift");
       const landed = node.scrollTop;
-      quietTopRef.current = quiet ? landed : undefined;
       recordProgrammaticWrite(landed);
       return landed - before;
     },
@@ -827,7 +824,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     initialOffset,
     initialRect,
     onProgrammaticWrite: noteProgrammaticWrite,
-    quietOffset,
   });
 
   const virtualItems = virtualizer.virtualItems;

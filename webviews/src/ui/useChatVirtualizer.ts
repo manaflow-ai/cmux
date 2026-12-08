@@ -27,8 +27,6 @@ export type ChatVirtualizerOptions = {
   /** Version tag for `getItemKey`: keeping it unchanged across tail-only streamed tokens avoids full O(N) measurement rebuilds. */
   itemKeyVersion?: string | number;
   onProgrammaticWrite?: (landed: number) => void;
-  /** The offset the list wrote for a change that needs no render (the room a line of the prompt field took): its scroll event moves the offset, not the window or the scrolling state, so no render comes of it. */
-  quietOffset?: (offset: number) => boolean;
 };
 
 export type ChatVirtualizerApi = {
@@ -142,9 +140,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
-  const quietOffsetRef = useRef(options.quietOffset);
   useLayoutEffect(() => {
-    quietOffsetRef.current = options.quietOffset;
     fallbackRectRef.current = options.initialRect;
     onProgrammaticWriteRef.current = options.onProgrammaticWrite;
   });
@@ -176,9 +172,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       }),
     observeElementOffset: (instance, cb) => {
       syncOffsetRef.current = (offset: number) => cb(offset, false);
-      const cleanup = observeElementOffset(instance, (offset, isScrolling) =>
-        cb(offset, isScrolling && quietOffsetRef.current?.(offset) !== true),
-      );
+      const cleanup = observeElementOffset(instance, cb);
       return () => {
         syncOffsetRef.current = null;
         cleanup?.();
