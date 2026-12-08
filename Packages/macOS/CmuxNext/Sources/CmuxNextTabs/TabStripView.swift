@@ -60,7 +60,7 @@ public final class TabStripView: NSView {
     /// A separate pane-type chooser beside +; the plus keeps its default-tab action.
     public var showsNewTabMenuButton = false {
         didSet {
-            newTabMenuButton.isHidden = !showsTypeChooser || !model.showsNewTabButton
+            syncNewTabControlsVisibility()
             applyTokens(animated: false)
         }
     }
@@ -124,6 +124,22 @@ public final class TabStripView: NSView {
             guard meetsToolbar != oldValue else { return }
             reportedCornerFlush = false // the next report reaches the chrome, which redraws the divider
             reportCornerLead()
+        }
+    }
+    /// Active website chrome color (0xAARRGGBB) from the visible browser tab, or nil for non-website tabs.
+    /// Connected Tab Sheet matches the active folder tab and its fillets to this color.
+    public var activeTabSiteChromeARGB: UInt32? {
+        didSet {
+            guard oldValue != activeTabSiteChromeARGB else { return }
+            applyActiveSiteChrome()
+            if CornerFlush.current.isOn { CornerFlushChrome.stripDidChange(self) }
+        }
+    }
+
+    private func applyActiveSiteChrome() {
+        for (id, cell) in cells {
+            let next = id == model.selectedID ? activeTabSiteChromeARGB : nil
+            if cell.siteChromeARGB != next { cell.siteChromeARGB = next }
         }
     }
 
@@ -261,13 +277,13 @@ public final class TabStripView: NSView {
 
     typealias Drag = TabStripDrag
     var press: TabStripPress?
-    var drag: TabStripDrag?
+    var drag: TabStripDrag? { didSet { syncNewTabControlsVisibility() } }
     /// Order shown after a local reorder until the model's order changes.
     var orderOverride: [TabID]?
     let reorderSettle = DemandTimer(owner: "TabStrip.reorderSettle")  // ends a reorder the model never shows
     /// Tab torn out of this strip and handed to the App's drag session. Its
     /// slot stays collapsed until the model drops it or the App restores it.
-    var detachedID: TabID?
+    var detachedID: TabID? { didSet { syncNewTabControlsVisibility() } }
     /// The other selected tabs of a multi-tab drag: hidden while it runs (stacked under the
     /// dragged tab), shown again at the drop.
     var dragCompanions: Set<TabID> = []
@@ -275,9 +291,9 @@ public final class TabStripView: NSView {
     var multiReorderTarget: [TabID]?
     private(set) lazy var selectionEscape = TabSelectionEscapeMonitor(strip: self)
     /// Display index of the phantom gap shown for an external drag.
-    var dropPlaceholderIndex: Int?
+    var dropPlaceholderIndex: Int? { didSet { syncNewTabControlsVisibility() } }
     /// Pointer of the external drag, in view coordinates, for edge autoscroll.
-    var phantomPoint: CGPoint?
+    var phantomPoint: CGPoint? { didSet { syncNewTabControlsVisibility() } }
     private(set) lazy var escapeMonitor = TabDragEscapeMonitor(strip: self)
     /// A dropped tab keeps the placeholder's geometry when it arrives.
     var pendingDrop: (id: TabID, x: CGFloat, width: CGFloat)?
@@ -568,7 +584,7 @@ public final class TabStripView: NSView {
         newTabButton.hoverStyle = trailingButtons.hoverStyle
         newTabButton.splitSegment = showsTypeChooser && trailingButtons == .split
         newTabMenuButton.style = trailingButtons
-        newTabMenuButton.isHidden = !showsTypeChooser || !model.showsNewTabButton
+        syncNewTabControlsVisibility()
         updateChooserReveal()
         hoverCard.tokensChanged()
         geometryDidChange()
@@ -598,7 +614,8 @@ public final class TabStripView: NSView {
         // One gap before the first tab and after the last, the pill's top gap on this screen's pixel grid
         // (`Metrics.tabStripEndGap`, `TabStripMetrics.endGap(scale:)`).
         let padding = metrics.endGap(scale: window?.backingScaleFactor ?? 2)
-        let leading = padding
+        // Align the first tab flush with the content card's leading edge (4 pt right of the sidebar line in Flat).
+        let leading = (isPaneTabRow && CornerFlush.current.isOn) ? 0 : padding
         windowControlsInset = computeWindowControlsInset()
         let top = computeTabTop(); if top != appliedTabTop { appliedTabTop = top; PaneTabRowFieldRow.relay(from: self) } // a field in the tab row sits on the tabs' top
         let viewport = max(0, bounds.width - leading - padding - titlebarTrailingRoom - windowControlsInset - (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0))

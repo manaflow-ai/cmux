@@ -11,24 +11,11 @@ const { rowsByKey } = await import("./schema");
 const { labsGateOf, LABS_AUTO_CLOUD } = await import("./labsGates");
 
 test("AutoCloud's rows name labs.autoCloud as their gate; other rows have none", () => {
-  expect(labsGateOf("cloud.autoCloud")).toBe(LABS_AUTO_CLOUD);
   expect(labsGateOf("cloud.autoCloudEnroll")).toBe(LABS_AUTO_CLOUD);
-  expect(labsGateOf("cloud.newWorkspacesInCloud")).toBeUndefined();
+  expect(labsGateOf("cloud.useMyGitHubLogin")).toBeUndefined();
 });
 
-test("the Auto-place-chats-in-Cloud row is hidden with the flag off, and with it on now that it is the first Cloud's only", async () => {
-  const row = rowsByKey.get("cloud.autoCloud");
-  expect(row).toBeDefined();
-  const off = await renderCard(<SettingRow row={row!} />);
-  expect(off.container.textContent).toBe("");
-  off.unmount();
-  // The flag no longer draws it: the row is the first Cloud's only (cloudBackendGates.ts), whatever the flag.
-  if (rowsByKey.has(LABS_AUTO_CLOUD)) {
-    const on = await renderCard(<SettingRow row={row!} />, { mock: { values: { [LABS_AUTO_CLOUD]: true } } });
-    expect(on.container.textContent).toBe("");
-    on.unmount();
-  }
-  // An ungated row draws with the flag off.
+test("an ungated Cloud row draws with the Labs flag off", async () => {
   const other = await renderCard(<SettingRow row={rowsByKey.get("cloud.useMyGitHubLogin")!} />);
   expect(other.container.textContent).not.toBe("");
   other.unmount();

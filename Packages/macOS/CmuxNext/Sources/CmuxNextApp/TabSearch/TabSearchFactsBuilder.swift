@@ -23,7 +23,6 @@ enum TabSearchFactsBuilder {
     static func workspaceModels(in machines: MachineRegistry) -> [WorkspaceModel] {
         guard machines.firstRemote(where: { _ in true }) != nil else { return machines.local.store.workspaces }
         var models = machines.local.store.workspaces
-        for daemon in machines.cloud.lazy.map(\.daemon) { models.append(contentsOf: daemon.store.workspaces) }
         for daemon in machines.ssh.lazy.map(\.daemon) { models.append(contentsOf: daemon.store.workspaces) }
         for daemon in machines.servers.lazy.map(\.daemon) { models.append(contentsOf: daemon.store.workspaces) }
         return models
