@@ -102,4 +102,54 @@ import Testing
         #expect(LaunchDisplay.parse("builtin", isDevBuild: true, isUpdateRelaunch: true) == .builtIn)
         #expect(LaunchDisplay.parse("off", isDevBuild: true, isUpdateRelaunch: false) == nil)
     }
+
+    @Test func deferredRestoreNeverYanksLaunchWindowAfterUserMoveOrSavedOpen() {
+        let screens = [Self.builtIn.visible, Self.external.visible]
+        let saved = CGRect(x: 1600, y: 120, width: 1100, height: 720)
+        let dragged = CGRect(x: 1750, y: 180, width: 1100, height: 720)
+        let staleDaemon = CGRect(x: 1580, y: 100, width: 1100, height: 720)
+        let centered = CGRect(x: 170, y: 80, width: 1100, height: 720)
+
+        // User dragged the launch window before deferred restore finished: never yank it back.
+        #expect(!LaunchWindowFrameGuard.shouldReposition(
+            currentFrame: dragged, initialFrame: saved, targetFrame: saved,
+            openedWithSavedFrame: true, movedByUser: true, inLiveResize: false,
+            hasLaunchDisplayOverride: false, screens: screens))
+        // Even if the user dragged a cold-launch default window before the daemon replied.
+        #expect(!LaunchWindowFrameGuard.shouldReposition(
+            currentFrame: dragged, initialFrame: centered, targetFrame: saved,
+            openedWithSavedFrame: false, movedByUser: false, inLiveResize: false,
+            hasLaunchDisplayOverride: false, screens: screens))
+        // Mid live-resize: never snap back while the user holds a window edge.
+        #expect(!LaunchWindowFrameGuard.shouldReposition(
+            currentFrame: saved, initialFrame: saved, targetFrame: staleDaemon,
+            openedWithSavedFrame: false, movedByUser: false, inLiveResize: true,
+            hasLaunchDisplayOverride: false, screens: screens))
+        // Already opened at a grabbable saved frame: ignore minor daemon drift instead of jumping 1s later.
+        #expect(!LaunchWindowFrameGuard.shouldReposition(
+            currentFrame: saved, initialFrame: saved, targetFrame: staleDaemon,
+            openedWithSavedFrame: true, movedByUser: false, inLiveResize: false,
+            hasLaunchDisplayOverride: false, screens: screens))
+        // Cold launch with default frame and untouched by user: adopt the daemon's saved frame.
+        #expect(LaunchWindowFrameGuard.shouldReposition(
+            currentFrame: centered, initialFrame: centered, targetFrame: saved,
+            openedWithSavedFrame: false, movedByUser: false, inLiveResize: false,
+            hasLaunchDisplayOverride: false, screens: screens))
+        // Untouched saved frame that ended up off every screen: still allow moving it back on screen.
+        #expect(LaunchWindowFrameGuard.shouldReposition(
+            currentFrame: CGRect(x: -5000, y: 3000, width: 800, height: 600),
+            initialFrame: CGRect(x: -5000, y: 3000, width: 800, height: 600),
+            targetFrame: saved,
+            openedWithSavedFrame: true, movedByUser: false, inLiveResize: false,
+            hasLaunchDisplayOverride: false, screens: screens))
+        // LaunchDisplay override still applies if user did not move it, but never if user already moved it.
+        #expect(LaunchWindowFrameGuard.shouldReposition(
+            currentFrame: saved, initialFrame: saved, targetFrame: centered,
+            openedWithSavedFrame: true, movedByUser: false, inLiveResize: false,
+            hasLaunchDisplayOverride: true, screens: screens))
+        #expect(!LaunchWindowFrameGuard.shouldReposition(
+            currentFrame: dragged, initialFrame: saved, targetFrame: centered,
+            openedWithSavedFrame: true, movedByUser: true, inLiveResize: false,
+            hasLaunchDisplayOverride: true, screens: screens))
+    }
 }

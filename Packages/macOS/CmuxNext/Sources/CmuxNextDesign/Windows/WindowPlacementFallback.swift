@@ -71,3 +71,69 @@ public import AppKit
         }
     }
 }
+
+/// Guards the launch window against unwanted post-open jumps when deferred session restore finishes
+/// (`WindowManager.adoptLaunchWindow` / `placeLaunchWindow`). Never moves the window if the person
+/// already dragged or resized it after it appeared, or if it already opened at a grabbable saved
+/// frame with no `LaunchDisplay` override.
+public struct LaunchWindowFrameGuard: Sendable {
+    public var initialFrame: CGRect?
+    public var openedWithSavedFrame = false
+    public var movedByUser = false
+
+    public init() {}
+
+    @MainActor public mutating func noteOpened(savedFrame: Bool) {
+        openedWithSavedFrame = savedFrame
+        movedByUser = false
+    }
+
+    @MainActor public mutating func notePresented(_ window: NSWindow?) {
+        initialFrame = window?.frame
+        movedByUser = false
+    }
+
+    public mutating func noteGeometryChanged() { movedByUser = true }
+
+    @MainActor @discardableResult public func placeIfAllowed(
+        _ window: NSWindow?,
+        restored frame: CGRect,
+        display: String?,
+        defaultSize: CGSize
+    ) -> Bool {
+        guard let window else { return false }
+        let visible = WindowPlacementFallback.visible(frame, display: display)
+        let target = LaunchDisplay.placed(visible, defaultSize: defaultSize) ?? visible
+        guard Self.shouldReposition(
+            currentFrame: window.frame,
+            initialFrame: initialFrame,
+            targetFrame: target,
+            openedWithSavedFrame: openedWithSavedFrame,
+            movedByUser: movedByUser,
+            inLiveResize: window.inLiveResize,
+            hasLaunchDisplayOverride: LaunchDisplay.current != nil,
+            screens: NSScreen.screens.map(\.visibleFrame)
+        ) else { return false }
+        return LayoutCacheWindow.place(window, at: target)
+    }
+
+    public nonisolated static func shouldReposition(
+        currentFrame: CGRect,
+        initialFrame: CGRect?,
+        targetFrame: CGRect,
+        openedWithSavedFrame: Bool,
+        movedByUser: Bool,
+        inLiveResize: Bool,
+        hasLaunchDisplayOverride: Bool,
+        screens: [CGRect]
+    ) -> Bool {
+        if movedByUser || inLiveResize { return false }
+        if let initialFrame, currentFrame.integral != initialFrame.integral { return false }
+        if currentFrame.integral == targetFrame.integral { return false }
+        if openedWithSavedFrame, !hasLaunchDisplayOverride,
+           screens.isEmpty || screens.contains(where: { WindowPlacement.canGrabTitleBar(of: currentFrame, on: $0) }) {
+            return false
+        }
+        return true
+    }
+}

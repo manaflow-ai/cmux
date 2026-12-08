@@ -79,11 +79,11 @@ final class WindowRecordSaver {
     }
 
     /// A frame change: save once it has settled for 500 ms.
-    func geometryDidChange(_ state: WindowState) {
+    func geometryDidChange(_ state: WindowState, moved: Bool = true) {
         guard let manager = owner else { return }
+        if moved, !manager.restored, state.id == manager.launchWindowID { manager.launchFrameGuard.noteGeometryChanged() }
         guard manager.restored, !manager.isTerminating else { return }
-        layoutCache.note()
-        geometryTimer.schedule(after: .milliseconds(500)) { @MainActor [weak self] in self?.requestSave() }
+        layoutCache.note(); geometryTimer.schedule(after: .milliseconds(500)) { @MainActor [weak self] in self?.requestSave() }
     }
 
     func scheduleSave() {

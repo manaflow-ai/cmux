@@ -64,7 +64,7 @@ public final class LaunchShell {
     private init(prepared: Prepared?, plannedFrame: CGRect? = nil, layoutCache: LayoutCacheLaunch? = nil,
                  mark: @escaping @Sendable (String) -> Void) {
         self.prepared = prepared
-        self.plannedFrame = prepared?.frame ?? plannedFrame
+        self.plannedFrame = (prepared?.usesSavedFrame == true ? prepared?.frame : nil) ?? plannedFrame
         self.layoutCache = layoutCache
         self.mark = mark
     }
@@ -244,13 +244,10 @@ public final class LaunchShell {
     /// The frame the real launch window takes while this one is up (nil: none is up).
     public var frame: CGRect? { window?.frame }
 
-    /// The saved frame the real launch window should open at before it is ordered on screen:
-    /// stage 0's frame when stage 0 is up, else the planned frame from the launch record or layout
-    /// cache.
+    /// Saved frame the real launch window should open at before ordering on screen; nil for a bare default-frame launch.
     public var launchFrame: CGRect? {
-        if let frame { return frame }
-        if let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0 { return plannedFrame }
-        return nil
+        if !showsBare, let frame { return frame }
+        return plannedFrame.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }
     }
 
     /// Runs before `real` is ordered on screen (`WindowManager.present`): guarantees `real` has the
@@ -484,8 +481,8 @@ public struct LaunchShellPaths {
     let frame: CGRect
     let look: LaunchShellLook
     let reason: UInt8
-    /// Nothing to restore (a fresh install, or no window at the last quit): the bare launch's content.
-    let usesDefaultFrame: Bool
+    /// Nothing to restore (a fresh install, or no window at the last quit); `usesSavedFrame` is true when `frame` came from saved geometry.
+    let usesDefaultFrame: Bool; let usesSavedFrame: Bool
     let imagePath: String?
     private let decoded = DecodedImage()
 
@@ -513,8 +510,7 @@ public struct LaunchShellPaths {
         }
         let saved = LaunchShellLook(background: color(plan.background_rgba), bar: color(plan.bar_rgba), dark: plan.appearance == 1)
         look = Self.hasLook(plan) ? saved : cachedLook ?? saved
-        reason = plan.reason
-        usesDefaultFrame = plan.uses_default_frame
+        reason = plan.reason; usesDefaultFrame = plan.uses_default_frame; usesSavedFrame = !plan.uses_default_frame || cachedFrame != nil
         let path = withUnsafeBytes(of: &plan.image_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         imagePath = plan.reason == 0 && !path.isEmpty ? path : nil
     }

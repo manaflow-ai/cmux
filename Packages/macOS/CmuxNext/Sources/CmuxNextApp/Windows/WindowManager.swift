@@ -87,7 +87,7 @@ final class WindowManager {
     var restoring: Bool { if case .restoring = restorePhase { true } else { false } }
     var savedWindowsUnread: Bool { !maySaveWindows }
     private func transitionRestore(_ next: RestorePhase) { assert(restorePhase.canTransition(to: next), "invalid restore transition \(restorePhase) -> \(next)"); restorePhase = next }
-    var layoutCache: LayoutCacheLaunch?; var plannedLaunchFrame: CGRect? // launch layout cache and pre-open launch frame
+    var layoutCache: LayoutCacheLaunch?; var plannedLaunchFrame: CGRect?; var launchFrameGuard = LaunchWindowFrameGuard() // launch layout cache, pre-open frame & post-open move guard
     var restoreClosed = RestoreClosedWindows() // windows closed before restore finished (cx-ghagp)
     let deferredWindows = DeferredWindows(afterFrame: { AfterFrameCommit().run($0) }) // non-front restored windows, one per turn
     var closedLaunchWindowID: String? { restoreClosed.launchWindowID }
@@ -367,10 +367,7 @@ final class WindowManager {
         states[front] = launch.state
         if let keptWorkspace { select(keptWorkspace, in: launch.state) }
         launch.sidebar.container.restoreIfChanged(width: record.sidebarWidth.map { CGFloat($0) }, presentation: record.sidebarHidden ? .hidden : .shown)
-        if services.environment.testWindow == nil, let frame = restored.window(front)?.frame {
-            let visible = WindowPlacementFallback.visible(frame, display: restored.window(front)?.display)
-            LayoutCacheWindow.place(launch.window, at: LaunchDisplay.placed(visible, defaultSize: WindowController.defaultSize) ?? visible)
-        }
+        if services.environment.testWindow == nil, let frame = restored.window(front)?.frame { launchFrameGuard.placeIfAllowed(launch.window, restored: frame, display: restored.window(front)?.display, defaultSize: WindowController.defaultSize) }
         return launch
     }
 
@@ -379,8 +376,7 @@ final class WindowManager {
     private func placeLaunchWindow(_ document: WindowStateDocument) {
         guard services.environment.testWindow == nil, let launch = launchWindowID.flatMap(controller(for:)),
               let frame = document.lastFrame?.rect else { return }
-        let visible = WindowPlacementFallback.visible(frame, display: document.lastDisplay)
-        LayoutCacheWindow.place(launch.window, at: LaunchDisplay.placed(visible, defaultSize: WindowController.defaultSize) ?? visible)
+        launchFrameGuard.placeIfAllowed(launch.window, restored: frame, display: document.lastDisplay, defaultSize: WindowController.defaultSize)
     }
 
     func restoresSession(_ id: String) -> Bool { registry.restoresSession(id, launchWindow: launchWindowID, saved: previousLaunch?.windowIDs) }
@@ -396,7 +392,8 @@ final class WindowManager {
         let chosen = pendingFrames.removeValue(forKey: window.id), isLaunch = window.id == launchWindowID
         let cached = chosen == nil && (restoring || !restored) ? layoutCache?.window(opening: window.id, isLaunch: isLaunch) : nil
         let launchFrame = isLaunch && chosen == nil && !restored ? plannedLaunchFrame : nil
-        var frame = (launchFrame ?? window.frame ?? chosen ?? cached.flatMap { layoutCache?.restoredFrame(for: $0.id) }).map { WindowPlacementFallback.visible($0, display: window.display) }
+        let savedFrame = launchFrame ?? window.frame ?? chosen ?? cached.flatMap { layoutCache?.restoredFrame(for: $0.id) }; if isLaunch { launchFrameGuard.noteOpened(savedFrame: savedFrame != nil) }
+        var frame = savedFrame.map { WindowPlacementFallback.visible($0, display: window.display) }
         let placement = WindowPlacement.testScreen == nil ? nil : services.environment.testWindow // nil once a parked copy is reopened
         if let placement, let placed = placement.windowFrame(ordinal: placedWindows, visibleFrames: NSScreen.screens.map(\.visibleFrame)) {
             frame = placed
@@ -456,6 +453,7 @@ final class WindowManager {
 
     /// Orders a new window in without taking focus under no-activate.
     func present(_ controller: WindowController) {
+        defer { if controller.state.id == launchWindowID { launchFrameGuard.notePresented(controller.window) } }
         controller.sidebar.sectionsPass?.completeFirstFrame(); DebugTimings.markLaunch("window.present.sections_done") // the first frame reads each band item's value (SidebarFirstFrame)
         // Tests: never on the user's display. Otherwise one rule: under no-activate behind the others (in front on a test screen), never key.
         let behind = behindWindows.remove(controller.state.id) != nil
