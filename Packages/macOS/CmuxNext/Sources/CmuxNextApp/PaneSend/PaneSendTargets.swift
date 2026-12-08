@@ -76,9 +76,7 @@ struct PaneSendTargets {
 
     /// The list as the page reads it: `{targets: [{id, kind, name}], default}`.
     static func json(_ targets: [PaneSendTarget], fallback: String) -> String? {
-        let body: [String: Any] = ["targets": targets.map(\.json), "default": fallback]
-        guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        PaneSendText.sortedJSON(["targets": targets.map(\.json), "default": fallback])
     }
 
     func chief() -> PaneSendTarget {

@@ -160,6 +160,13 @@ final class WorkspacesScrollKnob: NSObject {
         UIView.animate(withDuration: 0.1, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.view.alpha = 1 }
     }
 
+    /// Slides the indicator to where `place()` puts it; under Reduce Motion it moves there at once. Its fades
+    /// in and out stay: a fade is what Reduce Motion asks for instead of a move.
+    private func movePlaced() {
+        guard !UIAccessibility.isReduceMotionEnabled else { return place() }
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+    }
+
     private func stay() {
         guard fadeWaits else { return }
         fadeWaits = false
@@ -213,7 +220,7 @@ final class WorkspacesScrollKnob: NSObject {
             list.panGestureRecognizer.isEnabled = true
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             grabbed?()
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+            movePlaced()
         case .changed:
             guard let grab = drag?.grab else { return }
             let top = min(max(y - grab, WorkspacesListGeometry.pad), WorkspacesListGeometry.pad + geometry.travel)
@@ -223,7 +230,7 @@ final class WorkspacesScrollKnob: NSObject {
         case .ended, .cancelled, .failed:
             guard drag != nil else { return }
             drag = nil
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+            movePlaced()
             fadeLater()
         default:
             break

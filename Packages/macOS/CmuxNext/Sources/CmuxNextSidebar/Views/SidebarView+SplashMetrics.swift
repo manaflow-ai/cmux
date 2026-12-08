@@ -197,6 +197,11 @@ extension SidebarView {
             titleFontSize: Double(font.pointSize),
             titleFontFamily: familyName
         )
-        return try? JSONEncoder().encode(payload)
+        return Self.encoded(payload)
+    }
+
+    /// `payload` as JSON. Nonisolated: no main-actor state, so the encode is not main-actor work.
+    private nonisolated static func encoded(_ payload: SidebarSplashPayload) -> Data? {
+        try? JSONEncoder().encode(payload)
     }
 }

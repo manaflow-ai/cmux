@@ -63,8 +63,10 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     }
 
     public func splashSidebarMetrics() -> SplashSidebarMetrics? {
-        guard let data = adapter.splashSidebarMetricsData() else { return nil }
-        return try? JSONDecoder().decode(SplashSidebarMetrics.self, from: data)
+        adapter.splashSidebarMetricsData().flatMap(Self.decodedMetrics)
+    }
+    private nonisolated static func decodedMetrics(_ data: Data) -> SplashSidebarMetrics? {
+        try? JSONDecoder().decode(SplashSidebarMetrics.self, from: data)
     }
 
     func ensureSidebarVisible() {

@@ -2,6 +2,7 @@ public import AppKit
 import CmuxAgentCursorKit
 import CmuxNextDesign
 import CmuxNextIcons
+import CmuxNextWakeups
 import ImageIO
 import QuartzCore
 
@@ -144,7 +145,7 @@ public final class TerminalComputerUsePreview: NSView {
     private var settled: String?
     private var fadeGeneration = 0
     /// The pending linger of a done card, with its session.
-    private var linger: (session: String, task: Task<Void, Never>)?
+    private var linger: (session: String, timer: DemandTimer)?
     /// How long a done card stays here (tests shorten it).
     var lingerDuration: Duration = TerminalComputerUsePreview.doneLinger
     /// Dragging, manual resizing and the expand button (on by default). Off, the card is the top
@@ -329,17 +330,15 @@ public final class TerminalComputerUsePreview: NSView {
         endLinger()
         let session = card.session
         let duration = lingerDuration
-        // task-owner: one done card's linger; a running card, another session or a hide ends it (`linger`).
-        let task = Task { [weak self] in
-            try? await Task.sleep(for: duration)
-            guard !Task.isCancelled else { return }
-            self?.lingerEnded(session)
-        }
-        linger = (session, task)
+        // A deadline, not a sleep: a running card, another session or a hide cancels it (`endLinger`), and
+        // `lingerEnded` checks the session is still the one lingering.
+        let timer = DemandTimer(owner: "terminal.computer-use-preview.linger")
+        timer.schedule(after: duration) { @MainActor [weak self] in self?.lingerEnded(session) }
+        linger = (session, timer)
     }
 
     private func endLinger() {
-        linger?.task.cancel()
+        linger?.timer.cancel()
         linger = nil
     }
 
