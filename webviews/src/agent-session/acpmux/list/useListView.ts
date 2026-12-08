@@ -78,6 +78,14 @@ export type ListDock = {
   chat?: string;
 };
 
+/// How long a growth of the prompt field's room waits for the list to draw it (`useListDock`): the keys of
+/// a typist, a line each, share one render once they pause.
+export const ROOM_SETTLE_MS = 500;
+
+/// The custom property on the scroller that adds to the spacer's height what the room under the rows has
+/// taken since the list last drew it (`useListDock`): a line of the prompt field moves no render.
+export const ROOM_LAG_PROPERTY = "--acpmux-room-lag";
+
 const NO_DOCK: ListDock = { space: 0, height: 0, holes: "", tray: 0, notice: 0, card: 0, queued: "" };
 
 const sameDock = (a: ListDock, b: ListDock) =>
@@ -166,6 +174,9 @@ export function useListDock(
   list?: DockMotionView,
 ): ListDock {
   const [measured, setMeasured] = useState(NO_DOCK);
+  /// What the list drew last, and what was measured last: they differ while a growth of the field's room
+  /// waits to be drawn (the spacer's `ROOM_LAG_PROPERTY` holds the difference meanwhile).
+  const drawn = useRef({ shown: NO_DOCK, latest: NO_DOCK });
   /// The chat drawn, and the mounted stack's queue read (set by the effect below).
   const drawnRef = useRef<{ chat: string | undefined; queue?: () => void }>({ chat });
   useLayoutEffect(() => {
@@ -184,6 +195,7 @@ export function useListDock(
       return;
     }
     let last = NO_DOCK;
+    let settle: ReturnType<typeof setTimeout> | undefined;
     /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink).
     const measure = (fromObserver: boolean, toGrow = 0) => {
       const stack = targetDock.getBoundingClientRect();
@@ -198,8 +210,39 @@ export function useListDock(
       const card = drawn > 0 ? dockCardHeight(targetDock) + toGrow : 0;
       const now = { space, height, holes, tray, notice, card, queued: dockQueued(targetDock), chat: shown.chat };
       const changed = !sameDock(last, now);
+      // A line of the prompt field moves the stack's room and nothing else of it. The rows need no render
+      // for that (pipeline stage 7, docs/design/chat-render-pipeline.md): the spacer takes the room from a
+      // custom property, the view keeps its end by the offset, and the list draws it once the typing rests.
+      const grew =
+        fromObserver &&
+        changed &&
+        list !== undefined &&
+        last.space > 0 &&
+        now.space > 0 &&
+        drawn.current.shown.space > 0 &&
+        last.holes === now.holes &&
+        last.tray === now.tray &&
+        last.notice === now.notice &&
+        last.queued === now.queued &&
+        last.chat === now.chat;
+      if (grew) {
+        const room = now.space - last.space;
+        last = now;
+        drawn.current.latest = now;
+        view.style.setProperty(ROOM_LAG_PROPERTY, `${now.space - drawn.current.shown.space}px`);
+        view.style.setProperty("--acpmux-dock-space", `${now.space}px`);
+        if (list.follows()) list.moveBy(room);
+        clearTimeout(settle);
+        settle = setTimeout(() => {
+          const next = drawn.current.latest;
+          setMeasured((before) => (sameDock(before, next) ? before : next));
+        }, ROOM_SETTLE_MS);
+        return;
+      }
+      clearTimeout(settle);
       if (changed) last = now;
       const next = last;
+      drawn.current.latest = next;
       drawNow(() => setMeasured((before) => (sameDock(before, next) ? before : next)), fromObserver && changed);
     };
     measure(false);
@@ -220,12 +263,19 @@ export function useListDock(
     const viewObserver = new ResizeObserver(() => measure(true, motion.toGrow()));
     viewObserver.observe(view);
     return () => {
+      clearTimeout(settle);
+      view.style.removeProperty(ROOM_LAG_PROPERTY);
       stackObserver.disconnect();
       viewObserver.disconnect();
       motion.stop();
       unmounted();
     };
   }, [dock, ref, list]);
+  // What the list drew is what the spacer holds: the room it waited with is in its height now.
+  useLayoutEffect(() => {
+    drawn.current.shown = measured;
+    ref.current?.style.setProperty(ROOM_LAG_PROPERTY, `${drawn.current.latest.space - measured.space}px`);
+  }, [measured, ref]);
   useLayoutEffect(() => {
     drawnRef.current.chat = chat;
     drawnRef.current.queue?.();

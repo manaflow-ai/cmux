@@ -246,9 +246,12 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       });
       const page = await context.newPage();
       page.on("console", (m) => { if (m.text().startsWith("GT")) console.log(m.text()); });
+page.on("pageerror", (e) => console.log("PAGEERR", e.message));
+page.on("response", async (r) => { if (r.status() >= 400) console.log("HTTP", r.status(), r.url(), (await r.text().catch(() => "")).slice(0, 600)); });
       await page.emulateMedia({ reducedMotion: "no-preference" });
       const { port } = vite!.httpServer!.address() as { port: number };
       await page.goto(`http://127.0.0.1:${port}/?mock`);
+const probe = await page.evaluate(async () => { const out: string[] = []; for (const u of ["/src/agent-session/acpmux/list/useListView.ts", "/src/agent-session/acpmux/transcript/transcriptShell.tsx", "/main.tsx"]) { try { await import(/* @vite-ignore */ u); out.push(u + " ok"); } catch (e) { out.push(u + " " + String(e).slice(0, 400)); } } return out; }); console.log("PROBE", JSON.stringify(probe));
       await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, {
         timeout: 90_000,
       });
