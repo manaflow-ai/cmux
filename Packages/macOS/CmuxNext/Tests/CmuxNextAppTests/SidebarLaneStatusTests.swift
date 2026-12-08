@@ -156,6 +156,18 @@ import Testing
         #expect(Set(Self.activity(fixture.sections(workspaceFilter: filter)).keys) == ["working", "waiting", "failed"])
     }
 
+    @Test func aPeerChatRoutedThroughThisMacKeepsItsWorkspaceRow() throws {
+        let fixture = try Fixture()
+        let remote = Self.workspace(5, "remote", session: "peer-1/s-remote", harness: "codex")
+        fixture.store.apply(snapshot: DaemonTree(workspaces: [remote]))
+        fixture.lanes.live = true
+        let filter: (WorkspaceModel) -> Bool = { fixture.lanes.keepsWorkspace($0, turns: fixture.turns) }
+        #expect(Self.activity(fixture.sections(workspaceFilter: filter))["remote"] != nil)
+        fixture.lanes.live = false
+        fixture.lanes.lanes = [:]
+        #expect(Self.activity(fixture.sections(workspaceFilter: filter))["remote"] != nil)
+    }
+
     @Test func aStaleAgentTabDoesNotDropAWorkspaceWithOtherContent() throws {
         let fixture = try Fixture()
         fixture.lanes.live = true

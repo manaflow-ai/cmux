@@ -94,3 +94,30 @@ fn move_finds_the_workspace_acpmux_opened_for_the_session() {
     assert_eq!(workspace_of(&placements, &key).as_deref(), Some("ws_mine"));
     assert_eq!(workspace_of(&placements, "missing"), None);
 }
+
+#[test]
+fn move_finds_a_reopened_peer_session_by_its_persisted_tab() {
+    let placements = [
+        placement("grp_x", 0, Some("ws_other"), "old-key"),
+        placement("grp_x", 1, Some("ws_reopened"), "new-key"),
+    ];
+    let snapshot = json!({
+        "tabs": [
+            {"pane_id": "p_other", "extra": {"conversation": {"agent_session": {"session": "peer-2/abc"}}}},
+            {"pane_id": "p_chat", "extra": {"conversation": {"agent_session": {"session": "peer-1/abc"}}}}
+        ],
+        "panes": [
+            {"id": "p_other", "screen_id": "s_other"},
+            {"id": "p_chat", "screen_id": "s_chat"}
+        ],
+        "screens": [
+            {"id": "s_other", "workspace_id": "ws_other"},
+            {"id": "s_chat", "workspace_id": "ws_reopened"}
+        ]
+    });
+    assert_eq!(
+        workspace_showing(&placements, &snapshot, "peer-1/abc").as_deref(),
+        Some("ws_reopened")
+    );
+    assert_eq!(workspace_showing(&placements, &snapshot, "abc"), None);
+}

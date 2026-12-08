@@ -15,7 +15,7 @@
 //! Each step is the `cmux` CLI's (`workspace group list|create|add|delete`,
 //! `workspace placement list`), so the app's group rules apply unchanged.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -67,7 +67,13 @@ pub async fn run(cmd: GroupCmd, json_out: bool) -> Result<()> {
             let client = crate::daemon::connect(true).await?;
             let id = crate::cli::run::resolve_id(&client, &session).await?;
             let key = crate::cli::run::launch::workspace_key(&id);
-            let workspace = workspace_of(&placements()?, &key).ok_or_else(|| {
+            let placements = placements()?;
+            let workspace = workspace_of(&placements, &key).or_else(|| {
+                // Reopening a closed chat gives it a new workspace key. Its persisted tab
+                // still names the same chat, so the session topology can locate its row.
+                let snapshot = cmux_json(&["session", "snapshot"]).ok()?;
+                workspace_showing(&placements, &snapshot, &id)
+            }).ok_or_else(|| {
                 anyhow!(
                     "no sidebar workspace shows session {session} on this Mac; open it in a group \
                      with `acpmux new --group {group}` or `cmux agent open {id} --group {group}`"
@@ -261,6 +267,29 @@ pub(crate) fn workspace_of(placements: &[Value], key: &str) -> Option<String> {
         })
         .find_map(|placement| placement.pointer("/workspace/workspace_id").and_then(Value::as_str))
         .map(str::to_owned)
+}
+
+fn workspace_showing(placements: &[Value], snapshot: &Value, session: &str) -> Option<String> {
+    let rows = |key: &str| snapshot[key].as_array().into_iter().flatten();
+    let panes: HashSet<&str> = rows("tabs")
+        .filter(|tab| {
+            tab.pointer("/extra/conversation/agent_session/session").and_then(Value::as_str)
+                == Some(session)
+        })
+        .filter_map(|tab| tab["pane_id"].as_str())
+        .collect();
+    let screens: HashSet<&str> = rows("panes")
+        .filter(|pane| pane["id"].as_str().is_some_and(|id| panes.contains(id)))
+        .filter_map(|pane| pane["screen_id"].as_str())
+        .collect();
+    let workspaces: HashSet<&str> = rows("screens")
+        .filter(|screen| screen["id"].as_str().is_some_and(|id| screens.contains(id)))
+        .filter_map(|screen| screen["workspace_id"].as_str())
+        .collect();
+    placements.iter().find_map(|placement| {
+        let id = placement.pointer("/workspace/workspace_id")?.as_str()?;
+        workspaces.contains(id).then(|| id.to_owned())
+    })
 }
 
 /// A daemon without `--reuse`: the space's first group of that name, else a new one.

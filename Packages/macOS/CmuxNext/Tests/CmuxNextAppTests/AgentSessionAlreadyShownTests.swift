@@ -138,6 +138,25 @@ struct AgentSessionAlreadyShownTests {
         )
     }
 
+    @Test func overlappingUnkeyedWorkspaceOpensUseOneRow() async throws {
+        try await PasswordManagerRouteTests.withApp { services, _ in
+            services.agentTabs.localHost = AgentSessionRef.host(installID: "cn-overlapping-open")
+            try #require(services.agentTabs.canHostChat, "this build has no agent page")
+            let session = "peer-1/chat-\(UUID().uuidString.lowercased())"
+            let request = ControlActionRequest(actionID: "agent.openSessionWorkspace", target: nil,
+                                               arguments: ["session": .string(session), "group": .string("Remote chats")],
+                                               origin: ActionOrigin.cli.rawValue)
+            let bridge = RegistryControlBridge(registry: services.registry)
+            let first = bridge.performActionTracked(request), second = bridge.performActionTracked(request)
+            let earlier = try #require(await first.results.first?.value.get())
+            let later = try #require(await second.results.first?.value.get())
+            let key = try #require(Self.string(earlier["workspace_key"]))
+            #expect(Self.string(later["workspace_key"]) == key)
+            #expect(earlier["tab"] != nil)
+            #expect(Self.string(later["tab"]) == Self.string(earlier["tab"]))
+        }
+    }
+
     /// ask-e3ce1c3684 (Leo: "we somehow have the reply with only OK and workspace 13, is, like, both having these"): an
     /// agent's MCP open of a session (`app_agent_open`) that a tab of another workspace already shows (its open-tab, or
     /// an earlier open under another key) made a second workspace, so the sidebar listed one session as two rows. The
