@@ -1115,9 +1115,7 @@ public final class ImmersiveOnboardingController {
     }
 
     func syncPresentationOptions(for stage: ImmersiveStage) {
-        // Hide the Dock and menu bar outright while the stage is in front (Leo: "the dock sometimes opening there
-        // in the immersive onboarding"): auto-hide let a pointer at the screen edge pull the Dock up. The person's
-        // own options come back whenever the stage steps aside, finishes or is skipped (`StagePresentation`).
+        // Dock and menu bar hidden outright (auto-hide let the Dock up); see `StagePresentation`.
         let target: NSApplication.PresentationOptions = isAppActive && handoff.isIdle
             ? StagePresentation.stage
             : (savedPresentationOptions ?? [])
