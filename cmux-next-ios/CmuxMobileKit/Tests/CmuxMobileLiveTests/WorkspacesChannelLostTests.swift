@@ -1524,31 +1524,28 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     /// Mac's sidebar document, so they first draw in their groups and pins and never regroup
     /// (DaemonTree.apply(nil) draws flat); they show as soon as it comes, before any more rows, with
     /// the loading line under them.
-    @Test(.timeLimit(.minutes(2))) func aNewSyncMacShowsItsFirstRowsInTheirArrangement() async throws {
-        let rig = try await rig()
-        defer { rig.stop() }
+    @Test(.timeLimit(.minutes(3))) func aNewSyncMacShowsItsFirstRowsInTheirArrangement() async throws {
         WorkspaceSync.heldLists.forget("m1")
         WorkspaceSync.noteSync(true, macID: "m1")
         defer {
             WorkspaceSync.noteSync(false, macID: "m1")
             WorkspaceSync.heldLists.forget("m1")
         }
-        let link = try #require(rig.session.currentLink)
-        rig.store.replaceWorkspaces(macID: "m1", with: [])
-        rig.session.showsFirstRows = false
-        rig.session.workspaces.forgetArrangementForTest()
         let total = 1_500
-        rig.dialer.syncWorkspaces = total
-        rig.dialer.dripsDaemon = true
-        let opened = rig.dialer.daemonOpens
-        rig.dialer.closeDaemonChannels()
-        try await nextTry(rig, in: Self.tries[0], "the first try")
-        try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
+        // A cold load: the Mac's first bind, no tree and no arrangement on this line yet.
+        let rig = try await rig(untilLive: false) { dialer in
+            dialer.syncWorkspaces = total
+            dialer.dripsDaemon = true
+        }
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
         let channel = try #require(rig.dialer.channels(on: link).last)
+        #expect(rig.session.workspaces.tree == nil, "the Mac's list was read before the test")
+        #expect(rig.session.workspaces.arrangement == nil)
         // The setup's five answers, the last with the order and its first 50 rows: no row yet, the
         // arrangement is still to come.
         for line in 0..<5 {
-            try await eventually("setup answer \(line)") { channel.heldBytes > 0 }
+            try await eventually("setup answer \(line)", within: .seconds(30)) { channel.heldBytes > 0 }
             channel.deliverLine()
             try await letWokenTasksRun()
         }
@@ -1559,7 +1556,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             rig.store.listsLoadingMore.contains("m1") && rig.store.macListReading.contains("m1")
         }
         // The sidebar document: the first rows show now, before any more rows come.
-        try await eventually("the sidebar document's answer") { channel.heldBytes > 0 }
+        try await eventually("the sidebar document's answer", within: .seconds(30)) { channel.heldBytes > 0 }
         channel.deliverLine()
         try await eventually("the first rows to show with the arrangement") {
             rig.store.workspaces.filter { $0.macID == "m1" }.count == 50
