@@ -273,8 +273,8 @@ def drop_stale_build_trees(pkg: Path) -> list[Path]:
 # never prunes out/, so only many commits' leftovers reach it. Past it the tree goes and the next look builds cold, so a
 # preview Mac holds at most one capped tree per package.
 # 4 GiB, under the host sweeps' 5 GiB cap on the same tree (state_caps ui_preview), so the worker prunes itself before a
-# sweep has to: a host that fills (a Mac at 2.5 GiB free, 2026-12-08) regrew 8 GiB in 40 minutes of pushes under the old
-# 8 GiB ceiling. UI_PREVIEW_BUILD_CAP_GIB overrides it per host.
+# sweep has to (swiftbuild never prunes out/, and a preview Mac regrew it quickly under the old 8 GiB ceiling).
+# UI_PREVIEW_BUILD_CAP_GIB overrides it per host.
 def _cap_bytes() -> int:
     try:
         return int(float(os.environ.get("UI_PREVIEW_BUILD_CAP_GIB", "4")) * 1024**3)
