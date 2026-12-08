@@ -575,10 +575,15 @@ import Testing
         writer.flush()
         let lists = WorkspaceSync.HeldLists(directory: folder)
         lists.removeAll()
-        // The folder may still be there (its removal waits on the queue); the load must not use it.
+        // Its removal waits on the queue; no load, here or in another instance, reads it.
         #expect(lists.load(for: "mac-1") == nil)
+        #expect(WorkspaceSync.HeldLists(directory: folder).load(for: "mac-1") == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "mac_1.json").path))
         lists.settle()
         #expect(!FileManager.default.fileExists(atPath: folder.path))
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: folder.deletingLastPathComponent().path)
+            .filter { $0.hasPrefix(".\(folder.lastPathComponent)-signed-out-") }
+        #expect(leftovers.isEmpty, "the renamed folder is removed")
     }
 
     /// Review item 2: a resumed read that held more of the list's top is written, even with its
@@ -602,8 +607,10 @@ import Testing
         lists.hold(first, for: "mac-1")
         lists.flush()
         var more = first
-        _ = more.nextBatch(limit: 20)
-        try more.apply(daemon.answer(Self.body(more.rowsParams(Array(more.asked)))), asked: Array(more.asked))
+        // The batch in the order's order (a Set's order is random: the reply's first rows may not
+        // be the top's, gate run on 1612d182).
+        let batch = more.nextBatch(limit: 10)
+        try more.apply(daemon.answer(Self.body(more.rowsParams(batch))), asked: batch)
         #expect(more.cursor == first.cursor && more.prefixCount > first.prefixCount)
         lists.hold(more, for: "mac-1")
         lists.flush()

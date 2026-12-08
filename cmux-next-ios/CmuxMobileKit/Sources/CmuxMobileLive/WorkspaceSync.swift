@@ -1681,17 +1681,32 @@ extension WorkspaceSync {
 
         /// Sign-out: every held list goes, in memory and on disk, and no write scheduled before
         /// brings a file back. The next account starts each Mac cold.
+        ///
+        /// The folder is renamed away before this returns (one rename, under the lock), so no load
+        /// after it can read the account before's file, whatever the queue is doing (gate run on
+        /// 1612d182: a load right after sign-out read the file the queued removal had not reached).
+        /// The renamed folder is removed on the queue.
         func removeAll() {
-            lock.withLock {
+            let gone: URL? = lock.withLock {
                 generation += 1
                 loads = [:]
                 keptAtByMac = [:]
                 read = []
                 dirty = []
                 writeScheduled = false
+                guard let directory else { return nil }
+                let gone = directory.deletingLastPathComponent()
+                    .appending(path: ".\(directory.lastPathComponent)-signed-out-\(UUID().uuidString)", directoryHint: .isDirectory)
+                do {
+                    try FileManager.default.moveItem(at: directory, to: gone)
+                    return gone
+                } catch {
+                    // Nothing there, or the rename failed: removed here, before any load can read it.
+                    try? FileManager.default.removeItem(at: directory)
+                    return nil
+                }
             }
-            let directory = directory
-            queue.async { if let directory { try? FileManager.default.removeItem(at: directory) } }
+            queue.async { if let gone { try? FileManager.default.removeItem(at: gone) } }
         }
 
         private func scheduleWrite() {
@@ -1726,13 +1741,20 @@ extension WorkspaceSync {
                 values.isExcludedFromBackup = true
                 try? directory.setResourceValues(values)
             }
+            var written: [URL] = []
             for (macID, load) in pending {
                 guard let url = file(macID) else { continue }
                 if let data = load?.encoded(macID: macID) {
                     try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                    written.append(url)
                 } else {
                     try? FileManager.default.removeItem(at: url)
                 }
+            }
+            // A sign-out while these were written: they were the account before's, and go. A load
+            // in between drops what it read (its generation moved).
+            if !written.isEmpty, lock.withLock({ generation != self.generation }) {
+                for url in written { try? FileManager.default.removeItem(at: url) }
             }
         }
 
