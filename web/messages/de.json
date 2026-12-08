@@ -3640,6 +3640,8 @@
         }
       },
       "demosTitle": "So sieht es aus",
+      "demosPrevious": "Zurück",
+      "demosNext": "Weiter",
       "demos": {
         "columns": {
           "caption": "Spalten scrollen seitwärts; jede behält ihre Breite.",

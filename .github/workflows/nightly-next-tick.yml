@@ -33,6 +33,20 @@ name: nightly-next tick
 # tick also sets NIGHTLY_NEXT_PROMOTE=1, without which newer revisions only
 # report. A schedule and workflow_run run only from the default branch: this
 # file must exist on main.
+#
+# The golden wake (Leo, 2026-12-08: "if it fucking built at 00:26, there's no reason why im getting it 2 fucking
+# hours later"; "1:37 and 3:20 is still long"). The golden Release compile (nightly-golden-compile.yml on
+# feat-cmux-next) is usually the last gate a commit passes, and nothing woke this tick when it went green: the
+# commit waited for the 5-minute cron (which GitHub often runs late), then a full walk from the tip (about a minute
+# per commit asked; 7 minutes in tick 48039676822), then the 10-minute cadence. On 2026-12-08 3fc62c3a went golden
+# at 10:10Z and its promotion was asked at 10:37Z. Now the compile job dispatches this file on main with
+# ready_sha=<that commit> the moment it writes the green status, and that tick: runs in its own group
+# (nightly-next-tick-ready: one runs and the newest waits, a newer wake replaces an older waiting one, so at most one
+# "next" is ever queued and it is the newest golden commit), skips the unstick job, applies the rolling rule's slots
+# with no cadence wait (golden compiles run one at a time, so golden wakes are already spaced by a compile), and
+# walks from the ready commit down instead of from the tip (no newer commit has a golden compile yet). Every slot
+# taken still holds it: the build's finish ticks again and takes the newest then. A wake from the feat-cmux-next
+# copy of this file is not this tick (it has no ready_sha input), so the sender names --ref main.
 on:
   workflow_run:
     workflows: ["cmux-next", "cmux-tui artifacts", "Nightly macOS build"]
@@ -44,6 +58,11 @@ on:
     inputs:
       sha:
         description: feat-cmux-next commit (40 hex) to ask for; empty asks for the newest buildable one
+        required: false
+        default: ''
+        type: string
+      ready_sha:
+        description: feat-cmux-next commit (40 hex) whose golden compile just went green (nightly-golden-compile.yml sends it); the tick asks it first and skips the even cadence
         required: false
         default: ''
         type: string
@@ -96,7 +115,7 @@ jobs:
     # repository's GITHUB_TOKEN quota (nightly-next runs 40234225207 and
     # 40240049419 then failed with "API rate limit exceeded for installation").
     concurrency:
-      group: ${{ inputs.sha != '' && format('nightly-next-tick-{0}', github.run_id) || 'nightly-next-tick' }}
+      group: ${{ inputs.sha != '' && format('nightly-next-tick-{0}', github.run_id) || inputs.ready_sha != '' && 'nightly-next-tick-ready' || 'nightly-next-tick' }}
       cancel-in-progress: false
     permissions:
       # actions: read finds the Release compile; actions: write dispatches
@@ -361,7 +380,8 @@ jobs:
           SPARE_READ_TOKEN: ${{ steps.spare-read-token.outputs.token }}
           WINDOW_MINUTES: ${{ vars.NIGHTLY_NEXT_ROLLING_MINUTES || '10' }}
           NIGHTLY_NEXT_SLOTS: ${{ vars.NIGHTLY_NEXT_SLOTS || '1' }}
-          CADENCE_MINUTES: ${{ vars.NIGHTLY_NEXT_CADENCE_MINUTES || '10' }}
+          # A golden wake waits out no cadence (header: the golden wake); the slot rule still holds it.
+          CADENCE_MINUTES: ${{ inputs.ready_sha != '' && '0' || vars.NIGHTLY_NEXT_CADENCE_MINUTES || '10' }}
           GH_BUDGET_WAIT_ATTEMPTS: "1"
           GH_APP_TOKEN_ATTEMPTS: "1"
         run: python3 .tick-tooling/scripts/ci/nightly_next_rolling.py --repo "$GITHUB_REPOSITORY" --tip "$(git rev-parse HEAD)" --window-minutes "$WINDOW_MINUTES" --slots "$NIGHTLY_NEXT_SLOTS" --cadence-minutes "$CADENCE_MINUTES"
@@ -386,6 +406,7 @@ jobs:
           TICK_WALK_BUDGET_SECONDS: "900"
           TICK_SCAN_SECONDS: "180"
           TICK_WALK_MAX_COMMITS: "400"
+          READY_SHA: ${{ inputs.ready_sha }}
         run: |
           set -euo pipefail
           # The tip's cmux-tui tree is often still publishing, so walk back
@@ -548,6 +569,19 @@ jobs:
             (( walk_n <= ${TICK_WALK_MAX_COMMITS:-400} )) || walk_n=${TICK_WALK_MAX_COMMITS:-400}
             git rev-list --first-parent -n "$walk_n" HEAD > "$walk"
             echo "walking $walk_n first-parent commits (nightly-next unread)"
+          fi
+          # 6c. A golden wake (header) starts the walk at its ready commit: every newer commit still waits for its
+          #     golden compile (they run one at a time, the newest waiting), so asking them first only spent about a
+          #     minute each. A ready commit not in the walk (already on nightly-next, or on a line without it) walks
+          #     as before.
+          if [[ "$READY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            at="$(grep -nxF "$READY_SHA" "$walk" | head -n 1 | cut -d: -f1 || true)"
+            if [[ -n "$at" ]]; then
+              tail -n "+$at" "$walk" > "$walk.ready" && mv "$walk.ready" "$walk"
+              echo "golden wake: walking from ${READY_SHA:0:12}, passing over the $((at - 1)) newer commits with no golden compile yet"
+            else
+              echo "golden wake: ${READY_SHA:0:12} is not among the commits above nightly-next that fast-forward from it; walking as before"
+            fi
           fi
           # 3b. The stall alarm, before the walk. The walk takes up to TICK_WALK_BUDGET_SECONDS and
           #     about 95% of ticks are replaced (concurrency group) before it ends, so the
@@ -763,7 +797,7 @@ jobs:
   # the job's GITHUB_TOKEN for its writes and the cmux-bot App token for its reads; it never cancels a
   # nightly (nightly_next_stuck_run.py).
   unstick:
-    if: github.repository == 'manaflow-ai/cmux' && inputs.sha == '' && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch != 'nightly-next' || github.event.workflow_run.name == 'Nightly macOS build'))
+    if: github.repository == 'manaflow-ai/cmux' && inputs.sha == '' && inputs.ready_sha == '' && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch != 'nightly-next' || github.event.workflow_run.name == 'Nightly macOS build'))
     # The linux_2 pool's members (.github/runners.json), named here, because this job holds an App key:
     # no variable may put it on a machine this line does not name (tests/test_ci_fork_runner_routing.py).
     # Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to unstuck these NOW". On 2026-12-08 both
@@ -993,7 +1027,9 @@ jobs:
               return next((j for j in jobs if j.get("name") == "golden Release compile"), None)
           now = datetime.datetime.now(datetime.timezone.utc)
           held = []
-          for run in api(wf + "5&status=in_progress").get("workflow_runs", []):
+          # A run whose only started job waits for a runner reads "queued", not "in_progress" (run 48071892791,
+          # 2026-12-08: the first version of this step read only in_progress and never saw the held run).
+          for run in api(wf + "5&status=queued").get("workflow_runs", []) + api(wf + "5&status=in_progress").get("workflow_runs", []):
               job = compile_job(run["id"])
               if job and job.get("status") == "queued" and not job.get("runner_name") and not any(s.get("started_at") for s in job.get("steps") or []):
                   held.append((run, (now - ts(job["created_at"])).total_seconds() / 60))
