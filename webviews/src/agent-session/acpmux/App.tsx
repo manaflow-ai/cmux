@@ -261,7 +261,8 @@ import { cloudChatRecoveryActive, cloudChatUnavailable, type CloudChatIdentity }
 import { cloudSendWakes, cloudTypingWakes, cloudWakeStillPaused, type CloudWakeState } from "./cloudWake";
 import { type PastTurn } from "./pastChatModel";
 import type { Project } from "./ProjectChooser";
-import { byRecentUse, parseProjectRepos } from "./projectRepos";
+import { parseProjectRepos } from "./projectRepos";
+import { ProjectOrder } from "./newtab/projectOrder";
 import { lastChange, turnFiles, turnPathsOnly, turnRows, type PathRef, type TurnFile } from "./diff";
 import { opensTurn } from "./turnStart";
 import { TrustAsk } from "./TrustAsk";
@@ -10998,6 +10999,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const newTabFolderSessions = folderLists.current.newTab.of(newTabSnapshot.sessions);
   const composerFolderSessions = folderLists.current.composer.of(composerSnapshot.sessions);
   const newTabRecentFolders = folderLists.current.recency.of(newTabSnapshot.sessions);
+  const projectOrder = useRef<ProjectOrder<Project> | undefined>(undefined);
+  projectOrder.current ??= new ProjectOrder<Project>();
   const newTabFolders = useMemo(() => {
     const byPath = new Map<string, Project>();
     // A host-listed folder keeps its repository (projectRepos.ts) when a chat names it again.
@@ -11024,8 +11027,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, [newTabFolderSessions, newTab?.cwd, newTab?.projects, directProjects]);
   // Pickers order repositories by their newest folder: the newest chat's folder first.
   const newTabProjectList = useMemo(
-    () => byRecentUse(newTabFolders, newTabRecentFolders),
-    [newTabFolders, newTabRecentFolders],
+    () => projectOrder.current!.order(newTabFolders, newTabRecentFolders, newTabAdoptions),
+    [newTabFolders, newTabRecentFolders, newTabAdoptions],
   );
   // The same list while folders and order are unchanged (session-info/sameValue.ts): it is rebuilt on
   // every chat event, and the composer takes it as `projectChoices`, so a new copy redrew the composer
