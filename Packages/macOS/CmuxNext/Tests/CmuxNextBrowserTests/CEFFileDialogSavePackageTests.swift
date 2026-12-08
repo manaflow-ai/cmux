@@ -243,6 +243,20 @@ private nonisolated enum SaveShimLog {
     nonisolated(unsafe) static var pageCommands: [PageCommandCall] = []
     nonisolated(unsafe) static var contextMenuResults: [ContextMenuResult] = []
 
+    // Keep the C callbacks as type-level function values. Swift 6.2 rejects a
+    // local @convention(c) closure when its body references the enclosing type.
+    private static let answerCallback: @convention(c) (Int32, Int32, UnsafePointer<CChar>?) -> Int32 = { dialogID, multiple, paths in
+        SaveShimLog.fileDialogAnswers.append(.init(dialogID: dialogID, multiple: multiple, paths: paths.map { String(cString: $0) } ?? ""))
+        return 1
+    }
+    private static let pageCommandCallback: @convention(c) (Int32, Int32) -> Int32 = { browser, command in
+        SaveShimLog.pageCommands.append(.init(browser: browser, command: command))
+        return 1
+    }
+    private static let contextMenuDoneCallback: @convention(c) (Int32, Int32, Int32) -> Void = { token, command, _ in
+        SaveShimLog.contextMenuResults.append(.init(token: token, command: command))
+    }
+
     static func reset() {
         fileDialogAnswers = []
         pageCommands = []
@@ -252,25 +266,14 @@ private nonisolated enum SaveShimLog {
     static func library() throws -> CEFShimLibrary {
         let version: @convention(c) () -> Int32 = { 39 }
         let createWindow: @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = { _, _, _, _, _, _ in 1 }
-        let answer: @convention(c) (Int32, Int32, UnsafePointer<CChar>?) -> Int32 = { dialogID, multiple, paths in
-            SaveShimLog.fileDialogAnswers.append(.init(dialogID: dialogID, multiple: multiple, paths: paths.map { String(cString: $0) } ?? ""))
-            return 1
-        }
-        let pageCommand: @convention(c) (Int32, Int32) -> Int32 = { browser, command in
-            SaveShimLog.pageCommands.append(.init(browser: browser, command: command))
-            return 1
-        }
-        let contextMenuDone: @convention(c) (Int32, Int32, Int32) -> Void = { token, command, _ in
-            SaveShimLog.contextMenuResults.append(.init(token: token, command: command))
-        }
         let nothing: @convention(c) () -> Int = { 0 }
         return try CEFShimLibrary.resolving { name in
             switch name {
             case "cmux_shim_fork_api_version": unsafeBitCast(version, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_create_window": unsafeBitCast(createWindow, to: UnsafeMutableRawPointer.self)
-            case "cmux_shim_file_dialog_answer": unsafeBitCast(answer, to: UnsafeMutableRawPointer.self)
-            case "cmux_shim_page_command": unsafeBitCast(pageCommand, to: UnsafeMutableRawPointer.self)
-            case "cmux_shim_context_menu_done": unsafeBitCast(contextMenuDone, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_file_dialog_answer": unsafeBitCast(SaveShimLog.answerCallback, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_page_command": unsafeBitCast(SaveShimLog.pageCommandCallback, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_context_menu_done": unsafeBitCast(SaveShimLog.contextMenuDoneCallback, to: UnsafeMutableRawPointer.self)
             default: unsafeBitCast(nothing, to: UnsafeMutableRawPointer.self)
             }
         }
