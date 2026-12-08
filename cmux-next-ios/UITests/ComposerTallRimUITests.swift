@@ -49,6 +49,9 @@ final class ComposerTallRimUITests: XCTestCase {
     /// at one line and moves by up to 6 as it grows (fill 248, rims 245-249 at four to six lines,
     /// iOS 26.5): a change of 2% on a near-white field, the glass's own.
     static let lightGlassDrift: Double = 8
+    /// How far the drawn field's fill may sit from the glass circle's beside it, per channel (0-255):
+    /// over the bundled dark themes the look is within 3.2 of the one-line glass (iOS 26.5).
+    static let glassMatch: Double = 5
 
     @MainActor func testTerminalComposerDark() throws { try terminal(look: "dark", appearance: .dark) }
     @MainActor func testTerminalComposerLight() throws { try terminal(look: "light", appearance: .light) }
@@ -71,8 +74,12 @@ final class ComposerTallRimUITests: XCTestCase {
     /// Dark Mac terminal themes whose background has a channel above 64: 37 of the 484 dark themes
     /// bundled with the Mac app (`Resources/ghostty/themes`), past the grays the drawn look was first
     /// measured over. On iOS 26.5 the field kept the system's glass over them, and with it the
-    /// glass's height change (TODO-NUMBERS). Read at 1, 3, 9 and 16 lines, each edge within
-    /// `steadyDrift` of the one-line field.
+    /// glass's height change: over Catppuccin Frappé fill 36 and rim 68-69 at one line, 40 and 73-79
+    /// at three, 35 and 80 from nine on; over Tomorrow Night Blue 28 and 58, 35 and 67-71, then 28 and
+    /// 69-71; over Selenized Dark 36 and 68-69, 41 and 72-78, then 35 and 79-80. Read at 1, 3, 9 and
+    /// 16 lines, each edge within `steadyDrift` of the one-line field, and the field's fill within
+    /// `glassMatch` of the glass circle's beside it on every channel (the drawn look matched the
+    /// glass in luma only: over Solarized Dark it drew 19, 32, 36 where the glass reads 6, 35, 42).
     @MainActor func testTerminalComposerCatppuccinFrappe() throws { try darkTheme("catppuccin-frappe", background: "#303446") }
     @MainActor func testTerminalComposerTomorrowNightBlue() throws { try darkTheme("tomorrow-night-blue", background: "#002451") }
     @MainActor func testTerminalComposerSelenizedDark() throws { try darkTheme("selenized-dark", background: "#103c48") }
@@ -189,6 +196,17 @@ final class ComposerTallRimUITests: XCTestCase {
         } else {
             judgeSteady(readings, surface: "terminal", look: look,
                         drift: look == "light-theme" ? Self.lightGlassDrift : Self.steadyDrift)
+            // Over a colored dark theme the drawn field has the glass's colors: the circle beside it
+            // is the system's glass at one size.
+            if lines != nil {
+                for reading in readings {
+                    guard let circle = reading.circleFillRGB, reading.fillRGB.count == 3 else { continue }
+                    for channel in 0..<3 {
+                        XCTAssertLessThanOrEqual(abs(reading.fillRGB[channel] - circle[channel]), Self.glassMatch,
+                                                 "\(look) \(reading.state): the field's fill \(reading.fillRGB) against the glass circle's \(circle)")
+                    }
+                }
+            }
             // Over a light theme the field is the light glass at every height, never the dark look
             // drawn for dark themes (a dark slab between light circles).
             if look == "light-theme" {
@@ -321,11 +339,14 @@ final class ComposerTallRimUITests: XCTestCase {
         let rims: [String: Double]
         let circleFill: Double?
         let circleRim: Double?
+        /// The field's and the circle's fill, red, green and blue (0-255).
+        var fillRGB: [Double] = []
+        var circleFillRGB: [Double]?
 
         /// This reading without its top edge (under the page's top bar).
         func withoutTopRim() -> Reading {
             Reading(state: state, height: height, fill: fill, rims: rims.filter { $0.key != "top" },
-                    circleFill: circleFill, circleRim: circleRim)
+                    circleFill: circleFill, circleRim: circleRim, fillRGB: fillRGB, circleFillRGB: circleFillRGB)
         }
     }
 
@@ -435,7 +456,9 @@ final class ComposerTallRimUITests: XCTestCase {
             edges.lifetime = .keepAlways
             add(edges)
         }
-        return Reading(state: state, height: glass.height, fill: fill, rims: rims, circleFill: circleFill, circleRim: circleRim)
+        let rgbAt = { (x: CGFloat, y: CGFloat) in pixels.rgb(Int(Double(x) * scale), Int(Double(y) * scale)).map(Double.init) }
+        return Reading(state: state, height: glass.height, fill: fill, rims: rims, circleFill: circleFill, circleRim: circleRim,
+                       fillRGB: rgbAt(glass.minX + 8, midY), circleFillRGB: circle.map { rgbAt($0.minX + 6, $0.midY) })
     }
 }
 
