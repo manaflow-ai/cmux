@@ -241,20 +241,15 @@ nonisolated enum AgentPaneRenderActionValidator {
             // Reject percent-encoding in hosts (e.g. `127%2e0%2e0%2e1` or IPv6 zone IDs `%25en0`).
             let rawIsASCII = rawHost.unicodeScalars.allSatisfy(\.isASCII)
             if rawHost.contains("%") || (rawIsASCII && encodedHost.contains("%")) { return nil }
-            func stripHost(_ host: String) -> String {
+            let stripHost: (String) -> String = { host in
                 var value = host.lowercased()
-                if value.hasPrefix("[") && value.hasSuffix("]") {
-                    value = String(value.dropFirst().dropLast())
-                }
+                if value.hasPrefix("[") && value.hasSuffix("]") { value = String(value.dropFirst().dropLast()) }
                 while value.hasSuffix(".") { value.removeLast() }
                 return value
             }
             let normalized = stripHost(encodedHost)
-            let compatHost = rawHost.precomposedStringWithCompatibilityMapping
-                .replacingOccurrences(of: "\u{3002}", with: ".")
-                .replacingOccurrences(of: "\u{FF0E}", with: ".")
-                .replacingOccurrences(of: "\u{FF61}", with: ".")
-            let compatNormalized = stripHost(compatHost)
+            let idnaDots = CharacterSet(charactersIn: "\u{3002}\u{FF0E}\u{FF61}")
+            let compatNormalized = stripHost(rawHost.precomposedStringWithCompatibilityMapping.components(separatedBy: idnaDots).joined(separator: "."))
             guard !normalized.isEmpty, !compatNormalized.isEmpty,
                   !isObfuscatedIPv4Host(normalized), !isObfuscatedIPv4Host(compatNormalized) else { return nil }
 
