@@ -57,8 +57,8 @@ test("the page picks the Default first in the dropdown (team scope only) and ope
     "overview",
     "variables",
     "script",
-    "secrets",
     "network",
+    "secrets",
   ]);
   // The Default keeps its name.
   expect(nameField().readOnly).toBe(true);
@@ -113,6 +113,22 @@ test("a blur without a user gesture keeps edits without flashing an error, and c
   await settle();
   expect(document.querySelector('[data-environments="save"]')).toBeNull();
   expect(document.querySelector('[data-environments="saved"]')).not.toBeNull();
+
+  // Network access uses a Settings Switch toggle and reveals package managers + domains when limited.
+  const fullToggle = document.querySelector<HTMLButtonElement>('[data-project-setup-network-full] [role="switch"]')!;
+  expect(fullToggle.getAttribute("aria-checked")).toBe("true");
+  expect(document.querySelector("[data-project-setup-network-packages]")).toBeNull();
+  await click(fullToggle);
+  await settle();
+  expect(document.querySelector("[data-project-setup-network-packages]")).not.toBeNull();
+  expect(document.querySelector("[data-project-setup-network-domains]")).not.toBeNull();
+  expect(page.provider.cloudEnvironments.calls).toContainEqual({
+    method: "cloud.environment.update",
+    params: {
+      id: mockDefaultEnvironment.id,
+      patch: { network: { mode: "limited", package_managers: true, domains: [] } },
+    },
+  });
   page.unmount();
 });
 

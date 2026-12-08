@@ -21,7 +21,7 @@ import {
   ROOT_DIRECTORY,
   writeDirectoryEnvVars,
 } from "../../cloud/environmentDirectories";
-import { EnvironmentNetwork, EnvironmentScript, EnvironmentValues } from "../../cloud/EnvironmentFields";
+import { EnvironmentValues } from "../../cloud/EnvironmentFields";
 import {
   environmentPatch,
   rowId,
@@ -31,7 +31,8 @@ import {
   type VariableDraft,
 } from "../../cloud/environmentModel";
 import { DOTENV_LINE_BREAK, KEY_SHAPED, mergeDotenv, parseDotenv } from "../../shared/dotenv";
-import { EnvironmentStore } from "../../cloud/environmentStore";
+import { motionMode } from "../../../ui/motion/motionMode";
+import { EnvironmentStore, type EnvironmentState } from "../../cloud/environmentStore";
 import { environmentErrorKeys, useEnvironmentReads } from "../../cloud/environmentView";
 import { L } from "../../cloud/strings";
 import type { Strings } from "../../shared/i18n";
@@ -39,6 +40,7 @@ import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useSettingsSelector, useStore } from "../context";
 import { Select } from "../editors/Select";
+import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
 import type { SettingsState, SettingsStore } from "../store";
 import { locale, t } from "../strings";
@@ -226,7 +228,10 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     if (!targetSection || !draft || !original) return;
     const node = sectionRootRef.current?.querySelector<HTMLElement>(`[data-project-setup-part="${targetSection}"]`);
     if (node) {
-      node.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      node.scrollIntoView?.({
+        behavior: motionMode(node.ownerDocument, node) === "full" ? "smooth" : "auto",
+        block: "start",
+      });
       setTargetSection(null);
     }
   }, [draft, original, targetSection]);
@@ -403,7 +408,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             <div className="row-main">
               <div className="row-label">
                 <div className="row-title" id={pickerLabelId}>
-                  {t("settingsPage.vault.title")}
+                  {t("settingsPage.worktreeSetup.project")}
                 </div>
               </div>
               <div className="row-control">
@@ -469,17 +474,31 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   );
 }
 
-/** Flat, container-free setup section directly beneath its Settings heading. */
-function Part({ name, title, children }: { name: string; title: string; children: ReactNode }) {
+/** Standard Settings card section (`GroupHeader` + hairline-outlined `.rows` card). */
+function SettingsCardPart({
+  name,
+  title,
+  help,
+  actions,
+  children,
+}: {
+  name: string;
+  title: string;
+  help?: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <div className="project-setup-section" data-project-setup-part={name}>
-      <h3 className="group-title">{title}</h3>
-      <div className="project-setup-section-body">{children}</div>
+    <div className="group project-setup-section" data-project-setup-part={name}>
+      <GroupHeader title={title} help={help}>
+        {actions}
+      </GroupHeader>
+      <div className="rows">{children}</div>
     </div>
   );
 }
 
-/** The picked environment's setup fields, saving on user gestures with minimal flat sections. */
+/** The picked project's setup cards, rendered with Settings' native `.group` / `.rows` / `.row` chrome. */
 function EnvironmentEditor({
   editor,
   onCommit,
@@ -493,6 +512,7 @@ function EnvironmentEditor({
   const { readAgain, readStillTrying, deriveStillTrying } = useEnvironmentReads(editor, state);
   const { draft, original } = state;
   const strings = sheetStrings;
+  const [revealVars, setRevealVars] = useState(false);
   return (
     <div className="project-setup-editor">
       <form
@@ -516,29 +536,41 @@ function EnvironmentEditor({
           )}
           {draft && original && (
             <>
-              <Part name="variables" title={t(L.envVariables)}>
+              <SettingsCardPart
+                name="variables"
+                title={t(L.envVariables)}
+                actions={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    icon
+                    className="project-setup-kv-eye"
+                    aria-label={t(revealVars ? "settingsWindow.menus.hide" : "settingsWindow.menus.show")}
+                    title={t(revealVars ? "settingsWindow.menus.hide" : "settingsWindow.menus.show")}
+                    aria-pressed={revealVars}
+                    data-project-setup-toggle-values=""
+                    onClick={() => setRevealVars((now) => !now)}
+                  >
+                    <Icon name={revealVars ? "eye.slash" : "eye"} />
+                  </Button>
+                }
+              >
                 <DirectoryEnvironmentValues
                   key={original.id}
                   draft={draft}
                   store={editor}
-                  strings={strings}
+                  revealAll={revealVars}
                   onCommit={onCommit}
                 />
-              </Part>
-              <Part name="script" title={t(L.envScript)}>
-                <EnvironmentScript
-                  state={state}
-                  store={editor}
-                  strings={strings}
-                  deriveStillTrying={deriveStillTrying}
-                />
-              </Part>
-              <Part name="secrets" title={t(L.envSecrets)}>
-                <EnvironmentValues draft={draft} store={editor} strings={strings} secrets />
-              </Part>
-              <Part name="network" title={t(L.envNetwork)}>
-                <EnvironmentNetwork draft={draft} store={editor} strings={strings} />
-              </Part>
+              </SettingsCardPart>
+              <ProjectSetupScriptCard state={state} store={editor} deriveStillTrying={deriveStillTrying} />
+              <ProjectNetworkCard draft={draft} store={editor} onCommit={onCommit} />
+              <SettingsCardPart name="secrets" title={t(L.envSecrets)} help={t(L.envSecretHostsNote)}>
+                <div className="row project-setup-secrets-row">
+                  <EnvironmentValues draft={draft} store={editor} strings={strings} secrets />
+                </div>
+              </SettingsCardPart>
             </>
           )}
         </div>
@@ -546,15 +578,178 @@ function EnvironmentEditor({
     </div>
   );
 }
-/** Root (`/`) + nested directory tabs (`apps/web`, `packages/api`, ...) for Environment variables in Settings. */
-function DirectoryEnvironmentValues({
+
+/** Standardized Settings card for the project's setup script (native `.rows` card + monospace `.field`). */
+function ProjectSetupScriptCard({
+  state,
+  store,
+  deriveStillTrying,
+}: {
+  state: EnvironmentState;
+  store: EnvironmentStore;
+  deriveStillTrying: boolean;
+}) {
+  const script = state.draft?.script ?? state.derivedScript ?? "";
+  const [copied, setCopied] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  return (
+    <SettingsCardPart
+      name="script"
+      title={t(L.envScript)}
+      actions={
+        <>
+          {state.derivedScript !== undefined && state.draft?.script !== null && (
+            <Button type="button" variant="ghost" className="button" onClick={() => store.edit({ script: null })}>
+              {t(L.envScriptReset)}
+            </Button>
+          )}
+          <Button type="button" variant="ghost" className="button" onClick={() => fileInputRef.current?.click()}>
+            {t(L.envChooseFile)}
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            hidden
+            aria-label={t(L.envChooseFile)}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void store.importScript(file);
+              event.target.value = "";
+            }}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            className="button"
+            onClick={() => {
+              if (!navigator.clipboard) return store.error("copy");
+              void navigator.clipboard.writeText(script).then(
+                () => setCopied(true),
+                () => store.error("copy"),
+              );
+            }}
+          >
+            {t(copied ? L.envCopied : L.envCopy)}
+          </Button>
+        </>
+      }
+    >
+      <div className="row project-setup-script-row">
+        <div className="env-code project-setup-script-wrap">
+          <textarea
+            className="field font-mono project-setup-script-textarea"
+            aria-label={t(L.envScript)}
+            rows={4}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            placeholder={"#!/bin/bash\nbun install"}
+            value={script}
+            onChange={(event) => {
+              setCopied(false);
+              store.edit({ script: event.target.value });
+            }}
+          />
+        </div>
+        {state.deriving && !state.deriveFailed && <output className="row-help">{t(L.loading)}</output>}
+        {state.deriveFailed && deriveStillTrying && (
+          <div className="row-help env-derive-still-trying">{t(L.envDeriveStillTrying)}</div>
+        )}
+      </div>
+    </SettingsCardPart>
+  );
+}
+
+/** Standardized Settings card for Network access using native Settings `Switch` toggles. */
+function ProjectNetworkCard({
   draft,
   store,
   onCommit,
 }: {
   draft: EnvironmentDraft;
   store: EnvironmentStore;
-  strings: Strings;
+  onCommit: () => void;
+}) {
+  const fullId = useId();
+  const packagesId = useId();
+  const { network } = draft;
+  const isFull = network.mode === "full";
+  return (
+    <SettingsCardPart name="network" title={t(L.envNetwork)}>
+      <div className="row" data-project-setup-network-full="">
+        <div className="row-main">
+          <div className="row-label">
+            <div className="row-title" id={fullId}>
+              {t(L.envFull)}
+            </div>
+            {!isFull && <div className="row-help">{t(L.envLimited)}</div>}
+          </div>
+          <div className="row-control">
+            <Switch
+              checked={isFull}
+              disabled={false}
+              labelId={fullId}
+              onToggle={(on) => {
+                store.edit({ network: { ...network, mode: on ? "full" : "limited" } });
+                onCommit();
+              }}
+            />
+          </div>
+        </div>
+      </div>
+      {!isFull && (
+        <>
+          <div className="row" data-project-setup-network-packages="">
+            <div className="row-main">
+              <div className="row-label">
+                <div className="row-title" id={packagesId}>
+                  {t(L.envPackages)}
+                </div>
+                <div className="row-help">{t(L.envNetworkPending)}</div>
+              </div>
+              <div className="row-control">
+                <Switch
+                  checked={network.package_managers}
+                  disabled={false}
+                  labelId={packagesId}
+                  onToggle={(on) => {
+                    store.edit({ network: { ...network, package_managers: on } });
+                    onCommit();
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+          <div className="row project-setup-domains-row" data-project-setup-network-domains="">
+            <div className="row-label">
+              <div className="row-title">{t(L.envDomains)}</div>
+              <div className="row-help">{t(L.envDomainsHint)}</div>
+            </div>
+            <textarea
+              className="field font-mono project-setup-domains-textarea"
+              aria-label={t(L.envDomains)}
+              rows={3}
+              spellCheck={false}
+              value={network.domains.join("\n")}
+              onChange={(event) => store.edit({ network: { ...network, domains: event.target.value.split("\n") } })}
+            />
+          </div>
+        </>
+      )}
+    </SettingsCardPart>
+  );
+}
+
+/** Root (`/`) + nested directory tabs (`apps/web`, `packages/api`, ...) inside the Environment variables Settings card. */
+function DirectoryEnvironmentValues({
+  draft,
+  store,
+  revealAll,
+  onCommit,
+}: {
+  draft: EnvironmentDraft;
+  store: EnvironmentStore;
+  revealAll: boolean;
   onCommit: () => void;
 }) {
   const [directory, setDirectory] = useState<string>(ROOT_DIRECTORY);
@@ -563,7 +758,6 @@ function DirectoryEnvironmentValues({
   const [dirInput, setDirInput] = useState("");
   const [renamingDir, setRenamingDir] = useState<string | null>(null);
   const [renameInput, setRenameInput] = useState("");
-  const [revealAll, setRevealAll] = useState(false);
   const focusRowIdRef = useRef<string | undefined>(undefined);
 
   const ensureTrailingBlank = (list: VariableDraft[]): VariableDraft[] => {
@@ -708,251 +902,245 @@ function DirectoryEnvironmentValues({
   const firstBlankIndex = activeRows.findIndex((row) => row.name === "" && row.value === "");
 
   return (
-    <div className="project-setup-dir-env" data-project-setup-directory={directory || "/"}>
-      <div className="project-setup-dir-bar" role="tablist" aria-label={t(L.envVariables)}>
-        {directories.map((dir) => {
-          const active = dir === directory;
-          const isRoot = dir === ROOT_DIRECTORY;
-          const isRenaming = !isRoot && renamingDir === dir;
-          return (
-            <span key={dir || "/"} className="project-setup-dir-tab-wrap" data-active={active ? "" : undefined}>
-              {isRenaming ? (
-                <Input
-                  className="field project-setup-dir-input"
-                  type="text"
-                  ref={(node) => {
-                    if (node && node.ownerDocument.activeElement !== node) {
-                      node.focus();
-                      if ("select" in node && typeof node.select === "function") node.select();
-                    }
-                  }}
-                  aria-label={t(L.envVariables)}
-                  data-project-setup-dir-rename={dir}
-                  value={renameInput}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      event.preventDefault();
-                      setRenamingDir(null);
-                      setRenameInput("");
-                    } else if (event.key === "Enter") {
-                      event.preventDefault();
-                      confirmRenameDirectory();
-                    }
-                  }}
-                  onBlur={confirmRenameDirectory}
-                  onChange={(event) => setRenameInput(event.target.value)}
-                />
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    role="tab"
-                    className="project-setup-dir-tab"
-                    aria-selected={active}
-                    title={dir || "/"}
-                    data-project-setup-dir={dir || "/"}
-                    onClick={() => selectDirectory(dir)}
-                    onDoubleClick={() => {
-                      if (isRoot) return;
-                      setAddingDir(false);
-                      setRenamingDir(dir);
-                      setRenameInput(dir);
+    <>
+      <div className="row project-setup-dir-row" data-project-setup-directory={directory || "/"}>
+        <div className="project-setup-dir-bar" role="tablist" aria-label={t(L.envVariables)}>
+          {directories.map((dir) => {
+            const active = dir === directory;
+            const isRoot = dir === ROOT_DIRECTORY;
+            const isRenaming = !isRoot && renamingDir === dir;
+            return (
+              <span key={dir || "/"} className="project-setup-dir-tab-wrap" data-active={active ? "" : undefined}>
+                {isRenaming ? (
+                  <Input
+                    className="field project-setup-dir-input"
+                    type="text"
+                    ref={(node) => {
+                      if (node && node.ownerDocument.activeElement !== node) {
+                        node.focus();
+                        if ("select" in node && typeof node.select === "function") node.select();
+                      }
                     }}
-                  >
-                    <Icon name="folder" className="project-setup-dir-icon" />
-                    <span>{dir || "/"}</span>
-                  </button>
-                  {!isRoot && (
+                    aria-label={t(L.envVariables)}
+                    data-project-setup-dir-rename={dir}
+                    value={renameInput}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        setRenamingDir(null);
+                        setRenameInput("");
+                      } else if (event.key === "Enter") {
+                        event.preventDefault();
+                        confirmRenameDirectory();
+                      }
+                    }}
+                    onBlur={confirmRenameDirectory}
+                    onChange={(event) => setRenameInput(event.target.value)}
+                  />
+                ) : (
+                  <>
                     <button
                       type="button"
-                      className="project-setup-dir-close"
-                      aria-label={`${t(L.envRemove)} ${dir}`}
-                      data-project-setup-dir-remove={dir}
-                      onClick={() => removeDirectory(dir)}
+                      role="tab"
+                      className="project-setup-dir-tab"
+                      aria-selected={active}
+                      title={dir || "/"}
+                      data-project-setup-dir={dir || "/"}
+                      onClick={() => selectDirectory(dir)}
+                      onDoubleClick={() => {
+                        if (isRoot) return;
+                        setAddingDir(false);
+                        setRenamingDir(dir);
+                        setRenameInput(dir);
+                      }}
                     >
-                      <Icon name="xmark" />
+                      <Icon name="folder" className="project-setup-dir-icon" />
+                      <span>{dir || "/"}</span>
                     </button>
-                  )}
-                </>
-              )}
-            </span>
-          );
-        })}
-        {addingDir ? (
-          <Input
-            className="field project-setup-dir-input"
-            type="text"
-            ref={(node) => {
-              if (node && node.ownerDocument.activeElement !== node) node.focus();
-            }}
-            placeholder="apps/web"
-            aria-label="apps/web"
-            data-project-setup-dir-input=""
-            value={dirInput}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                setAddingDir(false);
-                setDirInput("");
-              } else if (event.key === "Enter") {
-                event.preventDefault();
-                confirmAddDirectory();
-              }
-            }}
-            onBlur={() => {
-              if (dirInput.trim()) confirmAddDirectory();
-              else setAddingDir(false);
-            }}
-            onChange={(event) => setDirInput(event.target.value)}
-          />
-        ) : (
-          <button
-            type="button"
-            className="project-setup-dir-add"
-            aria-label={t(L.envAdd)}
-            data-project-setup-dir-add=""
-            onClick={() => setAddingDir(true)}
-          >
-            <Icon name="plus" />
-            {directories.length === 1 && <span>{t(L.envAdd)}</span>}
-          </button>
-        )}
-      </div>
-
-      <div className="project-setup-kv" data-project-setup-nested-rows={directory !== ROOT_DIRECTORY ? "" : undefined}>
-        <div className="project-setup-kv-head">
-          <span>{t(L.envKey)}</span>
-          <span>{t(L.envValue)}</span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            icon
-            className="project-setup-kv-eye"
-            aria-label={t(revealAll ? "settingsWindow.menus.hide" : "settingsWindow.menus.show")}
-            title={t(revealAll ? "settingsWindow.menus.hide" : "settingsWindow.menus.show")}
-            aria-pressed={revealAll}
-            data-project-setup-toggle-values=""
-            onClick={() => setRevealAll((now) => !now)}
-          >
-            <Icon name={revealAll ? "eye.slash" : "eye"} />
-          </Button>
-        </div>
-        <div className="project-setup-kv-rows">
-          {activeRows.map((row, index) => {
-            const isBlank = row.name === "" && row.value === "";
-            const isFirstBlank = isBlank && index === firstBlankIndex;
-            const isLastRow = index === activeRows.length - 1;
-            const looksSecret = directory === ROOT_DIRECTORY && KEY_SHAPED.test(row.name.trim());
-            const keyAttr = isFirstBlank ? "blank" : isBlank ? `blank-${index}` : row.name;
-            return (
-              <div
-                className="project-setup-kv-item"
-                key={row.id ?? index}
-                data-project-setup-blank={isBlank ? "" : undefined}
-              >
-                <div className="project-setup-kv-row">
-                  <input
-                    type="text"
-                    className="project-setup-kv-input project-setup-kv-input-key"
-                    ref={
-                      focusRowIdRef.current === row.id
-                        ? (node) => {
-                            if (!node) return;
-                            focusRowIdRef.current = undefined;
-                            node.focus();
-                          }
-                        : undefined
-                    }
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    placeholder={t(L.envKey)}
-                    aria-label={t(L.envKey)}
-                    data-project-setup-nested-key={directory !== ROOT_DIRECTORY ? keyAttr : undefined}
-                    data-project-setup-key={keyAttr}
-                    value={row.name}
-                    onPaste={(event) => {
-                      if (pasteInto(index, event.clipboardData.getData("text/plain"))) event.preventDefault();
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        onCommit();
-                      }
-                    }}
-                    onChange={(event) => updateRow(row.id, { name: event.target.value })}
-                  />
-                  <input
-                    type={revealAll ? "text" : "password"}
-                    className="project-setup-kv-input project-setup-kv-input-value"
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    placeholder={t(L.envValue)}
-                    aria-label={t(L.envValue)}
-                    data-project-setup-nested-value={directory !== ROOT_DIRECTORY ? keyAttr : undefined}
-                    data-project-setup-value={keyAttr}
-                    value={row.value}
-                    onPaste={(event) => {
-                      const text = event.clipboardData.getData("text/plain");
-                      if ((DOTENV_LINE_BREAK.test(text.trim()) || (isBlank && !row.name)) && pasteInto(index, text)) {
-                        event.preventDefault();
-                      }
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        onCommit();
-                      }
-                    }}
-                    onChange={(event) => updateRow(row.id, { value: event.target.value })}
-                  />
-                  {!isBlank ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      icon
-                      className="project-setup-kv-action"
-                      aria-label={`${t(L.envRemove)} ${row.name || t(L.envKey)}`}
-                      onClick={() => removeRow(row.id)}
-                    >
-                      <Icon name="xmark" />
-                    </Button>
-                  ) : isLastRow ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      icon
-                      className="project-setup-kv-action project-setup-kv-add"
-                      aria-label={t(L.envAdd)}
-                      title={t(L.envAdd)}
-                      data-project-setup-add-row=""
-                      onClick={addBlankRow}
-                    >
-                      <Icon name="plus" />
-                    </Button>
-                  ) : (
-                    <span className="project-setup-kv-spacer" aria-hidden="true" />
-                  )}
-                </div>
-                {looksSecret && (
-                  <small className="project-setup-kv-secret-tip">
-                    {t(L.envLooksSecret)}{" "}
-                    <button type="button" className="env-link" onClick={() => moveToSecrets(row)}>
-                      {t(L.envMoveToSecrets)}
-                    </button>
-                  </small>
+                    {!isRoot && (
+                      <button
+                        type="button"
+                        className="project-setup-dir-close"
+                        aria-label={`${t(L.envRemove)} ${dir}`}
+                        data-project-setup-dir-remove={dir}
+                        onClick={() => removeDirectory(dir)}
+                      >
+                        <Icon name="xmark" />
+                      </button>
+                    )}
+                  </>
                 )}
-              </div>
+              </span>
             );
           })}
+          {addingDir ? (
+            <Input
+              className="field project-setup-dir-input"
+              type="text"
+              ref={(node) => {
+                if (node && node.ownerDocument.activeElement !== node) node.focus();
+              }}
+              placeholder="apps/web"
+              aria-label="apps/web"
+              data-project-setup-dir-input=""
+              value={dirInput}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setAddingDir(false);
+                  setDirInput("");
+                } else if (event.key === "Enter") {
+                  event.preventDefault();
+                  confirmAddDirectory();
+                }
+              }}
+              onBlur={() => {
+                if (dirInput.trim()) confirmAddDirectory();
+                else setAddingDir(false);
+              }}
+              onChange={(event) => setDirInput(event.target.value)}
+            />
+          ) : (
+            <button
+              type="button"
+              className="project-setup-dir-add"
+              aria-label={t(L.envAdd)}
+              data-project-setup-dir-add=""
+              onClick={() => setAddingDir(true)}
+            >
+              <Icon name="plus" />
+              {directories.length === 1 && <span>{t(L.envAdd)}</span>}
+            </button>
+          )}
         </div>
       </div>
-    </div>
+
+      <div
+        className="row project-setup-kv-row-group"
+        data-project-setup-nested-rows={directory !== ROOT_DIRECTORY ? "" : undefined}
+      >
+        <div className="project-setup-kv">
+          <div className="project-setup-kv-head">
+            <span>{t(L.envKey)}</span>
+            <span>{t(L.envValue)}</span>
+            <span aria-hidden="true" />
+          </div>
+          <div className="project-setup-kv-rows">
+            {activeRows.map((row, index) => {
+              const isBlank = row.name === "" && row.value === "";
+              const isFirstBlank = isBlank && index === firstBlankIndex;
+              const isLastRow = index === activeRows.length - 1;
+              const looksSecret = directory === ROOT_DIRECTORY && KEY_SHAPED.test(row.name.trim());
+              const keyAttr = isFirstBlank ? "blank" : isBlank ? `blank-${index}` : row.name;
+              return (
+                <div
+                  className="project-setup-kv-item"
+                  key={row.id ?? index}
+                  data-project-setup-blank={isBlank ? "" : undefined}
+                >
+                  <div className="project-setup-kv-row">
+                    <input
+                      type="text"
+                      className="project-setup-kv-input project-setup-kv-input-key"
+                      ref={
+                        focusRowIdRef.current === row.id
+                          ? (node) => {
+                              if (!node) return;
+                              focusRowIdRef.current = undefined;
+                              node.focus();
+                            }
+                          : undefined
+                      }
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder={t(L.envKey)}
+                      aria-label={t(L.envKey)}
+                      data-project-setup-nested-key={directory !== ROOT_DIRECTORY ? keyAttr : undefined}
+                      data-project-setup-key={keyAttr}
+                      value={row.name}
+                      onPaste={(event) => {
+                        if (pasteInto(index, event.clipboardData.getData("text/plain"))) event.preventDefault();
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          onCommit();
+                        }
+                      }}
+                      onChange={(event) => updateRow(row.id, { name: event.target.value })}
+                    />
+                    <input
+                      type={revealAll ? "text" : "password"}
+                      className="project-setup-kv-input project-setup-kv-input-value"
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder={t(L.envValue)}
+                      aria-label={t(L.envValue)}
+                      data-project-setup-nested-value={directory !== ROOT_DIRECTORY ? keyAttr : undefined}
+                      data-project-setup-value={keyAttr}
+                      value={row.value}
+                      onPaste={(event) => {
+                        const text = event.clipboardData.getData("text/plain");
+                        if ((DOTENV_LINE_BREAK.test(text.trim()) || (isBlank && !row.name)) && pasteInto(index, text)) {
+                          event.preventDefault();
+                        }
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          onCommit();
+                        }
+                      }}
+                      onChange={(event) => updateRow(row.id, { value: event.target.value })}
+                    />
+                    {!isBlank ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        icon
+                        className="project-setup-kv-action"
+                        aria-label={`${t(L.envRemove)} ${row.name || t(L.envKey)}`}
+                        onClick={() => removeRow(row.id)}
+                      >
+                        <Icon name="xmark" />
+                      </Button>
+                    ) : isLastRow ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        icon
+                        className="project-setup-kv-action project-setup-kv-add"
+                        aria-label={t(L.envAdd)}
+                        title={t(L.envAdd)}
+                        data-project-setup-add-row=""
+                        onClick={addBlankRow}
+                      >
+                        <Icon name="plus" />
+                      </Button>
+                    ) : (
+                      <span className="project-setup-kv-spacer" aria-hidden="true" />
+                    )}
+                  </div>
+                  {looksSecret && (
+                    <small className="project-setup-kv-secret-tip">
+                      {t(L.envLooksSecret)}{" "}
+                      <button type="button" className="env-link" onClick={() => moveToSecrets(row)}>
+                        {t(L.envMoveToSecrets)}
+                      </button>
+                    </small>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </>
   );
 }

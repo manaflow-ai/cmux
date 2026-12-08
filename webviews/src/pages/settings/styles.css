@@ -3262,8 +3262,8 @@ button.menu-disclosure {
   flex: none;
 }
 
-/* The Cloud environments picker and flat, auto-saving setup sections (components/EnvironmentsSetup.tsx),
-   using Settings' native `.rows`, `.row`, `editors/Select`, and `.group-title` with zero nested containers. */
+/* The per-project Cloud setup cards (components/EnvironmentsSetup.tsx), using Settings' native `.group`,
+   `GroupHeader`, `.rows`, `.row`, `editors/Select`, and `editors/ToggleEditor` Switch chrome. */
 .project-setup-save-status {
   color: var(--cmux-text-secondary, var(--muted));
   font-size: var(--text-caption);
@@ -3275,29 +3275,53 @@ button.menu-disclosure {
 }
 
 .project-setup-editor {
-  margin-top: var(--ds-space-4);
+  margin-top: var(--ds-space-5);
 }
 
 .project-setup-parts {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-4);
+  gap: var(--ds-space-5);
   min-width: 0;
 }
 
 .project-setup-section {
+  margin: 0;
+  min-width: 0;
+}
+
+.project-setup-script-row,
+.project-setup-domains-row,
+.project-setup-secrets-row {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);
-  min-width: 0;
 }
 
-.project-setup-section-body {
-  min-width: 0;
+.project-setup-script-wrap {
+  display: block;
+  block-size: auto;
+  min-block-size: 0;
 }
 
-/* The editor's own fields drawn as Settings' fields (flat, no outer card wrapper). */
-.project-setup-section-body :is(input:not([type="radio"], [type="checkbox"], [type="file"]), textarea) {
+.project-setup-script-textarea,
+.project-setup-domains-textarea {
+  inline-size: 100%;
+  resize: vertical;
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+
+/* Standardized field chrome for Network secrets inside its Settings `.rows` card. */
+.project-setup-secrets-row .env-fields {
+  gap: var(--ds-space-3);
+}
+
+.project-setup-secrets-row > .env-fields > .env-note {
+  display: none;
+}
+
+.project-setup-secrets-row :is(input:not([type="radio"], [type="checkbox"], [type="file"]), textarea) {
   box-sizing: border-box;
   inline-size: 100%;
   min-width: 0;
@@ -3310,42 +3334,13 @@ button.menu-disclosure {
   font: inherit;
 }
 
-.project-setup-section-body .env-value-row input {
+.project-setup-secrets-row .env-value-row input {
   font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-caption);
 }
 
-.project-setup-section-body .env-code {
-  block-size: 112px;
-  min-block-size: 96px;
-}
-
-.project-setup-section-body .env-code textarea {
-  min-height: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  font-family: var(--font-mono, ui-monospace, monospace);
-}
-
-.project-setup-section[data-project-setup-part="script"] .env-editor-foot,
-.project-setup-section[data-project-setup-part="script"] > .project-setup-section-body > .env-fields > .env-note {
-  display: none;
-}
-
-/* The section's heading already names Network access. */
-.project-setup-section-body .env-modes > legend {
-  position: absolute;
-  width: var(--page-size-1);
-  height: var(--page-size-1);
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.project-setup-dir-env {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-2);
+.project-setup-dir-row {
+  padding-block: var(--ds-space-1) !important;
 }
 
 .project-setup-dir-bar {
@@ -3355,7 +3350,6 @@ button.menu-disclosure {
   gap: 12px;
   overflow-x: auto;
   scrollbar-width: none;
-  box-shadow: inset 0 calc(-1 * var(--cmux-hairline, 1px)) 0 var(--border);
 }
 
 .project-setup-dir-bar::-webkit-scrollbar {
@@ -3391,7 +3385,6 @@ button.menu-disclosure {
   padding: 0;
   background: transparent;
   color: inherit;
-  cursor: pointer;
 }
 
 .project-setup-dir-tab {
@@ -3450,8 +3443,8 @@ button.menu-disclosure {
   font-size: var(--text-caption);
 }
 
-.project-setup-mono-field {
-  font-family: var(--font-mono, ui-monospace, monospace);
+.project-setup-kv-row-group {
+  display: block;
 }
 
 /* Unified 40% / 60% Key/Value table in Projects & Setup (root `/` and nested directories). */
@@ -3491,48 +3484,40 @@ button.menu-disclosure {
   gap: 4px;
 }
 
-.project-setup-section-body .project-setup-kv-input {
+.project-setup-kv .project-setup-kv-input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-width: 0;
   min-height: 32px;
   height: 32px;
   padding: 0 8px;
-  border: 0;
-  border-radius: var(--cmux-input-radius, var(--ds-radius-md, 8px));
-  background: var(--ds-color-hover, color-mix(in srgb, currentColor 6%, transparent));
-  box-shadow: none;
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-md);
+  background: var(--input-bg);
+  color: inherit;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-caption);
   transition:
     background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
-    box-shadow var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+    border-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
 }
 
-.project-setup-section-body .project-setup-kv-input-key {
+.project-setup-kv .project-setup-kv-input-key {
   font-weight: 600;
 }
 
-.project-setup-section-body .project-setup-kv-input-value[type="password"] {
+.project-setup-kv .project-setup-kv-input-value[type="password"] {
   color: var(--cmux-text-secondary, var(--muted));
 }
 
-.project-setup-section-body .project-setup-kv-input-value[type="password"]:focus,
-.project-setup-section-body .project-setup-kv-input-value[type="text"] {
+.project-setup-kv .project-setup-kv-input-value[type="password"]:focus,
+.project-setup-kv .project-setup-kv-input-value[type="text"] {
   color: inherit;
 }
 
-.project-setup-kv-item[data-project-setup-blank] .project-setup-kv-input {
-  background: color-mix(in srgb, currentColor 4%, transparent);
-  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px) color-mix(in srgb, currentColor 8%, transparent);
-}
-
-.project-setup-section-body .project-setup-kv-input:hover {
-  background: color-mix(in srgb, currentColor 8%, transparent);
-  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px) color-mix(in srgb, currentColor 12%, transparent);
-}
-
-.project-setup-section-body .project-setup-kv-input:focus {
+.project-setup-kv .project-setup-kv-input:focus {
   outline: none;
-  background: color-mix(in srgb, currentColor 9%, transparent);
-  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px) color-mix(in srgb, currentColor 28%, transparent);
+  border-color: var(--cmux-text-secondary, var(--muted));
 }
 
 .project-setup-kv-eye,
