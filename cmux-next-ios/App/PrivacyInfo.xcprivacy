@@ -27,9 +27,12 @@
 	     strips the user). Sent only for cmux team accounts and TestFlight, or when an App Store person turns on
 	     Settings, About, Help, Diagnostics, Share diagnostics (TelemetryPreference.appStoreDefaultOn is false).
 	     No analytics SDK.
+	     Sentry also derives an approximate location (country, region, city: the event's user.geo) from the connection's
+	     network address and keeps it with each crash report, so CoarseLocation is declared too (linked, no tracking;
+	     the app never asks the device for location and never sends a precise one).
 	     Keep in lockstep with the App Store Connect privacy label (web only): Crash Data, Performance Data, Other
-	     Diagnostic Data, Product Interaction, Device ID and User ID, linked, no tracking, with Analytics on Product
-	     Interaction, Device ID and User ID. -->
+	     Diagnostic Data, Product Interaction, Device ID, User ID and Coarse Location, linked, no tracking, with Analytics on
+	     Product Interaction, Device ID, User ID and Coarse Location. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
 		<dict>
@@ -140,6 +143,19 @@
 			<key>NSPrivacyCollectedDataTypePurposes</key>
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeCoarseLocation</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
 			</array>
 		</dict>
 		<dict>

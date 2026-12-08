@@ -56,6 +56,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `command` in `cwd` (``AgentPaneShell``); answers `{id}`. Only with a
     /// real gesture in the pane.
     case shellRun(command: String, cwd: String?)
+    /// An action requested by an isolated offline generative UI frame (`renderAction.runCommand`,
+    /// `renderAction.openUrl`), gated by provenance, strict validation, and a native confirmation sheet.
+    case renderAction(AgentPaneRenderActionRequest)
     /// `harness.update {id}`: the chat card's Update (cx-1mbnu): this Mac's acpmux runs that agent
     /// CLI's own update now and answers `{ok, version?, error?}`. `harness.update {ids}`: the model
     /// menus' Update all (Harness updates available): one click runs every listed agent's update in
@@ -211,6 +214,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `cloud.inference.consent {title, lines, agree, decline, value}`: the shared-data consent, asked in the
     /// app's own dialog (``AgentPaneInferenceConsent``, ``AgentPaneModel/onInferenceConsent``).
     case cloudInferenceConsent(AgentPaneInferenceConsent)
+    /// `cloud.limit.ask {title, lines, upgrade?, credits?, later}`: a Cloud plan limit, asked in the app's own
+    /// dialog with the ways to pay past it (``AgentPaneCloudLimitAsk``, ``AgentPaneModel/onCloudLimitAsk``).
+    case cloudLimitAsk(AgentPaneCloudLimitAsk)
     /// `sandbox.state {wait?}`: this pane's Sandboxed send, for a page that reloaded while it ran
     /// (``AgentPaneSandboxRuns/state(wait:)``).
     case sandboxState(wait: Bool)

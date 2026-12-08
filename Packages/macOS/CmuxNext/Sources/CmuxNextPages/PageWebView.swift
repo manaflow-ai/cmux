@@ -853,6 +853,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         setChromiumVisibility(true)
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
+        applyTheme()
         retryHeldCrashIfShown()
     }
 

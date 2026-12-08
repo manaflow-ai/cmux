@@ -238,7 +238,6 @@
               "appearance.metrics.chromeFontSize",
               "appearance.fontSmoothing",
               "appearance.appFont",
-              "appearance.borders",
               "appearance.liquidGlass",
               "appearance.focusIndicator",
               "focus.inactiveTabStyle",
@@ -777,7 +776,8 @@
             "rows" : [
               "layout.newPanePlacement",
               "layout.tileBrowsers",
-              "layout.linkPlacement"
+              "layout.linkPlacement",
+              "appearance.borders"
             ],
             "title" : {
               "key" : "settings.pageGroup.newPanes",
@@ -1409,7 +1409,6 @@
               "agentPane.display.trayHandle",
               "agentPane.display.headerBreadcrumb",
               "agentPane.display.subagentOf",
-              "agentPane.display.layout.messages",
               "agentPane.display.layout.composer",
               "agentPane.display.layout.header",
               "agentPane.display.changesPill",
@@ -33907,6 +33906,13 @@
       "key" : "appearance.theme",
       "keywords" : [
         "theme",
+        "default",
+        "global",
+        "change",
+        "switch",
+        "choose",
+        "pick",
+        "select",
         "color",
         "colors",
         "color scheme",
@@ -50101,41 +50107,13 @@
     },
     {
       "accepts" : [
-        "default",
-        "card",
-        "card-outlined",
         "flat",
-        "flat-sidebar-line",
-        "bare",
-        "panes",
-        "two-tone",
-        "floating",
-        "blocks"
+        "shell",
+        "connected-tab-sheet"
       ],
       "agent_refusal" : null,
       "agent_settable" : true,
       "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.default",
-            "text" : "Default"
-          },
-          "value" : "default"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.card",
-            "text" : "Card"
-          },
-          "value" : "card"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.cardOutlined",
-            "text" : "Card with Outlines"
-          },
-          "value" : "card-outlined"
-        },
         {
           "title" : {
             "key" : "settings.choice.chromeStyle.flat",
@@ -50145,45 +50123,17 @@
         },
         {
           "title" : {
-            "key" : "settings.choice.chromeStyle.flatSidebarLine",
-            "text" : "Flat with Sidebar Line"
+            "key" : "settings.choice.chromeStyle.shell",
+            "text" : "Shell"
           },
-          "value" : "flat-sidebar-line"
+          "value" : "shell"
         },
         {
           "title" : {
-            "key" : "settings.choice.chromeStyle.bare",
-            "text" : "Bare"
+            "key" : "settings.choice.chromeStyle.connectedTabSheet",
+            "text" : "Connected Tab Sheet"
           },
-          "value" : "bare"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.panes",
-            "text" : "Panes"
-          },
-          "value" : "panes"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.twoTone",
-            "text" : "Two-Tone"
-          },
-          "value" : "two-tone"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.floating",
-            "text" : "Floating Panes"
-          },
-          "value" : "floating"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.blocks",
-            "text" : "Blocks"
-          },
-          "value" : "blocks"
+          "value" : "connected-tab-sheet"
         }
       ],
       "consumers" : [
@@ -50205,21 +50155,17 @@
         "window",
         "style",
         "chrome",
-        "card",
         "flat",
-        "border",
-        "borders",
-        "lines",
-        "divider",
-        "outline",
-        "seam",
-        "sidebar",
-        "two-tone",
-        "minimal",
-        "bare",
-        "floating",
-        "gaps",
-        "blocks"
+        "shell",
+        "connected",
+        "tab",
+        "sheet",
+        "card",
+        "rounded",
+        "frame",
+        "dividers",
+        "tabs",
+        "layout"
       ],
       "kind" : "choice",
       "page_hidden" : false,
@@ -75243,7 +75189,6 @@
     {
       "accepts" : [
         "compact",
-        "full",
         "off"
       ],
       "agent_refusal" : null,
@@ -75255,13 +75200,6 @@
             "text" : "Rail"
           },
           "value" : "compact"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.agentChatMinimapFull",
-            "text" : "Full Map"
-          },
-          "value" : "full"
         },
         {
           "title" : {
@@ -80100,171 +80038,6 @@
       "title" : {
         "key" : "settings.experiments.chat_render_pipeline",
         "text" : "Chat Render Pipeline"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        "bubbles",
-        "flat",
-        "card"
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.bubbles",
-            "text" : "Bubbles"
-          },
-          "value" : "bubbles"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.flat",
-            "text" : "Flat Rows"
-          },
-          "value" : "flat"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.card",
-            "text" : "Cards"
-          },
-          "value" : "card"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "bubbles",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.agentChat",
-        "text" : "Agent Chat"
-      },
-      "help" : {
-        "key" : "settings.agentPane.display.layout.messages.help",
-        "text" : "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "agentPane.display.layout.messages",
-      "keywords" : [
-        "agent",
-        "chat",
-        "display",
-        "layout",
-        "look",
-        "messages",
-        "bubbles",
-        "flat",
-        "cards",
-        "prompt"
-      ],
-      "kind" : "choice",
-      "page_hidden" : false,
-      "path" : [
-        "agentPane",
-        "display",
-        "layout",
-        "messages"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "appearance",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:agentPane.display.layout.messages"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.agentPane.display.layout.messages",
-        "text" : "Message Layout"
       },
       "validation" : "portable"
     },

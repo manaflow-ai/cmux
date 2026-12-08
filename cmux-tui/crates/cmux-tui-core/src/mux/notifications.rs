@@ -3,27 +3,30 @@
 use super::*;
 use cmux_json::JsonSet as _;
 
+mod program_finish;
 mod staged;
 pub(super) use staged::StagedNotification;
 
 impl Mux {
     pub fn surface_notification(&self, surface: SurfaceId) -> Option<SurfaceNotification> {
-        let state = self.state.lock().unwrap();
-        let terminal_id =
-            match state.surfaces.get(&surface).or_else(|| state.terminal_runtime_by_id(surface)) {
-                Some(runtime) => runtime.terminal_public_id().cloned(),
-                // A terminal tab whose host still adopts: its content binding.
-                None => match state.resource_indexes.content_ids.get(&surface) {
-                    Some(ContentPublicId::Terminal(terminal_id)) => Some(terminal_id.clone()),
-                    _ => None,
-                },
-            };
-        drop(state);
-        match terminal_id {
+        match self.terminal_of_surface(surface) {
             Some(terminal_id) => {
                 self.terminal_notifications.lock().unwrap().get(&terminal_id).copied()
             }
             None => self.placement_notifications.lock().unwrap().get(&surface).copied(),
+        }
+    }
+
+    /// The terminal `surface` shows (a tab or its runtime), or the content
+    /// binding of a terminal tab whose host still adopts.
+    fn terminal_of_surface(&self, surface: SurfaceId) -> Option<TerminalPublicId> {
+        let state = self.state.lock().unwrap();
+        match state.surfaces.get(&surface).or_else(|| state.terminal_runtime_by_id(surface)) {
+            Some(runtime) => runtime.terminal_public_id().cloned(),
+            None => match state.resource_indexes.content_ids.get(&surface) {
+                Some(ContentPublicId::Terminal(terminal_id)) => Some(terminal_id.clone()),
+                _ => None,
+            },
         }
     }
 
@@ -79,14 +82,30 @@ impl Mux {
     /// OSC 777 or OSC 99, or an OSC 7501 record's alert. The terminal
     /// publisher calls this for what an output reader queued
     /// (`mux/terminal_publisher.rs`); the reader already applied the rate
-    /// limit. Adoption and a terminal's first view post a record's alerts
-    /// directly (`Surface::publish_pending_progress`).
+    /// limit to all but a record's finish. Adoption and a terminal's first
+    /// view post a record's alerts directly
+    /// (`Surface::publish_pending_progress`).
+    ///
+    /// An OSC 7501 record's finish is dropped when the terminal's agent
+    /// reports that turn through hooks (`hooks_report_turn_end`): the hook's
+    /// own finish ("Antigravity finished", with the agent's last message,
+    /// after its background work) is that turn's notification, and the
+    /// record's would be a second banner for it. A finish that posts passes
+    /// the rate limit here. The record's other alerts (a wait, a sign-in, a
+    /// failure) always post.
     pub(crate) fn post_terminal_notifications(
         &self,
         surface: SurfaceId,
         notifications: Vec<crate::terminal_metadata::TerminalNotification>,
     ) {
+        let hooks_report_turn = notifications.iter().any(|notification| notification.program_done)
+            && self.hooks_report_turn_end(surface, crate::session_ledger::now_ms());
         for notification in notifications {
+            if notification.program_done
+                && (hooks_report_turn || !self.admit_program_finish(surface, &notification))
+            {
+                continue;
+            }
             if self
                 .post_notification_as(
                     &Actor::Daemon,

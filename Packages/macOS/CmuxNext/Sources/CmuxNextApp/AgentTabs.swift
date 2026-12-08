@@ -4,6 +4,7 @@ import CmuxNextAgentActivity
 import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextBridge
+import CmuxNextBrowser
 import CmuxNextChiefPetWiring
 import CmuxNextCloud
 import CmuxNextCompat
@@ -25,8 +26,7 @@ typealias AgentTabOpen = (PaneID, DaemonService, SplitDirection?) throws -> Agen
 
 /// A store-committed agent chat tab: its tab id (`TabModel.id`) and surface.
 struct AgentTabCreated: Sendable, Equatable {
-    var key: String
-    var surface: SurfaceID
+    var key: String; var surface: SurfaceID
 }
 
 /// What the store answered a session bind.
@@ -185,7 +185,7 @@ final class AgentTabStore {
     /// The tabs' pages from the last quit, drawn at launch (`AgentPaneLaunchImages`).
     var launchImages = AgentPaneLaunchImages(directory: nil)
     /// New chats' typed text from before they have a session, kept across a relaunch (cx-z5vd).
-    var unsentDrafts = AgentUnsentDrafts(file: nil, files: AgentPaneStateFiles())
+    var unsentDrafts = AgentUnsentDrafts(file: nil, files: AgentPaneStateFiles()); let newTabOmnibars = NewTabOmnibarStateStore<AgentTabKey>()
     /// "This chat runs on <machine>" for tabs whose session another Mac's acpmux runs.
     var notices: AgentTabMap<AgentTabElsewhereView> = .init()
     /// A provisional tab's id -> the store's id once the creation answered (``AgentTabStore/rekey(_:to:)``): one page.
@@ -614,14 +614,16 @@ final class AgentTabStore {
             newTab: local || record.host.hasPrefix(AgentTabRemoteStart.registryPrefix) ? newTabPages[tabKey].map { $0.page.listing($0.handler.listsAtViewMake(tabKey.key)) } : nil,
             allowsTabConversion: local
         )
-        model.pendingRevealTurn = pendingTurns.removeValue(forKey: tabKey) ?? seed?.revealTurn
+        let revealTurn = pendingTurns.removeValue(forKey: tabKey)
+        model.pendingRevealTurn = revealTurn ?? seed?.revealTurn
         model.pendingWake = wakeStates.removeValue(forKey: tabKey)
         relaunchWake.hand(tabKey.relaunchKeyCandidates, to: model)
         (model.onCloudRepositoryLocal, model.miniUnreachable) = (cloudRepositoryLocal, kind != .local) // the mini sends through this Mac's acpmux
         wire(model, key: key, machine: tabKey.machine)
         if !local { wireRemote(model, tabKey: tabKey) }
         guard let view = makeView(model) else {
-            // The next page made for the tab still gets it.
+            // Preserve the tab's initial state for the next attempt to build its page.
+            if let revealTurn { pendingTurns[tabKey] = revealTurn }
             if let wake = model.pendingWake { wakeStates[tabKey] = wake }
             return nil
         }
@@ -657,7 +659,7 @@ final class AgentTabStore {
             guard let self else { return }
             let key = resolve(provisional, machine: scoped.machine)
             let scopedKey = AgentTabKey(machine: scoped.machine, key: key)
-            newTabPages[scopedKey] = nil
+            newTabPages[scopedKey] = nil; newTabOmnibars.release(scopedKey)
             views[scopedKey]?.applyTheme() // now the agent chat surface (R55)
             // The first session is the outside chat's resume; a later switch shows another chat,
             // so the tab no longer answers for the outside chat it adopted (cmux://agent links).
@@ -798,7 +800,7 @@ final class AgentTabStore {
     func promoteNewTabToChat(_ key: String, machine: String? = nil) {
         let scoped = resolvedKey(tabKey(key, machine: machine))
         guard newTabPages.removeValue(forKey: scoped) != nil else { return }
-        views[scoped]?.model.leaveNewTab(); views[scoped]?.applyTheme(); onTabSession()
+        newTabOmnibars.release(scoped); views[scoped]?.model.leaveNewTab(); views[scoped]?.applyTheme(); onTabSession()
     }
 
     /// A chat outside any pane (onboarding's first task, Start Agent's panel), new or on `session`,

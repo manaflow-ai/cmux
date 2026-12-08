@@ -46,7 +46,9 @@ extension AgentPaneView {
         page.onNavigate = { [weak self] navigation in
             guard let self else { return .cancel }
             switch AgentPaneNavigation.decision(for: navigation.url, source: self.source,
-                                                userClicked: navigation.userClicked, mainFrame: navigation.mainFrame) {
+                                                userClicked: navigation.userClicked, mainFrame: navigation.mainFrame,
+                                                sourceFrameURL: navigation.sourceFrameURL,
+                                                targetFrameURL: navigation.targetFrameURL) {
             case .allow: return .allow
             case .openOutside: return .openExternal
             case .cancel: return .cancel

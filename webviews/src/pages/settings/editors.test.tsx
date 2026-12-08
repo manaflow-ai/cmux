@@ -142,6 +142,8 @@ describe("editors", () => {
           )
             continue;
           if (cards.includes("computerUse") && COMPUTER_USE_ROWS.has(row.key)) continue;
+          if (cards.includes("cloudCompute") && row.key === "cloud.defaultMachineSize") continue;
+          if (cards.includes("cloudModels") && row.key === "cloud.useMyGitHubLogin") continue;
           if (page.container.querySelector(`[data-row-key="${row.key}"]`))
             failures.push(`${row.key}: cut row drawn on ${category.id}`);
         }
@@ -525,7 +527,7 @@ describe("editors", () => {
 
   test("with no published domains, theme and font rows are text fields", async () => {
     page = await renderPage({ path: "/settings/appearance", mock: { domains: null } });
-    const theme = rowElement(page.container, "appearance.appTheme");
+    const theme = rowElement(page.container, "appearance.theme");
     expect(theme.querySelector("button.domain-button")).toBeNull();
     expect(theme.querySelector("input.text")).not.toBeNull();
   });
