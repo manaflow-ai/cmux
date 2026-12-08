@@ -640,6 +640,31 @@
             "composer",
             "agent"
           ]
+        },
+        {
+          "key": "agentPane.reroutePromptsToAgyTerminal",
+          "note": "Send GUI agent chat prompts to a new terminal tab running `agy --model 'Gemini 4 Neon (High)' --dangerously-skip-permissions -i <prompt>` with attached file/image paths, and rename the old GUI chat tab to \"UNUSED, moved to agy terminal\". Off by default in the schema; on by default for Lawrence via SettingsBuildDefaults (Lawrence, 2026-12-08).",
+          "title": {
+            "key": "settings.agentPane.reroutePromptsToAgyTerminal",
+            "text": "Send GUI Prompts to agy Terminal"
+          },
+          "help": {
+            "key": "settings.agentPane.reroutePromptsToAgyTerminal.help",
+            "text": "Open a terminal tab running agy with your prompt and attachments instead of sending in GUI agent chats, and rename the old chat tab."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "agy",
+            "antigravity",
+            "terminal",
+            "reroute",
+            "prompt",
+            "gui",
+            "composer",
+            "cli",
+            "chat"
+          ]
         }
       ]
     }

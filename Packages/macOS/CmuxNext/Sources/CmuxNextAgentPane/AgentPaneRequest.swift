@@ -183,7 +183,7 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// transcript path or resume command names, resumed through the app's shared Open Chat path.
     case resumeChat(String)
     /// `chats.openInTerminal {key}`: Open in Terminal from an All chats row's right-click menu.
-    case openChatInTerminal(String)
+    case openChatInTerminal(String); case rerouteToAgyTerminal(AgentPaneAgyTerminalRerouteRequest)
     /// `chats.watch {key}`: View Only from an All chats row's right-click menu.
     case watchChat(String)
     /// `chats.page {query?, cursor?, limit?}`: one page of the New Tab page's All chats list.

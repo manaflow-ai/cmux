@@ -89,9 +89,9 @@ extension AgentPaneRequest {
             return
         }
         if AgentPaneGitHubRequest.methods.contains(method) {
-            self = AgentPaneGitHubRequest(method: method, params: params).map(Self.gitHub) ?? .unsupported(method)
-            return
+            self = AgentPaneGitHubRequest(method: method, params: params).map(Self.gitHub) ?? .unsupported(method); return
         }
+        if AgentPaneAgyTerminalRerouteRequest.methods.contains(method) { self = AgentPaneAgyTerminalRerouteRequest(method: method, params: params).map(Self.rerouteToAgyTerminal) ?? .unsupported(method); return }
         switch method {
         // Rust's (cmux-agent-pane-policy page_request.rs): it checks the params and names the case.
         case "ready", "chat.missing", "chat.persistSession", "chat.unsentDraft", "chat.leftover",

@@ -97,6 +97,7 @@ export type ComposerSettings = {
   composerPlaceholder: string;
   followUpMode: FollowUpMode;
   cloudEnvironments: boolean;
+  reroutePromptsToAgyTerminal: boolean;
 };
 
 export const DEFAULT_COMPOSER: ComposerSettings = {
@@ -121,6 +122,7 @@ export const DEFAULT_COMPOSER: ComposerSettings = {
   composerPlaceholder: "",
   followUpMode: "steer",
   cloudEnvironments: true,
+  reroutePromptsToAgyTerminal: false,
 };
 const KEYS = Object.keys(DEFAULT_COMPOSER) as (keyof ComposerSettings)[];
 type ComposerFlag =
@@ -133,7 +135,8 @@ type ComposerFlag =
   | "harnessSwitch"
   | "scrollToBottomOnSend"
   | "showMachineLoadWarnings"
-  | "cloudEnvironments";
+  | "cloudEnvironments"
+  | "reroutePromptsToAgyTerminal";
 
 export function readComposerSettings(value: unknown): ComposerSettings {
   const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
@@ -169,6 +172,7 @@ export function readComposerSettings(value: unknown): ComposerSettings {
     emptyChatComposerPosition: raw.emptyChatComposerPosition === "center" ? "center" : "bottom",
     followUpMode: readFollowUpMode(raw.followUpMode),
     cloudEnvironments: flag("cloudEnvironments"),
+    reroutePromptsToAgyTerminal: flag("reroutePromptsToAgyTerminal"),
   };
 }
 

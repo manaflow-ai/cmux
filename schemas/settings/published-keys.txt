@@ -94,6 +94,7 @@ agentPane.links.openCitationsInEditor
 agentPane.links.outsideRoots
 agentPane.needsYou.enabled
 agentPane.newChatsIn
+agentPane.reroutePromptsToAgyTerminal
 agentPane.savedPrompts
 agentPane.scrollToBottomOnSend
 agentPane.sessionWorktrees

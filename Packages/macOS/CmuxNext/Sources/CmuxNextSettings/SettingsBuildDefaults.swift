@@ -27,7 +27,8 @@ public nonisolated struct SettingsBuildDefaults: Sendable, Equatable {
     /// `updates.automatic` is Install When Idle in cmux NEXT's NIGHTLY (`UpdateTrack.installsWhenIdleByDefault`;
     /// Leo 2026-11-22: "cosmic-gray was supposed to auto-update when i was away from the keyboard. like, auto be
     /// de facto able to click the restart button") and off (the schema's default) in release.
-    public static func channel(downloadsAutomatically: Bool, devBuild: Bool = false, installsWhenIdle: Bool = false) -> SettingsBuildDefaults {
+    public static func channel(downloadsAutomatically: Bool, devBuild: Bool = false, installsWhenIdle: Bool = false,
+                               rerouteGuiPromptsToAgyTerminal: Bool = false) -> SettingsBuildDefaults {
         var values: [[String]: JSONValue] = [:]
         if installsWhenIdle {
             values[UpdatesSettings.automaticPath] = .string(UpdatesAutomaticSetting.idle.rawValue)
@@ -35,7 +36,13 @@ public nonisolated struct SettingsBuildDefaults: Sendable, Equatable {
             values[UpdatesSettings.automaticPath] = .string(UpdatesAutomaticSetting.download.rawValue)
         }
         if devBuild { values[MobileSettings.allowIPhoneConnectionsPath] = .bool(true) }
+        if rerouteGuiPromptsToAgyTerminal { values[AgentPaneComposerSetting.reroutePromptsToAgyTerminalPath] = .bool(true) }
         return SettingsBuildDefaults(values: values)
+    }
+
+    /// True on Lawrence's Macs (`lawrence`), where GUI agent chat prompts reroute to an `agy` terminal tab by default.
+    public static func defaultsToAgyTerminalPrompts(userName: String? = nil) -> Bool {
+        (userName ?? NSUserName()).lowercased() == "lawrence"
     }
 
     /// The value of `CMUX_NEXT_SETTINGS_BUILD_DEFAULTS` (``BuildStatePaths/settingsBuildDefaultsKey``) for this

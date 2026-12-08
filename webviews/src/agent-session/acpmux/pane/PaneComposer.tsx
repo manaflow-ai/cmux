@@ -58,6 +58,8 @@ import { Notice } from "../NoticeSlot";
 import { Button } from "../../../ui/Button";
 import { AutoResumeNotice } from "../AutoResumeNotice";
 import { AutoSizeDock } from "../place/PlaceMounts";
+import { buildAgyTerminalReroutePayload } from "../agyTerminalReroute";
+import { composerSettingsSnapshot } from "../composerSettings";
 import { liveAutoResume, type TurnPhase } from "../turnPhase";
 import { RulesNotice } from "../RulesNotice";
 import { composerShell, shellContextAttachments, type ShellRuns } from "../shell/shellRuns";
@@ -1197,6 +1199,25 @@ export function drawPaneComposer({
               // composer kept for a refused draft sends Persistent once picked. Trust continuation uses
               // ComposerHandle.send(force), never bypassing auth.
               if (authBlock || cloningGitHub) return false;
+              if (!cloudPicked && composerSettingsSnapshot().reroutePromptsToAgyTerminal) {
+                const rerouteAttachments = shellContextAttachments(chips ?? [], (id) => shellRuns.get(id));
+                const reroutePayload = buildAgyTerminalReroutePayload(text, rerouteAttachments, {
+                  cwd: !snapshot.sessionId ? projectDraft : snapshot.summary?.cwd,
+                  harness: composerSnapshot.summary?.harness ?? healthHarness,
+                });
+                if (reroutePayload) {
+                  const holder = composerHandle.current;
+                  void callNative("chat.rerouteToTerminal", reroutePayload).then(
+                    () => {
+                      promptLanded.current();
+                    },
+                    () => {
+                      (composerHandle.current ?? holder)?.restore(text, rerouteAttachments);
+                    },
+                  );
+                  return true;
+                }
+              }
               // A send to this pane's own chat that nothing else takes first (Cloud start or wake, sandbox, folder
               // trust, held fork, Start Agent, View Only): it leaves the composer at once and waits in the pane, in
               // order, for acpmux or earlier sends. (A still-attaching file never holds it: composer/sendBehind.ts,
