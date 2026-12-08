@@ -318,9 +318,13 @@ export const GITHUB_ENV = {
   sock: "CLOUD_TS_GITHUB_SOCK",
   proxy: "CLOUD_TS_GITHUB_PROXY",
   edgeUrl: "CLOUD_TS_GITHUB_EDGE_URL",
+  transparentEgress: "CLOUD_TS_GITHUB_TRANSPARENT_EGRESS",
 } as const;
 
 export const GITHUB_TOKEN_USER = "x-access-token";
+
+/** Non-secret sentinel token so `gh` passes its local auth check without any real GitHub token ever existing in the VM. */
+export const GITHUB_PROXY_PLACEHOLDER_TOKEN = "cmux-egress-proxy";
 
 /**
  * A GitHub remote behind a git proxy of the computer itself (`http://127.0.0.1:<port>/github.com/<owner>/<name>.git`,

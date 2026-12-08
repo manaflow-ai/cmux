@@ -1013,7 +1013,9 @@ merged_head_checks() {
 # two `pick` parameters (2026-12-03). When GitHub's merge commit is old it makes one
 # in the helper checkout. scripts/ci/merged_compile_gate.py: exit 1 the merge commit
 # does not compile (or does not merge), 3 stale (run again), 4 an unreviewed fork,
-# 75 no verdict (warn and go on: the post-merge check still runs).
+# 75 no verdict after the gate's own retries (not merged: run it again later).
+# 2026-12-07: #76452, #76597 and #76603 each merged past a 75 with an override; the
+# gate now retries an infra no-verdict itself, and no verdict is no merge.
 # GH_MERGE_GREEN_MERGED_COMPILE=0 turns it off; GH_MERGE_GREEN_CMUX_CI names the client.
 merged_compile_check() {
   [ "${GH_MERGE_GREEN_MERGED_COMPILE:-1}" != 0 ] || return 0
@@ -1049,8 +1051,17 @@ merged_compile_check() {
         'run gh-merge-green again on the current head and tip'
       ;;
     *)
-      printf 'warning: the merge commit was not compiled (exit %s): %s\n' "$status" \
-        "$(jq -r '.why' < <(printf '%s\n' "$verdict") 2>/dev/null || true)" >&2
+      local why
+      # The gate's why ends in "(after N tries)" when it retried.
+      why=$(jq -r '.why // ""' < <(printf '%s\n' "$verdict") 2>/dev/null || true)
+      if [ "$why" = "no cmux-ci client on PATH" ]; then
+        refuse \
+          "not merged: the merge commit of $ref was not compiled: this lander has no cmux-ci client" \
+          'install the cmux-ci client or name it in GH_MERGE_GREEN_CMUX_CI, and retry'
+      fi
+      refuse \
+        "not merged: the merge commit of $ref was not compiled (exit $status, no verdict): $why" \
+        'run gh-merge-green again later; no verdict is an infra fault for the build fleet owner (cmux-ci-feedback), never a reason to override'
       ;;
   esac
 }
