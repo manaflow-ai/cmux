@@ -1,6 +1,5 @@
-import { Globe, Plus, Search, SquarePlus } from "./icons";
+import { Globe, Plus, SquarePlus } from "./icons";
 import { BrowserView } from "./browser-view";
-import { ExtensionsGlyph } from "./extensions-glyph";
 import { NewTabView } from "./new-tab-view";
 import type { Pane } from "./model";
 import { TerminalView } from "./terminal-view";
@@ -42,16 +41,10 @@ export function PaneView({
   const tab = pane.tabs[pane.active];
   return (
     <section
-      className={`pane${focused ? " focused" : ""}${current ? " current" : ""}${tab.kind === "newtab" ? " newtab-pane" : ""}`}
+      className={`pane${focused ? " focused" : ""}${current ? " current" : ""}`}
       style={{ width: pane.width }}
     >
       <div className="tabbar">
-        {tab.kind === "newtab" && (
-          <div className="addr-pill" data-t={`addr-${pane.id}`}>
-            <Search size={12} strokeWidth={2.4} />
-            Search or type a URL
-          </div>
-        )}
         {pane.tabs.map((t, i) => (
           <div
             key={t.id}
@@ -71,17 +64,6 @@ export function PaneView({
         <span className="tab-plus" data-t={`plus-${pane.id}`}>
           <Plus size={20} strokeWidth={2} />
         </span>
-        {tab.kind === "newtab" && (
-          <span className="nt-tb-right">
-            <ExtensionsGlyph className="nt-tb-ext" />
-            <b>D</b>
-            <span className="nt-tb-menu">
-              <i />
-              <i />
-              <i />
-            </span>
-          </span>
-        )}
         <span className="tab-actions">
           <span className="tab-act" data-t={`newterm-${pane.id}`}>
             <TermGlyph />
