@@ -530,7 +530,20 @@ impl LaneGhBrokerGate for ConfiguredBrokerGate {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         let configured = hub.config.read().await.lane_gh_broker.clone();
-        let socket = admit(configured.as_deref(), &hub.mesh_book_machines(), from)?;
+        // A miss in the last book read asks for a fresh one first, as every other gate does
+        // (`Hub::mesh_book_machine_fresh`): a dialer whose daemon restarted after that read has a
+        // new `daemonId` the read lacks. This gate alone read the stale book, and refused
+        // `service.unknown_machine` until the next read, and lane-gh's broker.sock on the
+        // restarted machine answered "busy" (2026-12-08).
+        let socket = match admit(configured.as_deref(), &hub.mesh_book_machines(), from) {
+            Err(refusal) if refusal.reason == "service.unknown_machine" => {
+                let Some(host) = hub.mesh_book_machine_fresh(from).await else {
+                    return Err(refusal);
+                };
+                admit(configured.as_deref(), &[(from.to_owned(), host)], from)?
+            }
+            other => other?,
+        };
         // The broker makes a machine's socket only for a machine in its config; none is a
         // machine it does not serve, said as such rather than as a failed connect.
         let exists = {

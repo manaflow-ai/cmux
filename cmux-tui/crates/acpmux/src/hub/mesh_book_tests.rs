@@ -786,6 +786,41 @@ async fn a_book_miss_asks_for_a_fresh_read_before_refusing() {
     assert!(began.elapsed() < std::time::Duration::from_secs(10));
 }
 
+/// The lane-gh broker's gate reads the book fresh on a miss, as the other gates do: a machine
+/// whose daemon restarted after this one's last read was refused "the hub's address book does
+/// not name the dialing machine once" until the next read (2026-12-08).
+#[cfg(all(feature = "hub-carrier", unix))]
+#[tokio::test(start_paused = true)]
+async fn the_lane_gh_broker_gate_reads_the_book_fresh_on_a_miss() {
+    use crate::hub_carrier::broker::{ConfiguredBrokerGate, LaneGhBrokerGate};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let client = dir.path().join("client-machine-b.sock");
+    std::fs::write(&client, b"").expect("the broker's socket for machine-b");
+    let hub = hub();
+    hub.config.write().await.lane_gh_broker =
+        Some(dir.path().join("broker.sock").display().to_string());
+    hub.apply_mesh_book(
+        AddressBook { daemons: vec![daemon("d-a", "machine-a", "person-1")], ..book() },
+        "person-1",
+        Some("d-a"),
+    );
+
+    // No relay: no read is coming, so the miss is refused at once, as before.
+    let gate = ConfiguredBrokerGate::new(&hub);
+    let refused = gate.admit("d-b").await.expect_err("unlisted");
+    assert_eq!(refused.reason, "service.unknown_machine");
+
+    // With a relay, the miss asks for a heartbeat and admits the machine the next read lists.
+    let beat = Arc::new(crate::server::mesh_relay::Beat::new());
+    *hub.mesh_beat.lock().unwrap() = Arc::downgrade(&beat);
+    let asked = tokio::spawn(async move { gate.admit("d-b").await });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!asked.is_finished(), "a fresh read is asked for, not refused");
+    assert!(beat.covers() >= 1, "it asked for a heartbeat, which a book read follows");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(asked.await.expect("join").expect("listed by the next read"), client);
+}
+
 /// A hub row's `updatedAt` is when the chat last changed on its machine, as its heartbeat says,
 /// not when this daemon first saw it: a restarted reader lists the same time, so a fleet's rows do
 /// not all move to the restart's millisecond (2026-11-26: 1,675 of 1,866 rows read 22:59-23:00Z
