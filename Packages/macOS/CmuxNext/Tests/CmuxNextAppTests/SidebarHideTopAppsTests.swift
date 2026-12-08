@@ -45,6 +45,12 @@ import Testing
         return (list, window)
     }
 
+    /// What the hover fade does to the list (`SidebarView.setChromeRevealed`), without its animation.
+    static func fade(_ list: SidebarListView, to alpha: CGFloat) {
+        list.aboveBlocksAlpha = alpha
+        for region in list.aboveBlockRegions { region.alphaValue = alpha }
+    }
+
     static func alpha(_ list: SidebarListView, _ section: LayoutSection) throws -> CGFloat {
         let view = try #require(list.rowViews[.block(section.id.rawValue)] as? SidebarBlockRowView, "\(section.id) drew no block")
         return view.region.alphaValue
@@ -55,15 +61,16 @@ import Testing
         defer { window.close() }
         #expect(list.blocks?.isAbove(Self.top.id.rawValue) == true)
         #expect(list.blocks?.isAbove(Self.after.id.rawValue) == false)
+        #expect(list.aboveBlockRegions.count == 1, "the fade reaches other blocks than the top section's")
         #expect(try Self.alpha(list, Self.top) == 1 && Self.alpha(list, Self.after) == 1)
-        list.fadeAboveBlocks(to: 0)
+        Self.fade(list, to: 0)
         #expect(try Self.alpha(list, Self.top) == 0, "Top Apps left Chief and the App Store showing")
         #expect(try Self.alpha(list, Self.after) == 1, "Top Apps hid a section after the list")
         // A reload configures the blocks again: they keep the fade until the pointer comes back.
         list.reload(animated: false)
         list.layoutSubtreeIfNeeded()
         #expect(try Self.alpha(list, Self.top) == 0)
-        list.fadeAboveBlocks(to: 1)
+        Self.fade(list, to: 1)
         #expect(try Self.alpha(list, Self.top) == 1)
     }
 
