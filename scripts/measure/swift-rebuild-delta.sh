@@ -65,8 +65,8 @@ else
   echo "new_function_symbol_in_dylib no-dylib" >> "$res"
 fi
 git checkout -- "$file"
-# In-app: launch the warm build, patch liveCodeProbe() (LiveCodeProbe.swift) and read the answer of the running app's
-# debug.live_probe change, so the harness sees the patched function run, not only its symbol in the dylib.
+# In-app: launch the warm build, patch liveCodeProbe() (CmuxNextControl/Routing/LiveCodeProbe.swift) and read the
+# running app's debug.live_probe answer change, so the harness sees the patched function run, not only its symbol.
 app="$(cat "$out/warm/app-path" 2>/dev/null || true)"
 t=$SECONDS
 if [ -d "$app" ]; then
