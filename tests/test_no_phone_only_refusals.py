@@ -264,11 +264,16 @@ EXCEPTIONS: tuple[Exempt, ...] = (
     # The person's Full access switch on the Mac (SECURITY.md "The person's own choices on the Mac"): with it off,
     # acpmux holds the phone's daemon lane to its Web rules, and the phone says what happened with copy it has.
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/StartOnSendAgentSource.swift", ("web-reason-codes",),
-               "reads acpmux's refused folder trust answer for a phone whose Full access is off as Not Now",
+               "reads acpmux's refused folder trust answer for a phone whose Full access is off as Not Now: the "
+               "Web's own refusal (acpmux remote_guard.rs ACP_TRUST_SET held -> trust.remote; Web test "
+               "local_app_trust_gate.rs a_web_prompt_waits_for_the_folders_trust_and_the_web_cannot_answer)",
                '"trust.remote"'),
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift", ("web-reason-codes",),
                "reads acpmux's start refused outside the Web roots, for a phone whose Full access is off, as the "
-               "Mac's words for a folder a chat can't start in", '"remote.cwd_outside_roots"'),
+               "Mac's words for a folder a chat can't start in: the Web's own refusal (acpmux remote_guard.rs "
+               "outside_roots -> remote.cwd_outside_roots; Web test remote_new_hints.rs "
+               "each_remote_new_refusal_names_its_reason_and_a_peer_hears_the_allowed_roots)",
+               '"remote.cwd_outside_roots"'),
     # Not a permission.
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/TaskComposer.swift", ("phone-folder-refusals",),
                "the folder a new task picks by default; the person may still pick any folder, home included",

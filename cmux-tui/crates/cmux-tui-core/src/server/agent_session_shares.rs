@@ -1786,8 +1786,15 @@ pub(super) fn handle(
     object.remove("cmd");
     // The owner's own connection: a same-user local one, or the owner's signed Native dial to
     // their own Cloud machine (a Cloud chat's share, cloud multiplayer lane C). Redeem stays the
-    // room bridge's own (local).
-    let local = mux.control_clients().is_unix(client) && !mux.is_remote_client(client);
+    // room bridge's own (local). A Drive grant lets its guest prompt with no owner approval on
+    // the daemon's own link (the Mac app's rules), so a paired phone's lane is the owner's own
+    // connection for one only while acpmux serves it as the Mac app (its Full access on); off or
+    // removed, it gets this refusal, as the Web and every other connection that is not the
+    // owner's own do (T45).
+    let grants_drive = object.get("role").and_then(Value::as_str) == Some("drive");
+    let local = mux.control_clients().is_unix(client)
+        && !mux.is_remote_client(client)
+        && (!grants_drive || super::mac_rules(mux, client));
     let native_owner = mux.is_native_agent_owner(client) && cmd != "agent-session-share-redeem";
     if bound || !(local || native_owner) {
         return fail(writer, id, "share.not_trusted");
@@ -1869,7 +1876,7 @@ fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, &'static st
     serde_json::from_value(params).map_err(|_| "share.bad_request")
 }
 
-pub(super) fn fail(writer: &MessageWriter, id: Option<Value>, code: &str) -> bool {
+fn fail(writer: &MessageWriter, id: Option<Value>, code: &str) -> bool {
     let message = match code {
         "share.unknown" => "no such share or guest",
         "share.secret" => "the link's secret does not match",
