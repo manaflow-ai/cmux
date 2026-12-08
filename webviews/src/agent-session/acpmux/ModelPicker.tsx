@@ -141,11 +141,14 @@ function quickSections(
   model: string | undefined,
   usable: (choice: ModelChoice) => boolean = () => true,
   lang?: string,
+  options?: { promoteRunning?: boolean },
 ): { shown: ModelChoice[]; more: ModelChoice[] } {
   const { latest, older } = sectionsFor(entry, lang);
   const all = groupChoices([...latest, ...older], model).filter(usable);
   // The harness's lines in its order, each line's bigger version first (relevantModels.ts).
-  const sections = relevantModelSections(all, entry?.top, model);
+  // Flat column menus display `[...shown, ...more]` with no fold, so promoting `running` across the
+  // cut would reorder rows on click; only folded menus pass `promoteRunning: true`.
+  const sections = relevantModelSections(all, entry?.top, options?.promoteRunning === false ? undefined : model);
   const led = includedFirst(sections.shown, sections.more);
   // The compact row has one line: the note rides as the row's tag.
   return {
@@ -1535,7 +1538,9 @@ export function ModelPicker(given: ModelPickerProps) {
       const missing = missingHere(entry);
       const locked = cloudDisconnected(entry);
       const { shown, more } = listsModels(entry)
-        ? quickSections(entry, entry.ids.includes(harness ?? "") ? props.model : undefined, undefined, lang)
+        ? quickSections(entry, entry.ids.includes(harness ?? "") ? props.model : undefined, undefined, lang, {
+            promoteRunning: false,
+          })
         : { shown: [], more: [] };
       const ownModelless = !missing && !signInNote && picksOwnModel(entry.family);
       // A failed local probe means stale models. A started chat keeps its working route; a named
