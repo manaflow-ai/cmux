@@ -4511,7 +4511,8 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
         seen = {("workflow-jobs", PUSHED_BASE_SHA, path): workflow}
         joined = excuse.joined_legs(jobs, BASE_LINUX)
         _, view, _, _ = excuse.base_evidence(REPO, "feat-cmux-next", PIPELINE_LINUX, run, joined, gh, seen)
-        self.assertEqual({line for line, _ in view.lines() if line.startswith("FAIL:")}, {SINGLE_SIZE, PERSISTED})
+        failed_lines = {line for line in excuse.lines_of(view.text()) if line.startswith("FAIL:")}
+        self.assertEqual(failed_lines, {SINGLE_SIZE, PERSISTED})
 
         # Losing a real header while retaining the inner Run group must refuse the whole base comparison.
         job_id = jobs[-1]["id"]
