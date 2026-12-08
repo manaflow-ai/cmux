@@ -477,8 +477,8 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
           {highlightRow && <SettingRow row={highlightRow} focused={focused === HIGHLIGHT_COLOR_KEY} />}
           {themeFileRow && <SettingRow row={themeFileRow} focused={focused === THEME_FILE_KEY} />}
           {themeFileRow && (
-            // Open Theme File: the host opens the active theme file in the person's editor, writing
-            // one from the current look first when none is active (`cmux theme export`).
+            // Open Theme File: the host opens the active theme file in cmux's editor on the Settings
+            // tab's right, writing one from the current look first when none is active (`cmux theme export`).
             <StudioRow
               kind="themeFileOpen"
               settingKey={THEME_FILE_KEY}
