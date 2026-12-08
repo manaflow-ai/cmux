@@ -307,6 +307,15 @@ class Bridge(unittest.TestCase):
         self.assertNotIn("OPENAI_API_KEY", env)
         self.assertNotIn("SECRET", json.dumps(env))
 
+    def test_a_long_home_gets_acpmuxs_short_socket(self):
+        home = Path("/Volumes/ephemeral0/cmux-ci/fleet-worker/steps/" + "b" * 24
+                    + "/home/acpmux-builds/com.cmuxterm.app.nightly.side-chatmove-6585fd")
+        sock = cmv.acpmux_socket(home, uid=501)
+        self.assertTrue(sock.startswith("/tmp/acpmux-501/") and sock.endswith(".sock"), sock)
+        self.assertLessEqual(len(sock.encode()), 103)
+        self.assertEqual(sock, "/tmp/acpmux-501/b5f5a8da8ed338c7.sock")  # cmux-agent-pane-policy tests/socket_alias.rs pins the same path
+        self.assertEqual(cmv.acpmux_socket(Path("/h"), uid=501), "/h/acpmux.sock")
+
     def test_no_api_origin_is_the_rigs_and_never_prints_the_token(self):
         with self.assertRaises(cmv.Rig) as caught:
             self.bridge(answer={"access_token": "SECRET"})
