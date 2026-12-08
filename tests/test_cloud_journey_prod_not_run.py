@@ -67,6 +67,21 @@ class NotRunTests(unittest.TestCase):
         self.assertLess(tui.index('if [ -n "$BUILT" ]'), free, "a good build keeps its binary")
         self.assertLess(free, tui.index("cloud-journey-prebuilt-tui.py"), "the space is freed before the download")
 
+    def test_journey_build_frees_target_disk_and_disables_incremental(self):
+        free = step(self.job, "name: Free cmux-tui target disk before build")
+        build = step(self.job, "id: build-cmux-tui\n")
+        self.assertIn("CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target", free)
+        self.assertIn('CARGO_INCREMENTAL: "0"', build)
+        self.assertLess(self.job.index(free), self.job.index(build))
+
+    def test_preclaim_build_frees_target_disk_and_disables_incremental(self):
+        preclaim = "\n  preclaim:\n" + WORKFLOW.read_text().split("\n  preclaim:\n", 1)[1]
+        free = step(preclaim, "name: Free cmux-tui target disk before build")
+        build = step(preclaim, "id: build-cmux-tui\n")
+        self.assertIn("CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target", free)
+        self.assertIn('CARGO_INCREMENTAL: "0"', build)
+        self.assertLess(preclaim.index(free), preclaim.index(build))
+
     def test_no_binary_is_not_run(self):
         self.assertIn("if: env.SELECTED == 'true' && steps.tui.outputs.path != ''", step(self.job, "id: journey\n"))
         self.assertIn("steps.tui.outputs.path == ''", step(self.job, "name: Journey not run"))
