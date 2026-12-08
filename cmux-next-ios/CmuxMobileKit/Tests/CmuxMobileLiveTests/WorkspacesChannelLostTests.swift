@@ -152,6 +152,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         var opens: [ObjectIdentifier: Int] = [:]
         var updates: [ObjectIdentifier: Int] = [:]
         var refusesDaemon = false
+        var dropsDaemonOpens = false
         var holdsDaemon = false
         var closesNewDaemonChannels = false
         var mutesDaemon = false
@@ -174,6 +175,11 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     var refusesDaemon: Bool {
         get { locked { $0.refusesDaemon } }
         set { locked { $0.refusesDaemon = newValue } }
+    }
+    /// Each new `daemon` open fails on the way (a timeout), with no word from the Mac.
+    var dropsDaemonOpens: Bool {
+        get { locked { $0.dropsDaemonOpens } }
+        set { locked { $0.dropsDaemonOpens = newValue } }
     }
     /// Each new `daemon` open waits for ``releaseHeld()``.
     var holdsDaemon: Bool {
@@ -292,11 +298,12 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
 
     fileprivate func openDaemon(on link: Link) async throws -> any LinkChannel {
         let key = ObjectIdentifier(link)
-        let (refuses, holds) = locked { state -> (Bool, Bool) in
+        let (refuses, holds, drops) = locked { state -> (Bool, Bool, Bool) in
             state.opens[key, default: 0] += 1
-            return (state.refusesDaemon, state.holdsDaemon)
+            return (state.refusesDaemon, state.holdsDaemon, state.dropsDaemonOpens)
         }
         if holds { await withCheckedContinuation { continuation in locked { $0.heldOpens.append(continuation) } } }
+        if drops { throw LinkError(code: "timeout", message: "the daemon channel's open timed out") }
         if refuses { throw LinkError(code: "refused", message: "the Mac refused the daemon channel") }
         let channel = try await link.inner.openChannel(service: "daemon", args: [:])
         let closable = MacClosableChannel(channel, starting: startsDaemon, dripping: dripsDaemon) { [weak self] data in self?.saw(data, on: key) }
@@ -1429,11 +1436,11 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!rig.saidNotAnswering)
     }
 
-    /// The list's channel is lost while the link has no route and the Mac cannot be reached (a network
-    /// switch that takes 90 s): the tries made while no route is said are not counted, so nothing
-    /// says Offline, and once the route is back the list binds (review B2 at 6832b5ac: all six tries
-    /// ran during the gap, and the route's return never bound it again).
-    @Test func aListLostInALongNoRouteGapBindsWhenTheRouteComesBack() async throws {
+    /// The list's channel is lost while the link says no route and nothing reaches the Mac (opens
+    /// time out: a network switch that takes minutes). Those tries are not counted, so nothing says
+    /// Offline, and they back off to every 30 s instead of spinning; once the route is back the list
+    /// binds (review B2 at 6832b5ac; re-review of 2a367dd2: uncounted tries kept a 3 s cadence).
+    @Test func aListLostInALongNoRouteGapBacksOffAndBindsWhenTheRouteComesBack() async throws {
         let rig = try await rig()
         defer { rig.stop() }
         let generation = rig.session.link.dialGeneration
@@ -1441,7 +1448,47 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             rig.session.link.send(.linkUpdated(generation: generation, path: path, rttMillis: 9))
         }
         path(.noPath)
-        try await eventually("the link to have no route") {
+        try await eventually("the link to say no route") {
+            if case .connected(_, .noPath, _) = rig.session.link.phase { return true }
+            return false
+        }
+        rig.dialer.dropsDaemonOpens = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        try await eventually("the list's loss") { rig.session.workspacesLost }
+        // Each uncounted try waits the rebind's first delay, then its own backoff step.
+        let steps = (0..<10).map { LiveCoordinator.uncountedRebindDelay(attempt: $0) }
+        for (index, step) in steps.enumerated() {
+            try await nextTry(rig, in: Self.tries[0], "the loop's turn before uncounted try \(index + 1)")
+            try await nextTry(rig, in: step, "uncounted try \(index + 1)")
+            try await eventually("uncounted try \(index + 1)'s open") { rig.dialer.daemonOpens == opened + index + 1 }
+        }
+        #expect(rig.session.workspacesRebindTries == 0, "tries were counted with no word from the Mac")
+        #expect(rig.session.workspacesUncountedTries == steps.count)
+        #expect(LiveCoordinator.uncountedRebindDelay(attempt: 9) == .seconds(30), "the backoff is not capped at 30 s")
+        #expect(rig.session.workspacesRebind != nil, "the loop ended in the gap")
+        #expect(!rig.saidNotAnswering)
+        // The route is back, and the Mac answers.
+        rig.dialer.dropsDaemonOpens = false
+        path(.direct)
+        var waited = 0
+        while !(rig.phase == .live && rig.session.workspaces.daemon != nil) {
+            rig.clock.advance(by: .seconds(1))
+            try await Task.sleep(for: .milliseconds(5)) // test: lets the woken loop step
+            waited += 1
+            try #require(waited < 60, "the list never bound once the route was back")
+        }
+        #expect(!rig.saidNotAnswering)
+    }
+
+    /// A Mac that refuses the list's channel on a link that says no route has answered: the route is
+    /// there, so each refusal counts, and the six tries end in the Mac's view saying so.
+    @Test func aMacThatRefusesOnALinkThatSaysNoRouteCountsToOffline() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let generation = rig.session.link.dialGeneration
+        rig.session.link.send(.linkUpdated(generation: generation, path: .noPath, rttMillis: 9))
+        try await eventually("the link to say no route") {
             if case .connected(_, .noPath, _) = rig.session.link.phase { return true }
             return false
         }
@@ -1449,26 +1496,16 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         let opened = rig.dialer.daemonOpens
         rig.dialer.closeDaemonChannels()
         try await eventually("the list's loss") { rig.session.workspacesLost }
-        // 90 s with no route, a second at a time: the loop's uncounted tries fail.
-        for _ in 0..<90 {
+        var waited = 0
+        while !rig.saidNotAnswering {
             rig.clock.advance(by: .seconds(1))
             try await Task.sleep(for: .milliseconds(5)) // test: lets the woken loop step
+            waited += 1
+            try #require(waited < 300, "a refusing Mac never counted toward Offline")
         }
-        #expect(rig.dialer.daemonOpens > opened, "the loop stopped trying while no route was said")
-        #expect(rig.session.workspacesRebindTries == 0, "tries were counted with no route")
-        #expect(rig.session.workspacesRebind != nil, "the loop ended in the gap")
-        #expect(!rig.saidNotAnswering)
-        // The route is back, and the Mac answers.
-        rig.dialer.refusesDaemon = false
-        path(.direct)
-        var steps = 0
-        while !(rig.phase == .live && rig.session.workspaces.daemon != nil) {
-            rig.clock.advance(by: .seconds(1))
-            try await Task.sleep(for: .milliseconds(5)) // test: lets the woken loop step
-            steps += 1
-            try #require(steps < 60, "the list never bound once the route was back")
-        }
-        #expect(!rig.saidNotAnswering)
+        #expect(rig.dialer.daemonOpens == opened + Self.tries.count, "each refusal is one counted try")
+        #expect(rig.session.workspacesRebindTries == Self.tries.count)
+        #expect(rig.session.workspacesUncountedTries == 0)
     }
 
     /// A link up and answering whose phase says no route (a standby promoted with no path noted, and
@@ -1495,7 +1532,6 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         if case .connected(_, .noPath, _) = rig.session.link.phase {} else {
             Issue.record("the link's phase moved off no route: the test no longer covers it")
         }
-        #expect(rig.session.workspacesRebindTries == 0)
         #expect(!rig.saidNotAnswering)
         #expect(!rig.offersRetry)
     }

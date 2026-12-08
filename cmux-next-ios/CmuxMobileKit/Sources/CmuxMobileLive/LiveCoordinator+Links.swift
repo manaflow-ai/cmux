@@ -505,6 +505,11 @@ extension LiveCoordinator {
             }
         } catch {
             log.error("daemon channel: \(String(describing: error), privacy: .public)")
+            // An open the Mac's host refused (any code but the transport's own) is the Mac answering:
+            // the rebind counts that try even when the link says no route (`rebindWorkspaces`).
+            if let error = error as? LinkError, !Self.transportFailureCodes.contains(error.code) {
+                session.workspacesTryHeard = true
+            }
             // As after a bind: a list already live on a channel is not failed by one more open that did not.
             if session.currentLink === link, !rebinding(), !listLive(session) {
                 failWorkspaces(session, LinkController.reason(error))
@@ -533,6 +538,18 @@ extension LiveCoordinator {
 
     /// The link is up and has a route: a try of the list on a link with no path (`.noPath`, a network
     /// switch under way) fails for the path, not for cmux, so it spends none of the rebind's tries.
+    /// Codes of a channel open that failed on the way (the link, its relay, a timeout), not by the
+    /// Mac's answer. Any other code is the Mac's host refusing (`unpaired`, `unavailable`, `refused`).
+    static let transportFailureCodes: Set<String> = [
+        "offline", "no-link", "closed", "eof", "timeout", "write_timeout", "reply_timeout", "transport", "signaling", "attach",
+    ]
+
+    /// The wait before an uncounted try (no route said, the Mac silent): the rebind's own steps, then
+    /// every 30 s, and never under `noPathDrop`.
+    static func uncountedRebindDelay(attempt: Int) -> Duration {
+        max(noPathDrop, RetryBounds.workspacesRebindDelay(attempt: attempt) ?? .seconds(30))
+    }
+
     static func hasRoute(_ phase: LinkMachine.Phase) -> Bool {
         if case .connected(_, .noPath, _) = phase { return false }
         return phase.isConnected
@@ -618,6 +635,7 @@ extension LiveCoordinator {
 
     private func resetWorkspacesRebindTries(_ session: MacSession) {
         session.workspacesRebindTries = 0
+        session.workspacesUncountedTries = 0
         session.workspacesRebindHeldSince = nil
     }
 
@@ -670,12 +688,18 @@ extension LiveCoordinator {
                 // link's list dimmed).
                 var counted = true
                 if !Self.hasRoute(owner.link.phase) {
-                    do { try await clock.sleep(for: Self.noPathDrop) } catch { return finished() }
+                    // Their own backoff, up to every 30 s, so a gap that lasts never spins.
+                    let wait = Self.uncountedRebindDelay(attempt: owner.workspacesUncountedTries)
+                    do { try await clock.sleep(for: wait) } catch { return finished() }
                     guard !Task.isCancelled, let coordinator = self, let owner = session, owns(coordinator, owner),
                           owner.link.phase.isConnected else { return finished() }
                     counted = Self.hasRoute(owner.link.phase)
+                    // In the background an uncounted try waits for the foreground.
+                    if !counted, coordinator.isBackgrounded { continue }
                 }
                 if counted { owner.workspacesRebindTries = tries + 1 }
+                owner.workspacesTryHeard = false
+                let serialBefore = owner.workspaces.connectionSerial
                 log.info("workspaces: binding again after their channel was lost (try \(tries + 1, privacy: .public)\(counted ? "" : ", no route said: uncounted", privacy: .public))")
                 // The try runs beside this loop, so the list's deadline can end it (`armWorkspacesDeadline`):
                 // a setup the Mac never answers is closed at 10 s and counts as failed (review M1: each try
@@ -690,6 +714,15 @@ extension LiveCoordinator {
                 coordinator.armWorkspacesDeadline(owner, link)
                 let pagesBefore = owner.workspaces.listResume?.count ?? 0
                 await withTaskCancellationHandler { await attempt.value } onCancel: { attempt.cancel() }
+                if !counted {
+                    // Any answer from the Mac proves a route: a refusal, an error reply, any reply bytes.
+                    // That try counts toward Offline; a silent one or a transport failure backs off.
+                    var heard = owner.workspacesTryHeard
+                    if !heard, owner.workspaces.connectionSerial != serialBefore, let line = owner.workspaces.lastLine {
+                        heard = await line.replyBytes > 0
+                    }
+                    if heard { owner.workspacesRebindTries = tries + 1 } else { owner.workspacesUncountedTries += 1 }
+                }
                 // A try that read more of a long list before it stopped is progress, not a failure:
                 // the tries start over, so a slow relay that keeps cutting a 110-page read finishes it.
                 if (owner.workspaces.listResume?.count ?? 0) > pagesBefore { owner.workspacesRebindTries = 0 }
@@ -700,6 +733,7 @@ extension LiveCoordinator {
                 // Back: it is held from the step that marked it live (`onTree`), not from here.
                 if coordinator.listWhole(owner) {
                     owner.workspacesLost = false
+                    owner.workspacesUncountedTries = 0
                     return finished()
                 }
                 // A try the link went down under failed for the link, not for cmux: nothing is said, and

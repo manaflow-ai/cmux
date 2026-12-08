@@ -293,6 +293,8 @@ public final class WorkspaceSync {
     /// on from there (`WholeListResume`). Kept across lines (a rebind, a new link); a read of another
     /// Mac does not use it.
     @ObservationIgnored var listResume: WholeListResume?
+    /// The last line's client, kept after it went: whether the Mac answered on it (`replyBytes`).
+    @ObservationIgnored private(set) var lastLine: DaemonClient?
     /// How long a stopped read is gone on from: past it the Mac's list has likely moved on, and the
     /// read starts over (a read that finishes, or a reply that is not paged, clears it at once).
     nonisolated static let listResumeAge: TimeInterval = 10 * 60
@@ -457,6 +459,7 @@ public final class WorkspaceSync {
         self.macID = macID
         let client = prepared.client
         self.client = client
+        lastLine = client
         setupTask = prepared.replies
         // This line holds the rows from here: nothing the line before handed on runs after this.
         connectionSerial += 1
