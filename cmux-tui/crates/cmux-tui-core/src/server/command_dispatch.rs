@@ -10,9 +10,8 @@ pub(super) fn handle_command_with_cancellation(
     writer: &MessageWriter,
     cancellation: Option<&ConnectionCancellation>,
 ) -> anyhow::Result<Value> {
-    // A move out of an incognito workspace can make another incognito
-    // workspace; its app owns it (incognito_orphans). Every move command
-    // takes part, so none commits outside the serialized moves.
+    // A move out of an incognito workspace can make another incognito workspace; its app owns it
+    // (`incognito_orphans`). Every move command takes part so none commits outside serialized moves.
     let moves = matches!(
         cmd,
         Command::MoveTabToNewWorkspace { .. }
@@ -33,6 +32,7 @@ pub(super) fn handle_command_with_cancellation(
     let public_ids = cmd.names_a_terminal_view()
         && mux.control_clients().supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
     let pruned = cmd.prunes_its_own_reply();
+    let _create_scope = crate::mux::terminal_respawn::lazy::lazy_create_scope(mux, false);
     let mut result = dispatch_command(mux, client, cmd, writer, cancellation);
     if public_ids && let Ok(reply) = &mut result {
         *reply = cmd_terminals::with_public_ids(mux, std::mem::take(reply));

@@ -57,9 +57,9 @@ public final class VerticalTabListView: NSView {
     var hoveredAudio: TabID?
     var press: VerticalTabPress?
     var drag: VerticalTabDrag?
-    /// Plays the trackpad alignment click when a drag snaps to a new drop position.
-    var performReorderHaptic: @MainActor () -> Void = {
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    /// Plays the trackpad tick when a vertical-tab drag snaps to a new drop position.
+    var performReorderHaptic: @MainActor (NSHapticFeedbackManager.FeedbackPattern) -> Void = {
+        $0.playForDragReorder()
     }
     private var observation: Task<Void, Never>?
     private var tokenObservation: Task<Void, Never>?
