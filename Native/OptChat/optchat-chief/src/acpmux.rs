@@ -1977,11 +1977,34 @@ impl AgentPort for Acpmux {
                 "the acpmux preset {preset} was not installed with a system prompt"
             ));
         }
-        self.client()?
-            .request(
-                "_acpmux/presets",
-                json!({"name": preset, "set": {"systemPrompt": text}}),
-            )
+        // The whole preset as it was installed, not the prompt alone: a daemon that lost the
+        // preset (a catalog reload that read config.json before the install's save) then makes
+        // it again, where a prompt alone was refused ("a preset needs harness") at every turn.
+        let mut set = json!({"systemPrompt": text});
+        if let Some(spec) = self.preset.iter().chain(&self.required).find(|p| p.name == preset) {
+            set["harness"] = json!(spec.harness);
+            set["description"] = json!("optchat-chief: an isolated Claude Code configuration");
+            let with_args = self
+                .with_args
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(preset);
+            set["args"] = if with_args { json!(spec.args) } else { Value::Null };
+            if !self.builtins.load(std::sync::atomic::Ordering::SeqCst) {
+                set["env"] = json!(spec.env);
+            }
+        }
+        let client = self.client()?;
+        client
+            .request("_acpmux/presets", json!({"name": preset, "set": set}))
+            // A daemon that refuses a part of the whole (args it trimmed at install) still
+            // takes the prompt alone on a preset it kept.
+            .or_else(|_| {
+                client.request(
+                    "_acpmux/presets",
+                    json!({"name": preset, "set": {"systemPrompt": text}}),
+                )
+            })
             .map(|_| ())
             .map_err(|e| format!("setting the system prompt of preset {preset}: {e}"))
     }

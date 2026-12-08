@@ -172,6 +172,29 @@ final class AgentHarnessCenter {
         try await call(.list)["harnesses"]?.objectValue.map { Array($0.keys) } ?? []
     }
 
+    /// The Chief card's check of a new harness (one real hello turn through `_acpmux/harness/doctor`):
+    /// whether a Chief turn can run on `id`. See ``chiefCheckPassed(_:profile:)``.
+    func chiefCheck(id: String) async -> Bool {
+        guard let report = try? await doctor(id: id) else { return false }
+        let profile = (try? await call(.list))?["harnesses"]?[id]
+        return Self.chiefCheckPassed(report, profile: profile)
+    }
+
+    /// Whether a doctor `report` lets a Chief switch to the harness. The doctor speaks ACP to the
+    /// profile's own command; Codex's `codex app-server` speaks its own protocol, which acpmux runs
+    /// through its in-process bridge, so the doctor failed Codex every time ("unknown variant
+    /// `session/new`", reason `harness_protocol_mismatch`) and the card reverted every switch to
+    /// Codex. That one failure leaves the verdict to acpmux's own probe of the harness (the
+    /// catalog `profile`): no `probeError` and not `unavailable` passes.
+    nonisolated static func chiefCheckPassed(_ report: JSONValue, profile: JSONValue?) -> Bool {
+        if report["ok"]?.boolValue == true { return true }
+        let failed = (report["steps"]?.arrayValue ?? []).filter { $0["ok"]?.boolValue == false }
+        guard failed.count == 1, failed[0]["reason"]?.stringValue == "harness_protocol_mismatch",
+              let profile else { return false }
+        let set = { (key: String) in profile[key].map { $0 != .null && $0 != .bool(false) } ?? false }
+        return !set("probeError") && !set("unavailable")
+    }
+
     /// The daemon's harnesses a Chief's own turns can run on, for the Chief Settings picker. Not
     /// offered: the Chief harness (family `chief`, the person's chat with a Chief), terminal-only
     /// harnesses and ones acpmux marks unavailable, which the brain refuses (`harness_gate`);
