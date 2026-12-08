@@ -86,6 +86,18 @@ struct PagePictureOffMainTests {
         #expect(view.debugPacerState["pictures"] as? [String: Int] == report)
     }
 
+    /// A hover card's picture is counted apart: in Chromium it is a PNG of the whole page that the engine encodes on
+    /// the main thread, once for each chat that leaves the screen on a tab or workspace switch.
+    @Test func aHoverCardsPictureIsCountedApart() async throws {
+        let view = try Self.pane(snapshot: try Self.encoded())
+        defer { view.page?.close() }
+        _ = await view.cardPicture(maxPixelWidth: 640)
+        _ = await view.cardPicture(maxPixelWidth: 640)
+        #expect(view.pictureCounts.cards == 2)
+        #expect(view.pictureCounts.report["asked_card"] == 2)
+        #expect(view.pictureCounts.asked.isEmpty, "a hover card's picture was counted as a page picture")
+    }
+
     @Test func aPictureTheEngineNeverGaveIsAskedForAndNotDrawn() async throws {
         let view = try Self.pane(snapshot: nil)
         defer { view.page?.close() }

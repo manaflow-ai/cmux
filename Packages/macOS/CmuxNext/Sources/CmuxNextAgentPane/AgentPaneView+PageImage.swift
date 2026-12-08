@@ -33,6 +33,7 @@ extension AgentPaneView {
     /// screen"). That capture starts in this turn, while the chat still shows (a chat leaving the screen is pictured
     /// right before it hides), and runs off the main actor.
     public func cardPicture(maxPixelWidth: CGFloat) async -> CGImage? {
+        pictureCounts.askedCard()
         let ground = performWithTheme { AgentPaneTheme.pageBackground(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }
         let under = PageImageBackground.isOpaque(ground) ? nil : underPageCapture()
         let shot: CGImage?

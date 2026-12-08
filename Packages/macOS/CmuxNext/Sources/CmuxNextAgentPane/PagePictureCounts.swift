@@ -27,19 +27,25 @@ public nonisolated struct PagePictureCounts: Equatable, Sendable {
     public private(set) var drawnOnMain = 0
     /// Pictures another thread drew.
     public private(set) var drawnOffMain = 0
+    /// Hover card pictures asked for (``AgentPaneView/cardPicture(maxPixelWidth:)``): one for each chat that leaves
+    /// the screen on a tab or workspace switch, and one on a hover. In Chromium each is a PNG of the whole page, which
+    /// the engine encodes on the main thread (50 to 150 ms each, 2026-12-07).
+    public private(set) var cards = 0
 
     public init() {}
 
     mutating func asked(_ use: Use) { asked[use, default: 0] += 1 }
 
+    mutating func askedCard() { cards += 1 }
+
     mutating func drew(onMain: Bool) {
         if onMain { drawnOnMain += 1 } else { drawnOffMain += 1 }
     }
 
-    /// The counts as `debug.agent_pane pacer` reports them: `asked_<who>` for each ``Use``, `drawn_on_main`,
-    /// `drawn_off_main`.
+    /// The counts as `debug.agent_pane pacer` reports them: `asked_<who>` for each ``Use``, `asked_card`,
+    /// `drawn_on_main`, `drawn_off_main`.
     public var report: [String: Int] {
-        var report = ["drawn_on_main": drawnOnMain, "drawn_off_main": drawnOffMain]
+        var report = ["drawn_on_main": drawnOnMain, "drawn_off_main": drawnOffMain, "asked_card": cards]
         for use in Use.allCases { report["asked_\(use.rawValue)"] = asked[use, default: 0] }
         return report
     }
