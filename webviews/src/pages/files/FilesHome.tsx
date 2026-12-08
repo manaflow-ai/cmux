@@ -116,12 +116,12 @@ export const FilesHome = memo(function FilesHome({
                 <span className="fv-home-row-label">New File</span>
               </Button>
               {!isRemote ? (
-                <button type="button" className="fv-home-row" onClick={onChooseFolder}>
+                <Button bare className="fv-home-row" onClick={onChooseFolder}>
                   <span className="fv-home-ico">
                     <FolderIcon open={false} />
                   </span>
                   <span className="fv-home-row-label">Open Folder…</span>
-                </button>
+                </Button>
               ) : null}
             </div>
 

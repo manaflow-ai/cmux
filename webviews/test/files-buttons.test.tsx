@@ -253,9 +253,10 @@ test("Files buttons: the notice's Dismiss clears it", async () => {
   expect(doc.querySelector(".fv-notice-bar")).toBeNull();
 });
 
-test("a folder row's names are ui/Tooltip, not title attributes: each shows on hover after the app's delay", async () => {
+test("the sidebar's names are ui/Tooltip, not title attributes: each shows on hover after the app's delay", async () => {
   const { doc } = await render();
-  expect(doc.querySelectorAll(".fv-row-actions [title]").length).toBe(0);
+  // No title is left in the sidebar: its header (#76369's folder switcher too) and every row.
+  expect(doc.querySelectorAll(".fv-sb-head [title], .fv-row-actions [title]").length).toBe(0);
   const shownTip = () => doc.querySelector('[role="tooltip"][data-open]');
   const hover = async (target: Element) => {
     for (const type of ["pointerover", "pointerenter", "mouseover", "mouseenter", "mousemove"]) {
@@ -278,6 +279,27 @@ test("a folder row's names are ui/Tooltip, not title attributes: each shows on h
   };
   expect(await hover(button(doc, "New file in src"))).toBe("New File");
   expect(await hover(button(doc, "New folder in src"))).toBe("New Folder");
+  expect(await hover(button(doc, "Refresh files"))).toBe("Refresh");
+  expect(await hover(button(doc, "New file"))).toBe("New File");
+  expect(await hover(button(doc, "New folder"))).toBe("New Folder");
+  const root = doc.querySelector(".fv-sb-root-btn")!;
+  expect(root.tagName).toBe("BUTTON");
+  expect(await hover(root)).toMatch(/ - Click to switch folder, or drag onto a pane$/);
+});
+
+test("Files buttons: the sidebar's folder name opens the folder switcher, whose Choose Folder… closes it", async () => {
+  const { doc } = await render();
+  const root = doc.querySelector<HTMLButtonElement>(".fv-sb-root-btn")!;
+  expect(root.getAttribute("type")).toBe("button");
+  expect(root.getAttribute("aria-expanded")).toBe("false");
+  await click(root);
+  expect(root.getAttribute("aria-expanded")).toBe("true");
+  const choose = button(doc, "Choose Folder…");
+  expect(choose.classList.contains("fv-menu-item")).toBe(true);
+  expect(doc.querySelectorAll(".fv-folder-menu [title]").length).toBe(0);
+  await click(choose);
+  expect(doc.querySelector(".fv-folder-menu")).toBeNull();
+  expect(root.getAttribute("aria-expanded")).toBe("false");
 });
 
 test("the page's tooltips sit on the tooltip layer, as the title tooltips did, above the sidebar's resize edge", () => {
