@@ -57,7 +57,7 @@ fn hub() -> Arc<Hub> {
 }
 
 fn to(harness: &str) -> Retarget {
-    Retarget { harness: harness.into(), model: None, effort: None, remote: false, person: false }
+    Retarget { harness: harness.into(), ..Default::default() }
 }
 
 /// The text the agent answered in `session`'s turns.
@@ -178,13 +178,7 @@ async fn a_fork_onto_an_unknown_harness_is_refused() {
 }
 
 fn to_model(harness: &str, model: &str) -> Retarget {
-    Retarget {
-        harness: harness.into(),
-        model: Some(model.into()),
-        effort: None,
-        remote: false,
-        person: false,
-    }
+    Retarget { harness: harness.into(), model: Some(model.into()), ..Default::default() }
 }
 
 /// `${model}` in the target's defaults' env makes the model a spawn parameter, as `session/new`
@@ -968,8 +962,8 @@ async fn a_cross_harness_fork_with_explicit_effort_keeps_picked_effort_over_pare
                 harness: "antigravity".into(),
                 model: Some("gemini-4-neon".into()),
                 effort: Some("xhigh".into()),
-                remote: false,
                 person: true,
+                ..Default::default()
             },
             None,
             None,
@@ -991,9 +985,8 @@ async fn a_cross_harness_fork_with_explicit_effort_keeps_picked_effort_over_pare
             Retarget {
                 harness: "antigravity".into(),
                 model: Some("gemini-4-neon".into()),
-                effort: None,
-                remote: false,
                 person: true,
+                ..Default::default()
             },
             None,
             None,
@@ -1013,8 +1006,8 @@ async fn a_cross_harness_fork_with_explicit_effort_keeps_picked_effort_over_pare
                 harness: "native".into(),
                 model: Some("claude-opus-5-5".into()),
                 effort: Some("xhigh".into()),
-                remote: false,
                 person: true,
+                ..Default::default()
             },
             None,
             None,
@@ -1054,8 +1047,8 @@ async fn a_same_harness_fork_with_changed_effort_keeps_picked_effort() {
                 harness: "antigravity".into(),
                 model: Some("gemini-4-neon".into()),
                 effort: Some("xhigh".into()),
-                remote: false,
                 person: true,
+                ..Default::default()
             },
             None,
             None,

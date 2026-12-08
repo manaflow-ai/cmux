@@ -84,10 +84,10 @@ afterAll(async () => {
 });
 
 async function until(check: () => boolean, label: string) {
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 400; i++) {
     if (check()) return;
     await act(async () => {
-      await new Promise((done) => setTimeout(done, 10));
+      await new Promise((done) => setTimeout(done, 0));
     });
   }
   throw new Error(`timed out waiting for ${label}`);
