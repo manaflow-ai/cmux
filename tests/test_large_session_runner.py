@@ -21,7 +21,8 @@ def text_of(*path) -> str:
 
 def shell(body: str, env: dict, timeout: float = 120) -> subprocess.CompletedProcess:
     """`body` in a bash that has sourced the runner's functions (LARGE_SESSION_LIB=1: nothing of it runs)."""
-    full = dict(os.environ, LARGE_SESSION_LIB="1", SCRIPT=SCRIPT, **{k: str(v) for k, v in env.items()})
+    full = dict(os.environ, LARGE_SESSION_LIB="1", SCRIPT=SCRIPT, LARGE_SESSION_WATCH_UIDS="", LARGE_SESSION_WATCH_TREES="")
+    full.update({k: str(v) for k, v in env.items()})
     return subprocess.run(["bash", "-c", 'source "$SCRIPT"\n' + body], env=full, capture_output=True, text=True, timeout=timeout)
 
 
@@ -98,6 +99,68 @@ class Rows(unittest.TestCase):
         self.assertEqual(done.stdout.split(), ["1", "2", "1", "0"], done.stderr)
 
 
+class Quiet(unittest.TestCase):
+    """Quiet before a side is judged by the rule that stops one: a build, or one process busy in looks in a row."""
+
+    def quiet(self, looks: list, **env):
+        with tempfile.TemporaryDirectory() as tmp:
+            for n, lines in enumerate(looks, 1):
+                with open(os.path.join(tmp, f"look-{n}"), "w") as handle:
+                    handle.write("".join(line + "\n" for line in lines))
+            body = ('look_for_load() { local n=$(( $(cat "$T/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$T/n"; cat "$T/look-$n" 2>/dev/null || true; }\n'
+                    'heavy_builds() { look_for_load | sed -n "s/^build //p"; }\n'
+                    'if seen="$(quiet_pair "$T/rows")"; then echo "quiet after $(cat "$T/n") looks"; else echo "busy: $seen"; fi\n')
+            done = shell(body, dict({"T": tmp, "LARGE_SESSION_LOOK_SECONDS": "0"}, **env))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def test_processes_busy_in_one_look_each_leave_the_mac_quiet(self):
+        self.assertEqual(self.quiet([["load 7 27.1% top", "load 8 39.7% ps"], ["load 9 53.1% Python"]]), "quiet after 2 looks")
+
+    def test_one_process_busy_in_both_looks_does_not(self):
+        self.assertEqual(self.quiet([["load 7 27% top", "load 8 30% sim"], ["load 8 31% sim"]]), "busy: load 8 31% sim")
+
+    def test_a_build_in_one_look_is_enough(self):
+        self.assertEqual(self.quiet([["build 5 40% swift-frontend", "load 7 27% top"]]), "busy: build 5 40% swift-frontend")
+        self.assertEqual(self.quiet([[], ["build 5 40% clang"]]), "busy: build 5 40% clang")
+
+    def test_for_builds_alone_other_processes_are_not_asked_about(self):
+        self.assertEqual(self.quiet([["load 8 30% sim"], ["load 8 31% sim"]], LARGE_SESSION_VOID="builds"), "quiet after 2 looks")
+        self.assertEqual(self.quiet([["load 8 30% sim", "build 5 9% ld"]], LARGE_SESSION_VOID="builds"), "busy: build 5 9% ld")
+
+    def test_the_number_of_looks_is_the_setting_that_stops_a_side(self):
+        looks = [["load 8 30% sim"], ["load 8 31% sim"], ["load 8 32% sim"]]
+        self.assertEqual(self.quiet(looks, LARGE_SESSION_VOID_LOOKS="3"), "busy: load 8 32% sim")
+        self.assertEqual(self.quiet(looks[:2] + [[]], LARGE_SESSION_VOID_LOOKS="3"), "quiet after 3 looks")
+
+
+class Follow(unittest.TestCase):
+    """The follower of a run calls it lost only when launchd did not run the job in looks in a row."""
+
+    def follow(self, running: str, looks: int = 3):
+        with tempfile.TemporaryDirectory() as tmp:
+            # job_running: the Nth call answers by the Nth letter of RUNNING (y or n; past its end: n). At the call
+            # the letter `x` stands for, the job writes its exit code and is gone.
+            body = ('mkdir -p "$T/run"\n'
+                    'job_running() { local n=$(( $(cat "$T/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$T/n"; local c="${RUNNING:$((n - 1)):1}"\n'
+                    '  if [[ "$c" == x ]]; then echo 7 > "$T/run/exit"; return 1; fi; [[ "$c" == y ]]; }\n'
+                    'sleep() { :; }\n'
+                    'if ( follow "$T/run" ); then code=0; else code=$?; fi\n'  # inside an if: the sourced script runs under set -e
+                    'echo "code=$code exit=$(cat "$T/run/exit") calls=$(cat "$T/n")"\n')
+            done = shell(body, {"T": tmp, "RUNNING": running, "LARGE_SESSION_LOST_LOOKS": str(looks)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip().splitlines()[-1]
+
+    def test_a_job_launchd_has_not_started_yet_is_not_lost(self):
+        self.assertEqual(self.follow("nnyyyx"), "code=7 exit=7 calls=6")
+
+    def test_a_job_gone_for_looks_in_a_row_is_lost(self):
+        self.assertEqual(self.follow("yynnn"), "code=1 exit=lost: the job ended without an exit code calls=5")
+
+    def test_one_missed_look_between_running_ones_does_not_count(self):
+        self.assertEqual(self.follow("ynnynnyx"), "code=7 exit=7 calls=8")
+
+
 SIDE = r'''
 RUN="$TMP/run"; mkdir -p "$RUN"
 runs=1 loaded_ok="${LOADED_OK:-0}" code=0 harness="$TMP" bench_pid="" app_running="" measure_lock_mine=0
@@ -110,6 +173,7 @@ start_bench() {
 end_app() { echo "ended" >> "$RUN/ended"; }
 heavy_builds() { :; }
 busy_now() { :; }
+quiet_pair() { :; }
 wait_quiet() { echo "$*" >> "$RUN/waits"; return "${QUIET_RC:-0}"; }
 # What a look sees: the lines of $TMP/look-<try>-<look> when that file is there, else of $TMP/look-<try>, else nothing.
 look_for_load() {
@@ -117,6 +181,12 @@ look_for_load() {
   try="$(wc -l < "$RUN/starts" | tr -d ' ')"
   n=$(( $(cat "$RUN/looks" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$RUN/looks"
   cat "$TMP/look-$try-$n" 2>/dev/null || cat "$TMP/look-$try" 2>/dev/null || true
+}
+# What the watched accounts and trees used since the look before: the line `ACCOUNTS TREES` of $TMP/watched-<try>.
+watched_step() {
+  local try
+  try="$(wc -l < "$RUN/starts" 2>/dev/null | tr -d ' ')"
+  cat "$TMP/watched-${try:-0}" 2>/dev/null || echo "0 0"
 }
 measure_side head 1 "$TMP/apps/cmux DEV t1.app" abc123abc123
 echo "code=$code"
@@ -130,7 +200,7 @@ class Side(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="ls-runner-")
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", tmp], check=False))
         for name, lines in looks.items():
-            with open(os.path.join(tmp, f"look-{name}"), "w") as handle:
+            with open(os.path.join(tmp, name if name.startswith("watched-") else f"look-{name}"), "w") as handle:
                 handle.write("\n".join(lines) + "\n")
         settings = {"TMP": tmp, "BENCH_SECONDS": seconds, "LARGE_SESSION_ROOT": os.path.join(tmp, "root"), "LARGE_SESSION_LOOK_SECONDS": 1,
                     "LARGE_SESSION_MEASURE_LOCK": os.path.join(tmp, "measure.lock"), "LARGE_SESSION_STOP_WAIT": 10}
@@ -219,9 +289,109 @@ class Side(unittest.TestCase):
         self.assertEqual((record["try"], record["contaminated"]), (2, True))  # the second try was not stopped: no quiet to wait for
         self.assertIn("not quiet when it started", record["contaminated_why"])
 
+    def test_watched_accounts_at_work_void_the_side_and_it_runs_again(self):
+        # Try 1: 1.5 CPU-seconds in each look of a second, far over 5 a minute; try 2: at rest.
+        out, run, read = self.side({"watched-1": ["150 0"], "watched-2": ["2 0"]}, seconds=4, LARGE_SESSION_WATCH_UIDS="5101 5102",
+                                   LARGE_SESSION_WATCH_AFTER=1)
+        self.assertIn("VOID: head run 1, try 1", out)
+        self.assertIn("CPU-seconds a minute by the watched accounts and trees (the limit is 5)", out)
+        record = read("head-1", "report.json")["run_here"]
+        self.assertEqual((record["try"], record["contaminated"], record["watched"]["over"]), (2, False, False))
+        self.assertEqual(record["watched"]["accounts"], ["5101", "5102"])
+        self.assertTrue(record["voided_tries"][0]["watched"]["over"])
+        self.assertGreater(record["voided_tries"][0]["watched"]["account_cpu_s_per_min"], 5)
+
+    def test_watched_trees_at_work_on_every_try_leave_the_side_marked(self):
+        out, run, read = self.side({"watched-1": ["0 90"], "watched-2": ["0 90"], "watched-3": ["0 90"]}, seconds=4, LARGE_SESSION_WATCH_TREES="Runner.Worker",
+                                   LARGE_SESSION_WATCH_AFTER=1)
+        record = read("head-1", "report.json")["run_here"]
+        self.assertEqual((record["try"], record["contaminated"], record["watched"]["over"]), (3, True, True))
+        self.assertIn("the watched accounts and process trees were at work", record["contaminated_why"])
+        self.assertIn("Runner.Worker", record["contaminated_why"])
+
+    def test_a_side_is_not_judged_by_them_before_a_minute_is_in(self):
+        out, run, read = self.side({"watched-1": ["150 0"]}, seconds=3, LARGE_SESSION_WATCH_UIDS="5101")  # judged from 60 s in: never, here
+        record = read("head-1", "report.json")["run_here"]
+        self.assertEqual((record["try"], record["watched"]["over"], record["contaminated"]), (1, False, False))
+        self.assertGreater(record["watched"]["account_cpu_s"], 1)
+
     def test_a_stopped_suites_leftover_is_ended_by_its_pid(self):
         out, run, read = self.side({"1": ["build 500 80.0% xcodebuild"]}, seconds=30)
         self.assertIn("ending a process the stopped suite left", out)  # the stub's `sleep 30`, orphaned by the stop
+
+
+class Watched(unittest.TestCase):
+    """The accounts and process trees a Mac is told to watch: the CPU time they use beside a side."""
+
+    #        pid, parent, uid, time, executable
+    FIRST = [(10, 1, 5101, "0:01.00", "/usr/libexec/agent"), (11, 1, 5102, "1:00.50", "/Applications/Some.app/Contents/MacOS/Some"),
+             (20, 1, 501, "0:10.00", "/opt/runner/bin/Runner.Worker"), (21, 20, 501, "0:02.00", "/bin/bash"), (22, 21, 501, "01:00:00.00", "(xcodebuild)"),
+             (30, 1, 501, "9:00.00", "/usr/bin/other"), (31, 1, 0, "5:00.00", "/usr/libexec/airportd")]
+    SECOND = [(10, 1, 5101, "0:01.50", "/usr/libexec/agent"),                                  # +0.5 s
+              (12, 1, 5103, "0:00.25", "/usr/bin/new"),                                         # new: all of it
+              (20, 1, 501, "0:10.00", "/opt/runner/bin/Runner.Worker"), (21, 20, 501, "0:03.00", "/bin/bash"),  # +1 s; 22 ended; 11 ended
+              (23, 21, 5101, "0:00.10", "/usr/bin/git"),                                        # new, of an account and in the tree
+              (30, 1, 501, "9:30.00", "/usr/bin/other"), (31, 1, 0, "5:30.00", "/usr/libexec/airportd")]
+
+    def steps(self, *tables, **env):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = os.path.join(tmp, "bin")
+            os.makedirs(fake)
+            for n, table in enumerate(tables, 1):
+                with open(os.path.join(tmp, f"table-{n}"), "w") as handle:
+                    handle.write("".join(f"{pid:>5} {parent:>5} {uid:>5} {used:>12} {exe}\n" for pid, parent, uid, used, exe in table))
+            with open(os.path.join(fake, "ps"), "w") as handle:
+                handle.write(f'#!/bin/bash\nn=$(( $(cat "{tmp}/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "{tmp}/n"; cat "{tmp}/table-$n"\n')
+            os.chmod(os.path.join(fake, "ps"), 0o755)
+            body = "".join('watched_step "$T/state"\n' for _ in tables)
+            done = shell(body, dict({"T": tmp, "PATH": fake + os.pathsep + os.environ["PATH"], "LARGE_SESSION_WATCH_UIDS": "5101 5102 5103 5104",
+                                     "LARGE_SESSION_WATCH_TREES": "Runner.Worker"}, **env))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.split("\n")[:-1]
+
+    def test_the_first_look_sets_the_start_and_the_next_gives_what_was_used_since(self):
+        # accounts: 10 +50, 12 +25, 23 +10 = 85; trees: 21 +100, 23 +10 = 110 (hundredths of a second)
+        self.assertEqual(self.steps(self.FIRST, self.SECOND), ["0 0", "85 110"])
+
+    def test_nothing_watched_costs_no_look(self):
+        self.assertEqual(self.steps(self.FIRST, self.SECOND, LARGE_SESSION_WATCH_UIDS="", LARGE_SESSION_WATCH_TREES=""), ["0 0", "0 0"])
+
+    def test_accounts_alone_or_trees_alone(self):
+        self.assertEqual(self.steps(self.FIRST, self.SECOND, LARGE_SESSION_WATCH_TREES=""), ["0 0", "85 0"])
+        self.assertEqual(self.steps(self.FIRST, self.SECOND, LARGE_SESSION_WATCH_UIDS=""), ["0 0", "0 110"])
+
+    def test_over_is_more_than_the_limit_a_minute_for_either(self):
+        over = lambda a, t, s, **env: shell(f"if watched_over {a} {t} {s}; then echo over; else echo under; fi", env).stdout.strip()  # noqa: E731
+        self.assertEqual(over(500, 0, 60), "under")      # 5.0 CPU-seconds a minute: at the limit
+        self.assertEqual(over(501, 0, 60), "over")
+        self.assertEqual(over(0, 2000, 120), "over")     # the trees alone: 10 a minute
+        self.assertEqual(over(2000, 0, 480), "under")    # 2.5 a minute over a whole side
+        self.assertEqual(over(2000, 0, 480, LARGE_SESSION_WATCH_CPU_PER_MIN="2"), "over")
+        self.assertEqual(shell("per_minute 2000 480", {}).stdout.strip(), "2.5")
+
+    def test_this_macs_settings_are_read_and_the_callers_win(self):
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "host.env"), "w") as handle:
+                handle.write("# the seats of the other sessions\nLARGE_SESSION_WATCH_UIDS=5101 5102\nLARGE_SESSION_WATCH_CPU_PER_MIN=7\nPATH=/nowhere\nnot a setting\n")
+            show = 'echo "$WATCH_UIDS|$WATCH_CPU_PER_MIN|$WATCH_TREES"; command -v bash > /dev/null && echo path-kept'
+            env = dict(os.environ, LARGE_SESSION_LIB="1", SCRIPT=SCRIPT, LARGE_SESSION_ROOT=root)
+            for name in ("LARGE_SESSION_WATCH_UIDS", "LARGE_SESSION_WATCH_CPU_PER_MIN", "LARGE_SESSION_WATCH_TREES"):
+                env.pop(name, None)
+            run = lambda extra: subprocess.run(["bash", "-c", 'source "$SCRIPT"\n' + show], env=dict(env, **extra), capture_output=True, text=True)  # noqa: E731
+            self.assertEqual(run({}).stdout.split(), ["5101", "5102|7|Runner.Worker", "path-kept"])
+            self.assertEqual(run({"LARGE_SESSION_WATCH_CPU_PER_MIN": "3", "LARGE_SESSION_WATCH_UIDS": ""}).stdout.split(), ["|3|Runner.Worker", "path-kept"])
+
+    def test_a_mac_whose_watched_accounts_are_at_work_is_not_quiet(self):
+        body = ('look_for_load() { :; }\n'
+                'watched_step() { local n=$(( $(cat "$T/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$T/n"; if (( n == 1 )); then echo "0 0"; else echo "$USED"; fi; }\n'
+                'if seen="$(quiet_pair "$T/rows")"; then echo quiet; else echo "busy: $seen"; fi\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            busy = shell(body, {"T": tmp, "USED": "40 0", "LARGE_SESSION_LOOK_SECONDS": "1", "LARGE_SESSION_WATCH_UIDS": "5101"}).stdout.strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            calm = shell(body, {"T": tmp, "USED": "3 0", "LARGE_SESSION_LOOK_SECONDS": "1", "LARGE_SESSION_WATCH_UIDS": "5101"}).stdout.strip()
+        self.assertTrue(busy.startswith("busy: watched - "), busy)  # 0.4 CPU-seconds in about a second: far over 5 a minute
+        self.assertIn("the limit is 5", busy)
+        self.assertEqual(calm, "quiet")
 
 
 class Line(unittest.TestCase):

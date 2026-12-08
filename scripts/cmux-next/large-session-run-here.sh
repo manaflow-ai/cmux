@@ -72,7 +72,9 @@
 # <run>/void/. The last try runs to its end whatever starts and is kept, marked `contaminated` in its `run_here` and
 # in <side>-<n>/side.json, with every sighting (builds-during.txt, load-during.txt), the looks and the load average
 # at its start and end: its counts hold, its times do not, and the summary leaves them out of every median, range
-# and verdict. --loaded-ok never stops a side; it is marked the same way. LARGE_SESSION_VOID=builds stops and marks
+# and verdict. Before a side the Mac is waited quiet by the same rule: no build, and no other process busy in that
+# many looks in a row (one busy in a single look, a `ps` or a daemon's burst, is written down and stops nothing).
+# --loaded-ok never stops a side; it is marked the same way. LARGE_SESSION_VOID=builds stops and marks
 # for builds alone (other busy processes are still written down); =off stops nothing and marks as usual. These
 # LARGE_SESSION_* settings are read from the caller's environment and handed to the job.
 #
@@ -91,6 +93,16 @@
 set -euo pipefail
 
 ROOT="${LARGE_SESSION_ROOT:-$HOME/large-session}"
+# This Mac's own settings: $ROOT/host.env, lines `LARGE_SESSION_NAME=value` (the rest of the line is the value: no
+# quotes, nothing expanded). A setting the caller gave wins.
+if [[ -f "$ROOT/host.env" ]]; then
+  while IFS= read -r host_line || [[ -n "$host_line" ]]; do
+    if [[ "$host_line" =~ ^(LARGE_SESSION_[A-Z_]+)=(.*)$ ]]; then
+      host_name="${BASH_REMATCH[1]}" host_value="${BASH_REMATCH[2]}"
+      if [[ -z "${!host_name+given}" ]]; then export "$host_name=$host_value"; fi
+    fi
+  done < "$ROOT/host.env"
+fi
 REPO_URL="${LARGE_SESSION_REPO:-https://github.com/manaflow-ai/cmux.git}"
 LABEL="ai.manaflow.large-session.run"
 # The app's tag is made per task and commit, `ls-<who>-<sha8>` (build_tag): a tag names the build's DerivedData folder
@@ -112,7 +124,7 @@ MEASURE_LOCK="${LARGE_SESSION_MEASURE_LOCK:-$HOME/measure.lock}"
 QUIET_WAIT="${LARGE_SESSION_QUIET_WAIT:-3600}"
 LOCK_WAIT="${LARGE_SESSION_LOCK_WAIT:-21600}"
 # The installed copy (~/large-session/run-here.sh) is replaced by a harness's only when that one is not older.
-RUNNER_VERSION=2
+RUNNER_VERSION=3
 # A side is void for timings when somebody's build was seen in VOID_LOOKS looks, LOOK_SECONDS apart, while it was
 # timed; such a side is stopped and run again at most VOID_RETRIES times.
 LOOK_SECONDS="${LARGE_SESSION_LOOK_SECONDS:-10}"
@@ -127,9 +139,19 @@ BUILD_NAMES='^(xcodebuild|swift-frontend|swift-build|swiftc|clang|clang[+][+]|ru
 # reports), and Terminal.app and Finder, which the tab content lane asks to open things: never somebody else's load.
 # No backslash in either pattern: awk reads them as strings first.
 SYSTEM_NAMES="${LARGE_SESSION_SYSTEM_NAMES:-^(WindowServer|kernel_task|launchd|logd|Terminal|Finder|com[.]apple[.]WebKit[.].*|com[.]apple[.]AppKit[.].*|runningboardd|launchservicesd|lsd|tccd|syspolicyd|trustd|cfprefsd|distnoted|coreaudiod|ReportCrash|spindump|osanalyticshelper|diagnosticd|sandboxd|securityd|secd|opendirectoryd|fseventsd|notifyd|VTDecoderXPCService|VTEncoderXPCService|MTLCompilerService|ViewBridgeAuxiliary|pboard|loginwindow|universalaccessd|hidd|fontd|iconservicesagent|iconservicesd|coreservicesd|sysmond)\$}"
+# Work on this Mac that cannot be sent away and is not one busy process: the accounts WATCH_UIDS (numeric user ids:
+# the seats of other logged-in sessions) and the trees of processes named WATCH_TREES (a CI job's worker). The CPU
+# time they use while a side is timed is summed, and more than WATCH_CPU_PER_MIN CPU-seconds a minute of side voids
+# it like any other work beside it. Set per Mac in $ROOT/host.env.
+WATCH_UIDS="${LARGE_SESSION_WATCH_UIDS:-}"
+WATCH_TREES="${LARGE_SESSION_WATCH_TREES-Runner.Worker}"  # set and empty: no tree is watched
+WATCH_CPU_PER_MIN="${LARGE_SESSION_WATCH_CPU_PER_MIN:-5}"
+WATCH_AFTER="${LARGE_SESSION_WATCH_AFTER:-60}"  # a side is judged by it from this many seconds in
 # The line of callers that wait for the Mac (--wait), and how often a waiter looks.
 QUEUE="$ROOT/queue"
 QUEUE_POLL="${LARGE_SESSION_QUEUE_POLL:-15}"
+# A follower calls its run lost when launchd did not run the job in this many looks in a row, 2 s apart.
+LOST_LOOKS="${LARGE_SESSION_LOST_LOOKS:-8}"
 
 say() { printf 'large-session-run: %s\n' "$*"; }
 die() { printf 'large-session-run: %s\n' "$1" >&2; exit "${2:-1}"; }
@@ -257,6 +279,41 @@ lock_held() {
   [[ -n "$(find "$ROOT/lock" -maxdepth 0 -mmin -1 2>/dev/null)" ]]  # made this minute, its PID not written yet
 }
 
+# take_lock WAIT WHO WHAT...: this caller holds the Mac's lock when it returns ($ROOT/lock, its PID inside). First
+# come, first served: a caller that waits (WAIT 1) takes its ticket now, and gets the lock only when it is free and
+# nobody who came earlier still waits. A caller that does not wait never passes one that does: it is told BUSY (75).
+take_lock() {
+  local waits="$1" who="$2" ahead now told=""
+  shift 2
+  ticket=""
+  trap drop_ticket EXIT
+  while :; do
+    if (( waits )) && [[ -z "$ticket" ]]; then take_ticket "$who" "$@"; fi
+    ahead="$(queue_ahead "$ticket")"
+    if [[ -z "$ahead" ]]; then
+      if mkdir "$ROOT/lock" 2>/dev/null; then
+        echo "$$" > "$ROOT/lock/pid"
+        drop_ticket
+        return 0
+      fi
+      if ! lock_held; then
+        rm -rf "$ROOT/lock"  # left by a run that was killed: nobody holds it
+        continue
+      fi
+      now="waiting for: $(holder)"
+    else
+      now="waiting in line behind $(printf '%s\n' "$ahead" | wc -l | tr -d ' ') earlier caller(s), the first: $(sed -n 2p "$QUEUE/$(printf '%s\n' "$ahead" | head -n 1)" 2>/dev/null || true)"
+    fi
+    if (( ! waits )); then
+      if lock_held; then say "BUSY on $(hostname -s): $(holder)"; else say "BUSY on $(hostname -s): $(printf '%s\n' "$ahead" | wc -l | tr -d ' ') caller(s) wait in line for it (first come, first served)"; fi
+      say "one run at a time: wait for it (--wait), follow it (--attach), or take another Mac"
+      exit 75
+    fi
+    if [[ "$now" != "$told" ]]; then say "$now"; told="$now"; fi
+    sleep "$QUEUE_POLL"  # the other run's end is the only thing waited for
+  done
+}
+
 # follow RUN: prints the run's log as it grows until its `exit` file is there; this command's exit code is the run's.
 follow() {
   local run="$1" tail_pid code
@@ -266,10 +323,15 @@ follow() {
   # The ssh connection going away ends only this follower: the job is launchd's and goes on.
   trap 'kill "$tail_pid" 2>/dev/null || true; exit 129' HUP
   trap 'kill "$tail_pid" 2>/dev/null || true; say "left running: --attach follows it, --stop ends it"; exit 130' INT TERM
+  local gone=0
   while [[ ! -f "$run/exit" ]]; do
-    if ! job_running && [[ ! -f "$run/exit" ]]; then
-      sleep 2  # the job writes `exit` as its last act: one more look before calling it lost
-      [[ -f "$run/exit" ]] || { echo "lost: the job ended without an exit code" > "$run/exit"; break; }
+    # The job writes `exit` as its last act, and launchd takes a moment to start it (seconds on a busy Mac: a
+    # follower that looked once called a run lost that had just printed its first lines, 2026-12-07). Lost is a job
+    # launchd does not run in LOST_LOOKS looks in a row, with no `exit` file.
+    if job_running; then gone=0; else gone=$((gone + 1)); fi
+    if (( gone >= LOST_LOOKS )) && [[ ! -f "$run/exit" ]]; then
+      echo "lost: the job ended without an exit code" > "$run/exit"
+      break
     fi
     sleep 2  # bounded by the job's own end; nothing here polls a remote service
   done
@@ -322,6 +384,62 @@ look_for_load() {
       }
     }'
 }
+
+# watched_step STATE: the CPU time the watched processes (WATCH_UIDS, WATCH_TREES) used since the look before, as
+# `ACCOUNTS TREES` in hundredths of a second. The file STATE keeps each watched process's CPU time; the first look
+# sets it and answers `0 0`. A process that is new since the look before counts with all it has used; one that ended
+# takes with it what it used after the look before (so this is a floor, never too much).
+watched_step() {
+  if [[ -z "$WATCH_UIDS" && -z "$WATCH_TREES" ]]; then echo "0 0"; return 0; fi
+  { ps -axo pid=,ppid=,uid=,time=,comm= || true; } | awk -v uids="$WATCH_UIDS" -v trees="$WATCH_TREES" -v state="$1" '
+    function hundredths(t,   part, n) {  # [[dd-]hh:]mm:ss.ss
+      n = split(t, part, /[-:]/)
+      if (n == 2) return int((part[1] * 60 + part[2]) * 100 + 0.5)
+      if (n == 3) return int(((part[1] * 60 + part[2]) * 60 + part[3]) * 100 + 0.5)
+      if (n == 4) return int((((part[1] * 24 + part[2]) * 60 + part[3]) * 60 + part[4]) * 100 + 0.5)
+      return 0
+    }
+    BEGIN {
+      n = split(uids, list, /[ ,]+/); for (i = 1; i <= n; i++) if (list[i] != "") account[list[i]] = 1
+      n = split(trees, list, /[ ,]+/); for (i = 1; i <= n; i++) if (list[i] != "") root[list[i]] = 1
+      first = 1
+      while ((getline row < state) > 0) { first = 0; split(row, part, " "); was[part[1]] = part[2] }
+      close(state)
+    }
+    {
+      count++; pid[count] = $1; parent[$1] = $2; owner[$1] = $3; used[$1] = hundredths($4)
+      p = $1; $1 = ""; $2 = ""; $3 = ""; $4 = ""; sub(/^ +/, ""); name = $0; sub(/.*\//, "", name); gsub(/^[(]|[)]$/, "", name)
+      if (name in root) top[p] = 1
+    }
+    END {
+      print "looked", 0 > state
+      for (i = 1; i <= count; i++) {
+        p = pid[i]; in_tree = 0; q = p
+        for (hops = 0; q + 0 > 1 && hops < 64; hops++) {
+          if (q in top) { in_tree = 1; break }
+          q = (q in parent) ? parent[q] : 0
+        }
+        in_account = (owner[p] in account)
+        if (!in_tree && !in_account) continue
+        print p, used[p] > state
+        if (first) continue
+        delta = (p in was) ? used[p] - was[p] : used[p]
+        if (delta < 0) delta = used[p]  # the PID is another process now
+        if (in_account) accounts += delta
+        if (in_tree) tree += delta
+      }
+      print accounts + 0, tree + 0
+    }'
+}
+
+# watched_over ACCOUNTS TREES SECONDS: whether the watched processes used more than WATCH_CPU_PER_MIN CPU-seconds a
+# minute over SECONDS (ACCOUNTS and TREES in hundredths of a second; each is held to the limit by itself).
+watched_over() {
+  awk -v a="$1" -v t="$2" -v s="$3" -v limit="$WATCH_CPU_PER_MIN" 'BEGIN { exit !(s > 0 && (a * 0.6 / s > limit || t * 0.6 / s > limit)) }'
+}
+
+# per_minute HUNDREDTHS SECONDS: CPU-seconds a minute, one decimal.
+per_minute() { awk -v c="$1" -v s="$2" 'BEGIN { printf "%.1f\n", (s > 0) ? c * 0.6 / s : 0 }'; }
 
 # load_streak STATE: the lines of one look on stdin; the file STATE keeps, per PID of a `load` line, in how many looks
 # in a row that process was busy. Prints the longest such row now (0: no process was busy in this look).
@@ -381,23 +499,49 @@ release_measure_lock() {
   measure_lock_mine=0
 }
 
-# busy_now: what makes this Mac not quiet now: somebody's build, or (unless LARGE_SESSION_VOID=builds|off) any other
-# busy process that is not this runner's. One line each, as look_for_load prints them.
+# busy_now STATE: one look at what makes this Mac not quiet, by the rule that stops a side: somebody's build, or
+# (unless LARGE_SESSION_VOID=builds|off) another process that is not this runner's and was busy in VOID_LOOKS looks
+# in a row (the file STATE keeps the rows, as load_streak writes them). One line each, as look_for_load prints them.
+# A process busy in one look alone (a `ps`, a `top`, a daemon's burst) is not work a side cannot be timed beside:
+# it would not stop a side either, and a Mac with a menu bar monitor would never be quiet.
 busy_now() {
-  if [[ "$VOID_ON" == load ]]; then look_for_load || true; else heavy_builds | sed 's/^/build /' || true; fi
+  local state="$1" seen
+  if [[ "$VOID_ON" != load ]]; then heavy_builds | sed 's/^/build /' || true; return 0; fi
+  seen="$(look_for_load || true)"
+  printf '%s\n' "$seen" | load_streak "$state" > /dev/null || true
+  printf '%s\n' "$seen" | awk -v state="$state" -v rows="$VOID_LOOKS" '
+    BEGIN { while ((getline row < state) > 0) { split(row, part, " "); streak[part[1]] = part[2] }; close(state) }
+    $1 == "build" || ($1 == "load" && streak[$2] + 0 >= rows + 0)' || true
 }
 
-# wait_quiet [soft]: until nothing of anybody's is busy on this Mac (two looks 10 s apart). Past QUIET_WAIT it exits
-# 75; with `soft` it returns 1 instead (a run that holds measured sides goes on, and marks the side it then times).
+# quiet_pair STATE: VOID_LOOKS looks, LOOK_SECONDS apart. Quiet (exit 0, nothing printed) when none of them shows a
+# build or a process busy in all of them; else exit 1 and the lines of the look that was not quiet.
+quiet_pair() {
+  local seen n began=$SECONDS used
+  rm -f "$1.watched"
+  watched_step "$1.watched" > /dev/null || true
+  for (( n = 1; n <= VOID_LOOKS; n++ )); do
+    (( n == 1 )) || sleep "$LOOK_SECONDS"
+    seen="$(busy_now "$1")"
+    [[ -z "$seen" ]] || { printf '%s\n' "$seen"; return 1; }
+  done
+  # The watched accounts and trees over the same stretch: quiet is under their limit too.
+  used="$(watched_step "$1.watched" || echo "0 0")"
+  if (( SECONDS > began )) && watched_over "${used%% *}" "${used##* }" "$((SECONDS - began))"; then
+    printf 'watched - %s and %s CPU-seconds a minute (accounts %s, trees %s; the limit is %s)\n' "$(per_minute "${used%% *}" "$((SECONDS - began))")" \
+      "$(per_minute "${used##* }" "$((SECONDS - began))")" "${WATCH_UIDS:-none}" "${WATCH_TREES:-none}" "$WATCH_CPU_PER_MIN"
+    return 1
+  fi
+  return 0
+}
+
+# wait_quiet [soft]: until nothing of anybody's is busy on this Mac (quiet_pair). Past QUIET_WAIT it exits 75; with
+# `soft` it returns 1 instead (a run that holds measured sides goes on, and marks the side it then times).
 wait_quiet() {
-  local deadline=$((SECONDS + QUIET_WAIT)) seen told=0 soft="${1:-}"
+  local deadline=$((SECONDS + QUIET_WAIT)) seen told=0 soft="${1:-}" state="${RUN:-${TMPDIR:-/tmp}}/.quiet-looks"
+  rm -f "$state"
   while :; do
-    seen="$(busy_now)"
-    if [[ -z "$seen" ]]; then
-      sleep 10
-      seen="$(busy_now)"
-      [[ -z "$seen" ]] && return 0
-    fi
+    if seen="$(quiet_pair "$state")"; then return 0; fi
     (( told )) || say "not timing yet: this Mac is busy with somebody's work ($(printf '%s' "$seen" | head -n 4 | tr '\n' ';'))"
     told=1
     if (( SECONDS >= deadline )); then
@@ -419,7 +563,8 @@ wait_quiet() {
 # reads back). The looks come in LS_LOOKS, LS_BUILD_LOOKS, LS_LOAD_LOOKS, LS_BUILD_ROW, LS_LOAD_ROW, LS_NOT_QUIET.
 record_host() {
   LS_VOID_LOOKS="$VOID_LOOKS" LS_LOOK_SECONDS="$LOOK_SECONDS" LS_VOID_RETRIES="$VOID_RETRIES" LS_LOADED_OK="${loaded_ok:-0}" \
-    LS_VOID_ON="$VOID_ON" LS_LOAD_CPU="$LOAD_CPU" LS_RUNNER_VERSION="$RUNNER_VERSION" python3 - "$@" <<'PY' || true
+    LS_VOID_ON="$VOID_ON" LS_LOAD_CPU="$LOAD_CPU" LS_RUNNER_VERSION="$RUNNER_VERSION" \
+    LS_WATCH_UIDS="$WATCH_UIDS" LS_WATCH_NAMES="$WATCH_TREES" LS_WATCH_LIMIT="$WATCH_CPU_PER_MIN" LS_WATCH_AFTER="$WATCH_AFTER" python3 - "$@" <<'PY' || true
 import json, os, re, subprocess, sys
 out, side, sha, state, attempt, seconds, tries = (sys.argv[1:8] + [""] * 7)[:7]
 def lines(name):
@@ -464,6 +609,24 @@ if load_row >= rule["looks_in_a_row"] and rule["on"] != "builds":
                f"({', '.join(sorted(seen)) or '?'})")
 if os.environ.get("LS_NOT_QUIET") == "1":
     why.append("the Mac was not quiet when it started (the wait for quiet ran out)")
+# The accounts and process trees this Mac is told to watch: the CPU time they used while the side was timed.
+def limit_of(text):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return 5.0
+took = max(whole(seconds), 1)
+watched = {"accounts": (os.environ.get("LS_WATCH_UIDS") or "").replace(",", " ").split(), "trees": (os.environ.get("LS_WATCH_NAMES") or "").replace(",", " ").split(),
+           "account_cpu_s": round(env("LS_WATCH_ACCOUNTS") / 100, 2), "tree_cpu_s": round(env("LS_WATCH_TREES") / 100, 2),
+           "limit_cpu_s_per_min": limit_of(os.environ.get("LS_WATCH_LIMIT")), "judged_from_s": env("LS_WATCH_AFTER", 60)}
+watched["account_cpu_s_per_min"] = round(watched["account_cpu_s"] * 60 / took, 2)
+watched["tree_cpu_s_per_min"] = round(watched["tree_cpu_s"] * 60 / took, 2)
+watched["over"] = bool((watched["accounts"] or watched["trees"]) and took >= watched["judged_from_s"]
+                       and max(watched["account_cpu_s_per_min"], watched["tree_cpu_s_per_min"]) > watched["limit_cpu_s_per_min"])
+if watched["over"] and rule["on"] == "load":
+    why.append(f"the watched accounts and process trees were at work while it was timed: {watched['account_cpu_s_per_min']} CPU-seconds a minute by "
+               f"accounts {' '.join(watched['accounts']) or 'none'}, {watched['tree_cpu_s_per_min']} by the trees of {' '.join(watched['trees']) or 'none'} "
+               f"(the limit is {watched['limit_cpu_s_per_min']:g})")
 before, after = (lines("uptime-before.txt") or [None])[0], (lines("uptime-after.txt") or [None])[0]
 entry = {
     "side": side, "commit": sha, "host": os.uname().nodename,
@@ -474,12 +637,13 @@ entry = {
     "build_lines_during": len(builds), "load_lines_during": len(others),
     "looks": looks, "build_looks": build_looks, "load_looks": load_looks, "build_looks_in_a_row": build_row, "load_looks_in_a_row": load_row,
     "load_during": {name: {"looks": len(value["looks"]), "max_cpu_pct": value["max_cpu"]} for name, value in sorted(seen.items())},
+    "watched": watched,
     "contaminated": bool(why), "contaminated_why": "; ".join(why) or None,
     "state": state or "kept", "try": whole(attempt, 1), "seconds": whole(seconds), "loaded_ok": os.environ.get("LS_LOADED_OK") == "1",
     "void_rule": rule, "runner_version": env("LS_RUNNER_VERSION")}
 if state == "voided":
     brief = {key: entry[key] for key in ("try", "seconds", "looks", "build_looks", "load_looks", "build_looks_in_a_row", "load_looks_in_a_row",
-                                         "build_lines_during", "load_lines_during", "builds_during", "load_during", "load_before", "load_after")}
+                                         "build_lines_during", "load_lines_during", "builds_during", "load_during", "load_before", "load_after", "watched")}
     if tries:
         with open(tries, "a") as handle:
             handle.write(json.dumps(brief) + "\n")
@@ -669,6 +833,7 @@ stop_bench() {
 measure_side() {
   local side="$1" i="$2" app="$3" sha="$4" out="$RUN/$1-$2" tries="$RUN/void/$1-$2.tries" tag
   local attempt=0 need_quiet=0 not_quiet looks build_looks load_looks build_row build_worst load_row load_worst seen builds loads stop began tick follow_pid
+  local watched watch_accounts watch_trees watch_stop
   tag="$(basename "$app" .app | sed 's/^cmux DEV //')"
   mkdir -p "$RUN/void"
   : > "$tries"
@@ -677,7 +842,7 @@ measure_side() {
     not_quiet=0
     if (( loaded_ok )); then
       say "--loaded-ok: timing beside whatever else runs on this Mac; counts hold, times do not"
-    elif (( need_quiet )) || [[ -n "$(busy_now)" ]]; then
+    elif (( need_quiet )) || ! { rm -f "$RUN/.quiet-looks"; quiet_pair "$RUN/.quiet-looks" > /dev/null; }; then
       # Somebody's work started under the lock: the lock goes back while this run waits for it.
       release_measure_lock
       wait_quiet soft || not_quiet=1
@@ -692,6 +857,10 @@ measure_side() {
     say "measuring $side ${sha:0:12}, run $i of $runs$(if (( attempt > 1 )); then printf ', try %d of %d' "$attempt" "$((VOID_RETRIES + 1))"; fi) (log $out/bench.log); uptime:$(cat "$out/uptime-before.txt")"
     app_running="$app"
     began=$SECONDS looks=0 build_looks=0 load_looks=0 build_row=0 build_worst=0 load_row=0 load_worst=0 stop=0 seen=""
+    watch_accounts=0 watch_trees=0 watch_stop=0
+    rm -f "$out/.watched"
+    : > "$out/watched-during.txt"
+    watched_step "$out/.watched" > /dev/null || true
     start_bench "$app" "$out"
     # The suite's own lines, as they come, in the run's log.
     tail -n +1 -F "$out/bench.log" 2>/dev/null > >(grep --line-buffered -E '^(large-session|LARGE-SESSION)') &
@@ -720,9 +889,18 @@ measure_side() {
       fi
       load_row="$(printf '%s\n' "$seen" | load_streak "$out/.load-rows" || echo 0)"
       if (( load_row > load_worst )); then load_worst=$load_row; fi
+      # The watched accounts and trees (watched-during.txt: `LOOK ACCOUNTS TREES`, hundredths of a CPU-second).
+      watched="$(watched_step "$out/.watched" || echo "0 0")"
+      watch_accounts=$((watch_accounts + ${watched%% *})) watch_trees=$((watch_trees + ${watched##* }))
+      echo "$looks $watched" >> "$out/watched-during.txt"
       if (( loaded_ok || not_quiet || attempt > VOID_RETRIES )) || [[ "$VOID_ON" == off ]]; then continue; fi
       if (( build_row >= VOID_LOOKS )) || { [[ "$VOID_ON" == load ]] && (( load_row >= VOID_LOOKS )); }; then
         stop=1
+        break
+      fi
+      if [[ "$VOID_ON" == load ]] && (( SECONDS - began >= WATCH_AFTER )) && watched_over "$watch_accounts" "$watch_trees" "$((SECONDS - began))"; then
+        stop=1 watch_stop=1
+        seen="watched - $(per_minute "$watch_accounts" "$((SECONDS - began))") and $(per_minute "$watch_trees" "$((SECONDS - began))") CPU-seconds a minute by the watched accounts and trees (the limit is $WATCH_CPU_PER_MIN)"
         break
       fi
     done
@@ -735,6 +913,7 @@ measure_side() {
       wait "$follow_pid" 2>/dev/null || true
       heavy_builds > "$out/builds-after.txt"
       LS_LOOKS="$looks" LS_BUILD_LOOKS="$build_looks" LS_LOAD_LOOKS="$load_looks" LS_BUILD_ROW="$build_worst" LS_LOAD_ROW="$load_worst" LS_NOT_QUIET="$not_quiet" \
+        LS_WATCH_ACCOUNTS="$watch_accounts" LS_WATCH_TREES="$watch_trees" \
         record_host "$out" "$side" "$sha" voided "$attempt" "$((SECONDS - began))" "$tries"
       rm -rf "${RUN:?}/void/$side-$i.try$attempt"
       mv "$out" "$RUN/void/$side-$i.try$attempt"
@@ -750,7 +929,10 @@ measure_side() {
     app_running=""
     uptime > "$out/uptime-after.txt"
     heavy_builds > "$out/builds-after.txt"
+    watched="$(watched_step "$out/.watched" || echo "0 0")"  # what they used since the last look
+    watch_accounts=$((watch_accounts + ${watched%% *})) watch_trees=$((watch_trees + ${watched##* }))
     LS_LOOKS="$looks" LS_BUILD_LOOKS="$build_looks" LS_LOAD_LOOKS="$load_looks" LS_BUILD_ROW="$build_worst" LS_LOAD_ROW="$load_worst" LS_NOT_QUIET="$not_quiet" \
+      LS_WATCH_ACCOUNTS="$watch_accounts" LS_WATCH_TREES="$watch_trees" \
       record_host "$out" "$side" "$sha" kept "$attempt" "$((SECONDS - began))" "$tries"
     # side.json holds the verdict (record_host): one rule, written once.
     if grep -q '"contaminated": true' "$out/side.json" 2>/dev/null; then
@@ -1011,35 +1193,7 @@ if (( memory_gib < 32 && ! small_host_ok )); then
 fi
 launchctl print "$DOMAIN" >/dev/null 2>&1 || die "$(id -un) has no console session on this Mac ($DOMAIN): log it in on the screen (auto-login or Screen Sharing)" 69
 mkdir -p "$ROOT/runs"
-# First come, first served: a caller that waits takes its ticket now, and starts only when the lock is free and
-# nobody who came earlier still waits. A caller that does not wait never passes one that does.
-ticket="" told=""
-trap drop_ticket EXIT
-while :; do
-  if (( wait_for_lock )) && [[ -z "$ticket" ]]; then take_ticket "$who" "${passed[@]}"; fi
-  ahead="$(queue_ahead "$ticket")"
-  if [[ -z "$ahead" ]]; then
-    if mkdir "$ROOT/lock" 2>/dev/null; then
-      echo "$$" > "$ROOT/lock/pid"
-      drop_ticket
-      break
-    fi
-    if ! lock_held; then
-      rm -rf "$ROOT/lock"  # left by a run that was killed: nobody holds it
-      continue
-    fi
-    now="waiting for: $(holder)"
-  else
-    now="waiting in line behind $(printf '%s\n' "$ahead" | wc -l | tr -d ' ') earlier caller(s), the first: $(sed -n 2p "$QUEUE/$(printf '%s\n' "$ahead" | head -n 1)" 2>/dev/null || true)"
-  fi
-  if (( ! wait_for_lock )); then
-    if lock_held; then say "BUSY on $(hostname -s): $(holder)"; else say "BUSY on $(hostname -s): $(printf '%s\n' "$ahead" | wc -l | tr -d ' ') caller(s) wait in line for it (first come, first served)"; fi
-    say "one run at a time: wait for it (--wait), follow it (--attach), or take another Mac"
-    exit 75
-  fi
-  if [[ "$now" != "$told" ]]; then say "$now"; told="$now"; fi
-  sleep "$QUEUE_POLL"  # the other run's end is the only thing waited for
-done
+take_lock "$wait_for_lock" "$who" "${passed[@]}"
 launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true  # a dead run's label, if one was left
 id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 run="$ROOT/runs/$id"
