@@ -425,6 +425,7 @@ fn read_seek_window_reader<R: Read>(
     let mut turn_spans: Vec<(u64, u64)> = Vec::new();
     let mut item_spans: Vec<(u64, u64)> = Vec::new();
 
+    let mut broke_on_lookahead = false;
     while pos < max_end {
         line.clear();
         let Ok(n) = reader.read_until(b'\n', &mut line) else { break };
@@ -452,8 +453,12 @@ fn read_seek_window_reader<R: Read>(
             }
         }
 
+        let started_new = next_turns > prev_turns || next_items > prev_items;
         let collected = next_turns.max(next_items);
-        if collected > SEEK_WINDOW_TURNS || (collected > 1 && read_bytes >= SEEK_SOFT_BYTES) {
+        if collected > SEEK_WINDOW_TURNS
+            || (started_new && collected > 1 && read_bytes >= SEEK_SOFT_BYTES)
+        {
+            broke_on_lookahead = started_new;
             break;
         }
         if read_bytes >= PAGE_MAX_BYTES {
@@ -464,7 +469,10 @@ fn read_seek_window_reader<R: Read>(
     let used_turns = fold.turns_seen() > 0;
     let spans = if used_turns { turn_spans } else { item_spans };
     let mut raw_turns = fold.finish();
-    // Trim the lookahead turn that triggered stopping past SEEK_WINDOW_TURNS.
+    // Trim the incomplete lookahead turn that triggered stopping past SEEK_WINDOW_TURNS or SEEK_SOFT_BYTES.
+    if broke_on_lookahead && raw_turns.len() > 1 {
+        raw_turns.pop();
+    }
     if raw_turns.len() > SEEK_WINDOW_TURNS {
         raw_turns.truncate(SEEK_WINDOW_TURNS);
     }

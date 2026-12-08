@@ -8692,25 +8692,84 @@ export class AcpmuxDirectClient {
       generation !== this.selectionGeneration ||
       this.selectedSessionId !== sessionId ||
       epoch !== this.historyEpoch;
-    const loading = this.typed("_acpmux/events", {
-      sessionId,
-      afterSeq: after,
-      limit: OLDER_PAGE_RECORDS,
-      maxBytes: OLDER_PAGE_BYTES,
-      kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
-    })
-      .then((result: any) => {
-        if (stale()) return;
-        const page = records(result?.events)
-          .filter((event) => event.seq > after)
-          .sort((a, b) => a.seq - b.seq);
-        this.landNewer(page, result?.hasMore !== true);
-      })
-      .finally(() => {
-        if (this.loadingNewer === loading) this.loadingNewer = undefined;
-      });
+    const nextNative = after < 1 ? this.nextNativePromptAfter(after) : undefined;
+    const loading = (
+      nextNative
+        ? this.request(
+            "_acpmux/native_history",
+            {
+              sessionId,
+              before: Math.max(1, nextNative.before || nextNative.end),
+              mark: `j1:${nextNative.family}:${nextNative.depth}:${nextNative.offset}`,
+            },
+            15_000,
+          ).then((result: any) => {
+            if (stale()) return;
+            const page = records(result?.events)
+              .filter((event) => event.seq > after)
+              .sort((a, b) => a.seq - b.seq);
+            if (page.length > 0) {
+              this.landNewer(page, false);
+              return;
+            }
+            // No newer native records beyond this locator: advance into `events.jsonl` from seq 0.
+            return this.typed("_acpmux/events", {
+              sessionId,
+              afterSeq: 0,
+              limit: OLDER_PAGE_RECORDS,
+              maxBytes: OLDER_PAGE_BYTES,
+              kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
+            }).then((evResult: any) => {
+              if (stale()) return;
+              const evPage = records(evResult?.events)
+                .filter((event) => event.seq > 0)
+                .sort((a, b) => a.seq - b.seq);
+              this.landNewer(evPage, evResult?.hasMore !== true);
+            });
+          })
+        : this.typed("_acpmux/events", {
+            sessionId,
+            afterSeq: Math.max(0, after),
+            limit: OLDER_PAGE_RECORDS,
+            maxBytes: OLDER_PAGE_BYTES,
+            kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
+          }).then((result: any) => {
+            if (stale()) return;
+            const minSeq = Math.max(0, after);
+            const page = records(result?.events)
+              .filter((event) => event.seq > minSeq)
+              .sort((a, b) => a.seq - b.seq);
+            this.landNewer(page, result?.hasMore !== true);
+          })
+    ).finally(() => {
+      if (this.loadingNewer === loading) this.loadingNewer = undefined;
+    });
     this.loadingNewer = loading;
     return loading;
+  }
+
+  /// First native prompt locator strictly after `after` (for scrolling down past a `j1:` native seek window).
+  private nextNativePromptAfter(
+    after: number,
+  ): { family: "claude" | "codex" | "pi"; depth: number; offset: number; end: number; before: number } | undefined {
+    const heads = this.promptIndex?.heads;
+    if (!heads || heads.length === 0) return undefined;
+    for (let i = 0; i < heads.length; i += 1) {
+      const seq = PromptHeads.seq(heads, i);
+      if (seq >= 1) break;
+      if (seq > after) {
+        const loc = PromptHeads.nativeAt(heads, i);
+        if (loc) return loc;
+      }
+    }
+    return undefined;
+  }
+
+  /// Re-attaches v2 `chatRows` when a jump window returns to the live tail.
+  private rejoinStoreAfterJump(sessionId: string | undefined): void {
+    if (!this.leftStoreForJump || !sessionId) return;
+    this.leftStoreForJump = false;
+    if (this.chatRows.asks(this.capabilities)) void this.chatRows.choose(sessionId, this.capabilities);
   }
 
   /// Folds a `loadNewer` page from `newerLeft.fold`, then restores live fields. `whole`: page reaches the end,
@@ -8727,7 +8786,7 @@ export class AcpmuxDirectClient {
       waitingPermissions: new Map(),
     });
     for (const event of page) {
-      if (event.seq <= (this.events.at(-1)?.seq ?? 0)) continue;
+      if (event.seq <= (this.events.at(-1)?.seq ?? -Infinity)) continue;
       this.events.push(event);
       this.lastSeq = event.seq;
       this.reduce(event);
@@ -8744,6 +8803,7 @@ export class AcpmuxDirectClient {
       // Records the page missed (other kinds, or written mid-read): read as a gap.
       if (sessionId && heard > this.lastSeq)
         this.readMissedAfterLag(sessionId, this.selectionGeneration, this.lastSeq, 0);
+      this.rejoinStoreAfterJump(sessionId);
     } else {
       left.fold = this.foldFields(FOLD_TURN_KEYS);
       left.after = this.lastSeq;
@@ -8829,10 +8889,7 @@ export class AcpmuxDirectClient {
       this.rebuildKeepingLiveState();
       this.emit("history");
       if (heard > this.lastSeq) this.readMissedAfterLag(sessionId, generation, this.lastSeq, 0);
-      if (this.leftStoreForJump) {
-        this.leftStoreForJump = false;
-        if (this.chatRows.asks(this.capabilities)) void this.chatRows.choose(sessionId, this.capabilities);
-      }
+      this.rejoinStoreAfterJump(sessionId);
     })().finally(() => {
       if (this.loadingNewer === loading) this.loadingNewer = undefined;
     });
@@ -8903,6 +8960,7 @@ export class AcpmuxDirectClient {
     this.rebuildKeepingLiveState();
     this.emit("history");
     if (whole && left.live > this.lastSeq) this.readMissedAfterLag(sessionId, generation, this.lastSeq, 0);
+    if (whole) this.rejoinStoreAfterJump(sessionId);
     return true;
   }
 
@@ -18265,8 +18323,8 @@ export class AcpmuxDirectClient {
             if (
               promptId &&
               (/~resume-\d+$/.test(promptId) ||
-                promptId.startsWith("bg-done-") ||
-                /-harness-(?:\d+|[0-9a-f-]+)$/i.test(promptId))
+                ((item?.steer === true || item?.others === true) && promptId.startsWith("bg-done-")) ||
+                (item?.steer === true && /-harness-(?:\d+|[0-9a-f-]+)$/i.test(promptId)))
             )
               continue;
             if (rawText.trimStart().startsWith("Your previous turn was cut off by ") && rawText.includes("Check what already"))
@@ -18686,7 +18744,7 @@ export class AcpmuxDirectClient {
       if (seq >= 1) {
         const page = await this.fetchIndexedSeqPage(sessionId, generation, seq, heads, headAt);
         if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
-        if (page.some((event) => event.seq === seq)) {
+        if (page.some((event) => event.seq === seq) && this.replayThrough === undefined) {
           this.chatRows.leaveForJump(sessionId);
           this.leftStoreForJump = true;
           if (this.jumpWindow(page, seq, true)) return true;

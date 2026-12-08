@@ -230,6 +230,7 @@ export const PreviewCard = React.forwardRef<
   /// down from where it was, under the pointer, never re-centering on its row, and moves up only as
   /// far as the view's foot makes it. A card for another row centers again.
   const lastTop = useRef(0);
+  const lastCenter = useRef(center);
   const openTop = useRef<number | undefined>(undefined);
   /// Writes the card's transform: `from` (the rail's origin, `origin`) plus `x`, and its `height`
   /// centered on `center` inside the viewport. Writes only.
@@ -339,11 +340,16 @@ export const PreviewCard = React.forwardRef<
     const opening = placedFor.current.length === 0;
     const sameRow = !opening && Object.is(placedFor.current[5], row);
     const sameContent = !opening && now.every((value, index) => Object.is(value, placedFor.current[index]));
+    const centerMoved = !opening && lastCenter.current !== center;
+    lastCenter.current = center;
+    if (!open && centerMoved) {
+      openTop.current = undefined;
+    }
     if (!sameContent) {
       // Another turn centers again on its row; an async reply arriving for the SAME row grows downward
       // from its current top (`lastTop`) instead of jumping the title upward under the pointer.
       placedFor.current = now;
-      openTop.current = sameRow ? (openTop.current ?? lastTop.current) : undefined;
+      openTop.current = sameRow && (open || !centerMoved) ? (openTop.current ?? lastTop.current) : undefined;
     }
     // When the rail origin is already cached (or there is no portal layer) and height is known,
     // writing `transform` synchronously in the commit reads zero layout and keeps the card locked

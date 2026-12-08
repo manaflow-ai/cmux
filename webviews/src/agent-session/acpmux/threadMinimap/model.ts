@@ -1095,8 +1095,8 @@ export function visibleTurns(
     // Scrolled inside a turn's tool calls / thinking / reply with no prompt bubble strictly in view:
     // keep the enclosing pair lit (the turn above and the next boundary below) so the reader always
     // sees 2 white anchor lines bracketing where they are instead of the entire rail going dim.
-    if (top >= foot && firstLoaded > 0) {
-      return { first, last, lit: firstLoaded - 1, end: firstLoaded };
+    if (top >= foot && first > 0) {
+      return { first, last, lit: first - 1, end: first };
     }
     const nextBelow = Math.min(turns.length - 1, first + 1);
     return { first, last, lit: first, end: Math.max(end, nextBelow) };

@@ -344,6 +344,7 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
             let _ = std::fs::remove_file(dir.join(CACHE_FILENAME));
         }
     }
+    hub.catch_up_tail(&session);
     let meta = session.meta();
     let last_seq = meta.last_seq;
     let seed_before = find_native_seed_before(hub, &session.id);
@@ -414,6 +415,20 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
 
 /// Reads the session's `native_history` seed cursor in O(1) via `kind_index` (no seq limit, so
 /// sessions with >64 setup/command records before their seed still resolve their full native log).
+/// Whether `session` has any native transcript backing (Claude chain, Codex rollout, or Pi file)
+/// so negative `native_history_chain::seq` bookmarks can be validated across all families.
+pub(crate) async fn has_native_sources(hub: &Arc<Hub>, session: &crate::hub::Session) -> bool {
+    if crate::hub::native_history::transcript(hub, session).await.is_some() {
+        return true;
+    }
+    let meta = session.meta();
+    let seed_before = find_native_seed_before(hub, &session.id);
+    if !resolve_native_sources(hub, session, &meta, seed_before).await.is_empty() {
+        return true;
+    }
+    meta.watching.as_ref().is_some_and(|w| w.family == "pi" && Path::new(&w.file).is_file())
+}
+
 pub(super) fn find_native_seed_before(hub: &Hub, session_id: &str) -> Option<u64> {
     let mut found = None;
     let _ = hub.store.scan_kinds(session_id, &["native_history"], &mut |rec| {
@@ -605,7 +620,9 @@ fn build_prompt_index(
             let next_offset = entries.get(i + 1).map_or(outcome.target_len, |next| next.offset);
             let jump_before =
                 next_offset.min(entry.end.saturating_add(PAGE_MAX_BYTES)).min(outcome.target_len);
-            let seq = chain::seq(outcome.depth, entry.end, 0);
+            // `turn_records` emits `turn_started` at k=0 and `user_message` at k=1; match k=1 so
+            // rail tick `markSeq` and seeked bubble `user-<seq>` share one canonical bookmark seq.
+            let seq = chain::seq(outcome.depth, entry.end, 1);
             let mut obj = serde_json::Map::with_capacity(8);
             obj.insert("source".into(), json!("native"));
             obj.insert("seq".into(), json!(seq));
