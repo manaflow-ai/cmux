@@ -3,7 +3,7 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
 @testable import CmuxNextUpdatedCard
-import CmuxNextUpdater
+@testable import CmuxNextUpdater
 import Testing
 
 /// The sidebar's "Updated to Nightly" card is a native AppKit view (Leo 2026-12-08: "swift on the updated to in the
