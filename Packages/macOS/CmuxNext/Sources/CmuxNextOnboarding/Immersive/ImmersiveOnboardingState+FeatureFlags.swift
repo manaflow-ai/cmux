@@ -139,13 +139,9 @@ public extension ImmersiveOnboardingState {
         }
         onRecordFeatureFlagExposure = recordExposure
         onOpenBilling = openBilling
-        var signInInFlight = false
         onSignInToCmux = { [weak self] in
-            guard !signInInFlight else { return }
-            signInInFlight = true
-            // task-owner: one onboarding sign-in; ends when sign-in completes and flags refresh
+            // task-owner: one onboarding sign-in; HostBrowserSignInFlow deduplicates active attempts and reshow on re-click
             Task {
-                defer { signInInFlight = false }
                 await signIn()
                 self?.isSignedInToCmux = isSignedIn()
                 refresh()
