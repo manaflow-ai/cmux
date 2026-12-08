@@ -35,7 +35,11 @@ What it runs (one launch, each run in a workspace of its own, closed at the run'
           to the right in 0.5 s and, a settle later, back (`debug.mouse`, one request for each step, at the films
           script's rate; the button stays down until the last step). Each stroke is one act, from its first step:
           it has `stroke_ms` and no `reply_ms` (no own turn).
-          In both a pane's rect changes in each frame of its move (the app lays it out at each tick), so each frame
+  window-resize (by name only) the same two terminals; --repeats times the window's bottom-right corner is dragged 160
+          points to the left in 0.5 s and, a settle later, back: the button goes down on the corner, one `debug.mouse`
+          request for each step, and up, so AppKit's own live resize reads the events (as window-resize-feel.py
+          drags it). Each stroke is one act with `stroke_ms`; a stroke the window did not follow fails the take.
+          In all three a pane's rect changes in each frame of its move (the app lays it out at each tick), so each frame
           is judged as a frame of its own, and `blank_frames` says what the program showed while it had not redrawn.
   create-split (by name only) one terminal; the maker key Ctrl-` (a new terminal tab) --creates times, --create-gap-ms
           from key-down to key-down (a held key's repeats), each on a call of its own, then Shift-Cmd-D one gap after
@@ -179,7 +183,7 @@ shows in the window of the next key (it came while the motion before it ran) has
       [--repaint-ms 40] [--gap-ms 200] [--splits 7] [--runs N] [--host-sample-s 3] [--app-env KEY=VALUE ...]
       [--appearance light|dark] [--reduce-motion] [--split-verb splitRight] [--wrapped-lines N] --out DIR
   terminal-resize-atomic.py --app APP --scenario zoom-type|zoom-stream [--repeats 5] [--settle-ms 700] --out DIR
-  terminal-resize-atomic.py --app APP --scenario key-resize|divider-drag [--program altscreen|editor|pager] [--repaint-ms 0|40|200]
+  terminal-resize-atomic.py --app APP --scenario key-resize|divider-drag|window-resize [--program altscreen|editor|pager] [--repaint-ms 0|40|200]
       [--repeats 5] --out DIR
   terminal-resize-atomic.py --app APP --scenario create-split [--creates 20] [--create-gap-ms 30] --out DIR
   terminal-resize-atomic.py --app APP --stress [N] [--stress-agents 200] [--mock PATH] --scenario ... --out DIR
@@ -200,7 +204,8 @@ same text and --compare-out the same cells as numbers.
            it, with ` stress` after its name. `column` has a row for the splits and a row for the closes of each
            case, `zoom` a row for the zooms and a row for the unzooms (by each act's `change` and label; acts
            that say neither are a row `other acts`). `zoom-type` and `zoom-stream` have one row for each case.
-           `key-resize`, `divider-drag` and `create-split` have one row for each program case, its acts together.
+           `key-resize`, `divider-drag`, `window-resize` and `create-split` have one row for each program case, its acts
+           together.
   columns  one group for each label, in the order given: runs, acts, frames, wrong-size frames
            (size_mismatch_frames) and their mean and max per act, covered frames, wrong-picture frames, lag frames
            p50 / max, wait taken (the acts with `wait_taken` of the acts whose trace has the counter, as `3/14`),
@@ -244,14 +249,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAMS, SCENARIOS = ("shell", "eraser", "altscreen", "stream", "editor", "pager"), ("column", "zoom")
 # The real full-screen programs: each on the alternate screen, each repainting in its own time at a new size.
 REAL_PROGRAMS = {"editor": "vim -u NONE -i NONE -N -n", "pager": "less"}
-RESIZE_SCENARIOS = ("key-resize", "divider-drag")  # two terminals side by side whose sizes change; no pane is made or closed
+RESIZE_SCENARIOS = ("key-resize", "divider-drag", "window-resize")  # two terminals side by side whose sizes change; no pane is made or closed
 PROGRAM_SCENARIOS = RESIZE_SCENARIOS + ("create-split",)  # the by-name scenarios that run --program, as column and zoom do
 MORE_SCENARIOS = ("zoom-type", "zoom-stream") + PROGRAM_SCENARIOS  # asked for by name only: `all` is column and zoom
 NOT_PANE_ACTS = ("type", "create")  # an act's `kind` that changes no pane: a typed key, a new tab
 CREATE_CHORD = "ctrl+`"  # create-split: the maker key (a new terminal tab in the pane)
 SPLIT_CHORD, SIDE_SPLIT_CHORD, CLOSE_CHORD = "cmd+shift+d", "cmd+d", "cmd+w"
 GROW_CHORD, SHRINK_CHORD = "ctrl+shift+l", "ctrl+shift+h"  # key-resize: the keys of the films script's P11
-DRAG_PX, DRAG_STROKE_S = 160, 0.5  # divider-drag: how far a stroke takes the divider, and in how long
+DRAG_PX, DRAG_STROKE_S = 160, 0.5  # divider-drag, window-resize: how far a stroke takes the divider or the corner, and in how long
 LEAD_S, TAIL_S = 0.6, 0.5
 TYPE_AFTER_S, TYPED_KEY = 0.060, "x"  # zoom-type: the printable key, and how long after the zoom key it is sent
 MOCK_PATHS = ("~/large-session/cache/large-session-mock-target/release/cmux-mock-codex",)  # a built mock of --stress, if --mock is not given
@@ -1376,6 +1381,42 @@ class Take:
             act["stroke_ms"] = round((time.monotonic() - sent) * 1000, 1)
             time.sleep(self.opts.settle_ms / 1000)  # sleep-ok: the settle after the stroke, in the trace
 
+    def window_resize(self):
+        """--repeats times: the window's bottom-right corner DRAG_PX to the left and, a settle later, back. The button
+        goes down on the corner, one `debug.mouse` request for each step at the films script's rate, and up: AppKit's
+        own live resize reads the events. The corner moves sideways only, so the panes keep their top-left place in
+        the window. Each stroke is one act; a stroke after which the window is not DRAG_PX narrower or wider fails."""
+        def size():
+            found = self.rpc("debug.window_frame", {})
+            frame = found.get("frame") if isinstance(found, dict) else None
+            if not (isinstance(frame, list) and len(frame) == 4):
+                raise RunFailed(f"debug.window_frame gave no frame: {str(found)[:300]}")
+            return float(frame[2]), float(frame[3])
+        rate = self.films.DRAG_RATE
+        steps = max(2, int(rate * DRAG_STROKE_S))
+        strokes = [stroke for index in range(self.opts.repeats) for stroke in ((f"window narrower {index + 1}", -DRAG_PX), (f"window wider {index + 1}", DRAG_PX))]
+        for label, change in strokes:
+            wide, high = size()
+            corner = (wide - 1, high - 1)
+            self.rpc("debug.mouse", {"action": "down", "x": corner[0], "y": corner[1]})
+            sent = time.monotonic()
+            act = {"label": label, "chord": "window corner", "by": "debug.mouse", "change": 0, "sent_s": sent, "steps": steps, "rate_asked": rate}
+            self.acts.append(act)
+            try:
+                for step in range(1, steps + 1):
+                    wait_until(sent + (step - 1) / rate)  # the pointer's pace, not a wait for a result
+                    x = corner[0] + change * step / steps
+                    reply = self.rpc("debug.mouse", {"action": "drag", "x": x, "y": corner[1], "to_x": x, "to_y": corner[1], "steps": 1, "press": False, "release": False})
+                    if isinstance(reply, dict) and reply.get("error"):
+                        raise RunFailed(f"the app refused a step of the corner's drag ({label}, step {step}): {str(reply['error'])[:300]}")
+            finally:
+                self.rpc("debug.mouse", {"action": "up", "x": corner[0] + change, "y": corner[1]})  # the button never stays down
+            act["stroke_ms"] = round((time.monotonic() - sent) * 1000, 1)
+            time.sleep(self.opts.settle_ms / 1000)  # sleep-ok: the settle after the stroke, in the trace
+            act["window_width"] = [wide, size()[0]]
+            if abs(act["window_width"][1] - wide - change) > 2:
+                raise RunFailed(f"the window did not follow its corner ({label}): its width went {wide:g} -> {act['window_width'][1]:g}, asked {change:+d}")
+
     def create_split(self):
         """The maker key --creates times, --create-gap-ms from key-down to key-down, then the split key one gap after
         the last. Each create goes on a call of its own at its time: the app answers a key's call only after it ran
@@ -1493,6 +1534,8 @@ class Take:
                 self.burst(SHRINK_CHORD, "shrink", opts.repeats, 0)
             elif self.scenario == "divider-drag":
                 self.divider_drag()
+            elif self.scenario == "window-resize":
+                self.window_resize()
             elif self.scenario == "create-split":
                 take["creates"] = self.create_split()
             else:
@@ -2217,7 +2260,7 @@ def main():
     parser.add_argument("--compare-md", metavar="FILE.md", help="--compare: the tables as printed")
     parser.add_argument("--scenario", default="column", choices=SCENARIOS + MORE_SCENARIOS + ("all",))
     parser.add_argument("--repeats", type=int, default=5,
-                        help="zoom-type, zoom-stream: zooms (each with its unzoom) in one run; key-resize: presses each way; divider-drag: strokes out and back")
+                        help="zoom-type, zoom-stream: zooms (each with its unzoom) in one run; key-resize: presses each way; divider-drag, window-resize: strokes out and back")
     parser.add_argument("--stress", type=int, nargs="?", const=1500, default=0, metavar="N",
                         help="load the app with N workspaces of mock agents first, as large-session-bench.py does (1500 with no N); needs --app")
     parser.add_argument("--stress-agents", type=int, default=200, help="--stress: mock Codex chats (large-session-bench.py --large-agents)")

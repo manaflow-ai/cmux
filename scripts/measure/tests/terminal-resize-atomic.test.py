@@ -213,6 +213,39 @@ class Numbers(unittest.TestCase):
         # The pane moves in the frames 21 to 24: the act is settled in the frame after its last move, 4 after its change.
         self.assertAlmostEqual(first["key_to_settled_ms"] - first["key_to_change_ms"], 4 * FRAME, delta=0.1)
 
+    def test_a_window_resize_drags_the_corner_and_lets_the_button_go(self):
+        # window-resize: the button goes down on the bottom-right corner, the corner goes 160 points left and back, one
+        # request a step, and up after each stroke. The made-up window follows the pointer while the button is down.
+        def corner_take(follows):
+            state = {"width": 1000.0, "down": False, "sent": []}
+
+            def rpc(method, params):
+                state["sent"].append((method, params.get("action")))
+                if method == "debug.window_frame":
+                    return {"frame": [40, 60, state["width"], 700.0]}
+                if params["action"] in ("down", "up"):
+                    state["down"] = params["action"] == "down"
+                elif state["down"] and follows:
+                    state["width"] = params["x"] + 1
+                return {}
+            made = object.__new__(TOOL.Take)
+            made.rpc, made.acts = rpc, []
+            made.films, made.opts = mock.Mock(DRAG_RATE=120), mock.Mock(repeats=1, settle_ms=0)
+            return made, state
+        with mock.patch.object(TOOL, "wait_until"), mock.patch.object(TOOL.time, "sleep"):
+            made, state = corner_take(follows=True)
+            made.window_resize()
+            self.assertEqual([(act["label"], act["window_width"], act["steps"], act["change"], "reply_ms" in act) for act in made.acts],
+                             [("window narrower 1", [1000.0, 840.0], 60, 0, False), ("window wider 1", [840.0, 1000.0], 60, 0, False)])
+            self.assertEqual((state["down"], sum(1 for sent in state["sent"] if sent == ("debug.mouse", "drag"))), (False, 120))
+            self.assertIn("window-resize", TOOL.RESIZE_SCENARIOS)
+            # A window that does not follow its corner fails the take, and the button is up again.
+            made, state = corner_take(follows=False)
+            with self.assertRaises(TOOL.RunFailed) as failed:
+                made.window_resize()
+            self.assertIn("did not follow its corner", str(failed.exception))
+            self.assertEqual((state["down"], len(made.acts)), (False, 1))
+
     def test_a_terminal_goes_to_the_pane_with_the_nearest_corner(self):
         panes, _, loose = TOOL.frame_state({"panes": [pane("a", 0, 300), pane("b", 300, 300)],
                                             "terminal": [terminal(300, 300, (800, 270)), terminal(0, 600, (800, 570))]}, 1.0, 1.0, (0, 30, 0, 30))
