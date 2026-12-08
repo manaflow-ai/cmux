@@ -196,6 +196,8 @@ export function useListDock(
     }
     let last = NO_DOCK;
     let settle: ReturnType<typeof setTimeout> | undefined;
+    /// A growth of the room waits to be drawn: a measure that finds nothing new leaves it to the timer.
+    let waiting = false;
     /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink).
     const measure = (fromObserver: boolean, toGrow = 0) => {
       const stack = targetDock.getBoundingClientRect();
@@ -233,13 +235,17 @@ export function useListDock(
         view.style.setProperty("--acpmux-dock-space", `${now.space}px`);
         if (list.follows()) list.moveBy(room, true);
         clearTimeout(settle);
+        waiting = true;
         settle = setTimeout(() => {
+          waiting = false;
           const next = roomDrawn.current.latest;
           setMeasured((before) => (sameDock(before, next) ? before : next));
         }, ROOM_SETTLE_MS);
         return;
       }
+      if (!changed && waiting) return;
       clearTimeout(settle);
+      waiting = false;
       if (changed) last = now;
       const next = last;
       roomDrawn.current.latest = next;

@@ -596,7 +596,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     },
   }));
   const stack = useListDock(dock, scroller, sessionId, props.queueIds, riseView);
-  { const w = window as any; w.__dbg = w.__dbg ?? {}; const k = JSON.stringify([stack.space, stack.card]); if (w.__dbg.k !== k) { console.log('GT stack', k); w.__dbg.k = k; } console.log('GT render', performance.now() | 0, new Error().stack?.split('\n').slice(2, 3).join('|')); }
   useBesideStack(dock, scroller, TRAY_GHOST);
 
   const { scale: chatScale } = useChatSizing();
