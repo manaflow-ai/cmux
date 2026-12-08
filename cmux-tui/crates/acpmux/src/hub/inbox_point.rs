@@ -76,11 +76,19 @@ impl InboxPoint {
             kind: String::new(),
             counts,
             records: seen,
-            removed: inbox.removed.iter().cloned().collect(),
-            trimmed: inbox.trimmed.iter().cloned().collect(),
-            held_evicted: inbox.held_evicted.iter().cloned().collect(),
+            removed: sorted(&inbox.removed),
+            trimmed: sorted(&inbox.trimmed),
+            held_evicted: sorted(&inbox.held_evicted),
         }
     }
+}
+
+/// `ids` in one order: the same inbox makes the same point, byte for byte, so a point the file
+/// already holds is known by its bytes (`Hub::write_inbox_point`).
+fn sorted(ids: &std::collections::HashSet<String>) -> Vec<String> {
+    let mut ids: Vec<String> = ids.iter().cloned().collect();
+    ids.sort_unstable();
+    ids
 }
 
 impl Hub {
@@ -107,34 +115,103 @@ impl Hub {
 
     /// Saves `point` for `session`'s next restore, off the caller's thread when a runtime runs
     /// (the caller may be a send's first look at the inbox). A failed write leaves the last one,
-    /// which is still right: the log past it is read.
-    pub(super) fn save_inbox_point(&self, session: &Session, point: InboxPoint) {
+    /// which is still right: the log past it is read. `began` is the point the restore read
+    /// from, as [`Began::of`] took it ([`Self::write_inbox_point`]).
+    ///
+    /// The write waits for the daemon's one disk writer (`disk_writer.rs`), the newest point of
+    /// a chat in place of an older one still waiting ([`WAITING`]). Each save took a thread of
+    /// the runtime's blocking pool before. A list read after a start is the first reader of
+    /// every chat's inbox, so every chat saved at once: on a Mac with 1,484 chats (2026-12-06)
+    /// 516 of those threads were in this write at one time, in its log read, its two syncs and
+    /// its folder listing, and the runtime's 18 workers waited 16 s on locks they held
+    /// (`store/fork_view.rs` `refs`), so no request was answered.
+    pub(super) fn save_inbox_point(&self, session: &Session, point: InboxPoint, began: Began) {
         if point.seq == 0 {
             return;
         }
         let id = session.id.clone();
         let hub = session.hub_ref.get().and_then(std::sync::Weak::upgrade);
         match (hub, tokio::runtime::Handle::try_current()) {
-            (Some(hub), Ok(runtime)) => {
-                runtime.spawn_blocking(move || {
-                    crate::qos::background(|| hub.write_inbox_point(&id, point));
-                });
-            }
-            _ => self.write_inbox_point(&id, point),
+            (Some(hub), Ok(_)) => write_later(&hub, id, point, began),
+            _ => self.write_inbox_point(&id, point, began),
         }
     }
 
-    fn write_inbox_point(&self, id: &str, mut point: InboxPoint) {
-        let Some(record) = self.record_in(id, point.seq) else { return };
-        point.at = record.at;
-        point.kind = record.kind;
+    /// Writes `point`, unless the file holds it already: the restore of a chat whose log did not
+    /// move since its last one makes the point it read, and writing that again cost a log read,
+    /// two syncs and a folder listing for each chat of a start. `began` names the record the
+    /// point read from was checked against (`read_inbox_point`): at the same seq it is this
+    /// point's too, so the log is not read for it.
+    fn write_inbox_point(&self, id: &str, mut point: InboxPoint, began: Began) {
+        match began.0.filter(|(seq, _, _)| *seq == point.seq) {
+            Some((_, at, kind)) => (point.at, point.kind) = (at, kind),
+            None => {
+                let Some(record) = self.record_in(id, point.seq) else { return };
+                (point.at, point.kind) = (record.at, record.kind);
+            }
+        }
         let Ok(bytes) = serde_json::to_vec(&point) else { return };
+        if self.store.inbox_point(id).is_some_and(|saved| saved == bytes) {
+            return;
+        }
         if let Err(error) = self.store.save_inbox_point(id, &bytes) {
             tracing::debug!(session = %id, "inbox point not saved: {error:#}");
         }
     }
 }
 
+/// The seq, time and kind of the point a restore read from (`read_inbox_point` checked them
+/// against the log); none when it read the whole log.
+pub(super) struct Began(Option<(u64, u64, String)>);
+
+impl Began {
+    pub(super) fn of(point: Option<&InboxPoint>) -> Self {
+        Self(point.map(|p| (p.seq, p.at, p.kind.clone())))
+    }
+}
+
+/// A point that waits for the disk writer, with the hub that saves it (a hub that is gone by
+/// then saves nothing).
+struct Waits {
+    hub: std::sync::Weak<Hub>,
+    id: String,
+    point: InboxPoint,
+    began: Began,
+}
+
+/// The points that wait for the disk writer, by their job's key: the newest of each chat.
+static WAITING: StdMutex<Option<std::collections::HashMap<String, Waits>>> = StdMutex::new(None);
+
+/// Queues `point` for the disk writer under the chat's key. The job takes whatever point waits
+/// under its key when it runs, so a second save of a chat before the first ran is one write, of
+/// the newer point. The key names the hub too: two hubs of one process (tests) never share one.
+fn write_later(hub: &Arc<Hub>, id: String, point: InboxPoint, began: Began) {
+    let key = format!("inbox-point:{:p}:{id}", Arc::as_ptr(hub));
+    let waits = Waits { hub: Arc::downgrade(hub), id, point, began };
+    WAITING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(Default::default)
+        .insert(key.clone(), waits);
+    let job_key = key.clone();
+    crate::disk_writer::run_later(&key, move || {
+        let taken = WAITING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+            .and_then(|waiting| waiting.remove(&job_key));
+        if let Some(waits) = taken
+            && let Some(hub) = waits.hub.upgrade()
+        {
+            hub.write_inbox_point(&waits.id, waits.point, waits.began);
+        }
+    });
+}
+
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "inbox_point_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "inbox_point_writer_tests.rs"]
+mod writer_tests;

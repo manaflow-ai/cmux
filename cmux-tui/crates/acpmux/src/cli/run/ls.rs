@@ -163,6 +163,38 @@ async fn bounded_step<T>(
         .map_err(|_| timeout_error(budget, step, remaining))
 }
 
+/// `future`, a read of several requests that counts each one the daemon answered in
+/// `answered`: it ends as stalled when no request was answered for [`LS_STEP_DEADLINE`], or at
+/// the budget's end. A list of 1,500 chats is 16 requests, and its whole read had one step's
+/// bound: while 200 chats restarted, each request was answered in a few hundred milliseconds
+/// and `ls` said "the daemon is not answering" after 4 s (2026-12-06).
+async fn bounded_answering<T>(
+    budget: &ListBudget,
+    step: &str,
+    answered: &std::sync::atomic::AtomicU64,
+    future: impl Future<Output = T>,
+) -> Result<T> {
+    let count = || answered.load(std::sync::atomic::Ordering::Relaxed);
+    tokio::pin!(future);
+    loop {
+        let before = count();
+        let left = budget.deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return Err(timeout_error(budget, step, LS_TOTAL_DEADLINE));
+        }
+        match tokio::time::timeout(left.min(LS_STEP_DEADLINE), &mut future).await {
+            Ok(read) => return Ok(read),
+            // The budget ended inside this wait: the next turn of the loop says so.
+            Err(_) if left < LS_STEP_DEADLINE => {}
+            // A whole step's bound with no request answered: one of them got no reply.
+            Err(_) if count() == before => {
+                return Err(timeout_error(budget, step, LS_STEP_DEADLINE));
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 async fn bounded_total<T>(
     budget: &ListBudget,
     step: &str,
@@ -548,6 +580,7 @@ async fn scoped_output_with_budget(
                     && daemon_status.is_none_or(|st| r["status"].as_str() == Some(st))
                     && (!rows.local_only() || r["peer"].as_str().is_none())
             };
+            let answered = std::sync::atomic::AtomicU64::new(0);
             let form = list_read::Form {
                 view,
                 may_keep: &may_keep,
@@ -560,12 +593,13 @@ async fn scoped_output_with_budget(
                 }),
                 with_tools,
                 usage,
+                answered: Some(&answered),
             };
             let fetched = match budget {
                 Some(budget) => {
                     crate::cli::slow_notice::noted(
                         "the session list",
-                        bounded_step(budget, "read", source.read(form)),
+                        bounded_answering(budget, "read", &answered, source.read(form)),
                     )
                     .await??
                 }
@@ -587,7 +621,8 @@ async fn scoped_output_with_budget(
                 Some(budget) => {
                     crate::cli::slow_notice::noted(
                         "the session list",
-                        bounded_step(
+                        // Each page is a request with the step's bound (`fetch`).
+                        bounded_total(
                             budget,
                             "read",
                             ls_pages::read(params, cursor, plan, step, fetch),
@@ -817,89 +852,8 @@ mod outbox_line_tests {
 }
 
 #[cfg(all(test, acpmux_tests_cli))]
-mod timeout_tests {
-    use super::*;
-
-    #[tokio::test(start_paused = true)]
-    async fn a_stalled_step_names_machine_route_and_step() {
-        let budget = ListBudget {
-            deadline: tokio::time::Instant::now() + LS_STEP_DEADLINE,
-            machine: "joined-vm".to_owned(),
-            route: "hub/carrier",
-        };
-        let pending = tokio::spawn(async move {
-            bounded_step(&budget, "handshake", std::future::pending::<()>()).await
-        });
-        tokio::task::yield_now().await;
-        tokio::time::advance(LS_STEP_DEADLINE).await;
-        let error = pending.await.unwrap().unwrap_err().to_string();
-        assert!(error.contains("joined-vm"));
-        assert!(error.contains("hub/carrier"));
-        assert!(error.contains("handshake step stalled"));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_stalled_listing_names_the_total_read_bound() {
-        let budget = ListBudget {
-            deadline: tokio::time::Instant::now() + LS_TOTAL_DEADLINE,
-            machine: "joined-vm".to_owned(),
-            route: "hub/carrier",
-        };
-        let pending = tokio::spawn(async move {
-            bounded_total(&budget, "read", std::future::pending::<()>()).await
-        });
-        tokio::task::yield_now().await;
-        tokio::time::advance(LS_TOTAL_DEADLINE).await;
-        let error = pending.await.unwrap().unwrap_err().to_string();
-        assert!(error.contains("joined-vm"));
-        assert!(error.contains("hub/carrier"));
-        assert!(error.contains("read step stalled after 15s"));
-    }
-
-    /// A send relay listing that never answers ends at the far budget, well before the total,
-    /// so `ls` prints this machine's rows (#50974's case: gcp-codex-swarm-02/03, 2026-11-22).
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_relay_listing_that_never_answers_gives_up_before_the_total() {
-        let budget = ListBudget {
-            deadline: tokio::time::Instant::now() + crate::cli::ls_far::FAR_BUDGET * 2,
-            machine: "local".to_owned(),
-            route: "local daemon",
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let far = crate::cli::ls_far::start_with(
-            Some(crate::cli::ls_far::tests::stalled_relay()),
-            dir.path().join(crate::cli::ls_far::CACHE_FILE),
-            None,
-            crate::cli::ls_far::FAR_BUDGET,
-        );
-        let read = bounded_total(&budget, "read", far.finish()).await;
-        let relay = read.expect("the relay listing outlived the listing's total").relay.unwrap();
-        assert!(relay.rows.is_empty() && relay.missed.is_some(), "a warning, not rows");
-    }
-
-    /// A stalled local read is a `timeout` to retry, naming the step and the budget, never
-    /// `daemon_unreachable` (the daemon answered the connect).
-    #[tokio::test(start_paused = true)]
-    async fn a_stalled_local_read_is_a_retryable_timeout() {
-        let budget = ListBudget::new(None);
-        let pending = tokio::spawn(async move {
-            bounded_total(&budget, "read", std::future::pending::<()>()).await
-        });
-        tokio::task::yield_now().await;
-        tokio::time::advance(LS_TOTAL_DEADLINE).await;
-        let error = pending.await.unwrap().unwrap_err();
-        let app = errors::classify(&error);
-        assert_eq!(app.detail, "timeout", "{app:?}");
-        assert!(app.retryable);
-        assert!(app.message.contains("\"local\" via local daemon: read step stalled after 15s"));
-        assert!(app.message.contains("ls budget 15s"), "{}", app.message);
-        assert!(app.message.contains("daemon status"), "{}", app.message);
-        // The same words from anywhere else are a timeout too.
-        let plain = anyhow::anyhow!("acpmux ls via local daemon: read step stalled after 4s");
-        assert_eq!(errors::classify(&plain).detail, "timeout");
-    }
-}
+#[path = "ls_timeout_tests.rs"]
+mod timeout_tests;
 
 pub(crate) fn parse_duration_ms(text: &str) -> Result<u64> {
     let mut rest = text.trim();

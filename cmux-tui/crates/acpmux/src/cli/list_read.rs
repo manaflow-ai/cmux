@@ -154,6 +154,10 @@ pub(crate) struct Form<'f> {
     /// The fetch's `withTools` and `usage`, as the v1 read asked the list.
     pub(crate) with_tools: bool,
     pub(crate) usage: bool,
+    /// Counts each request of the read the daemon answered (a page of the walk, a batch of
+    /// rows): a caller that bounds the read tells a daemon that answers request after request
+    /// from one that stopped answering (`cli/run/ls.rs` `bounded_answering`).
+    pub(crate) answered: Option<&'f std::sync::atomic::AtomicU64>,
 }
 
 /// `--limit N`: the first N kept rows in v1's order, and whether the v1 list reads more after
@@ -318,8 +322,14 @@ impl Source {
     /// order), then reads on only until it finds a row the v1 list holds after the last.
     pub(crate) async fn read(&mut self, form: Form<'_>) -> Result<Fetched> {
         let client = self.client.clone();
+        let answered = || {
+            if let Some(count) = form.answered {
+                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        };
         let mut reading =
             self.connection.read(Read::Walk { view: form.view, filter: None }).await?;
+        answered();
         let mut kept: Vec<Value> = Vec::new();
         // The rows read until N were kept and the walk passed the N-th's millisecond, with
         // whether each was kept: some of them may come after the last kept row in v1's order.
@@ -329,6 +339,7 @@ impl Source {
         // Rows of the walk past the boundary, still to judge for `nextCursor`.
         let mut past: Vec<Summary> = Vec::new();
         while let Some(page) = reading.next().await? {
+            answered();
             let mut candidates = Vec::new();
             let mut summaries = page.rows.into_iter();
             while let Some(summary) = summaries.next() {
@@ -361,6 +372,7 @@ impl Source {
                 let batch: Vec<Summary> = queue.drain(..queue.len().min(room)).collect();
                 let keys = batch.iter().map(row_key).collect();
                 let rows = fetch(&client, keys, form.with_tools, form.usage).await?;
+                answered();
                 let kept_keys: HashSet<(String, Option<String>)> = rows
                     .iter()
                     .filter(|row| (form.keeps)(row) && !too_old(row, form.cutoff))
@@ -425,10 +437,13 @@ impl Source {
                 None => unsure.push(row_key(&summary)),
             }
         }
-        if lists_any(&client, unsure, want, form.with_tools).await? {
+        let lists = lists_any(&client, unsure, want, form.with_tools).await?;
+        answered();
+        if lists {
             return Ok(Fetched { rows: kept, next: Some(Value::String(cursor)) });
         }
         while let Some(page) = reading.next().await? {
+            answered();
             let mut unsure = Vec::new();
             for summary in page.rows {
                 match (want.lists)(&summary) {
@@ -439,7 +454,9 @@ impl Source {
                     None => unsure.push(row_key(&summary)),
                 }
             }
-            if lists_any(&client, unsure, want, form.with_tools).await? {
+            let lists = lists_any(&client, unsure, want, form.with_tools).await?;
+            answered();
+            if lists {
                 return Ok(Fetched { rows: kept, next: Some(Value::String(cursor)) });
             }
         }
@@ -461,6 +478,7 @@ impl Source {
             want: None,
             with_tools: false,
             usage: false,
+            answered: None,
         };
         Ok(self.read(form).await?.rows)
     }

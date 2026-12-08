@@ -82,7 +82,8 @@ impl Hub {
         let named = parsed.as_ref().and_then(|link| link.as_ref().ok());
         let names = Names::new(query, named, bead_only);
         let keep = |r: &RemoteSession| names.may_name(r);
-        let mut summaries = self.located_summaries_for(&keep, false, own_only);
+        let here = |m: &SessionMeta| names.may_name_here(m, &own);
+        let mut summaries = self.located_summaries_for(&keep, &here, false, own_only);
         // Whether `summaries` holds closed chats too (moved chats' targets are read as it was).
         let mut all = false;
         if bead_only {
@@ -93,7 +94,7 @@ impl Hub {
             if found.is_empty() {
                 // Closed records are retained for explicit history lookups, but are not part of
                 // the repeated live index walk.
-                summaries = self.located_summaries_for(&keep, true, own_only);
+                summaries = self.located_summaries_for(&keep, &here, true, own_only);
                 found = by_bead(&summaries, query);
             }
             if found.is_empty() {
@@ -119,7 +120,8 @@ impl Hub {
                 if !exact_live.is_empty() {
                     (None, exact_live)
                 } else {
-                    (summaries, all) = (self.located_summaries_for(&keep, true, own_only), true);
+                    (summaries, all) =
+                        (self.located_summaries_for(&keep, &here, true, own_only), true);
                     let exact_all = by_key_exact(&summaries, query, &own);
                     if !exact_all.is_empty() {
                         (None, exact_all)
@@ -142,7 +144,7 @@ impl Hub {
         if found.is_empty() && link.is_some() {
             // A name or id that explicitly asks for a closed chat is resolved on demand. The
             // common live lookup above never walks those records.
-            (summaries, all) = (self.located_summaries_for(&keep, true, own_only), true);
+            (summaries, all) = (self.located_summaries_for(&keep, &here, true, own_only), true);
             (link, found) = match parsed.clone() {
                 Some(Err(e)) => {
                     return Err(RpcError::invalid_params(format!("not a usable agent link: {e}")));
@@ -155,7 +157,7 @@ impl Hub {
             };
         }
         if found.is_empty() && link.is_none() && !all {
-            (summaries, all) = (self.located_summaries_for(&keep, true, own_only), true);
+            (summaries, all) = (self.located_summaries_for(&keep, &here, true, own_only), true);
             found = by_key(&summaries, query, &own);
         }
         if found.is_empty() {
@@ -198,7 +200,8 @@ impl Hub {
             Vec::new()
         } else {
             let to = |r: &RemoteSession| targets.contains(&r.receipt.mux_session_id.as_str());
-            self.located_summaries_for(&to, all, own_only)
+            let to_here = |m: &SessionMeta| targets.contains(&m.id.as_str());
+            self.located_summaries_for(&to, &to_here, all, own_only)
         };
         let found = follow_moves(found, &moved, own);
         let matches: Vec<Value> = found.iter().map(|s| card(s, shown)).collect();
@@ -257,8 +260,17 @@ impl Hub {
             })
         };
         let here: Vec<&str> = here.iter().map(String::as_str).collect();
+        // A session here, hashed from its record as `hashes` hashes its row (`family_of`).
+        let keep_here = |m: &SessionMeta| {
+            m.agent_session_id.as_deref().is_some_and(|session| {
+                let family = m.family.as_deref().unwrap_or(m.harness.as_str());
+                here.iter().any(|h| {
+                    minted_harnesses(family).any(|harness| key.id(h, harness, session) == id)
+                })
+            })
+        };
         for all in [false, true] {
-            let summaries = self.located_summaries_for(&keep, all, own_only);
+            let summaries = self.located_summaries_for(&keep, &keep_here, all, own_only);
             let found: Vec<&Value> = summaries
                 .iter()
                 .filter(|s| match s["peer"].as_str() {
@@ -273,16 +285,31 @@ impl Hub {
         Err(unfound())
     }
 
+    /// The rows a lookup reads: this daemon's sessions `named_here` passes and, unless
+    /// `own_only`, the peers' rows `keep` passes, newest first; closed chats too with `closed`.
+    ///
+    /// `named_here` reads a session's stored record, before its row is built: only the rows
+    /// the lookup could name are built. Every own row was built for each lookup before, and
+    /// every lifecycle command resolves its name here (`acpmux send`, `session stop`, `session
+    /// cancel`): with 1,500 chats and 200 of them restarted through the CLI, 55% of the
+    /// daemon's CPU was in this function (9,421 of 17,159 busy samples in 10 s, a 14-core Mac,
+    /// 2026-12-07), and a list beside it took 4 s and more.
     fn located_summaries_for(
         &self,
         keep: &dyn Fn(&RemoteSession) -> bool,
+        named_here: &dyn Fn(&SessionMeta) -> bool,
         closed: bool,
         own_only: bool,
     ) -> Vec<Value> {
+        let named = |s: &Arc<Session>| s.read_meta(|m| named_here(m));
         let mut v: Vec<Value> = if closed {
-            self.sessions().iter().map(|s| self.cached_closed_summary(s, true)).collect()
+            let sessions = self.sessions();
+            let named = sessions.iter().filter(|s| named(s));
+            named.map(|s| self.cached_closed_summary(s, true)).collect()
         } else {
-            self.indexed_live_sessions().iter().map(|s| self.session_summary(s)).collect()
+            let sessions = self.indexed_live_sessions();
+            let named = sessions.iter().filter(|s| named(s));
+            named.map(|s| self.session_summary(s)).collect()
         };
         if !own_only {
             // A hub move keeps the chat's id, so a peer's or the hub's row with the id of a chat
@@ -695,6 +722,43 @@ impl<'q> Names<'q> {
             || q.strip_prefix(r.peer.as_str()).and_then(|q| q.strip_prefix('/')) == Some(mux)
             || s.agent_session_id() == Some(q)
             || bead()
+    }
+}
+
+impl Names<'_> {
+    /// [`Self::may_name`] for a session of this daemon, read from its stored record `m` before
+    /// its row is built: whatever `by_bead`, `by_link`, `by_key_exact` and `by_key` could take
+    /// of a row with no peer, whose host is `own`. A row's `sessionId`, `name`, `handle`,
+    /// `agentSessionId` and tags are the record's (`Hub::summary_with_tools`), and its
+    /// `qualifiedSessionId` is `local/ID`. It may pass a row no matcher takes (a tag that
+    /// expired); it never refuses one a matcher would take.
+    fn may_name_here(&self, m: &SessionMeta, own: &str) -> bool {
+        let bead = || self.bead.as_ref().is_some_and(|tag| m.tags.contains_key(tag));
+        if self.bead_only {
+            return bead();
+        }
+        let handle = m.spoken_handle();
+        let handled = |key: &str| crate::session_handle::matches(Some(&handle), &m.id, key);
+        if let Some(link) = self.link {
+            return m.agent_session_id.as_deref() == Some(link.session.as_str())
+                || link.session.strip_prefix("handle:").is_some_and(handled);
+        }
+        // An id, a name or a handle, whole or as the prefix or the last segments a key may be.
+        let names = |key: &str| {
+            m.id.starts_with(key)
+                || handled(key)
+                || m.name.starts_with(key)
+                || crate::session_name::ends_with_segments(&m.name, key)
+                || m.agent_session_id.as_deref() == Some(key)
+        };
+        let q = self.query;
+        // `HOST/REST` with this machine as the host names what `REST` names here, and
+        // `local/ID` is the row's qualified id.
+        let on_host = q.split_once('/').is_some_and(|(host, rest)| {
+            (host.eq_ignore_ascii_case(own) && names(rest))
+                || (host == crate::session_identity::LOCAL_HOST_ID && rest == m.id)
+        });
+        names(q) || on_host || bead()
     }
 }
 
