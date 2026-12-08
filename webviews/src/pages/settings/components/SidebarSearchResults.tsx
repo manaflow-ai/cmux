@@ -1,3 +1,4 @@
+import { Button } from "../../../ui/Button";
 import { memo, useEffect, useRef } from "react";
 import { categoryById, homes, type Category } from "../categories";
 import { Icon } from "../icons";
@@ -12,6 +13,7 @@ import {
   filterRows,
   joinConsentPlaces,
   modelSettingsMatches,
+  phase1CustomPlaces,
   visibleRowSection,
   type PagePlace,
 } from "../search";
@@ -179,10 +181,13 @@ function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchMode
     }
   }
 
-  // 2. Exact Devices join consent place match ("control", "remote control").
-  const allPlaces = joinConsentPlaces(state.host?.devices_join);
+  // 2. Exact page-place match (curated custom rows like Keyboard shortcuts and Devices join switches).
+  const customPlaces = phase1CustomPlaces();
+  const joinPlaces = joinConsentPlaces(state.host?.devices_join);
+  const allPlaces = [...joinPlaces, ...customPlaces];
   const exactJoin = exactPlace(trimmed, allPlaces);
-  const matchedPlaces = filterPlaces(trimmed, allPlaces);
+  const matchedCustom = filterPlaces(trimmed, customPlaces);
+  const matchedJoin = filterPlaces(trimmed, joinPlaces);
   const pushPlace = (place: PagePlace) => {
     const bucket = ensureBucket(categoryById(place.category));
     addChild(bucket, {
@@ -194,6 +199,9 @@ function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchMode
     });
   };
   if (exactJoin) pushPlace(exactJoin);
+  for (const place of matchedCustom) {
+    if (place.key !== exactJoin?.key) pushPlace(place);
+  }
 
   // 3. Direct section/page matches (word-prefix category matches + Models / Cloud models).
   const modelHits = modelSettingsMatches(trimmed);
@@ -236,7 +244,7 @@ function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchMode
   }
 
   // 5. Remaining matching Devices join places.
-  for (const place of matchedPlaces) {
+  for (const place of matchedJoin) {
     if (place.key !== exactJoin?.key) pushPlace(place);
   }
 
@@ -348,8 +356,12 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
                 className="sidebar-search-group"
                 {...marks({ "data-search-section": header.section })}
               >
-                <button
+                <Button
+                  bare
                   type="button"
+                  // A result stays out of the Tab order, as a plain button is in WebKit: the arrows
+                  // reach it from the field. (Base UI's button would set tabindex="0".)
+                  tabIndex={undefined}
                   className="sidebar-search-item sidebar-search-section"
                   {...marks({
                     role: "option",
@@ -368,14 +380,16 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
                     <Icon name={header.symbol} />
                   </span>
                   <span className="sidebar-search-label">{header.title}</span>
-                </button>
+                </Button>
                 {children.map(({ item, index }) => {
                   const isActive = index === activeIndex;
                   const isSelected = item.id === selectedId;
                   return (
-                    <button
+                    <Button
+                      bare
                       key={item.id}
                       type="button"
+                      tabIndex={undefined}
                       className="sidebar-search-item sidebar-search-row"
                       {...marks({
                         role: "option",
@@ -391,7 +405,7 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
                       onClick={() => onSelect(item, index)}
                     >
                       <span className="sidebar-search-label">{item.title}</span>
-                    </button>
+                    </Button>
                   );
                 })}
               </div>

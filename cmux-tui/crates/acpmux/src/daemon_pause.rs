@@ -28,13 +28,7 @@ pub(crate) async fn watchdog_hold_reply() -> Value {
         cmux_remote::provider::announce_registrations_pausing(REGISTRATION_PAUSING_BOUND).await;
     #[cfg(not(feature = "hub-carrier"))]
     let registrations = 0usize;
-    // The Cloud agent's held `assignments` wait: the store answers it mid-pause otherwise. Told
-    // before the pools close, so its own call is not cut off by `pause_quiet::enter`.
-    #[cfg(unix)]
-    let agent = crate::auto_session::machine::MachineCloud::here().pausing().await;
-    #[cfg(not(unix))]
-    let agent: Option<Value> = None;
-    let agent_told = agent.as_ref().is_some_and(|reply| reply["ok"] == Value::Bool(true));
+    let agent_told = false;
     // This daemon's own hub calls and pooled connections close, so the hub has nothing to answer
     // on mid-pause (`pause_quiet.rs`); the closes' own replies land before the pause.
     let pools = crate::pause_quiet::enter();

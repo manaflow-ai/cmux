@@ -58,7 +58,11 @@ fn identify_pid(socket: &Path) -> Option<u64> {
     (reply["ok"] == true).then(|| reply["data"]["pid"].as_u64()).flatten()
 }
 
-fn read_output(socket: &Path, terminal: &str, after: Option<u64>) -> Option<serde_json::Value> {
+fn read_output(
+    socket: &Path,
+    terminal: &str,
+    after: Option<u64>,
+) -> Option<Result<serde_json::Value, String>> {
     let mut params = serde_json::json!({
         "machine": "current", "session": "current", "terminal": terminal, "max_bytes": 65536,
     });
@@ -72,7 +76,7 @@ fn read_output(socket: &Path, terminal: &str, after: Option<u64>) -> Option<serd
             "operation": "terminal.output_read", "params": params,
         }),
     )?;
-    (reply["ok"] == true).then(|| reply["result"].clone())
+    Some(if reply["ok"] == true { Ok(reply["result"].clone()) } else { Err(reply.to_string()) })
 }
 
 /// Runs `f` with a deadline: a call still running after READ_BOUND counts as failed (its thread
@@ -90,12 +94,16 @@ struct Seen {
     /// (when, owner pid) of every answered output read.
     answers: Vec<(Instant, u64)>,
     failed: u64,
+    /// Why each failed read failed (the first few).
+    failures: Vec<String>,
     /// How many times each printed line number was read.
     lines: HashMap<u64, u32>,
     /// Text after the last newline of the previous contiguous window.
     carry: String,
     /// Times the reader's offset was past the new owner's stream and it read from the start.
     rewinds: u64,
+    /// Answers whose window started past the reader's offset: (after, start, owner pid).
+    holes: Vec<(u64, u64, u64)>,
 }
 
 impl Seen {
@@ -133,7 +141,13 @@ fn reader(socket: PathBuf, terminal: String, stop: Arc<AtomicBool>, seen: Arc<Mu
             pid.and_then(|_| bounded(move || read_output(&read_socket, &read_terminal, after)));
         let mut seen = seen.lock().unwrap();
         match (pid, read) {
-            (Some(pid), Some(result)) => {
+            (Some(_), Some(Err(error))) | (None, Some(Err(error))) => {
+                seen.failed += 1;
+                if seen.failures.len() < 8 {
+                    seen.failures.push(error.chars().take(300).collect());
+                }
+            }
+            (Some(pid), Some(Ok(result))) => {
                 let start = result["start_offset"].as_str().and_then(|v| v.parse::<u64>().ok());
                 let end = result["next_offset"].as_str().and_then(|v| v.parse::<u64>().ok());
                 seen.answers.push((Instant::now(), pid));
@@ -145,12 +159,21 @@ fn reader(socket: PathBuf, terminal: String, stop: Arc<AtomicBool>, seen: Arc<Mu
                         next = None;
                     } else {
                         let contiguous = after == Some(start);
+                        if let Some(after) = after.filter(|after| start > *after) {
+                            seen.holes.push((after, start, pid));
+                        }
                         seen.take_text(result["text"].as_str().unwrap_or_default(), contiguous);
                         next = Some(end);
                     }
                 }
             }
-            _ => seen.failed += 1,
+            (pid, _) => {
+                seen.failed += 1;
+                if seen.failures.len() < 8 {
+                    let what = if pid.is_none() { "identify" } else { "read" };
+                    seen.failures.push(format!("{what}: no answer within {READ_BOUND:?}"));
+                }
+            }
         }
         drop(seen);
         if let Some(rest) = PROBE_EVERY.checked_sub(tick.elapsed()) {
@@ -178,19 +201,19 @@ fn replace_owner(harness: &mut RecoveryHarness, n: usize) -> (u64, u64) {
     let identify = request(&harness.socket, serde_json::json!({"id": 10 + n, "cmd": "identify"}));
     let old = identify["pid"].as_u64().unwrap();
     let generation = identify["generation"].as_str().unwrap().to_string();
-    request(
-        &harness.socket,
-        serde_json::json!({"id": 11 + n, "cmd": "shutdown-daemon", "pid": old, "generation": generation}),
-    );
+    // The product's replacement: the new owner takes the socket over from
+    // the old one (`--take-over-from`, RFD 0082 path 4); the socket file
+    // stays and no client is refused.
     let mut daemon = harness.child.take().unwrap();
+    let mut command = harness.daemon_command();
+    command.arg("--take-over-from").arg(format!("{old}:{generation}"));
+    harness.child = Some(command.spawn().unwrap());
+    let new = harness.child.as_ref().unwrap().id() as u64;
     let deadline = Instant::now() + test_timeout(Duration::from_secs(30));
     while daemon.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "take-over {n}: the old owner did not exit");
         std::thread::sleep(Duration::from_millis(1));
     }
-    let _ = fs::remove_file(&harness.socket);
-    harness.child = Some(harness.daemon_command().spawn().unwrap());
-    let new = harness.child.as_ref().unwrap().id() as u64;
     (old, new)
 }
 
@@ -222,6 +245,7 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
     let printers = env_count("CMUX_TUI_HANDOFF_GAP_TERMINALS", 6).max(1);
     let mut harness = RecoveryHarness::start_unstarted("handoff-gap-path4");
     harness.shell_integration = false;
+    harness.stderr_path = Some(harness.dir.join("daemon.stderr"));
     harness.restart();
     let workspace = create_empty_workspace(&harness.socket, "gap-path4-workspace", "Gap path4");
     let mut terminals = Vec::with_capacity(printers);
@@ -311,7 +335,7 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
         "p50_ms": p50, "p95_ms": p95, "max_ms": max,
         "failed_requests": seen.failed, "lost_bytes": lost_bytes, "dup_bytes": dup_bytes,
         "lines_seen": seen.lines.len(), "first_line": lo, "last_line": hi,
-        "rewinds": seen.rewinds, "unrecovered": unrecovered,
+        "rewinds": seen.rewinds, "holes": seen.holes, "failures": seen.failures, "unrecovered": unrecovered,
         "gaps_ms": gaps, "all_running_ms": ready_ms,
     });
     println!("HANDOFF_GAP_PATH4 {result}");
@@ -320,6 +344,18 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("handoff-gap-path4.json"), serde_json::to_vec_pretty(&result).unwrap())
             .unwrap();
+        let _ = fs::copy(harness.dir.join("daemon.stderr"), dir.join("daemon.stderr"));
+        let mut stack = vec![harness.dir.clone()];
+        while let Some(at) = stack.pop() {
+            for entry in fs::read_dir(&at).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.file_name().is_some_and(|name| name == "startup-timings.jsonl") {
+                    let _ = fs::copy(&path, dir.join("startup-timings.jsonl"));
+                }
+            }
+        }
     }
     assert_eq!(unrecovered, 0, "a replacement left a terminal not running or the reader unheard");
 }

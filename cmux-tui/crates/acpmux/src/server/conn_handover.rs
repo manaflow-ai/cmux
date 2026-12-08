@@ -43,6 +43,19 @@ const LOOK: Duration = Duration::from_millis(2);
 const SERVING: u8 = 0;
 const PARKED: u8 = 1;
 const KEPT: u8 = 2;
+/// An initialized connection's reader parked: its state is being captured (`conn_capture.rs`).
+const CAPTURING: u8 = 3;
+/// Its state is captured and everything the client is owed is written: it may go.
+const CAPTURED: u8 = 4;
+/// Its connection loop took the capture up: the reader waits for the end of it.
+const BEGUN: u8 = 5;
+/// How long a reader of an initialized connection waits for its loop to take the capture up
+/// (a loop busy in a request may not for long): then it reads on, as it did before captures.
+const BEGIN_WITHIN: Duration = Duration::from_millis(100);
+
+/// The line the capture queues behind a connection's output: the writer that reaches it has
+/// written everything before it and writes nothing after (`write_lines`).
+pub(crate) const FENCE: &str = "\u{1}cst1-fence\n";
 
 /// One local connection, as the handover sees it.
 pub(crate) struct Movable {
@@ -60,6 +73,20 @@ pub(crate) struct Movable {
     state: AtomicU8,
     /// Sent to the next daemon: no write, no shutdown.
     moved: AtomicBool,
+    /// The stop may move connections that said `initialize` (the next daemon asked for them).
+    capture_ok: AtomicBool,
+    /// The connection sent a request a frame cannot carry.
+    tainted: AtomicBool,
+    /// The `initialize` params the connection sent, as the next daemon replays them.
+    hello: Mutex<Option<serde_json::Value>>,
+    /// The state frame captured for the next daemon.
+    captured: Mutex<Option<serde_json::Value>>,
+    /// The prompts it read, which a frame carries while they run (`prompt_carry.rs`).
+    pub(crate) prompts: super::prompt_carry::Held,
+    /// The reader parked an initialized connection: the connection loop captures it.
+    capture: tokio::sync::Notify,
+    /// The capture was refused: the reader reads on.
+    resume: tokio::sync::Notify,
 }
 
 static LIVE: Mutex<Option<HashMap<u64, Arc<Movable>>>> = Mutex::new(None);
@@ -91,6 +118,13 @@ pub(crate) fn watch(stream: &crate::local_stream::Stream) -> Option<Watched> {
         park: tokio::sync::Notify::new(),
         state: AtomicU8::new(SERVING),
         moved: AtomicBool::new(false),
+        capture_ok: AtomicBool::new(false),
+        tainted: AtomicBool::new(false),
+        hello: Mutex::new(None),
+        captured: Mutex::new(None),
+        prompts: Default::default(),
+        capture: tokio::sync::Notify::new(),
+        resume: tokio::sync::Notify::new(),
     });
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     LIVE.lock()
@@ -120,6 +154,15 @@ fn plain_request(line: &str) -> bool {
 
 impl Movable {
     /// The reader read `line` (None: one it does not give the server as a request).
+    /// A line the restore replays (`conn_capture::replay`): one that is not a plain request
+    /// makes the connection no longer plain. A plain one is not counted: its reply is the
+    /// replay's, which never reaches the client, so [`Self::settled`] would wait for it.
+    pub(crate) fn replayed(&self, line: &str) {
+        if !plain_request(line) {
+            self.plain.store(false, Ordering::SeqCst);
+        }
+    }
+
     pub(crate) fn saw(&self, line: Option<&str>) {
         if !self.plain.load(Ordering::Relaxed) {
             return;
@@ -140,21 +183,108 @@ impl Movable {
     /// only when the connection is plain and `between_lines` (it holds no byte read and not yet
     /// given to the server); otherwise it reads on as before.
     pub(crate) fn settle(&self, between_lines: bool) -> bool {
-        let parks = between_lines && self.plain.load(Ordering::SeqCst);
-        self.state.store(if parks { PARKED } else { KEPT }, Ordering::SeqCst);
+        let plain = self.plain.load(Ordering::SeqCst);
+        let parks = between_lines && (plain || self.asked_to_capture());
+        let state = match (parks, plain) {
+            (false, _) => KEPT,
+            (true, true) => PARKED,
+            (true, false) => CAPTURING,
+        };
+        self.state.store(state, Ordering::SeqCst);
+        if parks && !plain {
+            self.capture.notify_one();
+        }
         parks
+    }
+
+    pub(crate) fn taint(&self) {
+        self.tainted.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn tainted(&self) -> bool {
+        self.tainted.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn is_captured(&self) -> bool {
+        self.state.load(Ordering::SeqCst) == CAPTURED
+    }
+
+    fn asked_to_capture(&self) -> bool {
+        self.capture_ok.load(Ordering::SeqCst) && self.hello().is_some() && !self.tainted()
+    }
+
+    /// Whether the reader, parked, will not read again (a plain connection): the other kind
+    /// waits for [`Movable::resumed`], which a refused capture ends.
+    pub(crate) fn stays_parked(&self) -> bool {
+        self.state.load(Ordering::SeqCst) == PARKED
+    }
+
+    /// Waits for the capture to end. A loop that does not take it up within [`BEGIN_WITHIN`] loses
+    /// it: the connection reads on and ends as it did before captures.
+    pub(crate) async fn resumed(&self) {
+        let waited = tokio::time::timeout(BEGIN_WITHIN, self.resume.notified()).await;
+        if waited.is_err()
+            && self
+                .state
+                .compare_exchange(CAPTURING, KEPT, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        {
+            return;
+        }
+        self.resume.notified().await;
+    }
+
+    /// The connection loop takes the capture up; false when the reader gave it up meanwhile.
+    pub(crate) fn begin(&self) -> bool {
+        self.state.compare_exchange(CAPTURING, BEGUN, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+    }
+
+    /// The connection said `initialize` with `params` (the last one counts).
+    pub(crate) fn note_hello(&self, params: serde_json::Value) {
+        *self.hello.lock().unwrap_or_else(PoisonError::into_inner) = Some(params);
+    }
+
+    pub(crate) fn hello(&self) -> Option<serde_json::Value> {
+        self.hello.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Resolves once the reader parked this initialized connection.
+    pub(crate) async fn capture_asked(&self) {
+        self.capture.notified().await;
+    }
+
+    /// The state to send with the connection, queued before its fence.
+    pub(crate) fn keep_state(&self, frame: serde_json::Value) {
+        *self.captured.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
+    }
+
+    /// The capture is refused: the connection serves on and ends as before.
+    pub(crate) fn refuse(&self) {
+        self.state.store(KEPT, Ordering::SeqCst);
+        self.resume.notify_one();
+    }
+
+    /// The writer reached the fence: nothing of this connection is written from here.
+    pub(crate) fn fenced(&self) {
+        self.moved.store(true, Ordering::SeqCst);
+        self.state.store(CAPTURED, Ordering::SeqCst);
     }
 
     fn settled(&self) -> bool {
         match self.state.load(Ordering::SeqCst) {
             SERVING => false,
             PARKED => self.written.load(Ordering::SeqCst) >= self.forwarded.load(Ordering::SeqCst),
+            CAPTURING | BEGUN => false,
             _ => true,
         }
     }
 
     fn movable(&self) -> bool {
-        self.state.load(Ordering::SeqCst) == PARKED && self.settled()
+        match self.state.load(Ordering::SeqCst) {
+            PARKED => self.settled(),
+            CAPTURED => true,
+            _ => false,
+        }
     }
 }
 
@@ -163,16 +293,23 @@ pub(crate) struct Parked(Vec<Arc<Movable>>);
 
 /// Ask every plain connection's reader to park, so it reads nothing the next daemon should
 /// answer.
+///
+/// When the next daemon takes the state of a connection that said `initialize`
+/// (`conn_capture.rs`), those are asked too.
 pub(crate) fn park() -> Parked {
+    let initialized = crate::daemon::listener_handover::takes_initialized();
     let asked: Vec<Arc<Movable>> = LIVE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
         .flat_map(HashMap::values)
-        .filter(|m| m.plain.load(Ordering::SeqCst))
+        .filter(|m| {
+            m.plain.load(Ordering::SeqCst) || (initialized && m.hello().is_some() && !m.tainted())
+        })
         .cloned()
         .collect();
     for movable in &asked {
+        movable.capture_ok.store(initialized, Ordering::SeqCst);
         movable.park.notify_one();
     }
     Parked(asked)
@@ -183,7 +320,7 @@ pub(crate) fn park() -> Parked {
 #[cfg(unix)]
 pub(crate) async fn hand(
     parked: Parked,
-    mut send: impl FnMut(std::os::fd::BorrowedFd<'_>) -> std::io::Result<()>,
+    mut send: impl FnMut(std::os::fd::BorrowedFd<'_>, Option<serde_json::Value>) -> std::io::Result<()>,
 ) -> usize {
     let until = tokio::time::Instant::now() + SETTLE_WITHIN;
     while !parked.0.iter().all(|m| m.settled()) && tokio::time::Instant::now() < until {
@@ -196,7 +333,8 @@ pub(crate) async fn hand(
         // SAFETY: the reader parked ([`Movable::settle`]) and holds its read half for good, so
         // the descriptor is this connection's open socket for the whole call.
         let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(movable.fd) };
-        if let Err(e) = send(fd) {
+        let state = movable.captured.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Err(e) = send(fd, state) {
             movable.moved.store(false, Ordering::SeqCst);
             tracing::warn!("connection handover stopped after {sent}: {e}");
             break;
@@ -312,7 +450,7 @@ mod tests {
             assert!(watched.movable.settled());
             if moves {
                 let mut seen = 0;
-                let sent = hand(parked, |_| {
+                let sent = hand(parked, |_, _| {
                     seen += 1;
                     Ok(())
                 })

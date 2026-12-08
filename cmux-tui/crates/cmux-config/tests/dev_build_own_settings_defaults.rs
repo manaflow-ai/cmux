@@ -92,11 +92,11 @@ fn dev_build_own_settings_defaults_leave_other_builds_and_bad_values_alone() {
 
 #[test]
 fn a_build_default_cannot_change_the_personal_github_login_default() {
-    // On by default (cmux#66109); a build default `true` is not recorded as one, and only the person's file or an
-    // administrator's off changes it.
+    // Off by default (opt-in); a build default `true` is refused and not recorded as one,
+    // and only the person's own file can turn it on (or an administrator can force it off).
     let key = "cloud.useMyGitHubLogin";
     let defaults = BTreeMap::from([(key.to_owned(), json!(true))]);
     let schema = schema(&defaults);
-    assert_eq!(schema.row(key).expect("the login row").default, Some(json!(true)));
+    assert_eq!(schema.row(key).expect("the login row").default, Some(json!(false)));
     assert!(!schema.build_defaults().contains_key(key));
 }

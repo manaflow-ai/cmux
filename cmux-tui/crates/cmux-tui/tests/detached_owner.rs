@@ -270,6 +270,79 @@ fn ensure_refuses_the_owner_of_a_recreated_state_dir(round: usize) {
     assert!(error["message"].as_str().is_some_and(|m| m.contains("stop")), "{error}");
 }
 
+#[test]
+fn app_launcher_ensure_preserves_the_owner_of_an_intact_state_dir() {
+    let fixture = EnsureFixture::new("intact-app");
+    let first = fixture.run("ensure");
+    assert_eq!(first["status"], "started", "{first}");
+
+    let output = fixture
+        .command("ensure")
+        .env("CMUX_NEXT_CLOUD_LAUNCHER", "1")
+        .env_remove("CMUX_NEXT_CLOUD_RUNTIME")
+        .env("CMUX_TUI_STATE_DIR", fixture.dir.join("other-state"))
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success(), "the app replaced a live owner: {output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "server.different_state", "{error}");
+    let owner = fixture.run("status");
+    assert_eq!(owner["pid"], first["pid"], "{owner}");
+}
+
+/// The NEXT app launcher can recover when a connected client keeps the old
+/// owner alive after its state directory has gone.
+#[test]
+fn app_launcher_ensure_replaces_the_owner_of_a_recreated_state_dir() {
+    app_launcher_ensure_replaces_the_owner_of_lost_state(true);
+}
+
+#[test]
+fn app_launcher_ensure_replaces_the_owner_of_a_removed_other_state_dir() {
+    app_launcher_ensure_replaces_the_owner_of_lost_state(false);
+}
+
+fn app_launcher_ensure_replaces_the_owner_of_lost_state(recreate: bool) {
+    let fixture = EnsureFixture::new("lost-app");
+    let first = fixture.run("ensure");
+    assert_eq!(first["status"], "started", "{first}");
+    let first_pid = first["pid"].as_u64().expect("owner pid");
+    let mut client =
+        std::os::unix::net::UnixStream::connect(first["socket"].as_str().unwrap()).unwrap();
+    client.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    std::io::Write::write_all(&mut client, b"{\"id\":1,\"cmd\":\"identify\"}\n").unwrap();
+    let answered = std::io::BufRead::lines(std::io::BufReader::new(&client))
+        .map_while(Result::ok)
+        .any(|line| line.contains("\"id\":1"));
+    assert!(answered, "the first owner never answered identify");
+
+    let state = fixture.dir.join("state");
+    let deleted = fixture.dir.join("state-deleted");
+    fs::rename(&state, &deleted).unwrap();
+    let _ = fs::remove_dir_all(&deleted);
+
+    let requested_state = if recreate {
+        fs::create_dir_all(&state).unwrap();
+        state
+    } else {
+        fixture.dir.join("other-state")
+    };
+    let mut ensure = fixture.command("ensure");
+    // Only the launcher marker: no Cloud runtime, so no backend check runs.
+    ensure
+        .env("CMUX_NEXT_CLOUD_LAUNCHER", "1")
+        .env_remove("CMUX_NEXT_CLOUD_RUNTIME")
+        .env("CMUX_TUI_STATE_DIR", requested_state);
+    let second = parse_success("ensure", &ensure.output().unwrap());
+    drop(client);
+    assert_eq!(second["status"], "started", "{second}");
+    assert_ne!(second["pid"].as_u64(), Some(first_pid), "{second}");
+    // SAFETY: signal 0 only checks that the pid exists.
+    let first_alive = unsafe { libc::kill(first_pid as libc::pid_t, 0) } == 0;
+    assert!(!first_alive, "the owner of the deleted state dir {first_pid} still runs");
+}
+
 /// Holds the state root's session coordinator lock, so an owner that starts
 /// now blocks inside its session restore (it takes that lock to claim the
 /// session) until the hold ends: a restore as slow as the test needs, with

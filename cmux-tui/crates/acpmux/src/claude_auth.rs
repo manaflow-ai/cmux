@@ -32,6 +32,163 @@ const PROVIDER_KEYS: [(&str, &str); 3] = [
     ("CLAUDE_CODE_USE_VERTEX", "Google Vertex AI (CLAUDE_CODE_USE_VERTEX)"),
     ("CLAUDE_CODE_USE_FOUNDRY", "Microsoft Foundry (CLAUDE_CODE_USE_FOUNDRY)"),
 ];
+/// All credential/provider env key names checked against a harness profile (`session_status.rs`).
+pub(crate) const CREDENTIAL_KEY_NAMES: [&str; 6] = [
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    ino: u64,
+}
+
+impl FileStamp {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        let ino = std::os::unix::fs::MetadataExt::ino(meta);
+        #[cfg(not(unix))]
+        let ino = 0;
+        Self { modified: meta.modified().ok(), len: meta.len(), ino }
+    }
+}
+
+#[derive(Clone)]
+struct CachedSettingsFile {
+    complete: bool,
+    keys: Vec<&'static str>,
+    endpoint: Option<String>,
+    helpers: Vec<&'static str>,
+}
+
+#[derive(Clone, Copy)]
+struct CachedClaudeConfig {
+    parse_ok: bool,
+    is_object: bool,
+    has_primary_api_key: bool,
+}
+
+const SETTINGS_CACHE_CAP: usize = 64;
+const CLAUDE_CONFIG_CACHE_CAP: usize = 16;
+
+static SETTINGS_CACHE: std::sync::LazyLock<
+    Mutex<HashMap<PathBuf, (FileStamp, CachedSettingsFile)>>,
+> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+static CLAUDE_CONFIG_CACHE: std::sync::LazyLock<
+    Mutex<HashMap<PathBuf, (FileStamp, CachedClaudeConfig)>>,
+> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn read_settings_file_cached(file: &Path) -> Result<CachedSettingsFile, std::io::ErrorKind> {
+    let meta = std::fs::metadata(file).map_err(|e| e.kind())?;
+    let stamp = FileStamp::of(&meta);
+    if let Some(hit) = SETTINGS_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(file)
+        .filter(|(s, _)| *s == stamp)
+        .map(|(_, v)| v.clone())
+    {
+        return Ok(hit);
+    }
+    let bytes = std::fs::read(file).map_err(|e| e.kind())?;
+    let parsed = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(json) => {
+            let mut complete = true;
+            if !json.is_object() || json.get("env").is_some_and(|value| !value.is_object()) {
+                complete = false;
+            }
+            let mut keys = Vec::new();
+            let mut endpoint = None;
+            if let Some(senv) = json.get("env").and_then(|e| e.as_object()) {
+                let has = |k: &str| {
+                    senv.get(k).is_some_and(|v| {
+                        // Provider switches select a credential source only when enabled,
+                        // with the same semantics as the process environment above.
+                        if PROVIDER_KEYS.iter().any(|(key, _)| *key == k) {
+                            return match v {
+                                serde_json::Value::String(value) => truthy(Some(value)),
+                                serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+                                    truthy(Some(&v.to_string()))
+                                }
+                                _ => false,
+                            };
+                        }
+                        v.as_str().is_some_and(|s| !s.is_empty()) || v.is_boolean() || v.is_number()
+                    })
+                };
+                for (key, _) in PROVIDER_KEYS.iter().chain(TOKEN_KEYS.iter()) {
+                    if has(key) {
+                        keys.push(*key);
+                    }
+                }
+                if let Some(url) =
+                    senv.get(BASE_URL).and_then(|v| v.as_str()).filter(|v| !v.is_empty())
+                {
+                    endpoint = Some(endpoint_host(url));
+                }
+            }
+            let mut helpers = Vec::new();
+            for helper in ["apiKeyHelper", "awsCredentialExport", "awsAuthRefresh"] {
+                if json.get(helper).and_then(|v| v.as_str()).is_some_and(|v| !v.is_empty()) {
+                    helpers.push(helper);
+                }
+            }
+            CachedSettingsFile { complete, keys, endpoint, helpers }
+        }
+        Err(_) => CachedSettingsFile {
+            complete: false,
+            keys: Vec::new(),
+            endpoint: None,
+            helpers: Vec::new(),
+        },
+    };
+    let mut cache = SETTINGS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= SETTINGS_CACHE_CAP && !cache.contains_key(file) {
+        cache.clear();
+    }
+    cache.insert(file.to_path_buf(), (stamp, parsed.clone()));
+    Ok(parsed)
+}
+
+fn read_claude_config_cached(config: &Path) -> Result<CachedClaudeConfig, std::io::ErrorKind> {
+    let meta = std::fs::metadata(config).map_err(|e| e.kind())?;
+    let stamp = FileStamp::of(&meta);
+    if let Some(hit) = CLAUDE_CONFIG_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(config)
+        .filter(|(s, _)| *s == stamp)
+        .map(|(_, v)| *v)
+    {
+        return Ok(hit);
+    }
+    let bytes = std::fs::read(config).map_err(|e| e.kind())?;
+    let parsed = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(json) => CachedClaudeConfig {
+            parse_ok: true,
+            is_object: json.is_object(),
+            has_primary_api_key: json
+                .get("primaryApiKey")
+                .and_then(|key| key.as_str())
+                .is_some_and(|key| !key.is_empty()),
+        },
+        Err(_) => {
+            CachedClaudeConfig { parse_ok: false, is_object: false, has_primary_api_key: false }
+        }
+    };
+    let mut cache = CLAUDE_CONFIG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= CLAUDE_CONFIG_CACHE_CAP && !cache.contains_key(config) {
+        cache.clear();
+    }
+    cache.insert(config.to_path_buf(), (stamp, parsed));
+    Ok(parsed)
+}
 const BASE_URL: &str = "ANTHROPIC_BASE_URL";
 /// The spawn-env keys remembered per agent (values of token keys are not).
 /// Claude's custom headers, where a joined launch carries the machine credential's placeholder.
@@ -157,56 +314,31 @@ fn find_sources(env: &BTreeMap<String, String>, cwd: Option<&Path>) -> Found {
         }
     }
     for file in settings {
-        let bytes = match std::fs::read(&file) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                if error.kind() != std::io::ErrorKind::NotFound {
+        let parsed = match read_settings_file_cached(&file) {
+            Ok(parsed) => parsed,
+            Err(kind) => {
+                if kind != std::io::ErrorKind::NotFound {
                     found.credential_sources_complete = false;
                 }
                 continue;
             }
         };
-        let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            found.credential_sources_complete = false;
-            continue;
-        };
-        if !json.is_object() || json.get("env").is_some_and(|value| !value.is_object()) {
+        if !parsed.complete {
             found.credential_sources_complete = false;
         }
         let at = tilde(&file);
-        if let Some(senv) = json.get("env").and_then(|e| e.as_object()) {
-            let has = |k: &str| {
-                senv.get(k).is_some_and(|v| {
-                    // Provider switches select a credential source only when enabled,
-                    // with the same semantics as the process environment above.
-                    if PROVIDER_KEYS.iter().any(|(key, _)| *key == k) {
-                        return match v {
-                            serde_json::Value::String(value) => truthy(Some(value)),
-                            serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
-                                truthy(Some(&v.to_string()))
-                            }
-                            _ => false,
-                        };
-                    }
-                    v.as_str().is_some_and(|s| !s.is_empty()) || v.is_boolean() || v.is_number()
-                })
-            };
-            for (key, _) in PROVIDER_KEYS.iter().chain(TOKEN_KEYS.iter()) {
-                if has(key) && !found.env_keys.iter().any(|k| k == key) {
-                    found.sources.push(format!("{key} in {at}"));
-                }
-            }
-            if found.endpoint.is_none()
-                && let Some(url) =
-                    senv.get(BASE_URL).and_then(|v| v.as_str()).filter(|v| !v.is_empty())
-            {
-                found.endpoint = Some(endpoint_host(url));
+        for key in parsed.keys {
+            if !found.env_keys.iter().any(|k| k == key) {
+                found.sources.push(format!("{key} in {at}"));
             }
         }
-        for helper in ["apiKeyHelper", "awsCredentialExport", "awsAuthRefresh"] {
-            if json.get(helper).and_then(|v| v.as_str()).is_some_and(|v| !v.is_empty()) {
-                found.sources.push(format!("{helper} in {at}"));
-            }
+        if found.endpoint.is_none()
+            && let Some(endpoint) = parsed.endpoint
+        {
+            found.endpoint = Some(endpoint);
+        }
+        for helper in parsed.helpers {
+            found.sources.push(format!("{helper} in {at}"));
         }
     }
     // An API key `/login` saved: `<CLAUDE_CONFIG_DIR>/.claude.json`, else ~/.claude.json.
@@ -214,24 +346,21 @@ fn find_sources(env: &BTreeMap<String, String>, cwd: Option<&Path>) -> Found {
         Some(dir) => PathBuf::from(dir).join(".claude.json"),
         None => user_home.join(".claude.json"),
     };
-    match std::fs::read(&config) {
-        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
-            Ok(json) => {
-                if json
-                    .get("primaryApiKey")
-                    .and_then(|key| key.as_str())
-                    .is_some_and(|key| !key.is_empty())
-                {
+    match read_claude_config_cached(&config) {
+        Ok(parsed) => {
+            if !parsed.parse_ok {
+                found.credential_sources_complete = false;
+            } else {
+                if parsed.has_primary_api_key {
                     found.sources.push(format!("the API key saved in {}", tilde(&config)));
                 }
-                if !json.is_object() {
+                if !parsed.is_object {
                     found.credential_sources_complete = false;
                 }
             }
-            Err(_) => found.credential_sources_complete = false,
-        },
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            found.credential_sources_complete = false
+        }
+        Err(kind) if kind != std::io::ErrorKind::NotFound => {
+            found.credential_sources_complete = false;
         }
         Err(_) => {}
     }

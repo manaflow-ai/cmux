@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudIncluded.noteSharedMoreLong" : {
+      "comment" : "Tooltip of the short note beside an included model in the Cloud model picker for a person in shared-data mode; {times} is how many times more included usage that mode gives.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プランに含まれます · データ共有モード · 利用量{times}倍"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included with your plan · shared-data mode · {times}× more included usage"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

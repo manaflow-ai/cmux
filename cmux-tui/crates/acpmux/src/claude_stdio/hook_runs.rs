@@ -129,6 +129,6 @@ fn clipped(text: &str) -> Value {
     if text.len() <= MAX_TEXT_BYTES {
         return json!({"text": text});
     }
-    let head = &text[..text.floor_char_boundary(MAX_TEXT_BYTES)];
+    let head = text.get(..text.floor_char_boundary(MAX_TEXT_BYTES)).unwrap_or_default();
     json!({"text": head, "fullBytes": text.len()})
 }

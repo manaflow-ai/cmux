@@ -372,18 +372,9 @@ impl Mux {
         )
     }
 
-    fn commit_tab_drag(
-        self: &Arc<Self>,
-        actor: &Actor,
-        surface: SurfaceId,
-        destination: TabDragDestination,
-        transaction: Option<String>,
-    ) -> anyhow::Result<TabDragOutcome> {
-        self.commit_tab_drag_guarded(actor, surface, destination, transaction, None)
-    }
-
-    /// [`Self::commit_tab_drag`], refused (before anything changes) unless
-    /// `guard`'s pane holds exactly its tabs when the commit runs.
+    /// [`Self::commit_tab_drag_keyed`] under a daemon-minted pane id, refused (before anything
+    /// changes) unless `guard`'s pane holds exactly its tabs when the commit runs.
+    #[cfg(test)]
     fn commit_tab_drag_guarded(
         self: &Arc<Self>,
         actor: &Actor,

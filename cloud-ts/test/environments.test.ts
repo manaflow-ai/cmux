@@ -78,9 +78,11 @@ test("creating an environment builds it: clone, setup with its env, snapshot; th
   envId = r.body.environment.id;
   expect(r.body.environment).toMatchObject({ name: "service", status: "building", envKeys: ["FLAVOR"], hasGitToken: true, snapshot: null });
   expect(r.body.environment.build).toMatchObject({ status: "queued", reason: "create" });
-  // Values of env vars and the git token never come back.
+  // Values of env vars and the git token never come back, and gitToken is NEVER persisted in plain SQLite.
   expect(JSON.stringify(r.body)).not.toContain("vanilla");
   expect(JSON.stringify(r.body)).not.toContain("tok-not-returned");
+  const rawRows = app.control.ctx.sql.all<{ json: string }>("SELECT json FROM env_environments");
+  expect(rawRows.map((x) => x.json).join("\n")).not.toContain("tok-not-returned");
 
   const e = await ready(envId);
   firstBuild = e.build!.id;
@@ -130,7 +132,7 @@ test("a thread that names the environment boots from the snapshot: repo and deps
   expect(machineOf(u.machineId).environmentId).toBe(envId);
 });
 
-test("cd keeps the environment's env; the session env carries its vars and the git token", async () => {
+test("cd keeps the environment's env without leaking GIT_TOKEN into session env", async () => {
   const t = await startThread(app, { environmentId: envId });
   // The echo agent has no view of its env, so check what the control plane hands to a moved session.
   const other = makeRepo(join(root, "src"), "acme", "library");
@@ -145,7 +147,8 @@ test("cd keeps the environment's env; the session env carries its vars and the g
     expect(r.status).toBe(200);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.cwd).toBe(r.body.checkout.cwd);
-    expect(sent[0]!.env).toEqual({ FLAVOR: "vanilla", GIT_TOKEN: "tok-not-returned" });
+    expect(sent[0]!.env).toEqual({ FLAVOR: "vanilla" });
+    expect(sent[0]!.env?.GIT_TOKEN).toBeUndefined();
   } finally {
     (app.control.ctx as { sendToMachine: typeof real }).sendToMachine = real;
   }

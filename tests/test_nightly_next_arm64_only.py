@@ -34,33 +34,32 @@ def step(name):
 
 failures = []
 
-# decide: one variant and one feed on nightly-next, three and four elsewhere.
+# decide: one variant (arm64) and one feed (appcast-arm64.xml) on every nightly.yml track
+# (nightly-next, main nightly, and rc); Intel and universal ship from release.yml.
 decide = TEXT[TEXT.index("  decide:\n"):TEXT.index("\n  promote-nightly-next:\n")]
 variants = re.search(r"const variants = (.+);", decide)
-if not variants or "track !== 'rc'" not in variants.group(1) or "['arm64', 'x86_64', 'universal']" not in variants.group(1):
-    failures.append("decide must build only ['arm64'] on the nightly-next track and keep three variants elsewhere")
+if not variants or variants.group(1).strip() != "['arm64']":
+    failures.append("decide must build only ['arm64'] across nightly.yml tracks")
 if "core.setOutput('feeds'" not in decide or "feeds: ${{ steps.decide.outputs.feeds }}" not in TEXT:
     failures.append("decide must output the feeds this track publishes")
 if decide.index("const track =") > decide.index("const variants ="):
     failures.append("decide must choose the variants after it knows the track")
 
-# publish: every feed list comes from decide, so NIGHTLY and nightly-next never touch the
-# x86_64, universal or legacy feeds and main's list is unchanged.
+# publish: every feed list comes from decide, so NIGHTLY, nightly-next and RC never touch the
+# x86_64, universal or legacy feeds.
 for name in ("Guard nightly-next publication", "Upload nightly-next appcasts to R2", "Upload nightly appcasts to R2"):
     body = step(name)
     if "appcast-x86_64.xml" in body or "$NIGHTLY_FEEDS" not in body:
         failures.append(f"{name!r} must loop over $NIGHTLY_FEEDS, not a fixed list")
 publish = step("Publish nightly release assets")
-if "nightly-next" not in publish or "x86_64" not in publish:
-    failures.append("'Publish nightly release assets' must publish only arm64 on nightly-next and all variants elsewhere")
+if "variants=(arm64)" not in publish or "x86_64" in publish:
+    failures.append("'Publish nightly release assets' must publish only arm64")
 assemble = step("Assemble legacy nightly names")
-# The step runs scripts/ci/nightly-steps/publish-assemble-legacy-names.sh; since #56983 every track but rc
-# (nightly-next with it) builds arm64 only and skips the universal legacy names.
 assemble_script = (Path(__file__).resolve().parents[1] / "scripts/ci/nightly-steps/publish-assemble-legacy-names.sh")
 if "publish-assemble-legacy-names.sh" in assemble:
     assemble += assemble_script.read_text()
-if "nightly-next" not in assemble and 'if [ "$NIGHTLY_TRACK" != rc ]; then' not in assemble:
-    failures.append("'Assemble legacy nightly names' must skip the universal legacy names on nightly-next")
+if "appcast-arm64.xml" not in assemble or "universal variant DMG missing" in assemble:
+    failures.append("'Assemble legacy nightly names' must verify arm64 only and skip universal legacy names")
 notes = step("Prepare nightly release notes and appcast summaries")
 if "--feeds" not in notes or "$NIGHTLY_FEEDS" not in notes:
     failures.append("the release notes step must pass --feeds $NIGHTLY_FEEDS")
@@ -224,7 +223,7 @@ def compile_commands(outputs):
 # paid for both Swift whole-module compiles and universal embedded helpers.
 # Execute its commands with recorders so this catches the actual requested
 # architectures without building on a developer Mac.
-for ref, fast in (("nightly-next", False), ("main", False), ("rc/v1.2.3", False), ("main", True)):
+for ref, fast in (("nightly-next", False), ("main", False), ("rc/v2.0.0", False), ("main", True)):
     outputs = run_decide(event="workflow_dispatch", ref=f"refs/heads/{ref}",
                          extra_env={**NEXT_ENV, "FAST_BUILD": str(fast).lower()})["outputs"]
     arm64_only = json.loads(outputs["variants"]) == ["arm64"]

@@ -1,9 +1,9 @@
 import {
   isHostRefusal,
-  optionFailedText,
   startCancelled,
   switchFailedText,
   startErrorMessage,
+  optionFailedText,
 } from "./transportErrors";
 import { logStartFailure, startFailureCause, startFailureCode, isConnectionLoss } from "./startFailure";
 import type { ComposerAttachment } from "./attachments";
@@ -11,8 +11,8 @@ import { agentName } from "./agents";
 import { isDefaultChoice } from "./defaultChoice";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
 import { lastModel } from "./lastPick";
-import { harnessFamilyMenu } from "./harnessModes";
-import { heldOptionPick, isEffortOption } from "./heldOptions";
+import { harnessModeRows } from "./harnessAccess";
+import { heldOptionPick, isEffortOption, isFastModeOption, ULTRACODE } from "./heldOptions";
 import { isTrustRefusal } from "./trustRefusal";
 // Outside render: the store reads the pane language when building a string.
 import { translate as t } from "./i18n";
@@ -436,6 +436,9 @@ export class HarnessSwitch {
       /// The new chat's mode, held like `pickMode`'s but with its gesture ticket taken before the start goes out:
       /// a ticket asked for after `session/new` found the gesture already spent, and the mode was refused.
       mode?: string;
+      /// The mode last picked for `harness` in this bucket (newChatMode.ts): restored when switching from
+      /// another harness if this pane has no mode recorded for `harness` yet; ignored on a same-harness new chat.
+      rememberedMode?: string;
     } = {},
   ): Promise<string | undefined> {
     const previous = this.intent;
@@ -478,7 +481,7 @@ export class HarnessSwitch {
     if (leftHarness && leftMode) this.modes.set(leftHarness, leftMode);
     // Only a switch back from another harness restores a mode: a new chat on the shown harness
     // starts on acpmux's start mode (agent-pane-start-mode-chip).
-    const back = leftHarness === harness ? undefined : this.modes.get(harness);
+    const back = leftHarness === harness ? undefined : (this.modes.get(harness) ?? options.rememberedMode);
     const intent: Intent = {
       id: ++this.generation,
       harness,
@@ -1016,8 +1019,17 @@ export class HarnessSwitch {
         ? heldOptionPick(configId, value, offered, { anyEffortLevel: switchesModel })
         : { configId, value };
       if (!pick) continue;
-      const current = offered?.find((option) => option.id === pick.configId)?.currentValue ?? undefined;
-      if (!switchesModel && current === pick.value) continue;
+      // Claude Code reports a chat on Ultracode as its effort at Extra High with its Ultracode switch on,
+      // never as effort "ultracode": a held Ultracode is checked and drawn by that switch, so one already
+      // on is not sent again and the drawn pick settles once the switch reports on.
+      const ultracodeWasOn =
+        isEffortOption({ id: pick.configId }) &&
+        pick.value !== ULTRACODE &&
+        offered?.find((option) => option.id === ULTRACODE)?.currentValue === "on";
+      const switchId = pick.value === ULTRACODE && offered?.some((option) => option.id === ULTRACODE) ? ULTRACODE : undefined;
+      const drawn = switchId ? { configId: ULTRACODE, value: "on" } : pick;
+      const current = offered?.find((option) => option.id === drawn.configId)?.currentValue ?? undefined;
+      if (!switchesModel && !ultracodeWasOn && current === drawn.value) continue;
       // The ticket is bound to this config pick. `heldOptionPick` may rename an effort or Fast option
       // to the opened harness's id; the native relay accepts those aliases.
       applied.push(
@@ -1025,11 +1037,13 @@ export class HarnessSwitch {
           .then((t) => port.setConfig(pick.configId, pick.value, t))
           .then(
             () => {
-              settled.options.push({
-                configId: pick.configId,
-                ...(current !== undefined && { from: current }),
-                value: pick.value,
-              });
+              if (current !== drawn.value)
+                settled.options.push({
+                  configId: drawn.configId,
+                  ...(current !== undefined && { from: current }),
+                  value: drawn.value,
+                });
+              if (ultracodeWasOn) settled.options.push({ configId: ULTRACODE, from: "on", value: "off" });
             },
             pickRefused(pick.configId, pick.value),
           ),
@@ -1359,17 +1373,26 @@ export function applySwitch(
     });
   const entry = catalog.find((candidate) => candidate.id === intent.harness);
   // A held mode with no modes to name it (first chat on this page, session not attached) is named
-  // from the harness family's menu, so the access chip survives into the chat's first frames.
-  const familyMenu = !modes && config.mode ? harnessFamilyMenu(entry?.family, intent.harness) : undefined;
-  const heldModes = familyMenu && {
-    availableModes: familyMenu.rows.map(({ id, name, description }) => ({ id, name, description })),
-  };
+  // from the harness's own mode rows (harnessAccess.ts: reported modes or family menu), so the
+  // access chip survives into the chat's first frames for every harness, not only Claude and Codex.
+  const heldRows =
+    !modes && config.mode ? harnessModeRows(intent.harness, catalog, profiles, [config.mode]).listed : [];
+  const heldModes =
+    heldRows.length > 0
+      ? {
+          availableModes: heldRows.map(({ id, name, description }) => ({
+            id,
+            name: name || id,
+            ...(description ? { description } : {}),
+          })),
+        }
+      : undefined;
   const reported = live?.configOptions ?? profile?.configOptions;
   // A held effort with no effort option is drawn on one built from the picked model's catalog
   // levels, so the chip keeps the picked level, not acpmux's start level.
   const heldEffort = Object.entries(config.options).find(([id]) => isEffortOption({ id }));
   const levels = entry?.models.find((choice) => choice.id === predicted)?.efforts ?? [];
-  const configOptions =
+  const withEffort =
     heldEffort && levels.length > 1 && !reported?.some(isEffortOption)
       ? [
           ...(reported ?? []),
@@ -1381,12 +1404,47 @@ export function applySwitch(
           },
         ]
       : reported;
+  // A held Fast with no Fast option (a harness whose last session this page did not see) is drawn on
+  // one too: the chip and menu show it held, not the start's off (2026-12-06: a typed Fast on a New
+  // Tab showed off after a reopen).
+  const heldFast = Object.entries(config.options).find(([id]) => isFastModeOption({ id }));
+  const withFast =
+    heldFast && !withEffort?.some(isFastModeOption)
+      ? [
+          ...(withEffort ?? []),
+          {
+            id: heldFast[0],
+            category: "model_config",
+            currentValue: heldFast[1],
+            options: [{ value: "off" }, ...(heldFast[1] === "off" ? [{ value: "on" }] : [{ value: heldFast[1] }])],
+          },
+        ]
+      : withEffort;
+  // A held Ultracode (only Claude Code's picks name it) is drawn as Claude Code's session reports it:
+  // Extra High, with its Ultracode switch on, which a harness whose last session this page did not
+  // see gets here (2026-12-06: "opus ultracode" on a New Tab checked no level).
+  const heldUltracode = heldEffort?.[1] === ULTRACODE;
+  const configOptions =
+    heldUltracode && !withFast?.some((option) => option.id === ULTRACODE)
+      ? [
+          ...(withFast ?? []),
+          { id: ULTRACODE, category: "model_config", currentValue: "on", options: [{ value: "off" }, { value: "on" }] },
+        ]
+      : withFast;
   const held = { ...config.options };
   for (const [configId, value] of Object.entries(config.options)) {
     // A session lists its model's levels; a held effort is one the composer offered for the picked model.
     const pick = heldOptionPick(configId, value, configOptions ?? [], { anyEffortLevel: true });
     if (pick && !(pick.configId in held)) held[pick.configId] = pick.value;
+    if (heldUltracode && configId === heldEffort?.[0]) {
+      held[configId] = "xhigh";
+      if (pick) held[pick.configId] = "xhigh";
+    }
   }
+  // A held level other than Ultracode turns the switch the last session reported off: the start sends
+  // that level, which leaves Ultracode (Claude Code's effort select takes one or the other).
+  if (heldUltracode) held[ULTRACODE] = "on";
+  else if (heldEffort && configOptions?.some((option) => option.id === ULTRACODE)) held[ULTRACODE] = "off";
   const shownModes = modes ?? heldModes;
   const summary: Summary = {
     ...(live ?? { sessionId: "", turnCount: 0, cwd: raw.summary?.cwd ?? intent.cwd }),

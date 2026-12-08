@@ -18,4 +18,12 @@ nonisolated struct BrowserMoreMenuStrings {
 
     /// Show Browser History in the More menu.
     static var history: String { ProfileMenuSpec.text("menu.profile.history", "History") }
+
+    /// Bookmark Manager in the More menu.
+    static var bookmarks: String { ProfileMenuSpec.text("menu.profile.bookmarks", "Bookmarks") }
+
+    /// Toggle Developer Tools in the More menu.
+    static var developerTools: String {
+        String(localized: "menu.browserMore.developerTools", defaultValue: "Developer Tools", bundle: .localizedModule)
+    }
 }
