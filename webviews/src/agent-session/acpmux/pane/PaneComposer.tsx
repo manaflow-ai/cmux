@@ -29,7 +29,7 @@ import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import { writePersistedDraft } from "../composerDraft";
 import { Composer, type ComposerHandle, type ComposerRelay, type ComposerWake } from "../Composer";
 import type { BrowseRequest } from "../browseProject";
-import { restoreComposerDraft } from "../composerRestore";
+import { restoreComposerDraft, restoreComposerPrompts } from "../composerRestore";
 import { openPicker } from "../pickerOpeners";
 import { startRefusalRoute } from "../startRefusal";
 import { paneKnowsNewChat } from "../locationRow";
@@ -52,7 +52,6 @@ import { cloudStartFolder, cloudPickExtras } from "../cloudRun";
 import { cloneRepository } from "../startFolderModel";
 import { settingsLink } from "../links";
 import type { CloudV2TurnRefusal } from "../cloudV2StartRefused";
-import { repickCloudChat, type RepickMachine } from "../cloudRepick";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { HarnessHealthNotice } from "../HarnessHealthNotice";
 import { Notice } from "../NoticeSlot";
@@ -235,8 +234,6 @@ export type PaneComposerDeps = {
   /// A started chat's Local, Cloud, Auto chips (undefined in the floating chat or before a session): one element per
   /// chat and toast sink, so unchanged pane renders pass the same one.
   placeControl: React.ReactNode | undefined;
-  /// New Tab page's Hybrid control (hybrid/newTabHybrid.ts), before a chat exists; undefined with AutoCloud off.
-  newTabPlaceControl?: React.ReactNode;
   worktreeCreatingHere: boolean;
   /// The prompt the chat shows with its clone step (LocalCloneStart): the line above the composer would say it twice.
   heldGitHubDraft: HeldCloneDraft | undefined;
@@ -491,7 +488,6 @@ export function drawPaneComposer({
   switchStillTrying,
   composerHandle,
   placeControl,
-  newTabPlaceControl,
   healthStale,
   connectMachine,
   chooseWorkspaceFolder,
@@ -1702,6 +1698,39 @@ export function drawPaneComposer({
               if (removed) restoreComposerDraft(composerHandle, heldBack, text, attachments);
               return removed;
             }}
+            onQueuePullAll={async (items) => {
+              const pullSession = snapshot.sessionId;
+              const outcomes = await Promise.all(
+                items.map(async ({ id, text, attachments }) => {
+                  const own = trustHeld.get(id);
+                  if (own) {
+                    trustHeld.remove(id);
+                    return { removed: true as const, text: own.text, attachments: own.attachments };
+                  }
+                  if (startingSends.owns(id)) {
+                    const row = startingSends.rows.find((each) => each.id === id);
+                    return startingSends.remove(id)
+                      ? {
+                          removed: true as const,
+                          text: row?.text ?? text,
+                          attachments: row?.attachments ?? attachments,
+                        }
+                      : { removed: false as const };
+                  }
+                  try {
+                    const removed = await removeQueued(id);
+                    return removed ? { removed: true as const, text, attachments } : { removed: false as const };
+                  } catch {
+                    return { removed: false as const };
+                  }
+                }),
+              );
+              const pulled = outcomes.filter((outcome) => outcome.removed);
+              if (pulled.length > 0 && sessionIdRef.current === pullSession) {
+                restoreComposerPrompts(composerHandle, heldBack, pulled);
+              }
+              return outcomes.map((outcome) => outcome.removed);
+            }}
             onQueueChange={(promptId, edit) => {
               // An edit adding `@computer-use` while Computer Use is not ready is refused like a send: the
               // queued prompt keeps its old text and the editor keeps the edit (CMUX-682). The typed refusal
@@ -1791,11 +1820,6 @@ export function drawPaneComposer({
               rememberNewChatPlace(computer === "local" ? { kind: "local" } : { kind: "machine", peer: computer });
               void callNative("chat.new", computer === "local" ? {} : { peer: computer }).catch(() => undefined);
             }}
-            // A Cloud chat whose first send has not run: picking another Cloud machine moves it there and
-            // resends its first prompt (cloudRepick.ts), not a new empty chat.
-            {...(snapshot.summary?.hostKind === "cloud" && !quick
-              ? { onRepick: (machine: RepickMachine) => repickCloudChat(callNative, machine) }
-              : {})}
             // A Cloud or SSH chat's worktree is made on its machine, beside its repository there
             // (cmuxterm-hq#7856: whatever works on a local chat works on a Cloud chat).
             onNewWorktree={freshChat && !quick ? startInWorktree : undefined}
@@ -1821,7 +1845,6 @@ export function drawPaneComposer({
             // Built once per chat by the pane (App.tsx `placeControl`): an inline element was a new prop each
             // render, redrawing the composer on every streamed chunk while keys waited.
             {...(placeControl ? { placeControl } : {})}
-            {...(newTabPlaceControl ? { newTabPlaceControl } : {})}
             // The floating chat has no tab to move.
             {...(quick
               ? {}

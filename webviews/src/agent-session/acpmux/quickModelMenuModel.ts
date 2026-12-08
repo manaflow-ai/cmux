@@ -155,8 +155,13 @@ export type QuickModel = {
   /// The provider the row lands, named at its trailing edge (a harness that routes to several).
   provider?: string;
   /// Where a search lists the row's family: 0 (unset) its harness is set up here, 1 a pick sets it
-  /// up first (installs or signs it in), 2 that harness lists the feed's models until it runs.
+  /// up first (installs or signs it in) or it is legacy Gemini CLI beside a working Antigravity, 2 that
+  /// harness lists the feed's models until it runs.
   rank?: number;
+  /// Where a search lists the row's family among those of one `rank` (modelSearch.ts `searchTier`, 0
+  /// first): a harness the query names, then one whose catalog lists the level, mode and Fast the query
+  /// named. A family's place is its best row's.
+  tier?: number;
   /// A search row's match strength (modelRank.ts `matchStrength`, 0 strongest): a family's
   /// matches list stronger ones first, then each line's higher versions.
   match?: number;
@@ -248,6 +253,10 @@ const tabOfAgent = (id: string | undefined) => {
   const agent = agentKey(id);
   return agent && Object.hasOwn(TAB_OF_AGENT, agent) ? TAB_OF_AGENT[agent] : undefined;
 };
+
+/// Whether harness `id` is an Antigravity route: a route of the Gemini tab other than legacy Gemini CLI
+/// (`gemini`), the route the tab prefers (`leadRoute`).
+export const isAntigravityRoute = (id: string): boolean => id !== "gemini" && tabOfAgent(id) === GEMINI_TAB;
 
 /// One tab of the symbols row: a model family and its routes (transports, logins, launch setups),
 /// never a tab per route.
@@ -448,9 +457,11 @@ export function searchGroups(
       group.rows.push(row);
     } else if (row.family === group.lead && group.rows[at]!.family !== group.lead) group.rows[at] = row;
   }
-  // A family whose harness a pick must set up first comes after the ready ones (QuickModel `rank`),
-  // each in rail order.
-  const rank = (group: QuickSearchGroup) => Math.min(...group.rows.map((row) => row.rank ?? 0));
+  // A family whose harness a pick must set up first comes after the ready ones (QuickModel `rank`);
+  // among those, a family the query names or whose catalog lists what it named first (`tier`), each
+  // in rail order.
+  const rank = (group: QuickSearchGroup) =>
+    Math.min(...group.rows.map((row) => row.rank ?? 0)) * 32 + Math.min(...group.rows.map((row) => row.tier ?? 0));
   return [...groups.values()]
     .filter((group) => group.rows.length > 0)
     .map(({ id, name, rows }) => {

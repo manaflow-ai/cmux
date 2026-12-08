@@ -17,7 +17,7 @@ extension ConversationViewController {
               let indexPath = collectionView.indexPathForItem(at: point),
               let cell = collectionView.cellForItem(at: indexPath) as? MessageCell,
               let model = cell.model,
-              let balloon = cell.cellLayout.map({ $0.bubbleFrame ?? $0.linkCardFrame ?? $0.imageFrames.first ?? $0.contentFrame }) else { return nil }
+              let balloon = cell.cellLayout.map({ $0.balloonsFrame.isNull ? $0.contentFrame : $0.balloonsFrame }) else { return nil }
         let area = ConversationReplyMotion.swipeArea(bubble: balloon, isOutgoing: model.isOutgoing)
         return area.contains(cell.convert(point, from: collectionView)) ? cell : nil
     }

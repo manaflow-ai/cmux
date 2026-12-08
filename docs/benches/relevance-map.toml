@@ -509,6 +509,17 @@ run = ["cd webviews && bun bench/model-picker-search.bench.ts"]
 budget_s = 20.0
 
 [[area]]
+name = "Shared list search"
+paths = ["webviews/src/search", "webviews/bench/search-engine.bench.ts"]
+situations = ["main-thread"]
+benches = ["search-engine"]
+tests = ["cd webviews && bun test src/agent-session/acpmux/modelSearch.test.ts"]
+budget = "per keystroke p50 ≤ the plain includes filter on the same host at 10,000 and 100,000 items"
+# CMUX-2092: the one list search every webview list uses (src/search/engine.ts); fails open on a loaded host.
+run = ["cd webviews && bun bench/search-engine.bench.ts"]
+budget_s = 30.0
+
+[[area]]
 name = "cmux-next scripts and their tests"
 paths = ["scripts/cmux-next"]
 tests = ["python3 -I scripts/cmux-next/tests/run-script-tests.py", "python3 tests/test_cmux_next_checks_workflow.py"]
@@ -6450,6 +6461,11 @@ tests = ["bash scripts/ci/run-webviews-tests.sh src/pages"]
 name = "web:protocol"
 paths = ["webviews/src/protocol/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/protocol"]
+
+[[unit]]
+name = "web:search"
+paths = ["webviews/src/search/**"]
+tests = ["bash scripts/ci/run-webviews-tests.sh src/search"]
 
 [[unit]]
 name = "web:shiki-packed"

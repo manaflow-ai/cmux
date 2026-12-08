@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextHomeModel
 import MessagesLabHome
 
@@ -6,11 +7,11 @@ extension HomeNativeTranscriptView {
     /// Debug Settings > Home > Top of the chat, live: every open chat with a header takes a new
     /// choice at once (MessagesLabHome `HomeTopFadeStyle`; Lawrence 2026-10-23).
     func followTopFadeStyle() {
-        withObservationTracking {
+        follows["topFade"] = CancellableTracking.track {
             applyTopFadeStyle()
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followTopFadeStyle() }
-        }
+        }.registration.held
     }
 
     /// The chosen top fade, or no header's own fade (``HomeTunables/chatHeader`` off). Also from

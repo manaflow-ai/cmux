@@ -757,8 +757,54 @@ fn relays_for(who: &crate::agent_host::tree::Identity, wrapper: &Wrapper) -> boo
     program.starts_with('/')
         && !is_interpreter(program)
         && named
-        && args.windows(wrapper.args.len()).any(|run| run == wrapper.args)
+        && carries_wrapper_args(args, wrapper.args)
         && runs_file(who, program)
+}
+
+/// Whether an agent's `args` hold its wrapper's `passed` in one run, unchanged. A wrapper's own
+/// flags (`--autocompact N`, `--app`: the wrapper draws or consumes them, `terminal_autocompact.rs`) may
+/// be gone or moved in the agent's argv, so the run without them counts too, when something is
+/// left to tell the agent apart (`--session-id S`, `--mcp-config F`). Before, a wrapper started
+/// with `--autocompact N --app ...` never matched its own `claude`, and idle chats whose
+/// tree was only that `claude` and one MCP server stayed up (190-204 MB each).
+#[cfg(unix)]
+fn carries_wrapper_args(args: &[String], passed: &[String]) -> bool {
+    let carries = |run: &[String]| !run.is_empty() && args.windows(run.len()).any(|w| w == run);
+    if carries(passed) {
+        return true;
+    }
+    let mut own = Vec::new();
+    let mut words = passed.iter();
+    while let Some(w) = words.next() {
+        match w.as_str() {
+            "--autocompact" => {
+                words.next();
+            }
+            "--app" => {}
+            w if w.starts_with("--autocompact=") => {}
+            _ => own.push(w.clone()),
+        }
+    }
+    own.len() < passed.len() && carries(&own)
+}
+
+/// Whether `who` is a Claude Code Bash-tool shell: `/bin/zsh -c source ~/.claude/shell-snapshots/...`
+/// or its `/bin/bash -c fifo=$1 out=$2 limit=$3 ...` wrapper, by absolute path, the file the kernel
+/// says it runs. One left under an idle harness is the finished turn's: a live background task is
+/// registered with the session and keeps it up before the census runs (`Hub::idle_ready`), so
+/// the census does not count these, and the harness's end takes them and what runs under them.
+/// Before, one such shell (with its ugrep or tail) kept 20 idle chats up, 190-567 MB each.
+#[cfg(unix)]
+fn is_tool_shell(who: &crate::agent_host::tree::Identity) -> bool {
+    let [program, flag, rest @ ..] = who.argv.as_slice() else { return false };
+    let name = Path::new(program).file_name().and_then(|n| n.to_str());
+    let script = rest.join(" ");
+    program.starts_with('/')
+        && matches!(name, Some("zsh" | "bash" | "sh"))
+        && flag == "-c"
+        && runs_file(who, program)
+        && ((script.starts_with("source ") && script.contains("/.claude/shell-snapshots/"))
+            || script.starts_with("fifo=$1 "))
 }
 
 #[cfg(unix)]
@@ -1018,6 +1064,9 @@ pub(crate) fn unknowns<'a>(
                     let named = program.with_file_name(w.agent);
                     harness_programs.push(named.to_string_lossy().into_owned());
                 }
+            } else if is_tool_shell(who) {
+                // A leftover Bash-tool shell of the harness: ends with it, with what runs under it.
+                allowed.push(p.pid);
             } else if part_of(who, &harness_programs) {
                 parts.push(p.pid);
             } else {

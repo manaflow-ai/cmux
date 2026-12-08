@@ -134,8 +134,9 @@ import Testing
         expectOneLine(row, density.id, "at rest")
         #expect(abs((row.pill.minY - row.rim) - row.gap) <= pixel(row),
                 "\(density.id): \(row.pill.minY - row.rim) pt between the window's top edge and the first tab, the strip padding is \(row.gap)")
-        #expect(abs((row.pill.minX - row.card.minX) - row.gap) <= pixel(row),
-                "\(density.id): \(row.pill.minX - row.card.minX) pt between the card's leading edge and the first tab, the strip padding is \(row.gap)")
+        let expectedLeading = CornerFlush.current.isOn ? 0 : row.gap
+        #expect(abs((row.pill.minX - row.card.minX) - expectedLeading) <= pixel(row),
+                "\(density.id): \(row.pill.minX - row.card.minX) pt between the card's leading edge and the first tab, expected \(expectedLeading)")
         // The window shows an omnibar where its browser engine runs; the omnibar row's own gaps at every density are
         // `theOmnibarRowKeepsTheStripPadding`.
         if let bar = row.bar, let page = row.page {

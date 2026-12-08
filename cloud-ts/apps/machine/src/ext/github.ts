@@ -452,7 +452,46 @@ class GithubExt implements MachineExt {
   private api: MachineApi | null = null;
   /** Active zero-token Mac reverse proxy sessions (sessionId -> non-secret metadata). */
   private proxySessions = new Map<string, { repo: string | null; user: string; host: string }>();
+  /** Set true if this VM predates PlatformEdge TLS rules (401 auth.unauthenticated from edge). */
+  private edgeDisabled = false;
+  private edgeProbeStarted = false;
   private rewire: Timer | null = null;
+
+  private activeEdge(): { gitBase: string; apiBase: string; authHeader?: string } | null {
+    return this.edgeDisabled ? null : platformEdgeConfig();
+  }
+
+  /** Re-evaluates PlatformEdge/proxy wiring after late boot.json env population. */
+  syncEnv() {
+    this.syncProxyWiring();
+    this.maybeProbePlatformEdge();
+  }
+
+  private maybeProbePlatformEdge() {
+    const edge = this.activeEdge();
+    if (!edge || this.edgeProbeStarted) return;
+    let origin: string;
+    try {
+      const u = new URL(edge.gitBase || edge.apiBase);
+      if (u.protocol !== "https:" || LOOPBACK.test(u.hostname)) return;
+      origin = u.origin;
+    } catch {
+      return;
+    }
+    this.edgeProbeStarted = true;
+    const headers = new Headers();
+    if (edge.authHeader) headers.set("authorization", edge.authHeader);
+    void fetch(`${origin}/v1/cloud/machine-identity`, { method: "GET", headers, redirect: "manual" })
+      .then(async (res) => {
+        if (res.status !== 401) return;
+        const text = await res.text().catch(() => "");
+        if (text.includes("auth.unauthenticated")) {
+          this.edgeDisabled = true;
+          this.syncProxyWiring();
+        }
+      })
+      .catch(() => {});
+  }
 
   init(api: MachineApi) {
     this.api = api;
@@ -475,16 +514,14 @@ class GithubExt implements MachineExt {
         },
       });
       chmodSync(this.paths.sock, 0o600);
-      // If PlatformEdge is configured on this machine, start the loopback proxy immediately.
-      if (platformEdgeConfig()) {
-        this.ensureLoopbackProxy();
-      }
+      // If PlatformEdge is already configured on this machine, start the loopback proxy immediately.
+      this.syncEnv();
       let runs = 0;
       this.rewire = setInterval(() => {
-        wireGitProxies(api.home);
+        this.syncEnv();
         if (++runs === 20 && this.rewire) {
           clearInterval(this.rewire);
-          this.rewire = setInterval(() => wireGitProxies(api.home), 60_000);
+          this.rewire = setInterval(() => this.syncEnv(), 60_000);
           this.rewire.unref?.();
         }
       }, 3_000);
@@ -525,7 +562,7 @@ class GithubExt implements MachineExt {
 
   /** Updates git config to enable or disable loopback proxy rewrite based on active sessions / PlatformEdge. */
   private syncProxyWiring() {
-    const needProxy = !!platformEdgeConfig() || this.proxySessions.size > 0;
+    const needProxy = !!this.activeEdge() || this.proxySessions.size > 0;
     if (needProxy) {
       this.ensureLoopbackProxy();
     } else {
@@ -537,7 +574,7 @@ class GithubExt implements MachineExt {
   /** Handles one local HTTP request to `http://127.0.0.1:<port>/git/github.com/...` or `/api/...`. */
   private async handleLoopbackHttp(req: Request): Promise<Response> {
     const url = new URL(req.url);
-    const edge = platformEdgeConfig();
+    const edge = this.activeEdge();
 
     // 1. Git smart-HTTP: /git/github.com/<owner>/<name>(.git)?/(info/refs|git-upload-pack|git-receive-pack)
     const gitMatch = /^\/git\/github\.com(\/.*)$/.exec(url.pathname);
@@ -545,53 +582,55 @@ class GithubExt implements MachineExt {
       const gitPath = gitMatch[1]!;
       const repo = parseRepoPath(gitPath);
       if (!repo) return new Response("invalid repository path", { status: 403 });
+      // Check active Mac reverse proxy session first: the control plane already enforced App-first
+      // precedence and only populates proxySessions when the session explicitly uses the Mac proxy.
+      const sessionId = this.proxySessionForRepo(repo, req.headers.get("x-cmux-github-session") ?? undefined);
+      if (sessionId) {
+        return this.relayViaControlPlane({
+          id: newId("ghp"),
+          sessionId,
+          repo,
+          kind: "git",
+          method: req.method,
+          path: gitPath,
+          query: url.search.replace(/^\?/, ""),
+          headers: this.collectHeaders(req.headers),
+          ...(req.method !== "GET" && req.method !== "HEAD" ? { bodyBase64: Buffer.from(await req.arrayBuffer()).toString("base64") } : {}),
+        });
+      }
       if (edge) {
         return this.forwardToPlatformEdge(`${edge.gitBase}${gitPath}${url.search}`, req, edge.authHeader);
       }
-      const sessionId = this.proxySessionForRepo(repo, req.headers.get("x-cmux-github-session") ?? undefined);
-      if (!sessionId) {
-        return new Response(`repository ${repo} is not allowed for this proxy session`, { status: 403 });
-      }
-      return this.relayViaControlPlane({
-        id: newId("ghp"),
-        sessionId,
-        repo,
-        kind: "git",
-        method: req.method,
-        path: gitPath,
-        query: url.search.replace(/^\?/, ""),
-        headers: this.collectHeaders(req.headers),
-        ...(req.method !== "GET" && req.method !== "HEAD" ? { bodyBase64: Buffer.from(await req.arrayBuffer()).toString("base64") } : {}),
-      });
+      return new Response(`repository ${repo} is not allowed for this proxy session`, { status: 403 });
     }
 
     // 2. GitHub REST/GraphQL API: /api/... (also strips optional /v3 prefix)
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
       let apiPath = url.pathname.slice("/api".length) || "/";
       if (apiPath.startsWith("/v3/")) apiPath = apiPath.slice("/v3".length);
-      if (edge) {
-        return this.forwardToPlatformEdge(`${edge.apiBase}${apiPath}${url.search}`, req, edge.authHeader);
-      }
       const headerSession = req.headers.get("x-cmux-github-session") ?? undefined;
       const headerRepo = parseRepoPath(req.headers.get("x-cmux-github-repo"));
       const pathRepo = apiPath.startsWith("/repos/") ? parseRepoPath(apiPath.slice("/repos/".length)) : null;
       const sessionId = this.proxySessionForRepo(pathRepo ?? headerRepo, headerSession);
-      const sessionMeta = sessionId ? this.proxySessions.get(sessionId) : undefined;
-      const repo = pathRepo ?? headerRepo ?? sessionMeta?.repo ?? "";
-      if (!sessionId) {
-        return new Response("no active Mac GitHub proxy session", { status: 403 });
+      if (sessionId) {
+        const sessionMeta = this.proxySessions.get(sessionId);
+        const repo = pathRepo ?? headerRepo ?? sessionMeta?.repo ?? "";
+        return this.relayViaControlPlane({
+          id: newId("ghp"),
+          sessionId,
+          repo,
+          kind: "api",
+          method: req.method,
+          path: apiPath,
+          query: url.search.replace(/^\?/, ""),
+          headers: this.collectHeaders(req.headers),
+          ...(req.method !== "GET" && req.method !== "HEAD" ? { bodyBase64: Buffer.from(await req.arrayBuffer()).toString("base64") } : {}),
+        });
       }
-      return this.relayViaControlPlane({
-        id: newId("ghp"),
-        sessionId,
-        repo,
-        kind: "api",
-        method: req.method,
-        path: apiPath,
-        query: url.search.replace(/^\?/, ""),
-        headers: this.collectHeaders(req.headers),
-        ...(req.method !== "GET" && req.method !== "HEAD" ? { bodyBase64: Buffer.from(await req.arrayBuffer()).toString("base64") } : {}),
-      });
+      if (edge) {
+        return this.forwardToPlatformEdge(`${edge.apiBase}${apiPath}${url.search}`, req, edge.authHeader);
+      }
+      return new Response("no active Mac GitHub proxy session", { status: 403 });
     }
 
     return new Response("not found", { status: 404 });
@@ -615,6 +654,7 @@ class GithubExt implements MachineExt {
       for (const [sid, ps] of this.proxySessions) {
         if (ps.repo && ps.repo.toLowerCase() === lower) return sid;
       }
+      return undefined;
     }
     // Fallback when API path is e.g. /user/keys (no repo in path): pick the sole active proxy session so Mac proxy rejects it with 403.
     if (this.proxySessions.size === 1) return [...this.proxySessions.keys()][0];
@@ -636,11 +676,19 @@ class GithubExt implements MachineExt {
       if (res.status >= 300 && res.status < 400) {
         return new Response("upstream redirect blocked", { status: 403 });
       }
+      const resBody = await res.arrayBuffer();
+      // A 401 with auth.unauthenticated means this pre-existing VM lacks a PlatformEdge TLS rule
+      // (upstream GitHub 401s are mapped to 403 by GitHubEgress/GitHubApiEgress); disable edge so
+      // subsequent operations fall back cleanly to per-request App tokens.
+      if (res.status === 401 && new TextDecoder().decode(resBody).includes("auth.unauthenticated")) {
+        this.edgeDisabled = true;
+        this.syncProxyWiring();
+      }
       const outHeaders = new Headers();
       res.headers.forEach((v, k) => {
         if (!STRIP_EDGE_RES_HEADERS.has(k.toLowerCase())) outHeaders.set(k, v);
       });
-      return new Response(await res.arrayBuffer(), { status: res.status, headers: outHeaders });
+      return new Response(resBody, { status: res.status, headers: outHeaders });
     } catch (e) {
       return new Response(`PlatformEdge GitHub proxy error: ${(e as Error).message}`, { status: 502 });
     }
@@ -682,17 +730,17 @@ class GithubExt implements MachineExt {
     const input = f.get("input") ?? "";
     const sessionId = this.sessionFor(f.get("session") ?? "", f.get("cwd") ?? "");
     if (op === "token") {
-      // PlatformEdge mode: route gh straight through the zero-token loopback proxy!
-      if (platformEdgeConfig()) {
-        return `proxy=${this.ensureLoopbackProxy()}`;
-      }
-      // Mac reverse proxy mode for this session: route gh through the zero-token loopback proxy!
       const repo = parseRepoPath(input);
+      // Mac reverse proxy mode for this session: route gh through the zero-token loopback proxy.
       if (sessionId && this.proxySessions.has(sessionId)) {
         const ps = this.proxySessions.get(sessionId)!;
         if (!repo || !ps.repo || ps.repo.toLowerCase() === repo.toLowerCase()) {
           return `proxy=${this.ensureLoopbackProxy()}`;
         }
+      }
+      // PlatformEdge mode: route gh straight through the zero-token loopback proxy!
+      if (this.activeEdge()) {
+        return `proxy=${this.ensureLoopbackProxy()}`;
       }
       // Control-plane App token mode: fetch a fresh short-lived token per invocation (never stale).
       return (await this.credential(repo, sessionId)).token;
@@ -893,4 +941,6 @@ class GithubExt implements MachineExt {
   }
 }
 
-export const github: MachineExt = new GithubExt();
+const githubExt = new GithubExt();
+export const github: MachineExt = githubExt;
+export const syncGithubEnv = () => githubExt.syncEnv();

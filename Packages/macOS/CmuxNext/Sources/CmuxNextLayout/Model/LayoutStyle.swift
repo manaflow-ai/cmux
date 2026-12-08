@@ -7,8 +7,16 @@ public import CmuxNextDesign
 /// radius, pane chrome height) from the live `Metrics` so density and override changes relayout;
 /// the defaults here only matter for a style built by hand (tests).
 public nonisolated struct LayoutStyle: Hashable, Sendable {
-    /// Visible divider thickness between split panes. Token: `Metrics.dividerThickness`.
+    /// Visible divider thickness between horizontal split panes. Token: `Metrics.dividerThickness`.
     public var dividerThickness: CGFloat = 1
+    /// Optional separate divider thickness for vertical (stacked) splits when nil falls back to `dividerThickness`.
+    /// In Shell Islands, stacked splits subtract the lower pane strip's own top gap so all vertical shell gaps match.
+    public var verticalDividerThickness: CGFloat?
+
+    /// Split divider thickness along `axis`.
+    public nonisolated func dividerThickness(for axis: SplitAxis) -> CGFloat {
+        axis == .vertical ? (verticalDividerThickness ?? dividerThickness) : dividerThickness
+    }
     /// Width of the draggable area centered on a divider. Token: `Metrics.dividerHitWidth`.
     public var dividerHitThickness: CGFloat = 7
     /// Gap between columns and at the outer horizontal edges in columns mode. Token:
@@ -45,6 +53,9 @@ public nonisolated struct LayoutStyle: Hashable, Sendable {
     /// rect, tab strip included, is its rounded card, and split panes meet
     /// with no divider gap (`dividerThickness` 0).
     public var floatingPanes = false
+    /// Shell Islands (`CornerFlush.current.isOn` with top tabs): each split pane is its own rounded card
+    /// separated by `TabLayoutStyle.current.bezelInset` of continuous outer shell, with no resting divider line.
+    public var shellIslands = false
     /// `layout.paneSeparation`: whether a divider draws at rest and whether
     /// it shows a line on hover or drag (none shows nothing).
     public var paneSeparation: PaneSeparation = .borders
@@ -124,7 +135,16 @@ extension LayoutStyle {
     public func applyingDesignMetrics() -> LayoutStyle {
         var style = self
         style.floatingPanes = Metrics.floatingPanes
-        style.dividerThickness = style.floatingPanes ? 0 : Metrics.dividerThickness
+        style.shellIslands = CornerFlush.isShellActive && !style.floatingPanes && DesignSettings.shared.tabBarPosition != .bottom
+        if style.shellIslands {
+            style.dividerThickness = TabLayoutStyle.current.bezelInset
+            // Stacked vertical splits already include the lower pane strip's own top gap (`pillTop`),
+            // so a 0 pt vertical divider keeps window-top, pill-to-card, and card-to-lower-pill equal at every density.
+            style.verticalDividerThickness = 0
+        } else {
+            style.dividerThickness = style.floatingPanes ? 0 : Metrics.dividerThickness
+            style.verticalDividerThickness = nil
+        }
         style.dividerHitThickness = Metrics.dividerHitWidth
         style.columnGap = Metrics.stripColumnGap
         style.panelCornerRadius = Metrics.panelCornerRadius
