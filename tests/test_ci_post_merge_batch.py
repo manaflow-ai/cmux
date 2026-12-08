@@ -1208,6 +1208,55 @@ class DispatchProbeRetryTests(unittest.TestCase):
         self.assertEqual(calls.count("POST"), 3)
 
 
+class DispatchBudgetTests(unittest.TestCase):
+    def test_dispatch_with_job_quota_spent(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        dispatches = (
+            ("judge-early", "post_merge_batch.py judge", "probe"),
+            ("judge", "post_merge_batch.py judge", "probe"),
+            ("judge", "post_merge_batch.py tick", "batch"),
+            ("revert", "post_merge_batch.py revert", "probe"),
+        )
+        for job, command, mode in dispatches:
+            with self.subTest(job=job, mode=mode):
+                steps = jobs[job]["steps"]
+                dispatch = next(step for step in steps if command in step.get("run", ""))
+                mint = next((step for step in steps if step.get("id") == "dispatch-token"), {})
+                tokens = {
+                    "${{ github.token }}": "job",
+                    "${{ steps.app-token.outputs.token || github.token }}": "revert",
+                    "${{ steps.dispatch-token.outputs.token || github.token }}": "app" if mint else "job",
+                }
+                env = {name: tokens[expr] for name, expr in dispatch["env"].items()
+                       if name in {"DISPATCH_TOKEN", "GH_TOKEN"}}
+                sent: list[str] = []
+
+                def run_api(argv, *, env, **_):
+                    self.assertEqual(argv[2:5], ["-X", "POST", f"repos/o/r/actions/workflows/{pmb.WORKFLOW}/dispatches"])
+                    token = env["GH_TOKEN"]
+                    sent.append(token)
+                    if token == "job":
+                        return subprocess.CompletedProcess(argv, 1, "", "API rate limit exceeded for installation")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+
+                def api(*args, **kwargs):
+                    return pmb.gh_api(*args, **kwargs, run=run_api, clock=lambda: 1000.0, reset_at=lambda: 1400.0)
+
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.dict(pmb.API_WAIT_BUDGET, seconds=900), \
+                        mock.patch.dict(pmb.JUDGE_DEFER, seconds=180):
+                    if mode == "probe":
+                        pmb.dispatch_probe("o/r", "feat-cmux-next", DispatchProbeRetryTests.probe, api=api)
+                    else:
+                        api(f"repos/o/r/actions/workflows/{pmb.WORKFLOW}/dispatches", method="POST")
+                self.assertEqual(sent, ["app"])
+                self.assertEqual(mint["with"]["repositories"], "${{ github.event.repository.name }}")
+                self.assertEqual({key: value for key, value in mint["with"].items() if key.startswith("permission-")},
+                                 {"permission-actions": "write"})
+                self.assertIn("github.ref_name == 'feat-cmux-next'", mint["if"])
+                self.assertTrue(mint["continue-on-error"])
+
+
 class EarlyJudgeTest(unittest.TestCase):
     """cmux#71098: a red's range was named a median 7.1 h after its culprit landed, 2.1 h of it the batch waiting on
     pr-pipeline-linux before its judge started. judge-early judges the fast suites as they end and starts their bisects."""
