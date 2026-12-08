@@ -452,12 +452,12 @@ class MacReleaseInputs(unittest.TestCase):
 
 class PullRequestTiers(unittest.TestCase):
     def test_changed_swift_suite_is_prioritized(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudDaemonRunTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudDaemonRunTests)\.")
+        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/ACloseTabKeyAwayFromTheKeptNewTabKeysTests.swift"])
+        self.assertEqual(result["swift_priority_filter"], r".*(ACloseTabKeyAwayFromTheKeptNewTabKeysTests)\.")
 
     def test_changed_swift_source_prioritizes_its_matching_suite(self):
-        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/CloudStartSessionAsks.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudStartSessionAsksTests)\.")
+        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/AgentChatUploads.swift"])
+        self.assertEqual(result["swift_priority_filter"], r".*(AgentChatUploadsTests)\.")
 
     def test_nested_changed_swift_suite_is_prioritized(self):
         result = tiers([f"{PACKAGE}/Sources/CmuxNextPopups/WebAuth/WebAuthCallback.swift"])
@@ -476,8 +476,8 @@ class PullRequestTiers(unittest.TestCase):
         self.assertEqual(at_cap.count("|") + 1, MAX_PRIORITY_SUITES)
 
     def test_cloud_bring_back_stays_prioritized_for_new_cases(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudBringBackTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudBringBackTests)\.")
+        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/AgentPeerUploadsTests.swift"])
+        self.assertEqual(result["swift_priority_filter"], r".*(AgentPeerUploadsTests)\.")
 
     def test_ui_pr_runs_its_own_tests_without_the_daemon(self):
         result = tiers(PR_17470)
@@ -928,7 +928,7 @@ class PullRequestTiers(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(tiers([path])["generated"], "true")
         for path in (f"{PACKAGE}/Sources/CmuxNextApp/Windows/WindowManager.swift",
-                     f"{PACKAGE}/Tests/CmuxNextAppTests/CloudBringBackTests.swift",
+                     f"{PACKAGE}/Tests/CmuxNextAppTests/AgentPeerUploadsTests.swift",
                      f"{PACKAGE}/Tests/CmuxNextSettingsTests/OtherSettingsTests.swift"):
             with self.subTest(path=path):
                 result = route(ROOT, "pull_request", [path], set())
