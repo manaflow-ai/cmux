@@ -11,7 +11,7 @@ import Testing
 /// launch. These tests run one profile through a row of app versions, with each launch's real keychain step
 /// (``CEFKeyTagMigration/prepareKeychain(item:root:version:keychain:)``) and a stand-in for Chromium's load.
 @Suite struct CEFStoreBackupTests {
-    private static let password = Data("cmux-test-safe-storage-password".utf8)
+    nonisolated private static let password = Data("cmux-test-safe-storage-password".utf8)
     private static let item = CEFKeychainItem.forApplication(bundleIdentifier: "com.cmuxterm.app.nightly")
     private static let v10 = CEFKeyTagMigration.deriveKey(password, salt: CEFSafeStorageKeyTag.currentSalt)
     private static let v11 = CEFKeyTagMigration.deriveKey(password, salt: CEFSafeStorageKeyTag.userDataDirSalt)
