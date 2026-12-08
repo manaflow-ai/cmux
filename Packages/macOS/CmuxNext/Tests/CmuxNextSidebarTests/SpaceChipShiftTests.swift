@@ -28,9 +28,17 @@ import Testing
         #expect(SpaceChipShift.shift(offset: 0.5, fill: 0, active: 0, centers: [100]) == 0)
     }
 
-    /// A harder pull (Lucas 2026-12-05: "push harder"): the fingers can still pull past the "+" threshold.
+    /// Across sidebar widths the pull to create a space stays bounded in trackpad points and inside `pullLimit`
+    /// so the fingers can overshoot the "+" threshold without running out of trackpad.
     @MainActor @Test func theFingersCanPullPastTheCreatePull() {
-        #expect(SidebarSpacePaging.createPull >= 1.5)
-        #expect(SpacePager.pullLimit > SidebarSpacePaging.createPull)
+        for width in [160, 208, 240, 300, 360] as [CGFloat] {
+            let threshold = SidebarSpacePaging.createPull(forWidth: width)
+            #expect(abs(threshold * width - SidebarSpacePaging.createPullPoints) < 0.01)
+            #expect(SpacePager.pullLimit > threshold)
+        }
+        for narrow in [-10, 0, 60] as [CGFloat] {
+            let threshold = SidebarSpacePaging.createPull(forWidth: narrow)
+            #expect(threshold > 0 && threshold < SpacePager.pullLimit)
+        }
     }
 }

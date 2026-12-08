@@ -22,7 +22,7 @@ extension SidebarSpacePaging {
                                 cutout: Palette.sidebarBackground.withAlphaComponent(1).cgColor, glow: Palette.textPrimary.cgColor)
         }
         cue.place(list: page.frame, flipped: container.isFlipped, edge: container.convert(page.frame, to: host), look: look)
-        _ = cue.show(fill: min(pull / Self.createPull, 1))
+        _ = cue.show(fill: min(pull / createPull, 1))
     }
 
     /// One frame of the "+" going back with the band after a release: the pull the band shows on screen now.
@@ -34,9 +34,11 @@ extension SidebarSpacePaging {
             if let dots { PagingChip.move(dots, to: 0) }
             return false
         }
-        let fill = SpacePager.unbanded(band) / Self.createPull
+        // A settling cue belongs to a cancelled pull, so never let presentation lag pop or hold it full.
+        let maxFill = cue.isFull ? SpaceCreateCue.keepFull - 0.001 : 0.999
+        let fill = min(SpacePager.unbanded(band) / createPull, maxFill)
         cue.show(fill: fill)
-        if let dots { PagingChip.move(dots, to: PagingChip.shift(dots, offset: 0, fill: min(fill, 1))) }
+        if let dots { PagingChip.move(dots, to: PagingChip.shift(dots, offset: 0, fill: fill)) }
         return true
     }
 
