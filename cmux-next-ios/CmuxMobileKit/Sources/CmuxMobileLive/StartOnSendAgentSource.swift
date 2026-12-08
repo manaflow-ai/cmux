@@ -354,6 +354,10 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         kick()
     }
 
+    /// acpmux's reason when the Mac takes no folder trust answer from this phone (`trust.remote`:
+    /// a phone whose Full access is off on the Mac, held to the Web's rules).
+    nonisolated static let trustKeptOnMac = "trust.remote"
+
     /// The person answered the folder trust question: Trust Folder records it on the Mac, then
     /// the start runs again; Not Now (or a refused answer) brings the messages back.
     private func answerTrust(cwd: String, askID: String, trust: Bool) {
@@ -367,6 +371,13 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         running = Task {
             do {
                 try await record(cwd)
+            } catch let refused as AcpmuxConnection.RPCError where refused.reason == Self.trustKeptOnMac {
+                self.running = nil
+                startLog.error("trust refused: \(refused.reason ?? "", privacy: .public)")
+                // The Mac keeps this folder's trust answer to itself (the person turned this
+                // phone's Full access off there): the folder stays untrusted, said as Not Now is.
+                self.giveBack(AgentStartCopy.notTrusted(Self.folderName(cwd)))
+                return
             } catch {
                 self.running = nil
                 startLog.error("trust refused: \(UserFacingError.message(error), privacy: .public)")

@@ -1218,7 +1218,7 @@ const ROUTE_REASONS: [&str; 3] = ["route.unavailable", "route.not_found", "route
 
 /// acpmux's `data.reason` when it is a short code (letters, digits, `._-`, at most 64): the only
 /// part of an acpmux error a start's refusal passes on (as `Refused::of_prompt` does).
-fn acpmux_reason(data: &Value) -> Option<String> {
+pub(super) fn acpmux_reason(data: &Value) -> Option<String> {
     data.get("reason")
         .and_then(Value::as_str)
         .filter(|code| {

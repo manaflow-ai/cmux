@@ -271,6 +271,46 @@ import Testing
         #expect(mac.starts == 1)
     }
 
+    /// A phone whose Full access is off on the Mac: the Mac takes no trust answer from it
+    /// (acpmux `trust.remote`). The message comes back saying the folder isn't trusted, as for
+    /// Not Now, never "try again", and the start is not asked again.
+    @Test func aTrustAnswerTheMacKeepsToItselfSaysTheFolderIsNotTrusted() async throws {
+        let mac = Mac([.success(.untrusted(cwd: "/Users/me/app"))])
+        mac.trustRefusal = AcpmuxConnection.RPCError(
+            code: -32602, message: "trust.remote: the folder's trust is answered only in the app or over the local unix socket",
+            reason: "trust.remote")
+        let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
+                                            hooks: mac.trustingHooks())
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission != nil }
+        let ask = try #require(store.pendingPermission?.request)
+        store.respond(to: ask, option: ask.options.first)
+        try await waitUntil { store.returnedDraft != nil }
+        #expect(store.returnedDraft?.text == "hello")
+        #expect(store.clientError == AgentStartCopy.notTrusted("app"))
+        #expect(mac.trusted.isEmpty)
+        #expect(mac.starts == 1)
+    }
+
+    /// A folder outside the Mac's Web roots (a phone whose Full access is off there): the start's
+    /// refusal reads as the Mac's words for a folder a chat can't start in; with no folder known,
+    /// the Mac's refusal as it comes.
+    @Test func aStartOutsideTheMacsWebRootsSaysTheChatCantStartThere() throws {
+        let refusal: [String: Any] = ["ok": false, "error_code": "agent_session.refused",
+                                      "error": "acpmux refused the request (remote.cwd_outside_roots)",
+                                      "data": ["reason": "remote.cwd_outside_roots"]]
+        let thrown = #expect(throws: WorkspaceCreationError.self) {
+            try LiveWorkspaceCreationBackend.appTabStartResult(reply(refusal), cwd: "/Users/me/elsewhere", bound: nil)
+        }
+        #expect(thrown?.message == AgentStartCopy.aboveHome("/Users/me/elsewhere"))
+        let unknown = #expect(throws: WorkspaceCreationError.self) {
+            try LiveWorkspaceCreationBackend.appTabStartResult(reply(refusal), cwd: nil, bound: nil)
+        }
+        #expect(unknown?.message.hasPrefix("The Mac didn't start the chat") == true)
+    }
+
     @Test func theHomeFolderAsksTheMacsQuestionAndUseHomeStartsWithItConfirmed() async throws {
         let mac = Mac([.success(.homeUnconfirmed(cwd: "/Users/me")), .success(.bound(session: "sess-3"))])
         let source = source(mac)

@@ -163,7 +163,13 @@ every resource operation, on any of the person's machines and sessions.
   (the Mac app's rules); off, under the Web rules (asking modes, Web folder
   roots, no folder trust answer), so `agent-session-start` runs under the
   asking policy; removed, refused, and the daemon's start or trust answers
-  `agent_session.not_trusted` without opening its own link instead. A change
+  `agent_session.not_trusted` without opening its own link instead. With Full
+  access off, a folder trust answer is refused at once with acpmux's reason
+  (`agent_session.refused`, `data.reason` `trust.remote`; the phone says the
+  folder isn't trusted), a start in an untrusted folder gets the trust
+  question (`agent_session.untrusted_folder`), and a start outside the Web
+  roots is refused with `remote.cwd_outside_roots` (the phone says a chat
+  can't start in that folder). A change
   of the record (the switch, a removal, a credential issued or replaced) ends
   the link and refuses requests read before it ended. A phone with no record
   yet gets the dashboard token's rules, as the `acpmux` service gives it
@@ -213,8 +219,12 @@ every resource operation, on any of the person's machines and sessions.
   or refusal comes back. The phone's agent chats on this lane: acpmux
   `tests/phone_lane.rs` (on, off, removed, switched, no record, marker, a
   link that names no phone), cmux-tui-core `agent_session_phone_lane_tests.rs`
-  (start, trust, attach and prompt on the phone's link; removed refused; an
+  (start, trust, attach and prompt on the phone's link; with Full access off,
+  the trust question, a refused trust answer, a start in a trusted folder and
+  one outside the Web roots, each answered within seconds; removed refused; an
   unmarked or machine connection unchanged; the first mark's phone kept),
+  CmuxMobileKit `StartOnSendAgentSourceTests` (what the phone says for
+  `trust.remote` and `remote.cwd_outside_roots`),
   cmux-tui `tests/agent_message_phone_lane.rs` (a message on, off and
   removed; the Mac's own unchanged), cmux-tui-core `send_tests.rs` (a review),
   hostd `services.rs` and `tests/remote_mark.rs` (the mark), and

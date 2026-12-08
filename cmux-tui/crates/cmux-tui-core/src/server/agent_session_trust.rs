@@ -41,10 +41,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::agent_session_link::AcpmuxSocket;
+use super::agent_session_link::{AcpmuxSocket, LinkError};
 use super::agent_session_start::app_tab::{app_host_valid, app_tab_startable};
-use super::agent_session_start::{connect, store_host, vm_word};
-use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
+use super::agent_session_start::{acpmux_reason, connect, store_host, vm_word};
+use super::{MessageWriter, Refusal, SurfaceId, ok, refuse, refuse_with_data};
 use crate::mux::Mux;
 use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;
@@ -148,7 +148,10 @@ pub(super) fn trust(
             drop(slot);
             match result {
                 Ok(data) => ok(&worker_writer, worker_id, data),
-                Err(refusal) => refuse(&worker_writer, worker_id, refusal),
+                Err(TrustRefused(refusal, Some(reason))) => {
+                    refuse_with_data(&worker_writer, worker_id, refusal, json!({"reason": reason}))
+                }
+                Err(TrustRefused(refusal, None)) => refuse(&worker_writer, worker_id, refusal),
             }
         });
     if spawned.is_err() {
@@ -339,10 +342,21 @@ pub(super) fn routed(
     // A phone's daemon lane sends this as a page request too: its link names the phone.
     let socket = AcpmuxSocket::for_client(mux, client, socket);
     let Some(_slot) = CallSlot::take() else { return Err(fail(Refusal::Limit)) };
-    run(mux, &socket, &params).map_err(fail)
+    run(mux, &socket, &params).map_err(|TrustRefused(refusal, _)| fail(refusal))
 }
 
-fn run(mux: &Mux, socket: &AcpmuxSocket, params: &TrustParams) -> Result<Value, Refusal> {
+/// A trust call's refusal, with acpmux's reason code when acpmux refused it (`data.reason`, as a
+/// start's refusal keeps it): `trust.remote` for a trust answer from a connection acpmux holds to
+/// the Web's rules, such as a paired phone's lane with Full access off (T45).
+struct TrustRefused(Refusal, Option<String>);
+
+impl From<Refusal> for TrustRefused {
+    fn from(refusal: Refusal) -> Self {
+        Self(refusal, None)
+    }
+}
+
+fn run(mux: &Mux, socket: &AcpmuxSocket, params: &TrustParams) -> Result<Value, TrustRefused> {
     if params.level.as_deref() == Some("trusted") {
         home_rule(&params.cwd, params.home_confirmed)?;
     }
@@ -356,7 +370,13 @@ fn run(mux: &Mux, socket: &AcpmuxSocket, params: &TrustParams) -> Result<Value, 
             link.call("acp.trust.set", json!({"cwd": params.cwd, "level": level}), CALL_TIMEOUT)
         }
     }
-    .map_err(Refusal::of);
+    .map_err(|error| {
+        let reason = match &error {
+            LinkError::Rpc(_, data) => acpmux_reason(data),
+            _ => None,
+        };
+        TrustRefused(Refusal::of(error), reason)
+    });
     link.close();
     result
 }

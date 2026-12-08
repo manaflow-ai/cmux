@@ -1603,6 +1603,14 @@ extension LiveWorkspaceCreationBackend {
             }
             return .bound(session: session)
         }
+        // A folder outside the Mac's Web roots, which hold a phone whose Full access is off there
+        // (acpmux `remote.cwd_outside_roots`): the chat can't start in it, said as the Mac says it
+        // for a folder above home.
+        if object["error_code"] as? String == "agent_session.refused",
+           data?["reason"] as? String == "remote.cwd_outside_roots",
+           let folder = data?["cwd"] as? String ?? cwd {
+            throw WorkspaceCreationError(AgentStartCopy.aboveHome(folder), isForPerson: true)
+        }
         switch object["error_code"] as? String {
         case "agent_session.bound":
             if let session = data?["session"] as? String ?? bound, !session.isEmpty { return .bound(session: session) }
