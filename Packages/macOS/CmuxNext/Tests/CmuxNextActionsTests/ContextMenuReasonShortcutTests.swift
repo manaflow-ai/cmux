@@ -91,4 +91,33 @@ struct ContextMenuReasonShortcutTests {
             #expect(!ActionTargetReasons.canPerform(id, invocation: ActionInvocation(target: target), in: registry))
         }
     }
+
+    /// #75253: every tab menu row with a binding shows it, read from the registry: the catalog's (Rename Tab ⌘R,
+    /// Close Tab ⌘W, Pin Tab ⌥⌘P, Close Other Tabs ⌥⌘T) and a person's own (New Tab to the Right has none until set).
+    @Test func tabMenuRowsShowTheirBindings() throws {
+        let registry = ActionRegistry.standard()
+        let target = ActionTargetRef(kind: .tab, id: "t")
+        let bound: [(ActionID, String, NSEvent.ModifierFlags)] = [
+            ("renameTab", "r", [.command]), ("closeTab", "w", [.command]), ("palette.toggleTabPin", "p", [.option, .command]),
+            ("closeOtherTabsInPane", "t", [.option, .command]),
+        ]
+        for (id, _, _) in bound { registry.bind(id, invoke: { _ in }) }
+        registry.bind("newTab.toRight", invoke: { _ in })
+        let all = { (menu: NSMenu) -> [NSMenuItem] in menu.items.flatMap { [$0] + ($0.submenu?.items ?? []) } }
+        let row = { (id: ActionID, menu: NSMenu) throws -> NSMenuItem in
+            try #require(all(menu).first { $0.identifier?.rawValue == "cmux.action.\(id.rawValue)" }, "\(id) is not in the tab menu")
+        }
+        var menu = registry.makeContextMenu(for: .tab, target: target)
+        for (id, key, modifiers) in bound {
+            let item = try row(id, menu)
+            #expect(item.keyEquivalent == key, "\(id)")
+            #expect(item.keyEquivalentModifierMask == modifiers, "\(id)")
+        }
+        #expect(try row("newTab.toRight", menu).keyEquivalent.isEmpty)
+        registry.setShortcutOverride(Shortcut("n", modifiers: [.control, .option, .command]), for: "newTab.toRight")
+        menu = registry.makeContextMenu(for: .tab, target: target)
+        let toRight = try row("newTab.toRight", menu)
+        #expect(toRight.keyEquivalent == "n")
+        #expect(toRight.keyEquivalentModifierMask == [.control, .option, .command])
+    }
 }
