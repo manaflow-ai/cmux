@@ -13,8 +13,8 @@ extension WorkspaceRowView {
     func configureBadges(_ ws: SidebarWorkspace, shown: WorkspaceRowContent, style: SidebarRowBadgeStyle,
                          stackLimit: Int = SidebarRowBadgeStackCap.tunable.defaultValue.limit) {
         let badges = WorkspaceRowBadges(unread: ws.unread, activity: shown.activity, stackLimit: stackLimit,
-                                        detailed: shown.detailedStatus || ws.activityFromProgram)
-        needsYouTone = isShowingPlaceholder ? nil : Self.needsYouTone(badges)
+                                        detailed: shown.detailedStatus || ws.activityFromProgram, rules: badgeRules)
+        needsYouTone = isShowingPlaceholder ? nil : Self.needsYouTone(badges, rules: badgeRules)
         guard style != .trailing, !isShowingPlaceholder else {
             shownBadges = (ws.id, [])
             rowBadge.configure([], look: .corner)
