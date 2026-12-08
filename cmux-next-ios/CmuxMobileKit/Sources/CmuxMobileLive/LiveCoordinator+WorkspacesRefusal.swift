@@ -67,36 +67,40 @@ extension LiveCoordinator {
     }
 
     func endWorkspacesRefusalRetry(_ session: MacSession) {
-        session.workspacesRefusalRetry?.cancel()
+        session.workspacesRefusalRetry?.task.cancel()
         session.workspacesRefusalRetry = nil
     }
 
     /// Binds `link`'s list again with backoff while the Mac's host refuses it as unavailable. One loop per session;
-    /// it ends when the list is live, the refusal changed, `link` is no longer this Mac's, or the Mac was removed.
-    /// While the link is down, or a bounded rebind or another bind is under way, a turn waits for the next.
+    /// it ends when the list is live, the refusal changed or ended, `link` is no longer this Mac's, or the Mac was
+    /// removed, and clears its own slot on every way out (a later refusal starts a new one). A turn waits for the
+    /// next while the link is down, the app is in the background, or a bind or a bounded rebind is under way.
     private func keepBindingRefusedWorkspaces(_ session: MacSession, _ link: any MacLink) {
         guard session.workspacesRefusalRetry == nil else { return }
         let macID = session.macID
-        // task-owner: stored in `session.workspacesRefusalRetry`; ended by `workspacesRefusalEnded`, a pairing
-        // refusal, or its own checks (a new link, the Mac's removal, a live list)
-        session.workspacesRefusalRetry = Task { [weak self, weak session, clock] in
+        let id = UUID()
+        // task-owner: stored in `session.workspacesRefusalRetry`; ended by `workspacesRefusalEnded` (a bind that
+        // holds, a new link, `serve`), `endWorkspacesRefusalRetry` (a pairing refusal, the Mac's removal) or its own checks
+        let task = Task { [weak self, weak session, clock] in
+            /// Clears the slot only while it is still this loop's.
+            @MainActor func finished() { if session?.workspacesRefusalRetry?.id == id { session?.workspacesRefusalRetry = nil } }
             var attempt = 0
             while true {
-                do { try await clock.sleep(for: Self.refusalRetryDelay(attempt: attempt)) } catch { return }
+                do { try await clock.sleep(for: Self.refusalRetryDelay(attempt: attempt)) } catch { return finished() }
                 guard !Task.isCancelled, let self, let session, self.sessions[macID] === session,
-                      session.currentLink === link else { return }
-                guard self.store.macWorkspacesRefusal[macID] == .notAnswering,
-                      self.store.macData[macID]?.source != .live else {
-                    session.workspacesRefusalRetry = nil
-                    return
-                }
+                      session.currentLink === link,
+                      self.store.macWorkspacesRefusal[macID] == .notAnswering,
+                      self.store.macData[macID]?.source != .live else { return finished() }
                 attempt += 1
-                // Down, or another bind owns the list now: the next turn looks again.
-                guard session.link.phase.isConnected, session.servedLink === link, session.workspacesRebind == nil else { continue }
+                // Waits for the next turn: the link is down, the app is in the background, or a bind (Retry, a link
+                // served, the last turn's) or a bounded rebind still owns the list.
+                guard session.link.phase.isConnected, !session.link.isBackgrounded, session.servedLink === link,
+                      session.workspacesRebind == nil, session.workspacesLoadsInFlight == 0 else { continue }
                 log.info("workspaces: binding again while cmux on the Mac isn't answering (try \(attempt, privacy: .public))")
                 self.bindWorkspaces(session, link)
             }
         }
+        session.workspacesRefusalRetry = (id, task)
     }
 }
 #endif

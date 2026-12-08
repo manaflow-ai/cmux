@@ -339,7 +339,7 @@ public struct WorkspacesList: View {
         // The link is up but the Mac's host refuses its list: why its rows stay dimmed, never a plain "Online".
         if let mac = scopedMac ?? (macs.count == 1 ? macs.first : nil), mac.isOnline,
            let refusal = store.workspacesRefusalNow(mac.id) {
-            return "\(displayName(mac)) · \(refusal.statusLine)"
+            return refusal.subtitle(macName: displayName(mac))
         }
         if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: MinuteClock.shared.now) }
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
@@ -1387,13 +1387,13 @@ public struct WorkspacesList: View {
             // Start cmux when the Mac's standby helper is connected (``OfflineMacEmptyState``).
             OfflineMacEmptyState(store: store, macID: mac.id, macName: displayName(mac), offline: offlineCopy(mac))
         case .failed where store.workspacesRefusalNow(mac.id) == .needsPairing:
-            // The link is up, but the Mac's host no longer knows this iPhone: only pairing again helps.
+            // The link is up, but the Mac's host has not approved this iPhone: only pairing again helps.
             EmptyState(
                 symbol: "lock.iphone",
-                title: "Pair this iPhone with \(displayName(mac)) again",
-                message: "\(displayName(mac)) is online, but it no longer recognizes this iPhone.",
+                title: LocalizedStringKey(MacWorkspacesRefusal.needsPairing.title(macName: displayName(mac))),
+                message: LocalizedStringKey(MacWorkspacesRefusal.needsPairing.message(macName: displayName(mac))),
                 // retry-prompt-ok: pairing again asks the Mac's Allow prompt (a side effect on the Mac)
-                primaryTitle: reconnect == nil ? nil : "Pair Again",
+                primaryTitle: reconnect == nil ? nil : LocalizedStringKey(MacWorkspacesRefusal.pairAgain),
                 primary: reconnect.map { reconnect in { reconnect(mac.id) } }
             )
             .accessibilityIdentifier("workspaces.needs-pairing")
@@ -1401,8 +1401,8 @@ public struct WorkspacesList: View {
             // The link is up; cmux on the Mac is stopped or restarting, and the list binds again by itself.
             EmptyState(
                 symbol: "hourglass",
-                title: "Waiting for cmux on \(displayName(mac))",
-                message: "\(displayName(mac)) is online, but cmux on it isn't answering yet. Workspaces load when it is."
+                title: LocalizedStringKey(MacWorkspacesRefusal.notAnswering.title(macName: displayName(mac))),
+                message: LocalizedStringKey(MacWorkspacesRefusal.notAnswering.message(macName: displayName(mac)))
             )
             .accessibilityIdentifier("workspaces.mac-not-answering")
         case .failed:

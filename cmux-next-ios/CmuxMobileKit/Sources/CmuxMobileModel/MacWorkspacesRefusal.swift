@@ -7,7 +7,8 @@ import Foundation
 /// 2026-11-18 to 12-07: hundreds of `channel refused or failed service="daemon" code="unpaired"` and some
 /// `code="unavailable"` on hosts whose links were up). Each refusal says what it is and what happens next.
 public enum MacWorkspacesRefusal: Equatable, Sendable {
-    /// `unpaired`: the Mac no longer knows this iPhone. Only pairing again fixes it, so the list asks for that.
+    /// `unpaired`: the Mac has not approved this iPhone (it no longer knows it, its person denied it, the approval
+    /// timed out, or its signature failed). Only pairing again fixes it, so the list asks for that.
     case needsPairing
     /// `unavailable`: the Mac's host has no terminal service to hand the channel to (cmux on it is stopped or
     /// restarting). It comes back on its own, so the phone keeps trying, with backoff, until it binds.
@@ -23,11 +24,52 @@ public enum MacWorkspacesRefusal: Equatable, Sendable {
     }
 
     /// The Mac's header line (``AppStore/macLinkStatus``) and status line in its place of "Connected" / "Online".
+    /// `unpaired` is also the host's answer to Deny, an approval that timed out, or a signature it could not check,
+    /// so the words say only that the Mac has not approved this iPhone, never why.
     public var statusLine: String {
         switch self {
-        case .needsPairing: String(localized: "Pair this iPhone again")
-        case .notAnswering: String(localized: "Waiting for cmux on this Mac…")
+        case .needsPairing:
+            String(localized: "mobile.mac.workspacesRefusal.needsPairing.status", defaultValue: "Not approved on this Mac", bundle: .module)
+        case .notAnswering:
+            String(localized: "mobile.mac.workspacesRefusal.notAnswering.status", defaultValue: "Waiting for cmux on this Mac…", bundle: .module)
         }
+    }
+
+    /// The Mac's status line while its link is up: "Online · <statusLine>".
+    public var onlineLine: String {
+        String(localized: "mobile.mac.workspacesRefusal.online", defaultValue: "Online · \(statusLine)", bundle: .module)
+    }
+
+    /// The Workspaces subtitle for the Mac named `name`: "<Mac> · <statusLine>".
+    public func subtitle(macName name: String) -> String {
+        String(localized: "mobile.mac.workspacesRefusal.subtitle", defaultValue: "\(name) · \(statusLine)", bundle: .module)
+    }
+
+    /// The Mac's empty state title.
+    public func title(macName name: String) -> String {
+        switch self {
+        case .needsPairing:
+            String(localized: "mobile.mac.workspacesRefusal.needsPairing.title", defaultValue: "\(name) hasn't approved this iPhone", bundle: .module)
+        case .notAnswering:
+            String(localized: "mobile.mac.workspacesRefusal.notAnswering.title", defaultValue: "Waiting for cmux on \(name)", bundle: .module)
+        }
+    }
+
+    /// The Mac's empty state message.
+    public func message(macName name: String) -> String {
+        switch self {
+        case .needsPairing:
+            String(localized: "mobile.mac.workspacesRefusal.needsPairing.message",
+                   defaultValue: "\(name) is online, but it hasn't approved this iPhone. Pair again, then click Allow on the Mac.", bundle: .module)
+        case .notAnswering:
+            String(localized: "mobile.mac.workspacesRefusal.notAnswering.message",
+                   defaultValue: "\(name) is online, but cmux on it isn't answering yet. Workspaces load when it is.", bundle: .module)
+        }
+    }
+
+    /// The empty state's action for a Mac that has not approved this iPhone (none for the other refusal: it retries itself).
+    public static var pairAgain: String {
+        String(localized: "mobile.mac.workspacesRefusal.needsPairing.action", defaultValue: "Pair Again", bundle: .module)
     }
 }
 

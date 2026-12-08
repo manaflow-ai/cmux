@@ -248,6 +248,8 @@ extension LiveCoordinator {
         // The old link's rebind ends with it: a loss on the new link starts its own (review M2:
         // the old loop, still stored, turned the new link's loss away and then ended).
         endWorkspacesRebind(session)
+        // So does a refusal said for it, and its retry: the new link's host answers for itself.
+        workspacesRefusalEnded(session)
         resetWorkspacesRebindTries(session)
         session.workspacesLost = false
         session.acpmux.approver = nil
@@ -472,6 +474,8 @@ extension LiveCoordinator {
         // (review L4: a first failed open said "cmux not answering" through the whole redial). A try
         // the list's deadline ended (cancelled) says nothing either, even after its rebind ended.
         func rebinding() -> Bool { session.workspacesRebind?.link === link || Task.isCancelled }
+        session.workspacesLoadsInFlight += 1
+        defer { session.workspacesLoadsInFlight -= 1 }
         do {
             let cached = store.workspaces.filter { $0.macID == macID }
             if let prepared {
@@ -757,11 +761,15 @@ extension LiveCoordinator {
         }
         if session.link.phase.isConnected, let current = session.currentLink, session.servedLink === current,
            store.workspacesRefusalNow(macID) == .needsPairing {
+            // The Mac is asking its person now: that answer pairs this iPhone, a second ask would only cut it off.
+            if session.pairingState.isWaiting { return }
             // The Mac's host no longer knows this iPhone (`unpaired` on its workspace list): opening the same
             // channel again is refused again, so pair again on this link, as after a pairing that failed.
             session.servedLink = nil
             session.acpmux.macLink = nil
             session.pairingGate = nil
+            session.pairingRetry?.cancel()
+            session.pairingRetry = nil
             setPairing(.idle, for: session)
             store.handleMacData(.connecting, macID: macID)
             Task { [weak self] in await self?.serve(session, current) }

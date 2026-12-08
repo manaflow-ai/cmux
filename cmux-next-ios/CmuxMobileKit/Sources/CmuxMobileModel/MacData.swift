@@ -171,7 +171,7 @@ public struct MacStatusLine: Equatable, Sendable {
         switch connection {
         case .connected:
             guard let refusal else { return MacStatusLine(dot: .connected, text: "Online") }
-            return MacStatusLine(dot: refusal == .needsPairing ? .failed : .connecting, text: "Online · \(refusal.statusLine)")
+            return MacStatusLine(dot: refusal == .needsPairing ? .failed : .connecting, text: refusal.onlineLine)
         case .connecting: return MacStatusLine(dot: .connecting, text: "Online · Connecting…")
         case .failed: return MacStatusLine(dot: .failed, text: "Online · Can't connect")
         case nil: return MacStatusLine(dot: .connecting, text: "Online · Not connected")

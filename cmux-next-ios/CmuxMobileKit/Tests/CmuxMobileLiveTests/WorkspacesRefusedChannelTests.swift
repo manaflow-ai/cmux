@@ -18,6 +18,27 @@ import Testing
         try await lost.eventually("the list's channel lost") { rig.session.workspaces.daemon == nil && rig.phase != .live }
     }
 
+    /// The list lost, and Retry's bind refused as `unavailable`: the loop runs, its first turn 1 s away.
+    func refusedAsUnavailable(_ rig: WorkspacesChannelLostTests.Rig) async throws {
+        rig.dialer.refusalCode = "unavailable"
+        rig.dialer.refusesDaemon = true
+        try await loseTheList(rig)
+        rig.live.retry(macID: "m1")
+        try await lost.eventually("the refusal said, its loop running") {
+            rig.store.workspacesRefusalNow("m1") == .notAnswering && rig.session.workspacesRefusalRetry != nil
+                && rig.session.workspacesLoadsInFlight == 0
+        }
+    }
+
+    /// Moves the clock 30 s at a time (the loop's longest wait) until the list is live.
+    func untilLive(_ rig: WorkspacesChannelLostTests.Rig, _ what: String) async throws {
+        for _ in 0..<4 where rig.phase != .live {
+            rig.clock.advance(by: .seconds(30))
+            try await lost.letWokenTasksRun()
+        }
+        try await lost.eventually(what) { rig.phase == .live && rig.session.workspaces.daemon != nil }
+    }
+
     /// `unpaired`: said at once as needing pairing (no six silent tries), in the header and the status line in place
     /// of "Connected" / "Online"; Retry pairs again instead of opening the same refused channel.
     @Test func anUnpairedRefusalSaysPairAgainNotOnline() async throws {
@@ -32,7 +53,7 @@ import Testing
         #expect(rig.store.macLinkStatus["m1"] == MacWorkspacesRefusal.needsPairing.statusLine)
         #expect(rig.store.macLinkStatus["m1"] != "Connected")
         let line = rig.store.macStatusLine(WorkspacesChannelLostTests.mac, presence: "Online")
-        #expect(line.text == "Online · \(MacWorkspacesRefusal.needsPairing.statusLine)")
+        #expect(line.text == MacWorkspacesRefusal.needsPairing.onlineLine)
         #expect(line.dot == .failed)
         #expect(rig.session.workspacesRebind == nil, "no tries: only pairing again helps")
         #expect(rig.session.workspacesRefusalRetry == nil)
@@ -58,12 +79,12 @@ import Testing
         try await lost.eventually("the refusal said") { rig.store.workspacesRefusalNow("m1") == .notAnswering }
         #expect(rig.store.macLinkStatus["m1"] == MacWorkspacesRefusal.notAnswering.statusLine)
         #expect(rig.store.macStatusLine(WorkspacesChannelLostTests.mac, presence: "Online").text
-            == "Online · \(MacWorkspacesRefusal.notAnswering.statusLine)")
+            == MacWorkspacesRefusal.notAnswering.onlineLine)
 
         // Well past the bounded rebind (about 30 s): it keeps opening the channel, with backoff.
         let opened = rig.dialer.daemonOpens
         try await lost.pass(rig, through: [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), .seconds(30), .seconds(30)])
-        #expect(rig.dialer.daemonOpens >= opened + 5, "binds again with backoff: \(rig.dialer.daemonOpens - opened)")
+        #expect(rig.dialer.daemonOpens == opened + 7, "one bind per turn: \(rig.dialer.daemonOpens - opened)")
         #expect(rig.session.workspacesRefusalRetry != nil, "never gives up while the link is up")
 
         // cmux on the Mac is back: the next try binds, and the words go.
@@ -75,6 +96,116 @@ import Testing
         #expect(rig.store.macLinkStatus["m1"] == "Connected")
     }
 
+    /// Review B1: the link is replaced through the dial step (its prepared `daemon` open, no `serve`) and the new
+    /// link's host refuses too. The old link's loop ended with it and cleared its slot, so the new refusal starts
+    /// its own loop, which binds the list once cmux answers. Before, the old loop's slot was never cleared on a new
+    /// link: the new refusal found it taken, and nothing bound the list again.
+    @Test func aRefusalOnTheNextLinkKeepsTryingAndRecovers() async throws {
+        let rig = try await lost.rig()
+        defer { rig.stop() }
+        let first = try #require(rig.session.currentLink)
+        try await refusedAsUnavailable(rig)
+
+        // The link misses a probe; its redial is held, then dials while the Mac still refuses.
+        rig.dialer.silent = true
+        rig.dialer.holdsDials = true
+        rig.session.link.send(.probeFailed(generation: rig.session.link.dialGeneration, reason: "probe timed out"))
+        rig.dialer.silent = false
+        rig.dialer.releaseDials()
+        try await lost.eventually("the redial's link served, its dial-step open refused, a new loop running") {
+            guard let next = rig.session.servedLink, next !== first else { return false }
+            return rig.dialer.daemonOpens(on: next) >= 1 && rig.store.workspacesRefusalNow("m1") == .notAnswering
+                && rig.session.workspacesRefusalRetry != nil
+        }
+        let next = try #require(rig.session.servedLink)
+        let opened = rig.dialer.daemonOpens(on: next)
+
+        // The new link's loop binds again by itself.
+        try await lost.pass(rig, through: [.seconds(1), .seconds(2)])
+        #expect(rig.dialer.daemonOpens(on: next) >= opened + 1, "the new link's loop never bound")
+
+        rig.dialer.refusesDaemon = false
+        try await untilLive(rig, "the list on the new link once cmux answers")
+        #expect(rig.session.currentLink === next)
+        #expect(rig.store.workspacesRefusalNow("m1") == nil)
+        #expect(rig.store.macWorkspacesRefusal["m1"] == nil)
+        #expect(rig.session.workspacesRefusalRetry == nil)
+    }
+
+    /// The channel is lost and the bounded rebind's tries are refused as `unavailable`: they run their six, give
+    /// up, and the refusal's loop binds the list after that by itself, with no Retry.
+    @Test func aRefusalOutlastsTheBoundedRebindAndBindsWithoutRetry() async throws {
+        let rig = try await lost.rig()
+        defer { rig.stop() }
+        rig.dialer.refusalCode = "unavailable"
+        rig.dialer.refusesDaemon = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        for (index, delay) in WorkspacesChannelLostTests.tries.enumerated() {
+            try await lost.nextTry(rig, in: delay, "try \(index + 1)")
+            try await lost.eventually("try \(index + 1)'s open") { rig.dialer.daemonOpens == opened + index + 1 }
+        }
+        try await lost.eventually("the rebind to give up") { rig.session.workspacesRebind == nil }
+        #expect(rig.store.workspacesRefusalNow("m1") == .notAnswering)
+        #expect(rig.store.macLinkStatus["m1"] == MacWorkspacesRefusal.notAnswering.statusLine)
+        #expect(rig.session.workspacesRefusalRetry != nil, "the refusal's loop ended with the rebind")
+
+        rig.dialer.refusesDaemon = false
+        try await untilLive(rig, "the list bound by the loop, with no Retry")
+        #expect(rig.dialer.daemonOpens > opened + WorkspacesChannelLostTests.tries.count)
+        #expect(rig.store.workspacesRefusalNow("m1") == nil)
+        #expect(rig.session.workspacesRefusalRetry == nil)
+        #expect(rig.store.macLinkStatus["m1"] == "Connected")
+    }
+
+    /// The link goes down while the list is refused: no turn binds on it meanwhile, and once the same link is back
+    /// the loop binds the list.
+    @Test func aRefusalWaitsOutTheLinkDownAndBindsWhenItIsBack() async throws {
+        let rig = try await lost.rig()
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        try await refusedAsUnavailable(rig)
+
+        rig.dialer.silent = true
+        rig.dialer.holdsDials = true
+        let kept = rig.session.link.dialGeneration
+        rig.session.link.send(.probeFailed(generation: kept, reason: "probe timed out"))
+        let opened = rig.dialer.daemonOpens(on: link)
+        try await lost.pass(rig, through: [.seconds(1), .seconds(2), .seconds(4)])
+        #expect(rig.session.currentLink === link, "the link was replaced")
+        #expect(rig.dialer.daemonOpens(on: link) == opened, "a turn bound on a link that was down")
+        #expect(rig.session.workspacesRefusalRetry != nil, "the loop gave up while the link was down")
+
+        rig.dialer.refusesDaemon = false
+        rig.dialer.silent = false
+        rig.session.link.send(.standbyAlive(generation: kept, path: .direct, rttMillis: 9))
+        try await lost.pass(rig, through: [.seconds(8)])
+        try await lost.eventually("the loop's bind on the link that came back") {
+            rig.phase == .live && rig.session.workspaces.daemon != nil
+        }
+        #expect(rig.session.currentLink === link)
+        #expect(rig.dialer.daemonOpens(on: link) == opened + 1)
+        #expect(rig.store.workspacesRefusalNow("m1") == nil)
+        #expect(rig.session.workspacesRefusalRetry == nil)
+    }
+
+    /// The Mac is removed while its list is refused: the loop ends, the words go, and nothing opens again.
+    @Test func aRemovedMacsRefusalEnds() async throws {
+        let rig = try await lost.rig()
+        defer { rig.stop() }
+        try await refusedAsUnavailable(rig)
+        let opened = rig.dialer.daemonOpens
+        rig.live.forgetMac("m1")
+        #expect(rig.live.sessions["m1"] == nil)
+        #expect(rig.session.workspacesRefusalRetry == nil)
+        #expect(rig.store.macWorkspacesRefusal["m1"] == nil)
+        for _ in 0..<3 {
+            rig.clock.advance(by: .seconds(30))
+            try await lost.letWokenTasksRun()
+        }
+        #expect(rig.dialer.daemonOpens == opened, "a removed Mac's list was opened again")
+    }
+
     /// The words show only while the link is up and the list is not live.
     @Test func aRefusalIsNotSaidOverALiveList() {
         let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
@@ -83,8 +214,12 @@ import Testing
         store.setWorkspacesRefusal(.needsPairing, macID: "m1")
         store.handleMacData(.received(count: 3), macID: "m1")
         #expect(store.workspacesRefusalNow("m1") == nil)
+        #expect(store.macStatusLine(WorkspacesChannelLostTests.mac, presence: "Online").text == "Online")
         store.handleMacData(.disconnected(at: Date()), macID: "m1")
         #expect(store.workspacesRefusalNow("m1") == .needsPairing)
+        let line = store.macStatusLine(WorkspacesChannelLostTests.mac, presence: "Online")
+        #expect(line.text == MacWorkspacesRefusal.needsPairing.onlineLine)
+        #expect(line.dot == .failed)
         store.macConnection["m1"] = .connecting
         #expect(store.workspacesRefusalNow("m1") == nil)
     }

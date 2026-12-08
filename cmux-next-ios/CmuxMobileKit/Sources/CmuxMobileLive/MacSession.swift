@@ -64,7 +64,9 @@ final class MacSession {
     var daemonError: String?
     /// Binds a list the Mac's host refused as unavailable (cmux on it stopped or restarting) again, with backoff and no
     /// last try, while its link stays this Mac's (`LiveCoordinator+WorkspacesRefusal.swift`).
-    var workspacesRefusalRetry: Task<Void, Never>?
+    var workspacesRefusalRetry: (id: UUID, task: Task<Void, Never>)?
+    /// `loadWorkspaces` runs under way (a bind, Retry, a rebind's try): a refusal retry waits for them to end.
+    var workspacesLoadsInFlight = 0
     var workspacesTimeout: Task<Void, Never>?
     /// The workspaces bound again by themselves after their channel was lost on `link`, a link that
     /// stays up (bounded, `RetryBounds.workspacesRebindDelay`). One per session, and only for its
