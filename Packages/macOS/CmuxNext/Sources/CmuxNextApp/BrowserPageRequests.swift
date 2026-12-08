@@ -490,7 +490,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     private func mount(_ tab: TabModel) {
         guard let services, tab.kind == .browser else { return }
         titleAttention.awaitsFirstTitle(tab.id)
-        _ = services.cache.browser(for: tab)
+        _ = services.cache.browser(for: tab, loadInBackground: true)
     }
 
     /// Selects the live browser tab of `pane` that ``BrowserTabMatch`` picks for `url` (#17444); never for a background open.
