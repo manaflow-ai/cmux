@@ -284,6 +284,29 @@ fn a_not_run_first_reply_is_not_still_running() {
 }
 
 #[test]
+fn local_moves_only_read_machine_names_when_a_selected_chat_is_on_cloud() {
+    let chats = facts(&[]).chats.unwrap();
+    let local = [LOCAL_CHAT.into()];
+    let cloud = ["sess-cloud".into()];
+    let ask = Ask {
+        sessions: &local,
+        target: "local",
+        from: None,
+        all_idle: false,
+        options: &[],
+        dry_run: true,
+        timings: false,
+        yes: false,
+    };
+    assert!(!needs_machine_list(&ask, &chats));
+    assert!(needs_machine_list(&Ask { sessions: &cloud, ..ask }, &chats));
+    assert!(needs_machine_list(&Ask { target: "cloud", ..ask }, &chats));
+    let all = Ask { all_idle: true, ..ask };
+    assert!(needs_machine_list(&all, &chats));
+    assert!(!needs_machine_list(&all, &HashMap::new()));
+}
+
+#[test]
 fn all_to_here_picks_only_the_chats_on_cloud() {
     let facts = facts(&[machine("vm-1", "dev")]);
     let sessions = cloud_sessions(&facts);
