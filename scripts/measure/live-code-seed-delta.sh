@@ -9,6 +9,7 @@
 set -uo pipefail
 out="$(mkdir -p "${1:?usage: live-code-seed-delta.sh OUT}" && cd "$1" && pwd)"
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+source scripts/measure/build-progress.sh  # measure_quiet: a quiet build still prints every 5 min (45-min silent stop)
 for sub in ghostty ghostty-next; do
   [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub"
 done
@@ -24,13 +25,13 @@ echo "commit $(git rev-parse --short HEAD) host $(hostname -s)" >> "$res"
 export CMUX_DEV_BACKEND_MODE=local CMUX_SEED_LOCAL_CACHE="$out/seeds"
 mkdir -p "$CMUX_SEED_LOCAL_CACHE"
 t=$SECONDS
-CMUX_LIVE_CODE_SEED_DERIVED_DATA="$out/dd-seed" CMUX_LIVE_CODE_SEED_OUT="$out/seed" bash scripts/live-code/seed.sh build HEAD live-code debug > "$out/seed.log" 2>&1; rc=$?
+measure_quiet seed "$out/seed.log" env CMUX_LIVE_CODE_SEED_DERIVED_DATA="$out/dd-seed" CMUX_LIVE_CODE_SEED_OUT="$out/seed" bash scripts/live-code/seed.sh build HEAD live-code debug; rc=$?
 echo "seed_job_s $((SECONDS - t)) rc=$rc" >> "$res"
 t=$SECONDS
-CMUX_LIVE_CODE_SEED=0 CMUX_LIVE_CODE_DERIVED_DATA="$out/dd-cold" ./scripts/live-code/build.sh "$out/cold" live-code debug > "$out/cold.log" 2>&1; rc=$?
+measure_quiet cold "$out/cold.log" env CMUX_LIVE_CODE_SEED=0 CMUX_LIVE_CODE_DERIVED_DATA="$out/dd-cold" ./scripts/live-code/build.sh "$out/cold" live-code debug; rc=$?
 echo "cold_first_build_s $((SECONDS - t)) rc=$rc" >> "$res"
 t=$SECONDS
-CMUX_LIVE_CODE_DERIVED_DATA="$out/dd-seeded" ./scripts/live-code/build.sh "$out/seeded" live-code debug > "$out/seeded.log" 2>&1; rc=$?
+measure_quiet seeded "$out/seeded.log" env CMUX_LIVE_CODE_DERIVED_DATA="$out/dd-seeded" ./scripts/live-code/build.sh "$out/seeded" live-code debug; rc=$?
 echo "seeded_first_build_s $((SECONDS - t)) rc=$rc" >> "$res"
 grep "live-code seed:" "$out/seeded.log" "$out/seed.log" | cut -c1-300 >> "$res"
 cat "$res"
