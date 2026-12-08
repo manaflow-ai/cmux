@@ -283,6 +283,66 @@ class EvictedSwitch(unittest.TestCase):
         self.assertEqual(sum(1 for ref in shown if ref == "ws_11"), 10)  # the twelfth of the crowd, once a round
 
 
+class TimerArm(FakeArm):
+    """A fake arm whose app has the switch timer (`debug.workspace_switch`): `timed` is what each `stop` answers, in order."""
+
+    def __init__(self, timed):
+        super().__init__(rounds=1)
+        self.timed, self.timer_calls = list(timed), []
+
+    def call(self, method, params=None, timeout=120):
+        if method != "debug.workspace_switch":
+            return super().call(method, params, timeout)
+        self.timer_calls.append(params["action"])
+        return {"recording": True, "switches": []} if params["action"] == "start" else {"recording": False, "switches": self.timed.pop(0)}
+
+
+class SwitchTimer(unittest.TestCase):
+    def test_a_switch_row_says_where_its_turn_went_from_the_apps_own_switch_timer(self):
+        one = {"park_ms": 9.5, "content_ms": 14.0, "sidebar_ms": 15.0, "root_ms": 15.5, "theme_ms": 15.6, "did_show_ms": 17.0, "apply_ms": 17.7,
+               "commit_ms": 26.0, "commit_end_ms": 30.2, "refresh_ms": 16.67, "input_ms": 90000.0, "late_vsyncs": 0, "kind": "cold"}
+        arm = TimerArm([[one], [], [one, dict(one, kind="warm")]])
+        driver = stages.Driver(arm, 1)
+        first, none, two = [driver.switch_stage("switch_workspace_cold", "selectWorkspaceByNumber", index=1) for _ in range(3)]
+        self.assertEqual(first["switch_ms"], {"park": 9.5, "content": 14.0, "sidebar": 15.0, "root": 15.5, "theme": 15.6, "did_show": 17.0,
+                                              "apply": 17.7, "commit": 26.0, "commit_end": 30.2})  # no refresh, no event age
+        self.assertEqual(first["switch_kind"], "cold")
+        self.assertNotIn("switch_ms", none)  # the timer recorded no switch by the time the stages were read
+        self.assertNotIn("switch_ms", two)  # two switches in the recording: neither is known to be this one
+        self.assertEqual(arm.timer_calls, ["start", "stop"] * 3)
+        self.assertEqual([(p["id"], p["expect"], p["run"], p["args"]) for p in arm.staged],
+                         [("switch_workspace_cold", "workspace", "selectWorkspaceByNumber", {"index": 1})] * 3)
+        row = stages.summary([first, none, two])
+        self.assertEqual(list(row["switch_ms"]), ["park", "content", "sidebar", "root", "theme", "did_show", "apply", "commit", "commit_end"])
+        self.assertEqual((row["ran"], row["switch_timed"], row["switch_kinds"]), (3, 1, ["cold"]))
+
+    def test_the_marks_of_a_row_are_each_parts_median_over_the_rounds_the_timer_recorded(self):
+        rounds = [dict(reply(), switch_ms={"park": park, "apply": park + 4.0}, switch_kind=kind) for park, kind in ((3.0, "warm"), (5.0, "warm"), (40.0, "cold"))]
+        row = stages.summary(rounds + [reply()])
+        self.assertEqual(row["switch_ms"], {"park": 5.0, "apply": 9.0})
+        self.assertEqual((row["switch_timed"], row["switch_kinds"]), (3, ["cold", "warm"]))
+
+    def test_an_app_without_the_switch_timer_stages_the_switch_as_before(self):
+        arm = FakeArm(rounds=1)
+        answer = stages.Driver(arm, 1).switch_stage("switch_workspace_warm", "nextSidebarTab")
+        self.assertNotIn("switch_ms", answer)
+        self.assertEqual([(p["expect"], p["run"]) for p in arm.staged], [("workspace", "nextSidebarTab")])
+        self.assertNotIn("switch_ms", stages.summary([answer]))
+
+    def test_the_switch_rows_are_the_ones_the_timer_is_put_around(self):
+        timed = {"park_ms": 2.0, "apply_ms": 6.0, "commit_ms": 12.0, "kind": "warm"}
+        arm = TimerArm([[timed]] * 400)
+        arm.created = [f"ws_{index}" for index in range(40)]
+        arm.stages_by_row["switch_workspace_warm_setup"] = dict(reply(), workspace="ws_neighbour")
+        with mock.patch.object(stages.time, "sleep", lambda _seconds: None), mock.patch.object(stages.Driver, "chromium", lambda self: None):
+            rows = stages.Driver(arm, 1).run()
+        timed_rows = sorted(name for name, row in rows.items() if "switch_ms" in row)
+        self.assertEqual(timed_rows, ["switch_workspace_cold", "switch_workspace_evicted", "switch_workspace_warm"])
+        self.assertEqual(rows["switch_workspace_evicted"]["switch_timed"], stages.EVICTED_ROUNDS)
+        self.assertEqual(rows["switch_workspace_warm"]["switch_ms"], {"park": 2.0, "apply": 6.0, "commit": 12.0})
+        self.assertEqual(len(arm.timer_calls), 2 * sum(rows[name]["ran"] for name in timed_rows))  # no other row starts the timer
+
+
 def missed():
     """A staged round whose result never held."""
     return reply(missing=("local", "commit"), local=None, commit=None)

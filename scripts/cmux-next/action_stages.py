@@ -24,6 +24,8 @@ the stages inside one action with the app's own `debug.action_stages` (bench bui
 target's check. The target (stated, never a gate): the result applied in the action's own pass, the chrome of every layout action shows in the next frame, with at
 most TARGET_MAIN_MS of main-thread time for the action's own turn, whatever the session's size and whether agents
 stream. Content-ready times are reported apart, with the terminal's own marks (`terminal_ms`) where it is a terminal.
+A workspace switch row adds `switch_ms`: where the switch's own turn went, from the app's switch timer for the same
+switch (`debug.workspace_switch`: the end of each part of the window's `show`, since the intent).
 
 `measure_launch(arm, began)` is the same for the first two minutes after a relaunch on the saved session, while the
 agents reconnect (Aziz's recording of 2026-12-06 23:32: 42% of the first 186 s stalled, layout keys visibly late).
@@ -141,6 +143,16 @@ def dominant(stages: dict, input_wait) -> dict | None:
     return best
 
 
+# Columns of a `debug.workspace_switch` row that are no part of the switch's turn: the display's refresh, the age of
+# the event the app was handling (a run through the socket has none of its own) and a recording's own clock.
+NOT_SWITCH_MARKS = ("refresh_ms", "input_ms", "at_ms")
+
+
+def switch_marks(row: dict) -> dict:
+    """The times of one `debug.workspace_switch` row, ms since the switch's intent, without the `_ms` (pure)."""
+    return {name[:-3]: value for name, value in row.items() if name.endswith("_ms") and name not in NOT_SWITCH_MARKS and number(value) is not None}
+
+
 def summary(replies: list, at_frame: bool = False) -> dict:
     """One row's summary from its rounds' `debug.action_stages` replies (pure). `at_frame`: the action's result is
     read from the view, which the app lays out at the next frame on purpose (a divider's new place), so applying
@@ -186,6 +198,13 @@ def summary(replies: list, at_frame: bool = False) -> dict:
         marks = {name: (spread([c.get(name) for c in chat]) or {}).get("p50") for name in chat[0]}
         out["chat_ms"] = dict(sorted(((k, v) for k, v in marks.items() if v is not None), key=lambda item: item[1]))
         out["chat_engines"] = sorted({str(r.get("chat_engine")) for r in ran if r.get("chat_engine")})
+    switch = [r["switch_ms"] for r in ran if isinstance(r.get("switch_ms"), dict)]
+    if switch:
+        # Each mark is since the switch's intent, so in the order of their times they are the parts of the turn in order.
+        marks = {name: (spread([s.get(name) for s in switch]) or {}).get("p50") for name in sorted({name for s in switch for name in s})}
+        out["switch_ms"] = dict(sorted(((k, v) for k, v in marks.items() if v is not None), key=lambda item: item[1]))
+        out["switch_timed"] = len(switch)
+        out["switch_kinds"] = sorted({str(r.get("switch_kind")) for r in ran if r.get("switch_kind")})
     spans: dict = {}
     for r in ran:
         for span in r.get("spans") or []:
@@ -325,6 +344,22 @@ class Driver:
                 reply["chat_engine"] = trace.get("engine")
         return reply
 
+    def switch_stage(self, row: str, run: str, **args) -> dict:
+        """A staged workspace switch with the app's own switch timer around it (`debug.workspace_switch`), so the row
+        says where the switch's turn goes, `switch_ms`: the end of each part of the window's `show` since the intent
+        (`park`, which holds the claim of the workspace, `content`, `sidebar`, `root`, `theme`, `did_show`), then
+        `apply` (shown) and its `commit`. Kept only when the timer recorded this one switch; `switch_kind` is what
+        the app showed it from (`warm`, `prewarmed`, `reserved`, `cold`). The timer is on for the round it times: a
+        few marks and one commit probe in the switch's turn."""
+        timing = self.arm.call("debug.workspace_switch", {"action": "start"}, timeout=20).get("recording") is True
+        reply = self.stage(row, "workspace", run=run, **args)
+        if timing:
+            timed = self.arm.call("debug.workspace_switch", {"action": "stop"}, timeout=20).get("switches") or []
+            if isinstance(reply, dict) and len(timed) == 1 and isinstance(timed[0], dict):
+                reply["switch_ms"] = switch_marks(timed[0])
+                reply["switch_kind"] = timed[0].get("kind")
+        return reply
+
     def row(self, name: str, body, rounds: int | None = None, before=None, after=None, at_frame: bool = False):
         """`body()` (one staged run) `rounds` times, each between `before()` and `after()` (plain actions)."""
         replies, misses = [], 0
@@ -398,15 +433,15 @@ class Driver:
         # (warm: parked a moment ago), and back to the bench workspace after more were shown than the app keeps parked.
         others = [ref for ref in getattr(arm, "created", []) if ref not in (bench, far)]
         for index in range(1, self.rounds + 1):
-            self.row_once("switch_workspace_cold", lambda index=index: stage("switch_workspace_cold", "workspace", run="selectWorkspaceByNumber", index=index))
+            self.row_once("switch_workspace_cold", lambda index=index: self.switch_stage("switch_workspace_cold", "selectWorkspaceByNumber", index=index))
             go(bench)
             time.sleep(0.4)
         beside = stage("switch_workspace_warm_setup", "workspace", run="prevSidebarTab")  # not a row: it shows the neighbour once
         neighbour = beside.get("workspace") if applied(beside) else None
         if neighbour and neighbour != bench:
             for _ in range(self.rounds):
-                self.row_once("switch_workspace_warm", lambda: stage("switch_workspace_warm", "workspace", run="nextSidebarTab"))
-                self.row_once("switch_workspace_warm", lambda: stage("switch_workspace_warm", "workspace", run="prevSidebarTab"))
+                self.row_once("switch_workspace_warm", lambda: self.switch_stage("switch_workspace_warm", "nextSidebarTab"))
+                self.row_once("switch_workspace_warm", lambda: self.switch_stage("switch_workspace_warm", "prevSidebarTab"))
             crowd = others[:EVICTED_CROWD]
             if len(crowd) >= 10:
                 for _ in range(EVICTED_ROUNDS):
@@ -414,7 +449,7 @@ class Driver:
                         go(ref)
                     go(neighbour)
                     time.sleep(0.5)
-                    self.row_once("switch_workspace_evicted", lambda: stage("switch_workspace_evicted", "workspace", run="nextSidebarTab"))
+                    self.row_once("switch_workspace_evicted", lambda: self.switch_stage("switch_workspace_evicted", "nextSidebarTab"))
                     go(neighbour)
                     time.sleep(0.4)
         self.close_rows()
