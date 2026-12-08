@@ -94,8 +94,10 @@ struct ProfileMenuBuilderTests {
     /// An app whose pinned action catalog has no `usage.open` yet keeps the row on the Chief's action, which
     /// opens the same page; with no local Chief either, the row is left out as before.
     @Test func usageFallsBackToTheChiefsActionUntilTheCatalogHasUsageOpen() throws {
-        let registry = ActionRegistry.standard()
-        guard registry.action(for: "usage.open") == nil else { return }
+        // A catalog without `usage.open` (an app pinned before it): built so, the fallback always runs.
+        let registry = ActionRegistry(catalog: ActionCatalog.all.filter { $0.id != "usage.open" },
+                                      aliases: ActionCatalog.legacyAliases)
+        #expect(registry.action(for: "usage.open") == nil)
         for id: ActionID in ["openSettings", "chief.openUsage", "palette.openCloudPane"] { registry.bind(id) {} }
         let menu = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
         let usage = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.chief.openUsage" })
