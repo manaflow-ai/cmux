@@ -121,13 +121,13 @@ jobs:
 
       - name: Plan this tick
         id: plan
-        if: steps.cmux-bot-token.outputs.token != '' || steps.job-floor.outputs.held != 'true'
+        if: (steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token != '') || steps.job-floor.outputs.held != 'true'
         env:
           SUITE: ${{ matrix.suite }}
-          SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && steps.job-floor.outputs.held != 'true' && github.token || '' }}
+          SPARE_READ_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token && steps.job-floor.outputs.held != 'true' && github.token || '' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
-          github-token: ${{ steps.cmux-bot-token.outputs.token || (steps.job-floor.outputs.held != 'true' && github.token) || '' }}
+          github-token: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || (steps.job-floor.outputs.held != 'true' && github.token) || '' }}
           script: |
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const { plan } = require(`${process.env.GITHUB_WORKSPACE}/scripts/ci/tip_swift_suite_plan.js`);
@@ -180,15 +180,15 @@ jobs:
           echo "reached=$reached" >> "$GITHUB_OUTPUT"
 
       - name: Dispatch the tip's suite
-        if: (steps.plan.outputs.action == 'dispatch' || steps.route.outputs.reached == 'true') && (steps.cmux-bot-token.outputs.token != '' || steps.job-floor.outputs.held != 'true')
+        if: (steps.plan.outputs.action == 'dispatch' || steps.route.outputs.reached == 'true') && ((steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token != '') || steps.job-floor.outputs.held != 'true')
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           TIP: ${{ steps.plan.outputs.tip }}
           SINCE: ${{ steps.plan.outputs.since }}
           SUITE: ${{ matrix.suite }}
-          SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && steps.job-floor.outputs.held != 'true' && github.token || '' }}
+          SPARE_READ_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token && steps.job-floor.outputs.held != 'true' && github.token || '' }}
         with:
-          github-token: ${{ steps.cmux-bot-token.outputs.token || (steps.job-floor.outputs.held != 'true' && github.token) || '' }}
+          github-token: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || (steps.job-floor.outputs.held != 'true' && github.token) || '' }}
           script: |
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const { dispatch } = require(`${process.env.GITHUB_WORKSPACE}/scripts/ci/tip_swift_suite_plan.js`);
