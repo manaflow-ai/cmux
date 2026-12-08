@@ -181,8 +181,8 @@ extension SidebarMapping {
             machineID: machine,
             // An older Chief's subagent workspaces show their task title, never the subagent id.
             title: machine.isLocalChief ? title.chiefTaskTitle ?? title : title,
-            directory: facts.directory,
-            branch: folder?.gitBranch.flatMap { $0.isEmpty ? nil : $0 },
+            directory: SidebarChatRowFacts.directory(facts.directory, chat: at(facts.chat)?.agentSession, local: machine == .local, mapping: self),
+            branch: SidebarChatRowFacts.branch(folder: folder, chat: at(facts.chat)?.agentSession),
             process: facts.process,
             status: facts.statusLine,
             ports: entry(facts.ports),
@@ -238,7 +238,7 @@ extension SidebarMapping {
             isClosable: !workspace.isAnyHome,
             folder: facts.bucket
         )
-        row.focusedTab = focused.map { TabID($0.id) }
+        (row.focusedTab, row.chatStatus) = (focused.map { TabID($0.id) }, SidebarChatRowFacts.statusTitle(of: at(facts.chat)?.agentSession))
         // The row's agent chat's acpmux session, whose dot glyph `appearance.agentSignature` draws.
         row.agentSessionID = agentTab?.agentSession?.session.flatMap { $0.isEmpty ? nil : $0 }
         // Who the row's agent is (acpmux `displayName`, `formerNames`): its hover card's agent line.

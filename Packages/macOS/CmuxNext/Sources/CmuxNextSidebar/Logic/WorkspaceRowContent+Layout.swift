@@ -21,7 +21,7 @@ nonisolated extension WorkspaceRowContent {
     init(_ ws: SidebarWorkspace, layout: WorkspaceRowLayout, now: Date) {
         let reads = layout.lines.contains { $0.contains(WorkspaceRowElement.lastActivity.rawValue) }
         let last = reads ? ws.rowAge.map { Self.activityText($0, now: now) } : nil
-        let request = LayoutWire(facts: RowFactsWire(ws, lastActivity: last), lines: layout.lines, icon: layout.slots.icon,
+        let request = LayoutWire(facts: RowFactsWire(ws, lastActivity: last, chatStatus: true), lines: layout.lines, icon: layout.slots.icon,
                                  working: layout.slots.working, progress: layout.slots.progress,
                                  entry_limit: SidebarWorkspaceStatus.visibleEntryLimit)
         let reply = RowContentFFI.call(request, as: LayoutWire.Reply.self)

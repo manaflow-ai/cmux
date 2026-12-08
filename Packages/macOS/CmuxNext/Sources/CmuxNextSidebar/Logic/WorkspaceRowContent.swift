@@ -148,7 +148,7 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
         // Rust (`sidebar_row_content::row::row`) picks what the row shows; Swift fills in the values it names.
         let set = preferences.resolved(for: ws.rowKind)
         let last = set.secondLine.contains(.lastActivity) ? ws.rowAge.map { Self.activityText($0, now: now) } : nil
-        let request = RowWire(facts: RowFactsWire(ws, lastActivity: last),
+        let request = RowWire(facts: RowFactsWire(ws, lastActivity: last, chatStatus: true),
                               shown: WorkspaceRowElement.allCases.filter(set.shows).map(\.rawValue),
                               second_line: set.secondLine.map(\.rawValue))
         let row = RowContentFFI.call(request, as: RowWire.Reply.self)
