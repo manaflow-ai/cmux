@@ -203,17 +203,18 @@ fn a_subagent_is_found_by_its_id_or_its_agent_id_at_any_depth() {
 #[test]
 fn a_fork_start_reads_its_fields_and_refuses_bad_ones() {
     let start = ForkStart::from_params(
-        &json!({"_meta": {"acpmux": {"subagentId": "s/toolu_1", "mode": "plan", "model": "haiku"}}}),
+        &json!({"_meta": {"acpmux": {"subagentId": "s/toolu_1", "mode": "plan", "model": "haiku", "effort": "xhigh"}}}),
         true,
     )
     .unwrap();
     assert_eq!(start.subagent.as_deref(), Some("s/toolu_1"));
     assert_eq!(start.mode.as_deref(), Some("plan"));
     assert_eq!(start.model.as_deref(), Some("haiku"));
+    assert_eq!(start.effort.as_deref(), Some("xhigh"));
     assert!(!start.is_plain());
-    // With a harness the model is the switch's.
+    // With a harness, model and effort are the switch's.
     let switch = ForkStart::from_params(
-        &json!({"_meta": {"acpmux": {"harness": "codex", "model": "gpt"}}}),
+        &json!({"_meta": {"acpmux": {"harness": "codex", "model": "gpt", "effort": "xhigh"}}}),
         false,
     )
     .unwrap();
@@ -223,6 +224,9 @@ fn a_fork_start_reads_its_fields_and_refuses_bad_ones() {
             .is_err()
     );
     assert!(ForkStart::from_params(&json!({"_meta": {"acpmux": {"mode": 3}}}), false).is_err());
+    assert!(
+        ForkStart::from_params(&json!({"_meta": {"acpmux": {"effort": "--high"}}}), false).is_err()
+    );
 }
 
 #[test]

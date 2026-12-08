@@ -80,12 +80,12 @@ pub(super) fn retarget_unsupported(peer: &str) -> RpcError {
     .with_data(serde_json::json!({"reason": "peer.retarget_unsupported", "peer": peer}))
 }
 
-/// Whether `session/fork` params ask for a subagent's fork, a start mode, or a model of the chat's
-/// own harness (`hub/fork_subagent.rs`).
+/// Whether `session/fork` params ask for a subagent's fork, a start mode, or a model/effort of the
+/// chat's own harness (`hub/fork_subagent.rs`).
 pub(super) fn asks_start(params: &Value) -> bool {
     let set =
         |key: &str| params.pointer(&format!("/_meta/acpmux/{key}")).is_some_and(|v| !v.is_null());
-    set("subagentId") || set("mode") || (set("model") && !set("harness"))
+    set("subagentId") || set("mode") || ((set("model") || set("effort")) && !set("harness"))
 }
 
 /// Why a subagent's fork (or a start mode) of a peer's chat cannot go to that peer: it did not
@@ -102,8 +102,8 @@ pub(super) fn asks_retarget(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/harness").is_some_and(|v| !v.is_null())
 }
 
-/// The harness a `session/fork` forks onto (`_meta.acpmux.harness`, with `model`): a pick of
-/// another harness's model in a started chat, at its next send (`hub/fork.rs` `Retarget`).
+/// The harness a `session/fork` forks onto (`_meta.acpmux.harness`, with `model` and `effort`): a
+/// pick of another harness's model in a started chat, at its next send (`hub/fork.rs` `Retarget`).
 pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, RpcError> {
     let text = |key: &str| -> Result<Option<String>, RpcError> {
         match params.pointer(&format!("/_meta/acpmux/{key}")) {
@@ -124,11 +124,20 @@ pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, R
             "_meta.acpmux.model must be one model id: ASCII letters, digits and ._-/:@[]+, not starting with -",
         ));
     }
-    // A model with no harness starts the fork on that model of the chat's own harness
+    let effort = text("effort")?;
+    if let Some(e) = &effort
+        && !crate::hub::fork_subagent::valid_effort(e)
+    {
+        return Err(RpcError::invalid_params(
+            "_meta.acpmux.effort must be an effort level id: ASCII letters, digits, _ and -, not starting with -",
+        ));
+    }
+    // A model or effort with no harness starts the fork on the chat's own harness
     // (`fork_subagent::ForkStart`), not a switch.
     Ok(text("harness")?.map(|harness| crate::hub::Retarget {
         harness,
         model,
+        effort,
         remote: false,
         person: false,
     }))
@@ -171,9 +180,9 @@ fn carried_meta(params: &Value) -> serde_json::Map<String, Value> {
 }
 
 /// The `acp.session.fork` fields a live fork alone takes, carried into `session/fork`'s
-/// `_meta.acpmux`: a switch onto another harness or model, the start mode, and the subagent to
-/// fork (`hub/fork_subagent.rs`).
-const LIVE_ONLY: [&str; 4] = ["harness", "model", "mode", "subagentId"];
+/// `_meta.acpmux`: a switch onto another harness, model or effort, the start mode, and the
+/// subagent to fork (`hub/fork_subagent.rs`).
+const LIVE_ONLY: [&str; 5] = ["harness", "model", "effort", "mode", "subagentId"];
 
 /// A fork request's top-level `name` beside a chat id (`sessionId`, `session`) as
 /// `_meta.acpmux.name`, unless that is set: forwarded to a peer, a top-level `name` is dropped as
@@ -209,7 +218,7 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
         && (!live || params.get("throughSeq").is_some() || params.get("beforePromptId").is_some())
     {
         return Err(RpcError::invalid_params(
-            "harness, model, mode and subagentId fork the chat as it is now: send them with live, without throughSeq or beforePromptId",
+            "harness, model, effort, mode and subagentId fork the chat as it is now: send them with live, without throughSeq or beforePromptId",
         ));
     }
     // A chat on another computer (a peer's, a Cloud machine's) forks there as it is now: the
@@ -225,7 +234,7 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
         let mut mux = carried_meta(params);
         mux.extend(cancel_token(params));
         // `requestId` too: that machine's fork is the one a retry finds (`hub/fork_request.rs`).
-        for key in ["harness", "model", "mode", "subagentId", "requestId"] {
+        for key in ["harness", "model", "effort", "mode", "subagentId", "requestId"] {
             if let Some(value) = params.get(key).filter(|v| v.is_string()) {
                 mux.insert(key.into(), value.clone());
             }

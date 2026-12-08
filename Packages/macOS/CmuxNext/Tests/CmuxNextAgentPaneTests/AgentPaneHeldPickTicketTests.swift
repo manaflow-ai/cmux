@@ -28,6 +28,27 @@ struct AgentPaneHeldPickTicketTests {
         #expect(gestures.redeem(ticket, connection: 1, pick: pick))
     }
 
+    /// Antigravity names its effort option `thinking_level` (category `thought_level`); a held
+    /// `effort` ticket (including a cross-harness fork onto Gemini 4 Neon Extra High, cmux#77313)
+    /// must redeem against `thinking_level`, and a Fast ticket against `priority`.
+    @Test func anEffortTicketRedeemsAgainstAntigravityThinkingLevelAndFastAgainstPriority() throws {
+        let clock = Clock()
+        let gestures = AgentPaneUserGestures(now: { clock.now })
+        gestures.record()
+        let effortTicket = try #require(gestures.reserve(
+            connection: 1, intent: Self.intent("session/set_config_option", ["configId": "effort", "value": "xhigh"])))
+        let fastTicket = try #require(gestures.reserve(
+            connection: 1, intent: Self.intent("session/set_config_option", ["configId": "fast-mode", "value": "on"])))
+        #expect(gestures.redeem(
+            effortTicket,
+            connection: 1,
+            pick: AgentPaneGesturePick(method: "session/set_config_option", params: ["configId": "thinking_level", "value": "xhigh"])))
+        #expect(gestures.redeem(
+            fastTicket,
+            connection: 1,
+            pick: AgentPaneGesturePick(method: "session/set_config_option", params: ["configId": "fast_mode", "value": "priority"])))
+    }
+
     /// A permission mode picked on the New Tab page goes the same way.
     @Test func aModePickStillAppliesWhenTheSendComesMinutesLater() throws {
         let clock = Clock()

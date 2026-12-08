@@ -542,7 +542,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// onto another harness or model, a subagent's or a before-prompt fork, which that machine's
     /// daemon does not take from here.
     static func forkBoundary(_ params: [String: Any]) -> (throughSeq: Int?, prompt: String?)? {
-        guard params["harness"] == nil, params["model"] == nil, params["subagentId"] == nil,
+        guard params["harness"] == nil, params["model"] == nil, params["effort"] == nil, params["subagentId"] == nil,
               params["beforePromptId"] == nil, params["prompt"] == nil else { return nil }
         // The side chat's boundary rule; a fork takes no prompt.
         return sideChatRequest(params)

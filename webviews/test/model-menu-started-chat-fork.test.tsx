@@ -1010,3 +1010,64 @@ test("a started chat still lists uninstalled and probe-failed harnesses grayed o
   expect(models()).toEqual([]);
   expect(await heldHarness()).toBeUndefined();
 });
+
+// cmux#77313: forking a started Claude Opus 5.5 (Medium) chat to Antigravity Gemini 4 Neon and
+// choosing Extra High reasoning holds `effort: "xhigh"` and forwards it to `chat.switchModel` on send.
+test("picking Antigravity Gemini 4 Neon with Extra High reasoning holds and forwards xhigh effort", async () => {
+  const catalog = [
+    {
+      id: "claude",
+      name: "Claude Code",
+      family: "claude",
+      models: [
+        {
+          id: "claude-opus-5-5",
+          name: "Claude Opus 5.5",
+          efforts: ["low", "medium", "high", "xhigh", "max"],
+          defaultEffort: "medium",
+        },
+      ],
+    },
+    {
+      id: "antigravity",
+      name: "Antigravity",
+      family: "antigravity",
+      models: [
+        {
+          id: "gemini-4-neon",
+          name: "Gemini 4 Neon",
+          efforts: ["low", "medium", "high", "xhigh"],
+          defaultEffort: "medium",
+        },
+      ],
+    },
+  ] as Snapshot["catalog"];
+  await mount(1, true, "claude", catalog);
+  await open();
+  await showTab("Antigravity");
+  const neon = models().find((row) => nameOf(row) === "Gemini 4 Neon");
+  expect(neon).toBeDefined();
+  await click(neon!);
+  const extraHigh = [...(menu()?.querySelectorAll<HTMLElement>('.acpmux-cols-tune [role="radio"]') ?? [])].find(
+    (item) => nameOf(item) === "Extra High",
+  );
+  expect(extraHigh).toBeDefined();
+  await click(extraHigh!);
+  expect(await heldPick()).toEqual({
+    sessionId: "s1",
+    harness: "antigravity",
+    model: "gemini-4-neon",
+    effort: "xhigh",
+  });
+  const { sendHeldFork } = await import("../src/agent-session/acpmux/forkHold");
+  const sent: Record<string, unknown>[] = [];
+  await expect(
+    sendHeldFork("s1", {
+      fork: async (params) => {
+        sent.push(params);
+        return "fork-agy-1";
+      },
+    }),
+  ).resolves.toBe("fork-agy-1");
+  expect(sent).toEqual([{ harness: "antigravity", model: "gemini-4-neon", effort: "xhigh" }]);
+});

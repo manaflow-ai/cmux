@@ -67,6 +67,33 @@ pub(super) fn record_model(meta: &mut SessionMeta, model: &str) {
     }
 }
 
+/// `effort` as the reasoning level `meta` records (its effort option, and Claude Code's
+/// `ultracode` switch when present), so a same-harness fork's start (`lifecycle.rs`
+/// `replay_config`) replays the picked level rather than the parent's.
+pub(super) fn record_effort(meta: &mut SessionMeta, effort: &str) {
+    let Some(options) = meta.config_options.as_mut().and_then(|o| o.as_array_mut()) else {
+        return;
+    };
+    let is_ultracode = effort == crate::claude_stdio::ULTRACODE;
+    let shown = if is_ultracode { "xhigh" } else { effort };
+    let effort_id = super::model_options::effort_option_id(options);
+    for option in options.iter_mut() {
+        let Some(id) = option.get("id").and_then(Value::as_str) else { continue };
+        if effort_id.as_deref() == Some(id) {
+            if let Some(obj) = option.as_object_mut() {
+                obj.insert("currentValue".into(), Value::String(shown.to_owned()));
+            }
+        } else if id == crate::claude_stdio::ULTRACODE_OPTION
+            && let Some(obj) = option.as_object_mut()
+        {
+            obj.insert(
+                "currentValue".into(),
+                Value::String(if is_ultracode { "on" } else { "off" }.to_owned()),
+            );
+        }
+    }
+}
+
 /// Why a fork's model is refused: its harness lists it in no spelling.
 pub(super) fn not_listed(model: &str, agent: &str, listed: &[String]) -> RpcError {
     let mut shown: Vec<&str> = listed.iter().map(String::as_str).take(20).collect();
