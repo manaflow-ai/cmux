@@ -59,7 +59,6 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 # file -> Linux runs-on values that still read a variable on this branch. Only shrinks.
 REMAINING: dict[str, int] = {
     # Existing workflow switches on the current feat-cmux-next base; these are the measured baseline counts.
-    "backend-migrations.yml": 1,
     "cmux-next-media.yml": 2,
     "cmux-next-web-bundle-publish.yml": 2,
     "helm-chart.yml": 1,
