@@ -373,6 +373,7 @@ class Side(unittest.TestCase):
         self.assertNotIn("VOID", out)
         self.assertEqual((record["contaminated"], record["simulators"]), (False, {"up_before": 3, "booted_during": 0, "booted": []}))
 
+    @unittest.skipUnless(sys.platform == "darwin", "files_stamp reads a file's time with stat -f %m, the Mac's stat")
     def test_a_builders_file_written_beside_a_side_voids_it_and_the_record_says_which(self):
         log = os.path.join(tempfile.mkdtemp(prefix="ls-watch-"), "warm.log")
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", os.path.dirname(log)], check=False))
@@ -664,6 +665,7 @@ class Pair(unittest.TestCase):
             os.chmod(os.path.join(tmp, "ps"), 0o755)
             self.assertEqual(self.run_lines("sims_now", PATH=tmp + os.pathsep + os.environ["PATH"]), ["12933", "15410", "900"])
 
+    @unittest.skipUnless(sys.platform == "darwin", "files_stamp reads a file's time with stat -f %m, the Mac's stat")
     def test_a_watched_file_is_changed_when_its_time_moved_or_it_appeared(self):
         with tempfile.TemporaryDirectory() as tmp:
             log, stamp = os.path.join(tmp, "warm.log"), os.path.join(tmp, "warm.stamp")
@@ -772,6 +774,9 @@ class Slot(unittest.TestCase):
         if not wait:
             child.stdin.write(stdin)
             child.stdin.close()
+            # The caller reads the output with communicate(), which flushes stdin first: a closed one raises
+            # ValueError there on Python 3.12 (CI's) and 3.9; 3.13 lets it pass.
+            child.stdin = None
             return child
         out, _ = child.communicate(stdin, timeout=60)
         return child.returncode, out
