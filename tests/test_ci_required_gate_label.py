@@ -37,9 +37,13 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from required_status_checks import REQUIRED_CHECKS  # noqa: E402
 
 GATE_LABEL = "cmux-gcp-gate-jit-x64"
+# The same one-job gate class under its provider-neutral spelling (the pool serves both).
+GATE_LABEL_OWNED = "cmux-owned-gate-jit-x64"
+GATE_LABELS = (GATE_LABEL, GATE_LABEL_OWNED)
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 GATE_OPERAND = "vars.CI_GATE_SKIP_FLEET != '1' && '" + GATE_LABEL + "' || "
 GATE_VALUE = FORK_BRANCH + "'" + GATE_LABEL + "' }}"
+GATE_VALUES = tuple(FORK_BRANCH + "'" + label + "' }}" for label in GATE_LABELS)
 # (workflow file, job) -> the required check it reports, or the required check it gates (a job the reporting
 # job needs: the check cannot start before it ends).
 GATE_JOBS = {
@@ -137,13 +141,16 @@ class RequiredGateLabelTest(unittest.TestCase):
                 continue
             with self.subTest(workflow=name, job=job_id, check=check):
                 value = runs_on(load(name)["jobs"][job_id])
-                self.assertEqual(value, POOL_VALUE if (name, job_id) in POOL_JOBS else GATE_VALUE)
+                if (name, job_id) in POOL_JOBS:
+                    self.assertEqual(value, POOL_VALUE)
+                else:
+                    self.assertIn(value, GATE_VALUES)
 
     def test_a_staged_job_keeps_the_admitted_selector_until_its_step(self) -> None:
         for (name, job_id), step in sorted(STAGED.items()):
             with self.subTest(workflow=name, job=job_id):
                 value = runs_on(load(name)["jobs"][job_id])
-                self.assertNotIn(GATE_LABEL, value, f"moved: drop it from STAGED ({step})")
+                self.assertFalse(any(label in value for label in GATE_LABELS), f"moved: drop it from STAGED ({step})")
                 self.assertEqual(value, CLA_SELECTOR)
 
     def test_the_cla_validator_admits_the_gate_selector_and_guard(self) -> None:
@@ -152,7 +159,8 @@ class RequiredGateLabelTest(unittest.TestCase):
         gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND, 1)
         self.assertIn(gate_selector.replace('"', '\\"'), validator)
         self.assertIn("CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION,\n"
-                      "  CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION].freeze", validator)
+                      "  CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION, CLA_GATE_RUNNER_EXPRESSION_OWNED,\n"
+                      "  CLA_GATE_ONLY_RUNNER_EXPRESSION_OWNED].freeze", validator)
         # The provider-agnostic gate label is admitted in the gate family (same step guard) before the CLA jobs move.
         self.assertIn("CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION = \"${{ github.repository_owner != 'manaflow-ai' && "
                       "'ubuntu-24.04' || '#{CLA_NEED_GATE_LABEL}' }}\".freeze", validator)
@@ -167,7 +175,7 @@ class RequiredGateLabelTest(unittest.TestCase):
 
     def test_only_gate_jobs_ask_for_the_gate_label(self) -> None:
         # The label stays reserved: a PR or build job on it would put the backlog back in front of the gates.
-        found = {(name, job_id) for name, job_id, job in all_jobs() if GATE_LABEL in runs_on(job)}
+        found = {(name, job_id) for name, job_id, job in all_jobs() if any(label in runs_on(job) for label in GATE_LABELS)}
         self.assertEqual(found, set(GATE_JOBS) - set(STAGED) - POOL_JOBS)
 
     def test_no_gate_job_reads_a_variable_for_its_runner(self) -> None:

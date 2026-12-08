@@ -1067,6 +1067,8 @@ def reads_left(client: Any) -> float:
 MOVED_JIT_LABELS: Mapping[str, frozenset[str]] = {
     "cmux-gcp-pr-control-jit-x64": frozenset({"cmux-next.yml"}),
     "cmux-gcp-gate-jit-x64": frozenset(),
+    "cmux-owned-pr-control-jit-x64": frozenset({"cmux-next.yml"}),
+    "cmux-owned-gate-jit-x64": frozenset(),
 }
 
 
