@@ -2600,6 +2600,39 @@ def main_twin_drift(repo: Path, base: str, head: str, main_ref: str = MAIN_TWIN_
     return problems
 
 
+# scripts/ci/** and the CI guard tests are a copy of manaflow-ai/cmux-infra's cmux/ folder; tests/test_scripts_ci_moved_to_cmux_infra.py
+# refuses an edit at land. Say so before the push. Local only, like the job-bounds check; git objects only.
+INFRA_COPY_CHECK = "scripts/ci is a copy of manaflow-ai/cmux-infra (edit it there; its pin bump brings it here)"
+INFRA_MANIFEST = ".github/ci-infra.manifest"
+INFRA_PIN = ".github/ci-infra.pin"
+
+
+def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
+    """What head adds to INFRA_COPY_CHECK: an edit or deletion of a file the manifest lists, or a new file under
+    scripts/ci/, when base..head does not also rewrite the manifest or pin (the pin bump itself does)."""
+    changed = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--", "scripts/ci", "tests",
+                  INFRA_MANIFEST, INFRA_PIN, check=False).decode(errors="replace").split("\0")
+    changed = [c for c in changed if c]
+    if not changed or INFRA_MANIFEST in changed or INFRA_PIN in changed:
+        return []
+    done = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{INFRA_MANIFEST}"], capture_output=True)
+    if done.returncode != 0:
+        return []
+    listed = {line.partition("  ")[2] for line in done.stdout.decode(errors="replace").splitlines()
+              if line and not line.startswith("#")}
+    problems = []
+    for path in changed:
+        if path in listed:
+            problems.append(f"{path}: edited here; edit cmux/{path} in manaflow-ai/cmux-infra and land it there, "
+                            "the pin bump (cmux/sync_to_cmux.py) brings it here")
+        elif path.startswith("scripts/ci/") and "__pycache__" not in path:
+            exists = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{head}:{path}"],
+                                    capture_output=True).returncode == 0
+            if exists:
+                problems.append(f"{path}: a new file under scripts/ci/; add cmux/{path} in manaflow-ai/cmux-infra")
+    return problems
+
+
 # A job with no timeout-minutes runs for GitHub's 6 h default when it hangs; a job-level always() with no !cancelled()
 # still queues on a cancelled run and holds its group on a label with no free runner (boneheaded-designs section 11).
 # Local only, like the twin check (the 2026-10-23 no-new-CI rule, since lifted); tests/test_ci_workflow_job_bounds.py is the
@@ -3883,7 +3916,7 @@ def deferred_ci_layers(pushed_lines: list[str]) -> frozenset[str]:
 # checkpoint of lane/cold-activation-865-next-wip from 02:00Z to 14:17Z, so 3 commits were only on that VM's disk 12 h.
 BACKUP_PUSH_PREFIX = "refs/heads/backup/"
 WIP_BACKUP_PREFIX, WIP_BACKUP_SUFFIX = "refs/heads/lane/backup/", "-wip"
-BACKUP_PUSH_LAYERS = frozenset({"workflows", "job-bounds", "reusable-perms"})
+BACKUP_PUSH_LAYERS = frozenset({"workflows", "job-bounds", "reusable-perms", "infra-copy"})
 
 
 def backup_only_push(pushed_lines: list[str]) -> bool:
@@ -4000,6 +4033,11 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
         unbounded = job_bounds_drift(repo, base, head)
         if unbounded:
             reserved.append((JOB_BOUNDS_CHECK, unbounded))
+    # Local only, like the job-bounds check.
+    if (highlights_layer if only is None else "infra-copy" in only) and restrict is None and want(INFRA_COPY_CHECK):
+        copied = infra_copy_drift(repo, base, head)
+        if copied:
+            reserved.append((INFRA_COPY_CHECK, copied))
     # Local only, like the job-bounds check.
     if (highlights_layer if only is None else "reusable-perms" in only) and restrict is None and want(REUSABLE_PERMS_CHECK):
         rejected = reusable_perms_drift(repo, base, head)
@@ -4947,7 +4985,7 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", help="comma list of layers: scanners,ast-grep,swiftformat,rustfmt,swiftlint,reserved,ui-font,conflicts,"
                                        "cargo-lock,sidebar,crash-allow,crash-ratchet,panic-allow,freeze,highlights,pictures,workflows,"
                                        "single-host-fallbacks,redefinitions,port-drift,new-crate-versions,"
-                                       "settings-export-keys,main-twin,job-bounds,reusable-perms,generated-files,generated-fresh,xcstrings")
+                                       "settings-export-keys,main-twin,job-bounds,infra-copy,reusable-perms,generated-files,generated-fresh,xcstrings")
     parser.add_argument("--timings", action="store_true")
     parser.add_argument("--defer-ci-layers", action="store_true",
                         help="the hook on a loaded host: leave the checks the PR's fast-gates job runs (scanners, "
