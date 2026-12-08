@@ -35,6 +35,14 @@ DISPATCH_LEAD = FORK + "github.event_name == 'workflow_dispatch' && '" + GATE_LA
 # cmux-linux), so it never queues behind the gate label's one-job fleet runners. A job holding a secret keeps the gate
 # label: tests/test_ci_overflow_holds_no_secret.py keeps it off third-party runners.
 HOSTED_SWITCH = FORK + "vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+# A job holding a CI secret takes the same switch, with the gate label as the fleet's last resort on attempt 1 and
+# Namespace on a re-run. Leo, 2026-12-08: "I think it's fine to go to blacksmith or namespace at the least".
+GATE_SWITCH_TAIL = ("vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && '" + GATE_LABEL
+                    + "' || 'nscloud-ubuntu-24.04-amd64-")
+
+
+def hosted(runs_on: str) -> bool:
+    return runs_on == HOSTED_SWITCH or (runs_on.startswith(FORK) and GATE_SWITCH_TAIL in runs_on)
 
 
 def jobs(name: str) -> dict:
@@ -66,20 +74,21 @@ class LandGateLabelTest(unittest.TestCase):
         self.assertTrue({"resolve", "fast-gates", "post"} <= path, sorted(path))
         off = {name: all_jobs[name].get("runs-on") for name in sorted(path)
                if not str(all_jobs[name].get("runs-on", "")).startswith(DISPATCH_LEAD)
-               and str(all_jobs[name].get("runs-on", "")) != HOSTED_SWITCH}
+               and not hosted(str(all_jobs[name].get("runs-on", "")))}
         self.assertEqual(off, {}, "a dispatch's path to cmux-next/fast-gates must lead with " + GATE_LABEL
                          + " or read the hosted gate switch on every event")
 
     def test_the_secret_free_spine_reads_the_hosted_gate_switch(self) -> None:
         all_jobs = jobs("cmux-next-fast-gates.yml")
-        for name in ("compile-route",):
-            self.assertEqual(str(all_jobs[name].get("runs-on")), HOSTED_SWITCH, name)
+        self.assertEqual(str(all_jobs["compile-route"].get("runs-on")), HOSTED_SWITCH)
+        for name in ("resolve", "post"):
+            self.assertTrue(hosted(str(all_jobs[name].get("runs-on"))), name)
 
     def test_a_pull_request_event_keeps_its_pool_route(self) -> None:
         # Only the dispatch (land's wait) takes the reserved label; the per-push pull request runs stay off it.
         for name, job in jobs("cmux-next-fast-gates.yml").items():
             runs_on = str(job.get("runs-on", ""))
-            if GATE_LABEL in runs_on:
+            if GATE_LABEL in runs_on and not hosted(runs_on):
                 self.assertTrue(runs_on.startswith(DISPATCH_LEAD), name)
                 self.assertEqual(runs_on.count(GATE_LABEL), 1, name)
                 self.assertTrue(runs_on.endswith("'cmux-linux' }}"), name)
@@ -89,9 +98,8 @@ class LandGateLabelTest(unittest.TestCase):
         marked = [line for line in text.splitlines() if "land waits on it" in line and "runs-on:" in line]
         self.assertTrue(marked)
         for line in marked:
-            # Attempt 1 on the gate label; a re-run (the backlog rescue's spill) on Namespace.
-            self.assertTrue("'" + GATE_LABEL + "' }}" in line
-                            or "github.run_attempt == 1 && '" + GATE_LABEL + "' || 'nscloud-" in line, line)
+            # The hosted switch (Blacksmith), then the gate label on attempt 1, Namespace on a re-run.
+            self.assertIn(GATE_SWITCH_TAIL, line)
 
 
 if __name__ == "__main__":
