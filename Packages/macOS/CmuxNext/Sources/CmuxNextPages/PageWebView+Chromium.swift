@@ -88,9 +88,13 @@ extension PageWebView {
     ///   - descriptor: The page.
     ///   - options: Its engine options.
     ///   - hosting: The Chromium host (the app's ``chromiumHosting`` by default).
+    ///   - devServer: The launch's dev server (``PageDevServer/current``, `CMUX_NEXT_PAGES_DEV_URL`;
+    ///     nil in Release). Only ``PageSchemeHandler`` serves it, so a page shows on WebKit while it
+    ///     is set: on Chromium a tagged DEV build's page kept its bundled files and never hot reloaded.
     /// - Returns: Chromium, or WebKit and why.
     public static func engineDecision(for descriptor: PageDescriptor, options: PageEngineOptions,
-                                      hosting: (any PageChromiumHosting)? = PageWebView.chromiumHosting) -> PageEngineDecision {
+                                      hosting: (any PageChromiumHosting)? = PageWebView.chromiumHosting,
+                                      devServer: PageDevServer? = PageDevServer.current) -> PageEngineDecision {
         guard let hosting else {
             // No Chromium host (a build or test without one): a page that could not run there keeps
             // its own reason, any other one is on WebKit because Chromium is missing.
@@ -105,7 +109,8 @@ extension PageWebView {
         return PageEnginePolicy(preference: hosting.preference, chromiumAvailable: hosting.isAvailable,
                                 chromiumServes: hosting.serves(descriptor),
                                 // A projection window still serves through WebKit (``WebProjection``).
-                                liveWebOverride: (live && !chromiumLive) || WebProjection.shared.isActive).decide(for: descriptor, options: options)
+                                liveWebOverride: (live && !chromiumLive) || devServer != nil || WebProjection.shared.isActive)
+            .decide(for: descriptor, options: options)
     }
 
     /// The view that takes the keyboard when the page is focused: Chromium's view or the WebKit view.
