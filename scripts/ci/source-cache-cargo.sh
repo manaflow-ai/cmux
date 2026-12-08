@@ -10,6 +10,13 @@ lock_root="$root/cmux-tui"
 
 cache="${CARGO_HOME:-$HOME/.cargo}"
 source_url="${CMUX_SOURCE_CACHE_URL:-https://ci-cache-next.cmux.com/source-cas/v1}"
+registry_dir=""
+for candidate in "$cache/registry/src"/index.crates.io-*; do
+  [[ -d "$candidate" ]] || continue
+  registry_dir="${candidate##*/}"
+  break
+done
+registry_dir="${registry_dir:-index.crates.io-1949cf8c6b5b557f}"
 locks=("$lock_root/Cargo.lock")
 screen_detection_lock="$lock_root/bindings/examples/rust-agent-screen-detection/Cargo.lock"
 [[ -f "$screen_detection_lock" ]] && locks+=("$screen_detection_lock")
@@ -20,4 +27,4 @@ for lock in "${locks[@]}"; do
 done
 
 echo "source cache: reading ${#locks[@]} Cargo.lock input(s) by checksum"
-CMUX_SOURCE_CACHE_URL="$source_url" "${args[@]}"
+CMUX_SOURCE_CACHE_URL="$source_url" CMUX_CARGO_REGISTRY_DIR="$registry_dir" "${args[@]}"

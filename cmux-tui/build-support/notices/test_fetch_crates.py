@@ -133,6 +133,11 @@ class CrateSources(unittest.TestCase):
         self.assertEqual(fetch_crates.SOURCES["local_unverified"], 1)
         self.assertEqual(fetch_crates.SOURCES["local_verified"], 0)
 
+    def test_cargo_registry_dir_can_use_cargo_home_layout(self):
+        with mock.patch.dict(os.environ, {"CMUX_CARGO_REGISTRY_DIR": "index.crates.io-cargo"}):
+            self.assertEqual(fetch_crates.crate_dir(self.cache, self.package).parent.name, "index.crates.io-cargo")
+            self.assertEqual(fetch_crates.kept_crate(self.cache, self.package).parent.name, "index.crates.io-cargo")
+
 
 class GitSources(unittest.TestCase):
     """A git package is read from the source cache's whole-tree pack before the network; a kept checkout counts only

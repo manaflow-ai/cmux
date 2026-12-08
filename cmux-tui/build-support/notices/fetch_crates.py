@@ -67,6 +67,11 @@ WORKERS = 32
 CONNECTIONS = threading.local()  # one kept-alive connection to the source cache per worker
 
 
+def registry_dir() -> str:
+    """The registry source directory, overridable for Cargo's own CARGO_HOME layout."""
+    return os.environ.get("CMUX_CARGO_REGISTRY_DIR", REGISTRY_DIR)
+
+
 def source_cache_read_log(key: str, hit: bool, detail: str = "") -> None:
     """Emit one stable, countable line for each source-cache read attempt."""
     suffix = f" detail={detail}" if detail else ""
@@ -94,7 +99,7 @@ def retry(what: str, call):
 
 
 def crate_dir(cache: Path, package: dict) -> Path:
-    return cache / "registry" / "src" / REGISTRY_DIR / f"{package['name']}-{package['version']}"
+    return cache / "registry" / "src" / registry_dir() / f"{package['name']}-{package['version']}"
 
 
 def git_dir(cache: Path, source: str) -> tuple[Path, str, str]:
@@ -111,7 +116,7 @@ def count(source: str) -> None:
 
 
 def kept_crate(cache: Path, package: dict) -> Path:
-    return cache / "registry" / "cache" / REGISTRY_DIR / f"{package['name']}-{package['version']}.crate"
+    return cache / "registry" / "cache" / registry_dir() / f"{package['name']}-{package['version']}.crate"
 
 
 def source_cache_get(base: str, path: str) -> bytes | None:
