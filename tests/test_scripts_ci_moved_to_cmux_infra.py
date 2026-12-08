@@ -39,23 +39,38 @@ def digest(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def tracked(prefix: str) -> list[str]:
-    out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", prefix], capture_output=True, check=True)
-    return [p for p in out.stdout.decode().split("\0") if p]
+def git_paths(*args: str) -> set[str]:
+    out = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, check=True)
+    return {path for path in os.fsdecode(out.stdout).split("\0") if path}
 
 
 class CopyOfCmuxInfra(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.listed = manifest()
+        # The step passes the exact first parent of a PR merge, including a synthetic controller merge.
+        base = os.environ.get("CMUX_CI_COPY_BASE")
+        cls.changed = git_paths("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--") if base else None
+        # The exporter can change which paths the manifest owns. Check its entire copy and pin together.
+        if cls.changed and cls.changed & {".github/ci-infra.manifest", ".github/ci-infra.pin"}:
+            cls.changed = None
+
     def test_pin_is_a_sha(self) -> None:
         self.assertRegex(PIN.read_text().strip(), r"^[0-9a-f]{40}$", f"{PIN.relative_to(ROOT)}: one cmux-infra sha")
 
     def test_no_new_file_under_scripts_ci(self) -> None:
-        listed = manifest()
-        new = [p for p in tracked("scripts/ci") if p not in listed and "__pycache__" not in p]
+        if self.changed is None:
+            paths = git_paths("ls-files", "-z", "--", "scripts/ci")
+        else:
+            paths = {path for path in self.changed if (ROOT / path).exists() or (ROOT / path).is_symlink()}
+        new = sorted(p for p in paths if p.startswith("scripts/ci/") and p not in self.listed and "__pycache__" not in p)
         self.assertEqual(new, [], "new files under scripts/ci/: " + "; ".join(WHERE.format(path=p) for p in new))
 
     def test_listed_files_match_their_digest(self) -> None:
         bad = []
-        for path, want in manifest().items():
+        paths = self.listed.keys() if self.changed is None else self.listed.keys() & self.changed
+        for path in sorted(paths):
+            want = self.listed[path]
             p = ROOT / path
             if not (p.exists() or p.is_symlink()):
                 bad.append(f"{path} is deleted: {WHERE.format(path=path)}")
@@ -64,7 +79,7 @@ class CopyOfCmuxInfra(unittest.TestCase):
         self.assertEqual(bad, [], "\n".join(bad))
 
     def test_manifest_lists_only_ci_paths(self) -> None:
-        other = [p for p in manifest() if not re.match(r"^(scripts/ci/|tests/[^/]+$)", p)]
+        other = [p for p in self.listed if not re.match(r"^(scripts/ci/|tests/[^/]+$)", p)]
         self.assertEqual(other, [], "the manifest owns scripts/ci/** and tests/ guard files only")
 
 
