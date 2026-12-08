@@ -29,6 +29,7 @@ class OverflowMemoryFloorTest(unittest.TestCase):
         self.assertIn(tier, ("_L", "_XL"))
         self.assertGreaterEqual(omf.caps(VOCAB)[tier], 16)
 
+    @unittest.skipUnless(hasattr(omf, "callers"), "cmux-infra#2603 reaches scripts/ci with its pin bump")
     def test_a_reusable_workflow_job_is_measured_under_its_caller(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
