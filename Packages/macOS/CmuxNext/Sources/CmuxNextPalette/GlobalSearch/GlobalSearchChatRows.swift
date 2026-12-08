@@ -3,11 +3,11 @@ import CmuxAgentBrands
 import Foundation
 
 /// The page's text: every title at once, each terminal's and transcript's text as its read ends.
-public typealias GlobalSearchReader = PaletteLiveRead<GlobalSearchCorpus>
+package typealias GlobalSearchReader = PaletteLiveRead<GlobalSearchCorpus>
 
 extension PaletteLiveRead where Value == GlobalSearchCorpus {
     /// Reads `sources` (or the given `reads`, tests) as the page opens.
-    public convenience init(_ sources: [GlobalSearchCorpus.Source], reads: AsyncStream<GlobalSearchCorpus.Read>? = nil) {
+    package convenience init(_ sources: [GlobalSearchCorpus.Source], reads: AsyncStream<GlobalSearchCorpus.Read>? = nil) {
         self.init(GlobalSearchCorpus(titles: sources), empty: GlobalSearchCorpus(), updates: reads ?? GlobalSearchCorpus.reads(sources)) {
             $0.apply($1)
         }
@@ -35,9 +35,9 @@ extension GlobalSearchChatSource {
     }
 
     /// Builds a `PalettePageSpec` for Search All Windows backed by `sources` and this live chat source.
-    public func page(id: String, title: String, placeholder: String, query: String,
-                     sources: [GlobalSearchCorpus.Source], byTab: [String: OpenTab],
-                     labels: Labels) -> PalettePageSpec {
+    package func page(id: String, title: String, placeholder: String, query: String,
+                      sources: [GlobalSearchCorpus.Source], byTab: [String: OpenTab],
+                      labels: Labels) -> PalettePageSpec {
         let corpus = GlobalSearchReader(sources)
         let releaseChats = release
         let source = self
@@ -56,8 +56,8 @@ extension GlobalSearchChatSource {
     }
 
     /// Streams merged palette items from `corpus` and this live chat source as each backend answers.
-    public func answers(_ query: String, corpus: GlobalSearchReader,
-                        byTab: [String: OpenTab], labels: Labels) -> AsyncStream<[PaletteItem]> {
+    package func answers(_ query: String, corpus: GlobalSearchReader,
+                         byTab: [String: OpenTab], labels: Labels) -> AsyncStream<[PaletteItem]> {
         let words = GlobalSearchCorpus.words(query)
         let (stream, continuation) = AsyncStream.makeStream(of: [PaletteItem].self, bufferingPolicy: .bufferingNewest(1))
         guard !words.isEmpty else {
@@ -140,11 +140,11 @@ extension GlobalSearchChatSource {
     }
 
     /// Builds merged, deduplicated palette rows from corpus hits and chat hits.
-    public static func items(_ hits: [GlobalSearchCorpus.Hit], limited: Bool, unreadable: Int,
-                             chatHits: [GlobalSearchChatHit], words: [String], byTab: [String: OpenTab],
-                             labels: Labels, reading: Bool = false,
-                             openChat: @escaping @MainActor (GlobalSearchChatHit.Target) -> Void,
-                             done: @escaping @MainActor () -> Void) -> [PaletteItem] {
+    package static func items(_ hits: [GlobalSearchCorpus.Hit], limited: Bool, unreadable: Int,
+                              chatHits: [GlobalSearchChatHit], words: [String], byTab: [String: OpenTab],
+                              labels: Labels, reading: Bool = false,
+                              openChat: @escaping @MainActor (GlobalSearchChatHit.Target) -> Void,
+                              done: @escaping @MainActor () -> Void) -> [PaletteItem] {
         var tabBySession: [String: OpenTab] = [:]
         var tabByHarnessID: [String: OpenTab] = [:]
         for tab in byTab.values {

@@ -157,7 +157,8 @@ impl Hub {
                 evicted: Some(row),
             });
         }
-        sessions.sort_unstable_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
+        sessions
+            .sort_unstable_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
         let session_limit = per_session.map_or(query.limit, |cap| cap.min(query.limit));
         let per_query = Query {
             needle: query.needle.clone(),
