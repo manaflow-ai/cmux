@@ -221,6 +221,20 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
     return result.stdout
 
 
+def run_through_files(args: list[str], data: bytes) -> subprocess.CompletedProcess:
+    """subprocess.run(ARGS, input=DATA, capture_output=True) with DATA, stdout and stderr in temporary files, never
+    pipes. On a developer machine under heavy load a new pipe can hold only 512 bytes: subprocess.run then blocks for
+    good in its write of DATA while the child blocks in its write of output that nobody reads yet. A file never fills,
+    so no write blocks."""
+    with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        stdin.write(data)
+        stdin.seek(0)
+        done = subprocess.run(args, stdin=stdin, stdout=stdout, stderr=stderr, check=False)
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(args, done.returncode, stdout.read(), stderr.read())
+
+
 def show(repo: Path, rev: str, path: str) -> str | None:
     result = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{path}"], capture_output=True, text=True,
                             check=False)
@@ -435,8 +449,8 @@ def blob_heads(repo: Path, rev: str, paths: list[str]) -> dict[str, bytes]:
     regular = [p for p in wanted if modes.get(p) in ("100644", "100755")]
     if not regular:
         return {}
-    result = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], capture_output=True, check=False,
-                            input="".join(f"{rev}:{p}\n" for p in regular).encode("utf-8", "surrogateescape"))
+    result = run_through_files(["git", "-C", str(repo), "cat-file", "--batch"],
+                               "".join(f"{rev}:{p}\n" for p in regular).encode("utf-8", "surrogateescape"))
     if result.returncode != 0:
         raise RuntimeError(f"git cat-file --batch: {result.stderr.decode('utf-8', 'replace').strip()}")
     out, at, heads = result.stdout, 0, {}
