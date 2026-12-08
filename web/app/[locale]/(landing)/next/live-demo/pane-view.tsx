@@ -115,13 +115,13 @@ function TermGlyph() {
   return (
     <svg className="tab-ic" width="12" height="10" viewBox="0 0 12 10" fill="none">
       <path
-        d="M0.8 0.8L5.2 5L0.8 9.2"
+        d="M1.3 1.7L5.5 5.4L1.3 9.1"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="1.35"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <path d="M7.2 9.2h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M7.5 9.1h3.7" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
     </svg>
   );
 }
@@ -222,7 +222,7 @@ export function PaneView({
           );
         })}
         <span className="tab-plus" data-t={`plus-${pane.id}`}>
-          <Plus size={20} strokeWidth={2} />
+          <Plus size={18} strokeWidth={1.6} />
         </span>
         <span className="tab-actions">
           <span className="tab-act" data-t={`newterm-${pane.id}`}>
