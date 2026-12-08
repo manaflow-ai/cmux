@@ -323,5 +323,87 @@ class Contaminated(unittest.TestCase):
         self.assertEqual(next(r for r in data["runs"] if (r["side"], r["n"]) == ("head", 4))["contamination"]["load_lines"], 31)
 
 
+def seeded(workspaces, failed=0, **kwargs):
+    """A report whose large arm was timed on `workspaces` workspaces, `failed` seed steps having failed."""
+    out = report(**kwargs)
+    out["arms"]["large"]["workspaces_wanted"] = 1500
+    out["arms"]["large"]["seed"] = {"workspaces": workspaces, "mock": {"ok": True, "chats": 200, "failed": failed,
+                                                                         "firstFailure": "workspace group Stress Hotel add: selector.ambiguous" if failed else None}}
+    return out
+
+
+class SameState(unittest.TestCase):
+    """Sides that were not timed on the same session are never compared (cmux15 run 28210: 1,501 to 1,509 workspaces)."""
+
+    def pair(self, base=(1501,), head=(1501,), **head_kwargs):
+        runs = [{"side": "base", "n": n, "report": seeded(count, failed=count - 1501)} for n, count in enumerate(base, 1)]
+        runs += [{"side": "head", "n": n, "report": seeded(count, failed=count - 1501, rows_made=3.0, verdict="pass", reproduced=False, **head_kwargs)}
+                 for n, count in enumerate(head, 1)]
+        out = summary.summarize(runs)
+        out["launch"] = {"launch_ok": True, "crash_reports": []}
+        return out
+
+    def test_a_side_says_what_it_was_timed_on(self):
+        state = summary.seed_state(seeded(1516, failed=15))
+        self.assertEqual((state["large"]["workspaces"], state["large"]["wanted"], state["large"]["seed_failed"]), (1516, 1500, 15))
+        self.assertIn("selector.ambiguous", state["large"]["first_failure"])
+        self.assertEqual(summary.state_words(state), "large 1516 of 1500 workspaces (15 seed steps failed)")
+        self.assertEqual(summary.seed_state(report()), {})  # a report from before the seed was recorded
+        self.assertEqual(summary.state_words({}), "not recorded")
+
+    def test_sides_of_one_size_are_compared_as_before(self):
+        out = self.pair()
+        self.assertIs(out["state"]["same"], True)
+        self.assertIn("large.new_chat_tab.counts.rows_made", out["changed"])
+        check = summary.verify(out, None, "large.new_chat_tab.counts.rows_made", "7")
+        self.assertEqual((check["verdict"], check["same_state"]), ("pass", True))
+
+    def test_sides_of_different_sizes_are_void_and_nothing_is_called_changed(self):
+        out = self.pair(base=(1508,), head=(1501,))
+        self.assertIs(out["state"]["same"], False)
+        self.assertEqual(out["state"]["why"], "large: base 1 1508, head 1 1501 workspaces")
+        self.assertEqual(out["state"]["arms"]["large"]["seed_failed"], {"base 1": 7})
+        self.assertEqual(out["changed"], [])
+        self.assertIn("large.new_chat_tab.counts.rows_made", out["changed_were_the_sides_the_same"])
+        check = summary.verify(out, None, "large.new_chat_tab.counts.rows_made", "7")
+        self.assertEqual((check["verdict"], check["verdict_without_the_rule"]), (summary.NOT_SAME_STATE, "pass"))
+        self.assertEqual(check["reasons"][0], "large: base 1 1508, head 1 1501 workspaces")
+
+    def test_one_odd_run_among_three_voids_the_run(self):
+        out = self.pair(base=(1501, 1501, 1509), head=(1501, 1501, 1501))
+        self.assertIs(out["state"]["same"], False)
+        self.assertIn("base 3 1509", out["state"]["why"])
+
+    def test_a_crash_report_still_fails(self):
+        out = self.pair(base=(1508,), head=(1501,))
+        out["launch"] = {"launch_ok": False, "crash_reports": ["cmux-2026.ips"]}
+        check = summary.verify(out, None, None, "7")
+        self.assertEqual(check["verdict"], "fail")
+        self.assertTrue(any(summary.NOT_SAME_STATE in reason for reason in check["reasons"]))
+
+    def test_reports_with_no_seed_recorded_say_nothing(self):
+        out = summary.summarize([{"side": "base", "n": 1, "report": report()}, {"side": "head", "n": 1, "report": report(rows_made=3.0)}])
+        self.assertIsNone(out["state"]["same"])
+        self.assertIn("large.new_chat_tab.counts.rows_made", out["changed"])
+
+    def test_the_page_and_the_printed_lines_say_it(self):
+        import contextlib, io
+        with tempfile.TemporaryDirectory() as folder:
+            for side, count in (("base", 1508), ("head", 1501)):
+                os.makedirs(os.path.join(folder, f"{side}-1"))
+                with open(os.path.join(folder, f"{side}-1", "report.json"), "w") as handle:
+                    json.dump(seeded(count, failed=count - 1501), handle)
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                self.assertEqual(summary.main(["--run", folder, "--verify", "7"]), 0)
+            with open(os.path.join(folder, "summary.html")) as handle:
+                text = handle.read()
+        self.assertIn("VOID: the sides were not timed on the same session (large: base 1 1508, head 1 1501 workspaces): nothing is compared", said.getvalue())
+        self.assertIn("base 1: session: large 1508 of 1500 workspaces (7 seed steps failed)", said.getvalue())
+        self.assertIn("large-session-verify: VOID: THE SIDES ARE NOT THE SAME SESSION", said.getvalue())
+        self.assertIn("VOID: the sides were not timed on the same session.", text)
+        self.assertIn("large 1501 of 1500 workspaces", text)
+
+
 if __name__ == "__main__":
     unittest.main()

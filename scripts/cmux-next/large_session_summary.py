@@ -19,6 +19,10 @@ A side that was timed beside somebody else's work on the Mac (a build, a simulat
 frames), are left out of every median, range, noise judgment and verdict; the counts of work the app did (rows made,
 bridge calls, task runs, refusals, conformance diffs) are the same on a busy Mac and are kept. A verdict that has
 fewer quiet sides than were asked for says "not enough quiet sides", never pass or fail.
+
+Sides are compared only when they were timed on the same session: each side's report says how many workspaces the app
+listed after the seed and how many fixture steps failed, and a run whose sides differ in that count is void ("the
+sides are not the same session"): no row is called changed and the verdict is neither pass nor fail.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ LOAD_PROOF_WORDS = ("counts.", "main_task_runs", "refusals", "watched.", ".sideb
 TIMED_LINES = ("action chrome in the next frame", "zero stalls over 100 ms during bursts",
                "content ready within 10% of the competitor under the same pressure")
 NOT_ENOUGH = "not enough quiet sides"
+NOT_SAME_STATE = "void: the sides are not the same session"
 
 
 def number(value):
@@ -83,6 +88,55 @@ def contamination(state: dict | None) -> dict:
         out["why"] = (f"{int(builds)} build lines while it was timed ({', '.join(state.get('builds_during') or []) or '?'}); "
                       "measured by a runner from before sides were voided" if builds >= 2 else None)
     return out
+
+
+def seed_state(report: dict) -> dict:
+    """The session each arm of one side was timed on (pure): {arm: {"workspaces": N, "wanted": N, "seed_failed": N,
+    "first_failure": text}}. `workspaces` is what the app itself listed after the seed; `seed_failed` the fixture
+    steps the seeder said failed (each left a workspace outside its group, or none at all)."""
+    out = {}
+    for name, arm in (report.get("arms") or {}).items():
+        seed = arm.get("seed") if isinstance(arm, dict) else None
+        if not isinstance(seed, dict):
+            continue
+        mock = seed.get("mock") or {}
+        out[name] = {"workspaces": seed.get("workspaces"), "wanted": arm.get("workspaces_wanted"), "seed_failed": mock.get("failed"),
+                     "first_failure": str(mock.get("firstFailure"))[:200] if mock.get("firstFailure") else None}
+    return out
+
+
+def same_state(rows: list) -> dict:
+    """Whether every side was timed on the same session (pure). Per arm, the workspace count of each side that has
+    one; an arm whose sides differ makes the run's sides not comparable: a row that counts work per workspace, a list
+    that is fifteen rows longer, a group that exists twice are other sessions, not noise. {"same": True | False | None
+    (fewer than two sides with a count), "arms": {arm: {"counts": {"base 1": N, ...}, "seed_failed": {...}, "same":
+    bool}}, "why": text when not the same}."""
+    arms: dict = {}
+    for row in rows:
+        for arm, state in (row.get("state") or {}).items():
+            if state.get("workspaces") is None:
+                continue
+            entry = arms.setdefault(arm, {"counts": {}, "seed_failed": {}})
+            entry["counts"][f"{row['side']} {row['n']}"] = state["workspaces"]
+            if state.get("seed_failed"):
+                entry["seed_failed"][f"{row['side']} {row['n']}"] = state["seed_failed"]
+    why = []
+    for arm, entry in arms.items():
+        entry["same"] = len(set(entry["counts"].values())) <= 1
+        if not entry["same"]:
+            why.append(f"{arm}: " + ", ".join(f"{side} {count}" for side, count in entry["counts"].items()) + " workspaces")
+    compared = [entry for entry in arms.values() if len(entry["counts"]) >= 2]
+    return {"same": None if not compared else all(entry["same"] for entry in compared), "arms": arms, "why": "; ".join(why) or None}
+
+
+def state_words(state: dict) -> str:
+    """One side's sessions in words: `large 1516 of 1500 workspaces (15 seed steps failed)`."""
+    return "; ".join(f"{arm} {fmt_count(s.get('workspaces'))} of {fmt_count(s.get('wanted'))} workspaces"
+                     + (f" ({s['seed_failed']} seed steps failed)" if s.get("seed_failed") else "") for arm, s in state.items()) or "not recorded"
+
+
+def fmt_count(value) -> str:
+    return "?" if value is None else str(value)
 
 
 def flatten(report: dict) -> dict:
@@ -190,6 +244,7 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
                      "perfect": [{"name": p.get("name"), "pass": p.get("pass"), "detail": str(p.get("detail"))[:300]}
                                  for p in report.get("perfect") or []],
                      "sizes": report.get("sizes"), "host_state": report.get("run_here") or run.get("side_record"),
+                     "state": seed_state(report),
                      "warnings": [str(w)[:300] for w in (report.get("warnings") or [])[:6]]})
         state = contamination(rows[-1]["host_state"])
         rows[-1]["contaminated"], rows[-1]["contamination"], rows[-1]["has_report"] = state["contaminated"], state, bool(report)
@@ -231,6 +286,11 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
                     "not_measured": sum(1 for r in reproduced if r is None),
                     "left_out_contaminated": len(shown) - len(reproduced)}
     out["sides"] = quiet_sides(rows)
+    # Sides that were not timed on the same session are not compared: no row is called changed, and what would have
+    # been is kept apart under its own name.
+    out["state"] = same_state(rows)
+    if out["state"]["same"] is False:
+        out["changed_were_the_sides_the_same"], out["changed"] = out["changed"], []
     return out
 
 
@@ -340,6 +400,18 @@ def verify(summary: dict, stable: list | None, target: str | None, pr: str | Non
         else:
             out["verdict"] = NOT_ENOUGH
             out["reasons"] = missing + [f"seen on what was measured, no verdict: {reason}" for reason in reasons]
+    # Sides timed on sessions of different sizes are never compared: no verdict either way (a crash report still
+    # fails: no difference of a few workspaces writes one).
+    state = summary.get("state") or {}
+    out["same_state"] = state.get("same")
+    if state.get("same") is False:
+        out.setdefault("verdict_without_the_rule", out["verdict"])
+        if out["crash_reports"]:
+            out["reasons"] = out["reasons"] + [f"{NOT_SAME_STATE} ({state.get('why')})"]
+        else:
+            out["reasons"] = [str(state.get("why"))] + [r if r.startswith("seen on what was measured") else f"seen on what was measured, no verdict: {r}"
+                                                         for r in out["reasons"]]
+            out["verdict"] = NOT_SAME_STATE
     return out
 
 
@@ -439,6 +511,13 @@ def page(summary: dict) -> str:
              f"harness <code>{fmt(meta.get('harness'))}</code>. {len(runs)} runs. Folder <code>{fmt(meta.get('run'))}</code>.</p>"]
     if summary.get("sides"):
         parts.append(f"<p><b>Quiet sides.</b> {fmt(quiet_words(summary['sides']))}.</p>")
+    state = summary.get("state") or {}
+    if state.get("same") is False:
+        parts.append(f"<p><b class='fail'>VOID: the sides were not timed on the same session.</b> {fmt(state.get('why'))}. "
+                     "Nothing below compares one side with another; each side's own numbers stand.</p>")
+    elif state.get("same"):
+        parts.append("<p><b>Same session on every side.</b> " + fmt("; ".join(f"{arm}: {next(iter(e['counts'].values()))} workspaces"
+                                                                              for arm, e in state["arms"].items() if e["counts"])) + ".</p>")
     check = summary.get("verify")
     if check:
         rows = [["launched and stayed up", fmt(check["launch_ok"]) + f" (crash reports: {len(check.get('crash_reports') or [])})"],
@@ -472,9 +551,9 @@ def page(summary: dict) -> str:
                          fmt(((r.get("repro_large") or {}).get("watched_owner_runs") or {}).get("AgentPaneLinkPlaces")),
                          word[r.get("reproduced")], fmt((r.get("repro_large") or {}).get("error"))] for r in runs]))
     parts.append("<h2>Runs</h2>" + table(
-        ["run", "verdict (counts)", "quiet or contaminated (times)", "counts over the bound", "seconds", "sizes reached", "the Mac: uptime before and after, other builds during", "reasons"],
+        ["run", "verdict (counts)", "quiet or contaminated (times)", "the session it was timed on", "counts over the bound", "seconds", "sizes reached", "the Mac: uptime before and after, other builds during", "reasons"],
         [[f"{r['side']} {r['n']}", f"<b class='{html.escape(str(r['verdict']))}'>{fmt(str(r['verdict']).upper())}</b>", quiet_cell(r),
-          f"{r['count_rows_failed']} of {r['count_rows']}", fmt(r.get("seconds")),
+          fmt(state_words(r.get("state") or {})), f"{r['count_rows_failed']} of {r['count_rows']}", fmt(r.get("seconds")),
           fmt(", ".join(f"{k} {v.get('reached')}/{v.get('wanted')}" for k, v in (r.get("sizes") or {}).items())),
           host_cell(r.get("host_state")),
           "<br>".join(fmt(x) for x in r["reasons"]) + (f"<br>and {r['reasons_total'] - len(r['reasons'])} more" if r["reasons_total"] > len(r["reasons"]) else "")]
@@ -499,7 +578,9 @@ def page(summary: dict) -> str:
         parts.append("<h2>Noise</h2><p>Not judged: a side needs three or more runs.</p>")
     if two:
         changed = summary["changed"]
-        parts.append(f"<h2>Base against head</h2><p>{len(changed)} metrics changed by more than {CHANGE_PCT:g}% with no overlap of the two sides' ranges.</p>"
+        parts.append("<h2>Base against head</h2>" + ("<p><b class='fail'>VOID</b>: the sides were not timed on the same session; no row is compared.</p>"
+                                                     if state.get("same") is False else "")
+                     + f"<p>{len(changed)} metrics changed by more than {CHANGE_PCT:g}% with no overlap of the two sides' ranges.</p>"
                      + table(["metric", "kind", "base", "head", "change"],
                              [[fmt(m), metrics[m]["kind"], side_cell(metrics[m].get("base")), side_cell(metrics[m].get("head")),
                                f"{fmt(metrics[m].get('delta'))} ({fmt(metrics[m].get('delta_pct'))}%)"] for m in changed]))
@@ -551,6 +632,8 @@ def main(argv=None) -> int:
           + (": " + ", ".join(one["crash_reports"][:6]) if one["crash_reports"] else ""), flush=True)
     if summary["sides"]:
         print(f"large-session-summary: quiet sides: {quiet_words(summary['sides'])}", flush=True)
+    if summary["state"]["same"] is False:
+        print(f"large-session-summary: VOID: the sides were not timed on the same session ({summary['state']['why']}): nothing is compared", flush=True)
     if opts.verify or opts.target:
         stable = None
         try:
@@ -572,6 +655,8 @@ def main(argv=None) -> int:
         print(f"large-session-summary: {row['side']} {row['n']}: {'CONTAMINATED' if row.get('contaminated') else 'quiet' if row.get('contaminated') is False else 'not recorded'}"
               f" (build lines {state.get('build_lines')}, other load lines {state.get('load_lines')}, load average {(state.get('load_before') or ['?'])[0]} then "
               f"{(state.get('load_after') or ['?'])[0]}" + (f"; {state['why']}" if state.get("why") else "") + ")", flush=True)
+        if row.get("state"):
+            print(f"large-session-summary: {row['side']} {row['n']}: session: {state_words(row['state'])}", flush=True)
         print(f"large-session-summary: {row['side']} {row['n']}: {str(row['verdict']).upper()}, counts over the bound "
               f"{row['count_rows_failed']} of {row['count_rows']}, stall reproduced: {row['reproduced']} "
               f"(stalled ms per tab {json.dumps(large.get('stalled_ms_per_tab'))}, owners {large.get('owners')})"
