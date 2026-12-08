@@ -4,76 +4,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-wire_enum! {
-    CloudSessionActivity {
-        Working = "working",
-        NeedsAttention = "needs_attention",
-        Idle = "idle",
-    }
-}
-
-/// The chat's acpmux session id, or the workspace's id on its VM.
-pub type CloudSessionId = String;
-
-wire_enum! {
-    CloudSessionKind {
-        Workspace = "workspace",
-        Chat = "chat",
-    }
-}
-
-wire_enum! {
-    CloudSessionMachineState {
-        Running = "running",
-        Asleep = "asleep",
-        Waking = "waking",
-        Unresponsive = "unresponsive",
-        Gone = "gone",
-    }
-}
-
-wire_enum! {
-    CloudSessionScope {
-        Mine = "mine",
-        Team = "team",
-        Following = "following",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct CloudSessionView {
-    pub key: String,
-    pub team: TeamId,
-    pub vm: CloudSessionVm,
-    pub session: CloudSessionId,
-    pub kind: CloudSessionKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<CloudSessionId>,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub harness: Option<String>,
-    pub owner: UserId,
-    pub owner_name: Option<String>,
-    pub assignee: UserId,
-    pub assignee_name: Option<String>,
-    pub machine_state: CloudSessionMachineState,
-    pub activity: CloudSessionActivity,
-    pub last_activity_at: i64,
-    pub created_at: i64,
-    pub archived: bool,
-    pub followers: Vec<UserId>,
-    pub follower_count: i64,
-    pub following: bool,
-    pub assigned_to_you: bool,
-    pub viewers: Vec<UserId>,
-    pub can_reassign: bool,
-    pub can_archive: bool,
-    pub link: String,
-}
-
-/// The Cloud machine the session runs on.
-pub type CloudSessionVm = String;
-
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CloudSnapshot {
     pub id: SnapshotId,
@@ -897,5 +827,76 @@ wire_enum! {
         Video = "video",
         Audio = "audio",
         File = "file",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomeInboxEntryPreviewAttachments {
+    pub kind: HomeInboxEntryPreviewAttachmentsKind,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomeInvite {
+    pub id: InviteId,
+    pub address: AddressId,
+    pub channel: HomeInviteChannel,
+    pub display_name: String,
+    pub invited_by: ParticipantId,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub status: HomeInviteStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_at: Option<Timestamp>,
+    pub delivery: HomeInviteDelivery,
+    pub copy_variant: String,
+    pub locale: String,
+}
+
+wire_enum! {
+    HomeInviteChannel {
+        Email = "email",
+        Sms = "sms",
+    }
+}
+
+wire_enum! {
+    HomeInviteStatus {
+        Pending = "pending",
+        PendingApproval = "pending_approval",
+        Accepted = "accepted",
+        Revoked = "revoked",
+        Expired = "expired",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomeInviteDelivery {
+    pub state: HomeDeliveryState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    pub at: Timestamp,
+}
+
+/// An ordinary image attachment the sender uploaded to this conversation (intent, then PUT; image/jpeg or image/webp, at most 512000 bytes); the owner refuses a hash it does not hold with the same type and size. Fetch it with POST /v1/home/attachments/url {hash: image.hash}.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomeLinkPreviewImage {
+    pub hash: HomeSha256,
+    pub mime_type: HomeLinkPreviewImageMimeType,
+    pub byte_count: i64,
+}
+
+wire_enum! {
+    HomeLinkPreviewImageMimeType {
+        ImageJpeg = "image/jpeg",
+        ImageWebp = "image/webp",
     }
 }

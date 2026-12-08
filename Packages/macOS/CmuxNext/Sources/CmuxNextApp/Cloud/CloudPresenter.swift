@@ -75,12 +75,6 @@ enum CloudPresenter {
     /// A window whose progress page shows the refused creation offers it on the page instead.
     static func offerPro(_ message: String?, in window: NSWindow?, closed: @escaping (Bool) -> Void) -> Bool {
         guard let window else { return false }
-        if let page = (window.windowController as? WindowController)?.root.content as? CloudProgressHost,
-           (page.source as? CloudMachineCreation)?.planRefusal != nil {
-            page.provider.ask(CloudProgressAsk(kind: .upgrade, title: CloudStrings.proRequiredTitle, body: message ?? CloudStrings.proRequiredBody,
-                                               button: CloudStrings.proRequiredUpgrade, cancel: CloudStrings.cancel), done: { closed($0) })
-            return true
-        }
         present(planOfferSpec(message, plan: "pro"), in: window) { answer in closed(answer?.button == "confirm") }
         return true
     }

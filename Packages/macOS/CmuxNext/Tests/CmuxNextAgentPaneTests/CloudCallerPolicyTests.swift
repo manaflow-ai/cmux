@@ -37,7 +37,6 @@ import Testing
     @Test(arguments: [
         ("terminal.input.write", "type or click"), ("terminal.input.keys", "type or click"), ("browser.input.text", "type or click"),
         ("pane.run", "run a command"), ("workspace.run", "run a command"), ("tab.create_terminal", "run a command"),
-        ("cloud.runs.start", "run a command"),
         ("workspace.open_url", "open a page"), ("browser.navigate", "open a page"), ("tab.create_browser", "open a page"),
         ("workspace.focus", "move what the person looks at"), ("tab.focus", "move what the person looks at"),
         ("pane.focus", "move what the person looks at"),
