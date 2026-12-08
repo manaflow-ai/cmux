@@ -2581,10 +2581,7 @@ fn notices_refused_in_a_row_back_off_to_an_hour() {
 #[test]
 fn a_notice_the_agent_lost_its_conversation_for_waits_again() {
     for (error, lost) in [
-        (
-            RpcError { code: -32602, message: "unknown session 01a25234-3441".into(), data: None },
-            true,
-        ),
+        (RpcError::new(-32602, "unknown session 01a25234-3441"), true),
         (RpcError::internal("the agent died"), false),
     ] {
         let (hub, session) = hub_with_chat(if lost { "lost-conv" } else { "died-conv" });
