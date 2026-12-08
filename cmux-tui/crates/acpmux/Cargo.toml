@@ -49,6 +49,11 @@ harness = false
 name = "log_volume"
 harness = false
 
+# Content-blind usage-insights parsing versus parsing every transcript line.
+[[bench]]
+name = "usage_insights"
+harness = false
+
 [features]
 default = ["build-id"]
 # The stamped build id (acpmux-build-id) as the default of `hub::build()`.
