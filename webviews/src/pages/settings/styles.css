@@ -1094,6 +1094,55 @@ mark {
   transition: background var(--motion-hover);
 }
 
+.host-toggle {
+  cursor: pointer;
+}
+
+/* Keyboard focus shows on the row's own button (Tab reaches it; Return or Space opens it). */
+.host-toggle:focus-visible {
+  outline: 2px solid var(--polish-focus, var(--accent));
+  outline-offset: 2px;
+  border-radius: var(--ds-radius-control);
+}
+
+/* The disclosure cue: closed, the chevron points at the row; open, down at its editor (as More). */
+.host-toggle-chevron {
+  flex: none;
+  width: var(--ds-icon-12);
+  height: var(--ds-icon-12);
+  margin-left: auto;
+  color: var(--muted-text);
+  rotate: -90deg;
+  transition: rotate var(--motion-hover) var(--motion-ease);
+}
+
+.host-toggle[aria-expanded="true"] .host-toggle-chevron {
+  rotate: 0deg;
+}
+
+.host-toggle:hover .host-toggle-chevron {
+  color: var(--text);
+}
+
+/* The profile new tabs open in. */
+.profile-default-badge {
+  flex: none;
+  margin-left: var(--ds-space-2);
+  padding: 0 var(--page-size-6);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--ds-radius-control);
+  color: var(--muted-text);
+  font-size: var(--text-caption);
+  line-height: 1.6;
+}
+
+/* Set as Default, Manage Extensions and Delete wrap onto another line in a narrow window rather
+   than running past the card's edge. */
+.profile-actions {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
 .host-avatar {
   display: inline-flex;
   flex: none;
@@ -5151,3 +5200,8 @@ button.menu-disclosure {
   white-space: nowrap;
 }
 
+
+/* The icon field and its Choose… button wrap together in a narrow window. */
+.host-field:has(> [data-choose-icon]) {
+  flex-wrap: wrap;
+}

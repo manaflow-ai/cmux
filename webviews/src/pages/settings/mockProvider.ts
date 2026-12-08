@@ -2720,8 +2720,24 @@ export class MockSettingsProvider {
     voice_input: { on: true },
     context_menus: mockContextMenus(),
     browser_profiles: [
-      { id: "p-default", name: "Default", color: null, icon: null, is_default: true, source: null },
-      { id: "p-work", name: "Work", color: "green", icon: null, is_default: false, source: "Google Chrome · Work" },
+      {
+        id: "p-default",
+        name: "Default",
+        color: null,
+        icon: null,
+        is_default: true,
+        is_new_tab_default: true,
+        source: null,
+      },
+      {
+        id: "p-work",
+        name: "Work",
+        color: "green",
+        icon: null,
+        is_default: false,
+        is_new_tab_default: false,
+        source: "Google Chrome · Work",
+      },
     ],
     profile_colors: [
       { name: "grey", swatch: "#8E8E93", fill: "#C7C7CC" },
@@ -2998,8 +3014,18 @@ export class MockSettingsProvider {
     else if (action === "browserProfile.clearColor") next = edit({ color: null });
     else if (action === "browserProfile.setIcon") next = edit({ icon: String(args.icon) });
     else if (action === "browserProfile.clearIcon") next = edit({ icon: null });
-    else if (action === "browserProfile.delete") next = profiles.filter((profile) => profile.id !== id);
-    else return;
+    else if (action === "browserProfile.delete") {
+      // The app moves a deleted profile's users to the built-in one.
+      const wasDefault = profiles.some((profile) => profile.id === id && profile.is_new_tab_default);
+      next = profiles
+        .filter((profile) => profile.id !== id)
+        .map((profile) => (wasDefault && profile.is_default ? { ...profile, is_new_tab_default: true } : profile));
+    } else if (action === "browserProfile.setSpaceDefault" || action === "browserProfile.clearSpaceDefault") {
+      // The space's default (clear: the built-in profile, the cascade's fallback) is where new tabs open.
+      const chosen =
+        action === "browserProfile.setSpaceDefault" ? id : profiles.find((profile) => profile.is_default)?.id;
+      next = profiles.map((profile) => ({ ...profile, is_new_tab_default: profile.id === chosen }));
+    } else return;
     this.setHost({ ...this.host, browser_profiles: next });
   }
 

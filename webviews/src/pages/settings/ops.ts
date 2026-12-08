@@ -148,7 +148,10 @@ export type BrowserProfile = {
   name: string;
   color: string | null;
   icon: string | null;
+  /** The built-in profile (`default`): it cannot be deleted. */
   is_default: boolean;
+  /** New tabs open in it (the app's new-tab cascade); absent from apps before it was sent. */
+  is_new_tab_default?: boolean;
   source: string | null;
 };
 
@@ -3267,6 +3270,9 @@ export const settingsPageActions = [
   "browserProfile.manageExtensions",
   "browserProfile.delete",
   "browserProfile.clearBrowsingData",
+  // Set as Default: the active window's space default (the setting the new-tab cascade reads).
+  "browserProfile.setSpaceDefault",
+  "browserProfile.clearSpaceDefault",
   "reloadConfiguration",
   "palette.computerUse.setup",
   "palette.computerUse.restart",
