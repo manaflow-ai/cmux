@@ -110,7 +110,8 @@ pub struct OwnerConnectedRequest {
     /// Home opened in this run (`homeWasOpened`).
     #[serde(default)]
     pub home_opened: bool,
-    /// The home has a `state/host.lock`: a host ran on it before (this run or an earlier one).
+    /// The home has the host's memory (`optchat/memory.sqlite3`, which only a host or a migration
+    /// from an old Chief creates): a Chief ran on it before. Not `state/host.lock`: the app makes it.
     #[serde(default)]
     pub host_ran_before: bool,
     #[serde(default)]
