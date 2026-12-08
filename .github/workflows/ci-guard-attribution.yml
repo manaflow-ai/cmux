@@ -74,6 +74,8 @@ jobs:
       state: ${{ steps.analyze.outputs.state }}
       has_patch: ${{ steps.analyze.outputs.has_patch }}
       head: ${{ steps.head.outputs.sha }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Mint the cmux-bot token
         id: cmux-bot-token
@@ -246,6 +248,8 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Mint the cmux-bot token
         id: cmux-bot-token

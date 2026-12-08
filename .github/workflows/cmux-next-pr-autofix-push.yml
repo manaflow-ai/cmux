@@ -65,6 +65,8 @@ jobs:
       actions: read
       contents: read
       pull-requests: read
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # The pull request this run repaired, read now: still open, into feat-cmux-next, from this repository,
       # and its head still the commit the repair ran on. Anything else ends here (a newer push has its own run).

@@ -121,6 +121,7 @@ jobs:
       id-token: write
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
       # Each row runs on the ticks its own crons list names (an exact element match, so the 15-minute Codex stub tick
       # never starts the hourly Claude row). A dispatch runs the row its inputs name.

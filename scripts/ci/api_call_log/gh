@@ -63,6 +63,7 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
     if [ -n "$skip" ]; then
       [ "$take" = method ] && meth=$a
       [ "$take" = repo ] && repo=$a
+      if [ "$take" = field ]; then case $a in *=@-) other=1 ;; esac; fi
       skip="" take=""
       continue
     fi
@@ -71,19 +72,28 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
       --method=*) meth=${a#--method=}; continue ;;
       -R | --repo) skip=1 take=repo; continue ;;
       --repo=*) repo=${a#--repo=}; continue ;;
-      --input | --input=* | --hostname | --hostname=*) other=1 ;;
+      --input | --input=* | --hostname | --hostname=* | --field=*=@- | --) other=1 ;;
     esac
     case $a in
-      -f | -F | --field | --raw-field | --input) skip=1 fields=1; continue ;;
+      -F | --field) skip=1 take=field fields=1; continue ;;
+      -f | --raw-field | --input) skip=1 fields=1; continue ;;
       --field=* | --raw-field=* | --input=*) fields=1; continue ;;
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview) skip=1; continue ;;
+      -[!-]?*) other=1; continue ;;
       -*) continue ;;
     esac
+    case $a in *://* | //*) other=1 ;; esac
     n=$((n + 1))
     if [ $n = 1 ]; then
       cmd=$a
     elif [ $n = 2 ]; then
       if [ "$cmd" = api ]; then ep=$a; else sub=$a; fi
+    else
+      case "$cmd $sub" in
+        "pr view" | "pr diff" | "pr checks" | "issue view")
+          case $a in *[!0-9]* | "") other=1 ;; *) [ "$n" = 3 ] || other=1 ;; esac
+          ;;
+      esac
     fi
   done
   cmd=$(word "$cmd")
@@ -122,27 +132,20 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
   }
   tok=${GH_TOKEN:-${GITHUB_TOKEN:-}}
   fp=$(fingerprint "$tok")
-  # The read spill (Leo, 2026-12-01: "we litearlly have 20 fuckign quota goblis. how are our calls not getting
-  # shimed"). Every job's GITHUB_TOKEN draws on one 5,000-an-hour pool for the whole repository, and it ran dry
-  # 26.7 minutes into the 2026-12-01 00:56Z hour (ci-token-budget-sampler.yml: used 5000, 27.4 minutes at zero,
-  # about 11,000 asked) while each quota-goblin App had most of its own 12,500 left. A workflow that sets
-  # CI_READ_POOL_TOKENS (space-separated: secrets CI_READ_POOL_TOKEN_1..3, one-hour read-only tokens for this
-  # repository alone, each its own App's hour; leo-workspace machines/gh-app-roles.json push.actions_secrets) sends
-  # a read here to the one with the most core left instead, when the call's own token is on a 5,000 hour. A read
-  # is `gh api` GET of /repos/$GITHUB_REPOSITORY/... (no --input, no --hostname), or `gh pr|issue|run|release|label
-  # |workflow` view/list/diff/checks with --repo (or GH_REPO) naming $GITHUB_REPOSITORY. Writes, other
-  # repositories and downloads stay on the call's own token. The read's stdout and stderr wait in a file; when it
-  # fails on the pool token it runs again on the call's own token, so the step sees the answer it always got.
-  # API_CALL_LOG_READ_POOL=off skips it.
+  # Trusted jobs can supply CI_READ_POOL_TOKENS, a list of read-only tokens for this repository.
+  # Route same-repository reads from the shared job-token hour to an available pool token.
+  # Writes, downloads, other repositories and ambiguous arguments keep the caller's token.
+  # API_CALL_LOG_READ_POOL=off disables routing.
   spill=""
   if [ -n "${CI_READ_POOL_TOKENS:-}" ] && [ "${API_CALL_LOG_READ_POOL:-}" != off ] && [ -n "$tok" ] &&
     [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ -d "$API_CALL_LOG_DIR" ] &&
-    [ -z "$other" ]; then
+    [ -z "$other" ] && [ "${GH_HOST:-github.com}" = github.com ]; then
     readcall=""
     if [ "$cmd" = api ]; then
-      case $rawep in
-        "repos/$GITHUB_REPOSITORY/"* | "repos/$GITHUB_REPOSITORY?"* | "repos/$GITHUB_REPOSITORY")
-          [ "$meth" = GET ] && readcall=1 ;;
+      path=${rawep%%\?*}
+      case "$path/" in
+        */../* | */./* | *%* | *\\* | *'#'*) ;;
+        "repos/$GITHUB_REPOSITORY/"*) [ "$meth" = GET ] && readcall=1 ;;
       esac
     else
       [ -n "$repo" ] || repo=${GH_REPO:-}
@@ -238,6 +241,23 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
   fi
 } >/dev/null 2>&1 </dev/null
 
+if [ -n "$spill" ]; then
+  o="$API_CALL_LOG_DIR/spill-$$.out" e="$API_CALL_LOG_DIR/spill-$$.err"
+  if GH_TOKEN=$spill "$real" "$@" >"$o" 2>"$e"; then
+    cat "$o"
+    cat "$e" >&2
+    rm -f "$o" "$e"
+    exit 0
+  fi
+  rm -f "$o" "$e"
+  miss=$(printf 'gh-call\t%s\t%s\t%s\t-\t-\t-\t-\t%s\n' "$stamp" "$(clean "${GITHUB_WORKFLOW:-}")" \
+    "$(clean "${GITHUB_JOB:-}")" "spill-miss [gh tok=$fp0]")
+  printf '%s\n' "$miss" 2>/dev/null >>"${sink:-$API_CALL_LOG_DIR/pending.log}" ||
+    printf '%s\n' "$miss" 2>/dev/null >>"$API_CALL_LOG_DIR/pending.log"
+  fp=$fp0
+fi
+unset spill
+
 # The hour's pace (github_token_pace.py, cmuxterm-hq docs/handbook/shared-quota-drained.md): every job draws on one
 # GITHUB_TOKEN hour, and a plain `gh` in a shell step spent it without asking, so the hour ran dry 16-39 minutes in
 # (ci-token-budget-sampler.yml, 2026-11-30 03:55Z-09:55Z) after the github-script and gh_budget_wait.sh waiters were
@@ -254,8 +274,8 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 # spends the same quota 2 minutes later (12-01 09-12Z, after #71020: resolve, post and path-route jobs slept 120 s
 # 1,015-1,856 calls ahead, 13-23 minutes off the line, and the call still met "rate limit exceeded").
 # It changes only when a call starts, never its argv, output or status. One `job-token-pace:` line per wait.
-# A spilled read (above) draws on its pool App's hour, not this one: it never waits.
-if [ -z "$spill" ] && [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
+# A successful pool read exits above. Fallback calls use the job token's existing pace.
+if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
   [ "${ep:-}" != /rate_limit ] && [ -d "$API_CALL_LOG_DIR" ]; then
   {
     st="$API_CALL_LOG_DIR/pace-$fp"
@@ -312,17 +332,4 @@ if [ -z "$spill" ] && [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LO
 fi
 
 set +f
-if [ -n "$spill" ]; then
-  o="$API_CALL_LOG_DIR/spill-$$.out" e="$API_CALL_LOG_DIR/spill-$$.err"
-  if GH_TOKEN=$spill "$real" "$@" >"$o" 2>"$e"; then
-    cat "$o"
-    cat "$e" >&2
-    rm -f "$o" "$e"
-    exit 0
-  fi
-  rm -f "$o" "$e"
-  printf 'gh-call\t%s\t%s\t%s\t-\t-\t-\t-\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(clean "${GITHUB_WORKFLOW:-}")" \
-    "$(clean "${GITHUB_JOB:-}")" "spill-miss [gh tok=$fp0]" >>"${sink:-/nonexistent}" 2>/dev/null
-fi
-unset spill
 exec "$real" "$@"

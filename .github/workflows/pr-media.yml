@@ -133,6 +133,8 @@ jobs:
       compile: ${{ steps.plan.outputs.compile }}
       tours: ${{ steps.plan.outputs.tours }}
       run: ${{ steps.plan.outputs.run }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Reads come from the org's route App on its own rate limit when it is
       # configured, as in ci-ui-tests.yml; writes stay on GITHUB_TOKEN.
@@ -253,6 +255,8 @@ jobs:
       fail-fast: false
       matrix:
         tour: ${{ fromJSON(needs.plan.outputs.run) }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Reads come from the org's route App on its own rate limit when it is
       # configured, as in ci-ui-tests.yml; writes stay on GITHUB_TOKEN.
@@ -422,6 +426,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Checkout the publisher from the default branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
