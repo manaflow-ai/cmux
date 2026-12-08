@@ -1,0 +1,201 @@
+{
+  "version": 1,
+  "build": "4804632997901",
+  "notes": "notes/4804632997901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 77151,
+      "title": "fix(ci): remove stale AutoCloud Swift test",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77130,
+      "title": "fix(next menus): move Focus Mode and Design Mode out of browser Options submenu (#77117)",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77130/hv-bf6ffbedbb84-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76930,
+      "title": "Distinguish unavailable origin branches in hot verify",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77062,
+      "title": "cloud-v2: send default machine size on draft prewarm and react to Settings changes",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76920,
+      "title": "cloud v2: pin projection server, batch post-all relists, and pause hydrator during walks",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75658,
+      "title": "security(browser): wire DBSC Secure Enclave key group & CHIPS partitioned cookie import (CMUX-2534, CMUX-2536)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77174,
+      "title": "Sidebar: a new workspace made in a pinned group stays in it",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77174/hv-0de2edb1b0a3-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77110,
+      "title": "fix(omnibar): load background tabs immediately and honor dispositions on New Tab",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77110/hv-d9aaf0aa9e2d-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76885,
+      "title": "feat(settings): add unified Cloud GitHub auth controls to Settings > Cloud",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76885/hv-c0e09a88ca3e-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 77173,
+      "title": "fix(ci): verify the golden app FFI package cache against its pin",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77178,
+      "title": "Check generated CI ownership before landing",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77135,
+      "title": "Golden compile: seed SwiftPM's artifact cache before resolving",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77218,
+      "title": "ci: key the stored build result on the source tree, not the commit",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70192,
+      "title": "screen-share-vs: a leg's rig stop leaves the pair's peer_relay running",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76836,
+      "title": "gh-merge-green: no verdict from the merged compile gate is no merge",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77068,
+      "title": "try-pr.sh: read the PR head from its own ref, so several tries at once each build their own PR",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77217,
+      "title": "cmux-next browser: tighten rounded star density boxes to match Annotate Page",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73655,
+      "title": "acpmux ci wait: read through the daemon's shared GitHub poller, not straight onto the caller's token",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73655/hv-929106eb3c80-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77149,
+      "title": "fix(ci): remove pointer cursors, register cloud snapshot key, and fix React Compiler order",
+      "author": "Lucas Ribeiro",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77149/hv-b36007f5d46e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77009,
+      "title": "ci(next): a job stuck on a one-job owned Linux label spills to Namespace on its re-run",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76491,
+      "title": "ios perf dashboard: a display link called at a steady 30 Hz is not counted as dropped frames",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76462,
+      "title": "ios chat: a record's text is native UTF-8, a kept chat's file is read without the decoder, and the event journal encodes a record only when it is read",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76915,
+      "title": "iOS: judge the agents channel by what it delivers, not by how long one reply takes",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76627,
+      "title": "fix(next): agy/Kimi/Rovo Dev hooks reach cmux; one notification per finished turn",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76627/claude-turn-notifications-before-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 77121,
+      "title": "Agent pane: render /help section labels outside option highlight",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77121/hv-5f36bd75378d-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76419,
+      "title": "cloud-move-matrix: a large_mib input sizes the large scenario's folder",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74748,
+      "title": "auto-journey: put the daemon socket in its own folder under /tmp",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76888,
+      "title": "Fix cargo groups test shell guard regression",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77078,
+      "title": "cloud-ts: add transparent network-boundary GitHub egress support",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77107,
+      "title": "cmux NEXT: equalize splits when a tab move empties a pane (#77094)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    }
+  ]
+}
