@@ -164,7 +164,7 @@ import Testing
     }
 
     /// The link goes down while the list is refused: no turn binds on it meanwhile, and once the same link is back
-    /// the loop binds the list.
+    /// the loop starts its backoff over and binds the list 1 s later.
     @Test func aRefusalWaitsOutTheLinkDownAndBindsWhenItIsBack() async throws {
         let rig = try await lost.rig()
         defer { rig.stop() }
@@ -184,8 +184,9 @@ import Testing
         rig.dialer.refusesDaemon = false
         rig.dialer.silent = false
         rig.session.link.send(.standbyAlive(generation: kept, path: .direct, rttMillis: 9))
-        try await lost.pass(rig, through: [.seconds(8)])
-        try await lost.eventually("the loop's bind on the link that came back") {
+        // Its backoff starts over: the next bind is 1 s away, not the 8 s it was waiting for.
+        try await lost.pass(rig, through: [.seconds(1)])
+        try await lost.eventually("the loop's bind on the link that came back, 1 s after it") {
             rig.phase == .live && rig.session.workspaces.daemon != nil
         }
         #expect(rig.session.currentLink === link)

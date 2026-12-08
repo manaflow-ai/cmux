@@ -289,6 +289,20 @@ public final class WorkspaceSync {
     /// The daemon pages `list-workspaces` (`list-workspaces-page-v1`): the whole tree is then read
     /// as pages (``wholeList(params:pages:request:)``), never as one reply.
     @ObservationIgnored private var listsPages = false
+    /// Where the last paged read of this Mac's list stopped, if it did not finish: the next line goes
+    /// on from there (`WholeListResume`). Kept across lines (a rebind, a new link); a read of another
+    /// Mac does not use it.
+    @ObservationIgnored var listResume: WholeListResume?
+    /// The last line's client, kept after it went: whether the Mac answered on it (`replyBytes`).
+    @ObservationIgnored private(set) var lastLine: DaemonClient?
+    /// How long a stopped read is gone on from: past it the Mac's list has likely moved on, and the
+    /// read starts over (a read that finishes, or a reply that is not paged, clears it at once).
+    nonisolated static let listResumeAge: TimeInterval = 10 * 60
+    /// `listResume`, unless it is too old to go on from.
+    var freshResume: WholeListResume? {
+        guard let listResume, Date().timeIntervalSince(listResume.savedAt) < Self.listResumeAge else { return nil }
+        return listResume
+    }
     @ObservationIgnored private var agents = AgentStates()
     /// When each surface's agent last started a turn the person prompted (Jump to Last
     /// Prompt), kept across reconnects as the Mac's `AgentRoster.lastPromptBySurface` is.
@@ -445,6 +459,7 @@ public final class WorkspaceSync {
         self.macID = macID
         let client = prepared.client
         self.client = client
+        lastLine = client
         setupTask = prepared.replies
         // This line holds the rows from here: nothing the line before handed on runs after this.
         connectionSerial += 1
@@ -1136,43 +1151,75 @@ public final class WorkspaceSync {
         }
     }
 
+    /// Where this line's paged read is, kept for the next line of the same Mac to go on from
+    /// (`WholeListResume`): only while `client` is still the line, so a line that went says nothing.
+    private func resumeSaver(for client: DaemonClient) -> @Sendable (WholeListResume?) async -> Void {
+        { [weak self] resume in await self?.saveResume(resume, from: client) }
+    }
+
+    private func saveResume(_ resume: WholeListResume?, from client: DaemonClient) {
+        guard self.client === client else { return }
+        listResume = resume
+    }
+
     /// The line's first list when its setup asked for the first page (`Prepared.paged`): the pages
     /// after `first`, each part handed on as it comes (`onFirstRows`), joined into the whole tree.
     private func firstList(_ first: Data, pages: Bool, from client: DaemonClient) async throws -> Data {
-        // The Mac paged at its last setup and does not now (an older build runs there): what it
-        // answered a `limit` it may not know is not read as a tree. Its whole list, as one reply.
-        guard pages else { return try await client.requestReceiving("list-workspaces").data }
+        // The Mac does not page (an older build runs there): a whole tree it answered anyway (it
+        // ignored the `limit`) is the list; a refusal of the field is read again as one reply.
+        guard pages else {
+            if let whole = Page(first), whole.next == nil { return first }
+            return try await client.requestReceiving("list-workspaces").data
+        }
         let params = try JSONSerialization.data(withJSONObject: ["known": [String: Any]()])
-        return try await Self.wholeList(params: params, pages: true, first: first, firstRows: firstRowsHandler(for: client)) { json in
+        return try await Self.wholeList(params: params, pages: true, first: first, resume: freshResume, macID: macID,
+                                        saved: resumeSaver(for: client), firstRows: firstRowsHandler(for: client)) { json in
             let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
             return try await client.requestReceiving("list-workspaces", params: fields).data
         }
     }
 
     /// The Macs whose daemon paged `list-workspaces` at their last setup (`list-workspaces-page-v1`
-    /// in its `identify`), by Mac id: the next setup with one asks for the first page. A setup is
-    /// one write sent before the Mac says what it serves, and an older Mac refuses a `limit`, so
-    /// the phone asks a Mac for pages only after it has said it pages. Kept across launches: a
-    /// cold launch's first list is the one that matters.
+    /// in its `identify`), and those whose daemon did not, by Mac id. Kept across launches: a cold
+    /// launch's first list is the one that matters.
+    ///
+    /// A setup is one write sent before the Mac says what it serves, so a Mac the phone has not
+    /// seen yet is asked for the first page too (2026-12-07): a Mac that pages answers 64 KiB, and an
+    /// older one answers its whole tree anyway or refuses the field, and `firstList` reads it whole
+    /// then. Before, a first connection asked for the whole tree in one reply: 5.6 MB for a Mac of
+    /// 1,280 workspaces, which over cellular never came within the setup's bound.
     nonisolated static let pagedMacsKey = "cmuxMobile.workspaces.pagedMacs"
+    nonisolated static let unpagedMacsKey = "cmuxMobile.workspaces.unpagedMacs"
     nonisolated static let pagedMacsLimit = 64
 
-    /// Whether the next setup with `macID` asks for the list's first page. The developer switch
-    /// `workspaces.firstList` set to `whole` keeps the one-reply list, to compare the two.
+    /// Whether the next setup with `macID` asks for the list's first page: unless its daemon did
+    /// not page at the last setup. The developer switch `workspaces.firstList` set to `whole` keeps
+    /// the one-reply list, to compare the two.
     nonisolated static func listsFirstPage(_ macID: String) -> Bool {
         let defaults = UserDefaults.standard
         guard defaults.string(forKey: "devswitch.workspaces.firstList") != "whole" else { return false }
-        return defaults.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
+        return defaults.stringArray(forKey: unpagedMacsKey)?.contains(macID) != true
     }
 
     nonisolated static func notePages(_ pages: Bool, macID: String) {
+        note(macID, in: pagedMacsKey, pages)
+        note(macID, in: unpagedMacsKey, !pages)
+    }
+
+    private nonisolated static func note(_ macID: String, in key: String, _ listed: Bool) {
         let defaults = UserDefaults.standard
-        var macs = defaults.stringArray(forKey: pagedMacsKey) ?? []
-        guard macs.contains(macID) != pages else { return }
+        var macs = defaults.stringArray(forKey: key) ?? []
+        guard macs.contains(macID) != listed else { return }
         macs.removeAll { $0 == macID }
-        if pages { macs.append(macID) }
+        if listed { macs.append(macID) }
         if macs.count > pagedMacsLimit { macs.removeFirst(macs.count - pagedMacsLimit) }
-        defaults.set(macs, forKey: pagedMacsKey)
+        defaults.set(macs, forKey: key)
+    }
+
+    /// Forgets what the phone learned about `macID`'s paging (tests).
+    nonisolated static func forgetPages(macID: String) {
+        note(macID, in: pagedMacsKey, false)
+        note(macID, in: unpagedMacsKey, false)
     }
 
     /// A whole tree (a list or a bind) replaces what the frame gathered: it holds every row.
@@ -1268,7 +1315,8 @@ public final class WorkspaceSync {
                     let params = try JSONSerialization.data(withJSONObject: Self.listParams(known: held, sendsKnown: sendsKnown))
                     // A line with no tree yet (its setup's list failed) shows the pages as they come.
                     let firstRows = firstRowsHandler(for: client)
-                    let reply = try await Self.wholeList(params: params, pages: listsPages, firstRows: firstRows) { json in
+                    let reply = try await Self.wholeList(params: params, pages: listsPages, resume: freshResume, macID: macID,
+                                                         saved: resumeSaver(for: client), firstRows: firstRows) { json in
                         let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
                         return try await client.requestReceiving("list-workspaces", params: fields).data
                     }

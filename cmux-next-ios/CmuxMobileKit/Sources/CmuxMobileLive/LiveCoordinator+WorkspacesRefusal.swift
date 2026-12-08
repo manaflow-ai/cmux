@@ -36,6 +36,10 @@ extension LiveCoordinator {
         let macID = session.macID
         let fresh = store.macWorkspacesRefusal[macID] != refusal
         store.setWorkspacesRefusal(refusal, macID: macID)
+        // The host answered: the list was not lost to a link that dropped, so the link's return starts no bounded
+        // rebind (`workspacesLinkBack`), and no rebind waits for the link to drop first.
+        session.workspacesLost = false
+        session.workspacesAwaitLinkDrop = false
         if fresh { log.error("workspaces: the Mac refused the list (\(error.code, privacy: .public)): \(error.message, privacy: .public)") }
         switch refusal {
         case .needsPairing:
@@ -69,6 +73,16 @@ extension LiveCoordinator {
     func endWorkspacesRefusalRetry(_ session: MacSession) {
         session.workspacesRefusalRetry?.task.cancel()
         session.workspacesRefusalRetry = nil
+        session.workspacesRefusalRetryMissed = false
+    }
+
+    /// The link is back, or the app in front again: a loop that waited out a turn (the link down, the app in the
+    /// background) starts its backoff over, so the next bind is 1 s away and not up to 30 s.
+    func wakeWorkspacesRefusalRetry(_ session: MacSession) {
+        guard session.workspacesRefusalRetryMissed, session.workspacesRefusalRetry != nil,
+              session.link.phase.isConnected, !session.link.isBackgrounded, let link = session.currentLink, session.servedLink === link else { return }
+        endWorkspacesRefusalRetry(session)
+        keepBindingRefusedWorkspaces(session, link)
     }
 
     /// Binds `link`'s list again with backoff while the Mac's host refuses it as unavailable. One loop per session;
@@ -94,8 +108,14 @@ extension LiveCoordinator {
                 attempt += 1
                 // Waits for the next turn: the link is down, the app is in the background, or a bind (Retry, a link
                 // served, the last turn's) or a bounded rebind still owns the list.
-                guard session.link.phase.isConnected, !session.link.isBackgrounded, session.servedLink === link,
-                      session.workspacesRebind == nil, session.workspacesLoadsInFlight == 0 else { continue }
+                guard session.link.phase.isConnected, !session.link.isBackgrounded else {
+                    // Woken when the link is back or the app in front (`wakeWorkspacesRefusalRetry`).
+                    session.workspacesRefusalRetryMissed = true
+                    continue
+                }
+                guard session.servedLink === link, session.workspacesRebind == nil,
+                      session.workspacesLoadsInFlight == 0 else { continue }
+                session.workspacesRefusalRetryMissed = false
                 log.info("workspaces: binding again while cmux on the Mac isn't answering (try \(attempt, privacy: .public))")
                 self.bindWorkspaces(session, link)
             }
