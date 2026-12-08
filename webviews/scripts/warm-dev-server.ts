@@ -62,8 +62,15 @@ if (import.meta.main) {
     entries.push("/src/agent-session/acpmux/dev.tsx", "/src/pages/settings/main.tsx", "/src/pages/editor/main.tsx");
 
   const started = Date.now();
-  const deadline = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), timeoutS * 1000));
+  // The deadline's timer is cleared once the warm-up ends: a pending timer keeps bun running, so a warm-up
+  // done in seconds still exited only at the deadline, and every `cmux app try .` waited the full 240 s
+  // (cmux34, 2026-12-02: "compiled 4632 modules in 0.4 s", exit at 5:00 with --timeout-s 300).
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), timeoutS * 1000);
+  });
   const result = await Promise.race([warm(base, entries), deadline]);
+  clearTimeout(timer);
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   if (result === "timeout") {
     console.error(`dev server still compiling after ${timeoutS} s`);
@@ -76,4 +83,5 @@ if (import.meta.main) {
     process.exit(1);
   }
   console.log(`dev server compiled ${result.modules} modules in ${seconds} s`);
+  process.exit(0);
 }
