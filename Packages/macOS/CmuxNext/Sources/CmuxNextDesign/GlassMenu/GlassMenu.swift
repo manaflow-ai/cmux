@@ -133,6 +133,10 @@ public final class GlassMenu {
     /// Closes the menu and its submenus without running a row.
     public func close() { root.finish(runs: nil) }
 
+    /// Releases the anchor control without clearing its state (used when a replacement menu opens
+    /// immediately on the same shared anchor button, so a held press is preserved).
+    public func detachAnchorControl() { root.anchorControl = nil }
+
     /// Reads the menu's stepper rows (``GlassMenuStepperItem``) again, in its submenus too: the
     /// owner's state they show changed (a page's zoom settled after a press).
     public func refreshControls() {
@@ -330,8 +334,19 @@ public final class GlassMenu {
 
     /// `event` landed inside one of this chain's menu cards (excluding the transparent shadow band).
     private func isInChainCard(_ event: NSEvent) -> Bool {
-        guard let window = event.window, isInChain(window) else { return false }
-        return window.containsPopupCardClick(event)
+        guard let window = event.window else { return false }
+        if isInChain(window) { return window.containsPopupCardClick(event) }
+        // A click jumping straight onto a chain panel whose shadow band set `ignoresMouseEvents`
+        // arrives on a window below; keep the chain open so that panel can take the click.
+        let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+        var menu: GlassMenu? = root
+        while let current = menu {
+            if current.isShown, current.panel.ignoresMouseEvents, current.panel.popupCardFrame.contains(screenPoint) {
+                return true
+            }
+            menu = current.child
+        }
+        return false
     }
 
     /// `window` is one of this chain's panels.

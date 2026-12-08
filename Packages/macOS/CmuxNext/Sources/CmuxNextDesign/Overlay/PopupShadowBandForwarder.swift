@@ -1,4 +1,5 @@
 import AppKit
+import ObjectiveC
 
 /// A floating panel whose visible card occupies a smaller rect inside a transparent shadow band
 /// (``PopupHostView`` panels and ``CmuxFloatingDialogPanel``).
@@ -91,7 +92,8 @@ extension NSEvent {
             guard target.windowNumber > 0, let copy = cgEvent?.copy() else { return nil }
             copy.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(target.windowNumber))
             copy.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(target.windowNumber))
-            return NSEvent(cgEvent: copy)
+            guard let forwarded = NSEvent(cgEvent: copy), forwarded.window === target else { return nil }
+            return forwarded
         }
         return NSEvent.mouseEvent(
             with: type,
@@ -120,7 +122,18 @@ extension NSEvent {
 /// `ignoresMouseEvents` beforehand.
 @MainActor
 final class PopupShadowBandForwarder {
-    private enum ButtonFamily: Equatable { case left, right, other }
+    enum ButtonFamily: Equatable {
+        case left, right, other
+
+        static func of(_ type: NSEvent.EventType) -> Self? {
+            switch type {
+            case .leftMouseDown, .leftMouseDragged, .leftMouseUp: .left
+            case .rightMouseDown, .rightMouseDragged, .rightMouseUp: .right
+            case .otherMouseDown, .otherMouseDragged, .otherMouseUp: .other
+            default: nil
+            }
+        }
+    }
 
     private weak var targetWindow: NSWindow?
     private var trackedButton: ButtonFamily?
@@ -136,19 +149,19 @@ final class PopupShadowBandForwarder {
             guard !panel.popupCardFrame.contains(screenPoint) else { return false }
             if let resolved = panel.retargetedPastPopupShadowBandWithTarget(event) {
                 targetWindow = resolved.target
-                trackedButton = Self.buttonFamily(of: event.type)
+                trackedButton = ButtonFamily.of(event.type)
                 resolved.target.sendEvent(resolved.event)
             }
             return true
         case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
-            guard let target = targetWindow, trackedButton == Self.buttonFamily(of: event.type) else { return false }
+            guard let target = targetWindow, trackedButton == ButtonFamily.of(event.type) else { return false }
             let screenPoint = panel.convertPoint(toScreen: event.locationInWindow)
             if let forwarded = event.retargeted(to: target, screenPoint: screenPoint) {
                 target.sendEvent(forwarded)
             }
             return true
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:
-            guard let target = targetWindow, trackedButton == Self.buttonFamily(of: event.type) else { return false }
+            guard let target = targetWindow, trackedButton == ButtonFamily.of(event.type) else { return false }
             targetWindow = nil
             trackedButton = nil
             let screenPoint = panel.convertPoint(toScreen: event.locationInWindow)
@@ -167,15 +180,6 @@ final class PopupShadowBandForwarder {
             return false
         }
     }
-
-    private static func buttonFamily(of type: NSEvent.EventType) -> ButtonFamily? {
-        switch type {
-        case .leftMouseDown, .leftMouseDragged, .leftMouseUp: .left
-        case .rightMouseDown, .rightMouseDragged, .rightMouseUp: .right
-        case .otherMouseDown, .otherMouseDragged, .otherMouseUp: .other
-        default: nil
-        }
-    }
 }
 
 /// Keeps a popup panel click-through (`ignoresMouseEvents = true`) while the pointer sits in its
@@ -185,10 +189,21 @@ final class PopupShadowBandForwarder {
 /// and clicks immediately.
 @MainActor
 final class PopupShadowBandMouseRouter {
+    /// Ref-counts temporary `acceptsMouseMovedEvents = true` claims per window so overlapping popups
+    /// closing out of LIFO order restore the window's original flag only after the last claim ends.
+    @MainActor
+    private final class MouseMovedClaim {
+        var count: Int
+        let original: Bool
+        init(count: Int, original: Bool) { self.count = count; self.original = original }
+    }
+
+    private static var mouseMovedClaimKey: UnsafeRawPointer { Unmanaged.passUnretained(MouseMovedClaim.self).toOpaque() }
+
     private weak var panel: NSWindow?
     private weak var ownerWindow: NSWindow?
-    private var savedPanelMoved = false
-    private var savedOwnerMoved = false
+    private weak var takenSource: NSWindow?
+    private var takenButton: PopupShadowBandForwarder.ButtonFamily?
     private var monitor: Any?
 
     func start(panel: NSWindow, ownerWindow: NSWindow) {
@@ -196,24 +211,27 @@ final class PopupShadowBandMouseRouter {
         guard panel.hasPopupShadowBand else { return }
         self.panel = panel
         self.ownerWindow = ownerWindow
-        savedPanelMoved = panel.acceptsMouseMovedEvents
-        savedOwnerMoved = ownerWindow.acceptsMouseMovedEvents
-        panel.acceptsMouseMovedEvents = true
-        ownerWindow.acceptsMouseMovedEvents = true
+        Self.claimMouseMoved(for: panel)
+        Self.claimMouseMoved(for: ownerWindow)
         route(at: NSEvent.mouseLocation)
         monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .mouseEntered, .mouseExited]
+            matching: [
+                .mouseMoved, .mouseEntered, .mouseExited, .scrollWheel,
+                .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                .leftMouseUp, .rightMouseUp, .otherMouseUp,
+            ]
         ) { [weak self] event in
-            self?.route(at: NSEvent.mouseLocation)
-            return event
+            self?.handleMonitored(event) ?? event
         }
     }
 
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        if let panel { panel.acceptsMouseMovedEvents = savedPanelMoved }
-        if let ownerWindow { ownerWindow.acceptsMouseMovedEvents = savedOwnerMoved }
+        takenSource = nil
+        takenButton = nil
+        if let panel { Self.releaseMouseMoved(for: panel) }
+        if let ownerWindow { Self.releaseMouseMoved(for: ownerWindow) }
         panel = nil
         ownerWindow = nil
     }
@@ -233,15 +251,80 @@ final class PopupShadowBandMouseRouter {
     /// while `panel.ignoresMouseEvents` was `true`.
     func takeCardClickFromBelow(_ event: NSEvent) -> Bool {
         guard let panel, panel.ignoresMouseEvents, panel.isVisible, panel.hasPopupShadowBand,
-              let source = event.window, source !== panel else { return false }
+              let source = event.window, source !== panel,
+              let family = PopupShadowBandForwarder.ButtonFamily.of(event.type) else { return false }
         let screenPoint = source.convertPoint(toScreen: event.locationInWindow)
         guard panel.popupCardFrame.contains(screenPoint) else { return false }
         // Do not steal a click already aimed at a higher popup window's card (e.g. a submenu).
         if source.hasPopupShadowBand, source.popupCardFrame.contains(screenPoint) { return false }
         panel.ignoresMouseEvents = false
+        takenSource = source
+        takenButton = family
         if let forwarded = event.retargeted(to: panel, screenPoint: screenPoint) {
             panel.sendEvent(forwarded)
         }
         return true
+    }
+
+    /// Forwards the rest of a taken zero-move press (`*MouseDragged` / `*MouseUp`) or a `.scrollWheel`
+    /// over the card while `ignoresMouseEvents` was `true`; otherwise updates shadow-band routing.
+    func handleMonitored(_ event: NSEvent) -> NSEvent? {
+        switch event.type {
+        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            if let panel, let source = takenSource, event.window === source,
+               takenButton == PopupShadowBandForwarder.ButtonFamily.of(event.type) {
+                let screenPoint = source.convertPoint(toScreen: event.locationInWindow)
+                if let forwarded = event.retargeted(to: panel, screenPoint: screenPoint) {
+                    panel.sendEvent(forwarded)
+                }
+                return nil
+            }
+            route(at: NSEvent.mouseLocation)
+            return event
+        case .leftMouseUp, .rightMouseUp, .otherMouseUp:
+            guard let panel, let source = takenSource, event.window === source,
+                  takenButton == PopupShadowBandForwarder.ButtonFamily.of(event.type) else { return event }
+            takenSource = nil
+            takenButton = nil
+            let screenPoint = source.convertPoint(toScreen: event.locationInWindow)
+            if let forwarded = event.retargeted(to: panel, screenPoint: screenPoint) {
+                panel.sendEvent(forwarded)
+            }
+            return nil
+        case .scrollWheel:
+            guard let panel, panel.ignoresMouseEvents, panel.isVisible, panel.hasPopupShadowBand,
+                  let source = event.window, source !== panel else { return event }
+            let screenPoint = source.convertPoint(toScreen: event.locationInWindow)
+            guard panel.popupCardFrame.contains(screenPoint) else { return event }
+            if source.hasPopupShadowBand, source.popupCardFrame.contains(screenPoint) { return event }
+            panel.ignoresMouseEvents = false
+            if let forwarded = event.retargeted(to: panel, screenPoint: screenPoint) {
+                panel.sendEvent(forwarded)
+                return nil
+            }
+            return event
+        default:
+            route(at: NSEvent.mouseLocation)
+            return event
+        }
+    }
+
+    private static func claimMouseMoved(for window: NSWindow) {
+        if let claim = objc_getAssociatedObject(window, mouseMovedClaimKey) as? MouseMovedClaim {
+            claim.count += 1
+        } else {
+            let claim = MouseMovedClaim(count: 1, original: window.acceptsMouseMovedEvents)
+            objc_setAssociatedObject(window, mouseMovedClaimKey, claim, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+        window.acceptsMouseMovedEvents = true
+    }
+
+    private static func releaseMouseMoved(for window: NSWindow) {
+        guard let claim = objc_getAssociatedObject(window, mouseMovedClaimKey) as? MouseMovedClaim else { return }
+        claim.count -= 1
+        if claim.count <= 0 {
+            objc_setAssociatedObject(window, mouseMovedClaimKey, nil, .OBJC_ASSOCIATION_ASSIGN)
+            window.acceptsMouseMovedEvents = claim.original
+        }
     }
 }

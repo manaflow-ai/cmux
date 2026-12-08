@@ -33,7 +33,8 @@ import Testing
         }
     }
 
-    @Test func popupPanelsAllowTheirShadowBandToOverhangTheScreen() throws {
+    @Test(.enabled("needs a display") { !NSScreen.screens.isEmpty })
+    func popupPanelsAllowTheirShadowBandToOverhangTheScreen() throws {
         let screen = try #require(NSScreen.main ?? NSScreen.screens.first)
         let visible = screen.visibleFrame
         let card = CGRect(x: visible.maxX - 220, y: visible.maxY - 180, width: 220, height: 180)
@@ -47,7 +48,8 @@ import Testing
         #expect(dialog.constrainFrameRect(desiredWindow, to: screen) == desiredWindow)
     }
 
-    @Test func shadowBandPressForwardsToParentAndReleaseInBandClosesGlassMenu() throws {
+    @Test(.enabled("needs a display") { !NSScreen.screens.isEmpty })
+    func shadowBandPressForwardsToParentAndReleaseInBandClosesGlassMenu() throws {
         let parent = ClickRecordingWindow(contentRect: NSRect(x: 240, y: 240, width: 500, height: 400),
                                           styleMask: [.titled], backing: .buffered, defer: false)
         parent.isReleasedWhenClosed = false
@@ -118,7 +120,8 @@ import Testing
         #expect(pivot.x >= host.card.frame.minX && pivot.x <= host.card.frame.maxX)
     }
 
-    @Test func lostKeysDuringShadowBandPressOnAnchorDoesNotScheduleDismiss() throws {
+    @Test(.enabled("needs a display") { !NSScreen.screens.isEmpty })
+    func lostKeysDuringShadowBandPressOnAnchorDoesNotScheduleDismiss() throws {
         let parent = ClickRecordingWindow(contentRect: NSRect(x: 240, y: 240, width: 500, height: 400),
                                           styleMask: [.titled], backing: .buffered, defer: false)
         parent.isReleasedWhenClosed = false
@@ -172,5 +175,67 @@ import Testing
         ))
         dialog.sendEvent(pressInBand)
         #expect(!dialog.isKeyWindow, "clicking the shadow band around a floating dialog must not steal key focus")
+    }
+
+    @Test(.enabled("needs a display") { !NSScreen.screens.isEmpty })
+    func zeroMoveCardClickForwardsDragAndUpAndRefCountsMouseMoved() throws {
+        let owner = ClickRecordingWindow(contentRect: NSRect(x: 200, y: 200, width: 500, height: 400),
+                                         styleMask: [.titled], backing: .buffered, defer: false)
+        owner.isReleasedWhenClosed = false
+        owner.acceptsMouseMovedEvents = false
+        owner.orderFrontRegardless()
+        defer { owner.closeAfterTest() }
+        try #require(owner.screen != nil)
+
+        final class RecordingPanel: NativePopupPanel {
+            var events: [NSEvent.EventType] = []
+            override func sendEvent(_ event: NSEvent) {
+                if [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) { events.append(event.type) }
+                super.sendEvent(event)
+            }
+        }
+        let panelA = RecordingPanel(identifier: "cmux.tests.router-a")
+        panelA.adoptPopupStyle(card: Glass.makeMenuPanel(content: NSView()))
+        let cardA = CGRect(x: 260, y: 260, width: 160, height: 100)
+        panelA.setFrame(PopupStyle.standard.windowFrame(forCard: cardA), display: false)
+        owner.addChildWindow(panelA, ordered: .above)
+        panelA.orderFront(nil)
+        defer { owner.removeChildWindow(panelA); panelA.closeAfterTest() }
+
+        let panelB = NativePopupPanel(identifier: "cmux.tests.router-b")
+        panelB.adoptPopupStyle(card: Glass.makeMenuPanel(content: NSView()))
+        panelB.setFrame(PopupStyle.standard.windowFrame(forCard: CGRect(x: 280, y: 260, width: 120, height: 80)), display: false)
+        owner.addChildWindow(panelB, ordered: .above)
+        panelB.orderFront(nil)
+        defer { owner.removeChildWindow(panelB); panelB.closeAfterTest() }
+
+        let routerA = PopupShadowBandMouseRouter()
+        let routerB = PopupShadowBandMouseRouter()
+        routerA.start(panel: panelA, ownerWindow: owner)
+        routerB.start(panel: panelB, ownerWindow: owner)
+        defer { routerA.stop(); routerB.stop() }
+        #expect(owner.acceptsMouseMovedEvents)
+
+        // Out-of-LIFO stop keeps ownerWindow.acceptsMouseMovedEvents true while routerB is active.
+        panelA.ignoresMouseEvents = true
+        let hitPoint = CGPoint(x: cardA.midX, y: cardA.midY)
+        let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: owner.convertPoint(fromScreen: hitPoint),
+                                                   modifierFlags: [], timestamp: 0, windowNumber: owner.windowNumber,
+                                                   context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let drag = try #require(NSEvent.mouseEvent(with: .leftMouseDragged, location: owner.convertPoint(fromScreen: hitPoint),
+                                                   modifierFlags: [], timestamp: 0, windowNumber: owner.windowNumber,
+                                                   context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let up = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: owner.convertPoint(fromScreen: hitPoint),
+                                                 modifierFlags: [], timestamp: 0, windowNumber: owner.windowNumber,
+                                                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        #expect(routerA.takeCardClickFromBelow(down))
+        #expect(routerA.handleMonitored(drag) == nil)
+        #expect(routerA.handleMonitored(up) == nil)
+        #expect(panelA.events == [.leftMouseDown, .leftMouseDragged, .leftMouseUp])
+
+        routerA.stop()
+        #expect(owner.acceptsMouseMovedEvents, "stopping routerA early must not clobber routerB's claim")
+        routerB.stop()
+        #expect(!owner.acceptsMouseMovedEvents, "last router stop restores ownerWindow.acceptsMouseMovedEvents")
     }
 }
