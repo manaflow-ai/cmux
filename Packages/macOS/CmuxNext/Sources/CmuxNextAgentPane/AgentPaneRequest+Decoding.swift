@@ -327,6 +327,7 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
             }
         case "cloud.inference.consent": self = AgentPaneInferenceConsent(params: params).map(Self.cloudInferenceConsent) ?? .unsupported(method)
+        case "cloud.limit.ask": self = AgentPaneCloudLimitAsk(params: params).map(Self.cloudLimitAsk) ?? .unsupported(method)
         case "share.op":
             // As `action.run`: a `session` that is there must be a usable id, never dropped.
             let session = params?["session"].map { $0 as? String }

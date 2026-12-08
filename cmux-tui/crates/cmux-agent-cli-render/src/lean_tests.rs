@@ -1,5 +1,5 @@
 use super::*;
-use crate::BOLD;
+use crate::{BOLD, Color};
 
 fn cells(text: &str, style: Style) -> Vec<Cell> {
     text.chars().map(|c| Cell { text: c.to_string(), style }).collect()
@@ -75,8 +75,47 @@ fn a_resume_names_its_numbers_and_a_new_connection_starts_over() {
 /// (#44052 F2).
 #[test]
 fn a_varint_past_64_bits_reads_as_nothing() {
-    let read = |bytes: &[u8]| Reader { bytes, pos: 0 }.varint();
+    let read = |bytes: &[u8]| Reader::new(bytes).varint();
     assert_eq!(read(&[[0xff; 9].as_slice(), &[0x01]].concat()), Some(u64::MAX));
     assert_eq!(read(&[[0x80; 9].as_slice(), &[0x02]].concat()), None, "bit 64");
     assert_eq!(read(&[[0x80; 10].as_slice(), &[0x00]].concat()), None, "an eleventh byte");
+}
+
+#[test]
+fn v1_and_v2_keep_their_wire_bytes() {
+    let style = Style { fg: Color::Rgb(1, 2, 3), bg: Color::Palette(237), attrs: 128 };
+    let cells = ["", "A", "é", "x", "x", "x", "x"]
+        .into_iter()
+        .map(|text| Cell { text: text.into(), style })
+        .collect();
+    let delta = Delta {
+        seq: 0,
+        at_ms: 300,
+        shift: -3,
+        spans: vec![Span::Set { row: 3, col: 7, cells }],
+    };
+
+    // V1 writes the whole style, the empty cell as 2 and each repeated cell separately.
+    let delta_bytes = [
+        0, 0xac, 2, 5, 1, 3, 7, 15, 2, 1, 2, 3, 1, 237, 0x80, 1, 2, b'A', 1, 2, 0xc3,
+        0xa9, b'x', b'x', b'x', b'x',
+    ];
+    assert_eq!(delta.encode(), delta_bytes);
+    assert_eq!(Delta::decode(&delta_bytes), Some(delta));
+
+    // V2 adds the stream header and style index, writes the empty cell as 0 and uses a run.
+    let lean_bytes = [
+        31, 1, b's', 20, 4, 1, 1, 2, 5, 1, 3, 7, 15, 0, 2, 1, 2, 3, 1, 237, 0x80, 1,
+        0, b'A', 1, 2, 0xc3, 0xa9, 2, 4, b'x',
+    ];
+    let key = Frame { frame: 1, base: None, data: delta_bytes.to_vec() };
+    let cursor = Cursor { x: 1, y: 2, visible: true };
+    let encoded = LeanEncoder::new().encode("s", 20, 4, &key, cursor).unwrap();
+    assert_eq!(encoded, lean_bytes);
+    let decoded = LeanDecoder::new().decode(&lean_bytes).unwrap();
+    assert_eq!(
+        (decoded.stream.as_str(), decoded.cols, decoded.rows, decoded.cursor),
+        ("s", 20, 4, cursor),
+    );
+    assert_eq!(decoded.frame, v1(&key));
 }
