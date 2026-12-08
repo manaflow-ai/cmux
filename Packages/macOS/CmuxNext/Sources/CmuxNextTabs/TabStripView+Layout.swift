@@ -309,7 +309,7 @@ extension TabStripView {
         CATransaction.setDisableActions(true)
         if let move {
             let generation = move.generation
-            TabMoveClock.began(move, in: self)
+            moveClock.began(move, in: self)
             CATransaction.setMainCompletion { [weak self] in self?.moveEnded(generation) }
         }
         defer { CATransaction.commit() }

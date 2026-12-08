@@ -13,17 +13,17 @@ import QuartzCore
 /// scenario is the top tab animation starts immediately"). Chrome's tab strip steps an animation from the frame that
 /// first draws it.
 ///
-/// A one-shot run-loop observer runs after AppKit's layout and display of the turn and right before Core Animation's
-/// commit. For a strip that was still when the turn began, it moves the begin of every move the turn made to then,
+/// Each strip owns its clock (`TabStripView.moveClock`). The clock's one-shot run-loop observer runs after AppKit's
+/// layout and display of the turn and right before Core Animation's commit. For a strip that was still when the turn
+/// began, it moves the begin of every move the turn made to then,
 /// all by the same time, so they keep the times they had to each other and the first frame is the curve's first step.
 /// The parts that follow a tab's width (`TabCell.retimeInner`) and the occlusion masks are laid out again on the new
 /// path. A turn that gives a new target to moves already on screen is left as it is: those start from what the tabs
 /// showed at the sync, and a later begin for the new ones alone would part neighbours.
 @MainActor
-enum TabMoveClock {
-    /// The moves a strip began in one turn of the main run loop.
+final class TabMoveClock {
+    /// The moves its strip began in one turn of the main run loop.
     private struct Turn {
-        weak var strip: TabStripView?
         /// No move was in flight when the turn's first began.
         let fresh: Bool
         /// The canary's z in this turn (`isCommitted`).
@@ -36,37 +36,33 @@ enum TabMoveClock {
     private static let canaryName = "tab.move.clock"
     /// `CMUX_NEXT_TAB_MOVE_CLOCK=0` leaves every move at its sync's time, as before: one build measures both.
     private static let isOn = ProcessInfo.processInfo.environment["CMUX_NEXT_TAB_MOVE_CLOCK"] != "0"
-    private static var turns: [ObjectIdentifier: Turn] = [:]
-    private static var armed = false
+    /// This turn's moves until the commit that shows them, and whether the observer of that commit is set.
+    private var turn: Turn?, armed = false
 
-    /// `move` is in flight in `strip` from now (`TabStripView.applyFrames`, inside its transaction).
-    static func began(_ move: TabStripMove, in strip: TabStripView) {
+    /// `move` is in flight in `strip`, this clock's, from now (`TabStripView.applyFrames`, inside its transaction).
+    func began(_ move: TabStripMove, in strip: TabStripView) {
         defer { strip.movesInFlight.insert(move.generation) }
         // In no window nothing commits (a test places the clock itself: `restart`).
-        guard isOn, strip.window != nil else { return }
-        let key = ObjectIdentifier(strip)
-        if let turn = turns[key], isCommitted(turn, in: strip) { turns[key] = nil }
-        if turns[key] == nil {
+        guard Self.isOn, strip.window != nil else { return }
+        if let shown = turn, Self.isCommitted(shown, in: strip) { turn = nil }
+        if turn == nil {
             let marker = CGFloat(move.generation)
-            canary(of: strip)?.zPosition = marker
-            turns[key] = Turn(strip: strip, fresh: strip.movesInFlight.isEmpty, marker: marker)
+            Self.canary(of: strip)?.zPosition = marker
+            turn = Turn(fresh: strip.movesInFlight.isEmpty, marker: marker)
         }
-        turns[key]?.generations.insert(move.generation)
-        arm()
+        turn?.generations.insert(move.generation)
+        arm(for: strip)
     }
 
-    /// Gives the moves of this turn their begin now, in every strip that was still before them.
-    static func commit(at time: CFTimeInterval = CACurrentMediaTime()) {
-        let pending = turns
-        turns = [:]
-        for turn in pending.values {
-            guard let strip = turn.strip else { continue }
-            guard turn.fresh, !isCommitted(turn, in: strip) else {
-                MotionTrace.note("tabs.clock kept fresh=\(turn.fresh) moves=\(turn.generations.sorted())")
-                continue
-            }
-            restart(turn.generations, of: strip, at: time)
+    /// Gives the moves of this turn their begin now, if `strip` was still before them.
+    func commit(in strip: TabStripView, at time: CFTimeInterval = CACurrentMediaTime()) {
+        guard let pending = turn else { return }
+        turn = nil
+        guard pending.fresh, !Self.isCommitted(pending, in: strip) else {
+            MotionTrace.note("tabs.clock kept fresh=\(pending.fresh) moves=\(pending.generations.sorted())")
+            return
         }
+        Self.restart(pending.generations, of: strip, at: time)
     }
 
     /// Moves the begin of every animation of the moves `generations` in `strip` later by one time, so that the last of
@@ -130,15 +126,15 @@ enum TabMoveClock {
         return canary
     }
 
-    private static func arm() {
+    private func arm(for strip: TabStripView) {
         guard !armed else { return }
         armed = true
         // After AppKit's layout and display of the turn (order 1,999,000), before Core Animation's commit (2,000,000).
         let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
-        let observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, activities, false, 1_999_999) { _, _ in
+        let observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, activities, false, 1_999_999) { [weak self, weak strip] _, _ in
             MainActor.assumeIsolated { // main-proof: the observer is added to the main run loop only (below)
-                armed = false
-                commit()
+                self?.armed = false
+                if let strip { self?.commit(in: strip) }
             }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, CFRunLoopMode.commonModes)
