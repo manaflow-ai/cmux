@@ -125,7 +125,12 @@ public struct WorkspaceListLoad: @unchecked Sendable {
 
     /// Every row of the order is held as the Mac has it, and a `since` after the last row read found
     /// nothing more.
-    var isComplete: Bool { settled && cursor != nil && stale.isEmpty && prefixCount == order.count }
+    var isComplete: Bool { settled && cursor != nil && !hasStaleInOrder && prefixCount == order.count }
+
+    /// A row of the order is held stale (a stale id out of the order never holds the read up).
+    private var hasStaleInOrder: Bool {
+        !stale.isEmpty && order.contains { stale[$0] != nil }
+    }
 
     /// Held rows still to be read again (tests).
     var staleIDs: Set<Int> { Set(stale.keys) }
@@ -202,6 +207,16 @@ public struct WorkspaceListLoad: @unchecked Sendable {
             let order = order.filter { id in closed[id].map { $0 < seq } ?? true }
             if order != self.order { dirty = true }
             self.order = order
+            // A stale row that left the order (closed, or hidden as incognito, which names it in
+            // no `removed`) is not read again: it goes, row and mark, and a read that brings it
+            // back reads it whole.
+            if !stale.isEmpty {
+                let kept = Set(order)
+                for id in stale.keys where !kept.contains(id) {
+                    stale[id] = nil
+                    rows[id] = nil
+                }
+            }
             var header = data
             for key in Self.replyOnlyKeys { header.removeValue(forKey: key) }
             // A group renamed, collapsed or recoloured changes no row: the groups say so.
@@ -244,7 +259,7 @@ public struct WorkspaceListLoad: @unchecked Sendable {
             stale[id] = max(stale[id] ?? seq, seq)
         }
         if cursor.map({ seq >= $0.seq }) ?? true { cursor = Cursor(epoch: epoch, seq: seq) }
-        settled = asked.isEmpty && stale.isEmpty && prefixCount == self.order.count
+        settled = asked.isEmpty && !hasStaleInOrder && prefixCount == self.order.count
         return .applied
     }
 
@@ -313,6 +328,7 @@ public struct WorkspaceListLoad: @unchecked Sendable {
         guard isComplete, let cursor else { return }
         let kept = Set(order)
         rows = rows.filter { kept.contains($0.key) }
+        stale = stale.filter { kept.contains($0.key) }
         closed = closed.filter { $0.value > cursor.seq }
     }
 

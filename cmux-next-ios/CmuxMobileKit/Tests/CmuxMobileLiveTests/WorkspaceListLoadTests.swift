@@ -247,6 +247,24 @@ import Testing
         #expect(after.isComplete && after.staleIDs.isEmpty)
     }
 
+    /// Review of a69667ae: a stale row that leaves the order (made incognito: a remote view names
+    /// it in no `removed`) no longer holds the read up; it goes, and the read completes.
+    @Test func aStaleRowThatLeavesTheOrderDoesNotHoldTheReadUp() async throws {
+        let daemon = SyncDaemon(count: 100, perReply: 10)
+        let (_, held) = try await Self.read(daemon)
+        for id in 1...40 { daemon.rename(id, "renamed \(id)") }
+        var load = held
+        try load.apply(daemon.answer(Self.body(load.sinceParams)))
+        #expect(load.staleIDs.contains(35))
+        // Hidden: out of the order, and in no `removed`.
+        daemon.order.removeAll { $0 == 35 }
+        daemon.seq += 1
+        let (list, after) = try await Self.read(daemon, from: load)
+        #expect(after.isComplete && !after.staleIDs.contains(35))
+        #expect(!Self.rows(list).map(\.id).contains(35))
+        #expect(Self.rows(list).map(\.name) == daemon.current.map(\.name))
+    }
+
     /// While rows not held at all are still to read, a stale row waits: it may change again, and
     /// the rows the person has never seen come first.
     @Test func rowsNeverHeldAreReadBeforeStaleOnes() throws {

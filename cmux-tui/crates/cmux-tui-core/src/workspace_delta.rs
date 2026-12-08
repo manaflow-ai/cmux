@@ -495,7 +495,8 @@ impl WorkspaceDelta {
     /// last read, and recorded in the ring then), the cursor it is at, and what changed past
     /// `since`, under this delta's lock. With `reuse`, a read younger than [`IDS_READ_REUSE`] is
     /// answered from even when the tree moved since. The revision returned is the one read before
-    /// the tree, with the sidebar order kept with it, when a sync reply kept one.
+    /// the tree, with the sidebar order kept with it only for a reused read (any other reply reads
+    /// the order again).
     #[allow(clippy::type_complexity)]
     fn read(
         &self,
@@ -517,9 +518,11 @@ impl WorkspaceDelta {
             return Ok((tree, epoch, seq, delta, revision, order));
         }
         let revision = revision();
+        // The order is read again for any reply but a reused one: a drag in the sidebar reaches it
+        // whether or not it moved the tree's revision.
         let (tree, order) = match &state.read {
             // Nothing the tree shows changed since the last read: answer from it, with no read.
-            Some(read) if read.revision == revision => (read.tree.clone(), read.order.clone()),
+            Some(read) if read.revision == revision => (read.tree.clone(), None),
             _ => {
                 let tree = Arc::new(read_tree()?);
                 let (entries, groups) = digests_of(&tree);
@@ -544,12 +547,12 @@ impl WorkspaceDelta {
         Ok((tree, epoch, seq, delta, revision, order))
     }
 
-    /// Keeps `order` with the read of `revision`, while that is still the last read.
+    /// Keeps `order`, the newest read, with the read of `revision`, while that is still the last
+    /// read: the `ids` replies of the next [`IDS_READ_REUSE`] answer with it.
     fn keep_order(&self, revision: &str, order: &Arc<Vec<u64>>) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(read) = state.read.as_mut()
             && read.revision == revision
-            && read.order.is_none()
         {
             read.order = Some(order.clone());
         }

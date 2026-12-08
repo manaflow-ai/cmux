@@ -1594,7 +1594,10 @@ extension WorkspaceSync {
     /// holds, nil when there is none to go on from. The coordinator's rebind goes on from it, as it
     /// goes on from a paged read's `listResume`.
     nonisolated static func syncResume(_ macID: String) -> Int? {
-        guard let held = heldLists.load(for: macID), held.cursor != nil, !held.isComplete else { return nil }
+        // Only a read this run kept in the last ``listResumeAge``, as a paged read's `freshResume`:
+        // an old partial read (or one from disk) never holds a Mac that does not answer from Offline.
+        guard let keptAt = heldLists.keptAt(macID), Date().timeIntervalSince(keptAt) < listResumeAge,
+              let held = heldLists.load(for: macID), held.cursor != nil, !held.isComplete else { return nil }
         return held.heldIDs.count
     }
 
@@ -1611,6 +1614,8 @@ extension WorkspaceSync {
         static let writeEvery: DispatchTimeInterval = .seconds(2)
         private let lock = NSLock()
         private var loads: [String: WorkspaceListLoad] = [:]
+        /// When this run last held each Mac's load (``WorkspaceSync/syncResume(_:)``'s age).
+        private var keptAtByMac: [String: Date] = [:]
         /// Macs read from disk already (found or not).
         private var read: Set<String> = []
         /// Macs whose load waits to be written.
@@ -1649,6 +1654,7 @@ extension WorkspaceSync {
             let moved = lock.withLock {
                 let before = loads[macID]
                 loads[macID] = load
+                keptAtByMac[macID] = Date()
                 read.insert(macID)
                 let moved = before == nil || before?.cursor != load.cursor || before?.prefixCount != load.prefixCount
                     || before?.order != load.order
@@ -1658,9 +1664,15 @@ extension WorkspaceSync {
             if moved { scheduleWrite() }
         }
 
+        /// When this run last held `macID`'s load; nil for one only read from disk.
+        func keptAt(_ macID: String) -> Date? {
+            lock.withLock { keptAtByMac[macID] }
+        }
+
         func forget(_ macID: String) {
             lock.withLock {
                 loads.removeValue(forKey: macID)
+                keptAtByMac.removeValue(forKey: macID)
                 read.insert(macID)
                 dirty.insert(macID)
             }
@@ -1673,6 +1685,7 @@ extension WorkspaceSync {
             lock.withLock {
                 generation += 1
                 loads = [:]
+                keptAtByMac = [:]
                 read = []
                 dirty = []
                 writeScheduled = false

@@ -416,3 +416,29 @@ fn rows_by_id_answer_from_the_last_read_and_the_since_after_names_what_moved() {
     assert_eq!(after["rows"][0]["name"], json!("renamed"));
     mux.shutdown();
 }
+
+/// Review of a69667ae: a `since` reads the sidebar order again even when the tree's revision did
+/// not move (a drag may move only the order), and keeps it for the `ids` replies after it.
+#[test]
+fn a_since_reads_the_order_again_even_when_the_tree_did_not_move() {
+    let delta = crate::workspace_delta::WorkspaceDelta::new(64);
+    let tree =
+        json!({"workspaces": [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}], "groups": []});
+    let reply = |order: Vec<u64>, since: DeltaCursor| {
+        let tree = tree.clone();
+        delta.sync_reply(|| "r1".to_string(), || Ok(tree), || Ok(order), &since, true).unwrap()
+    };
+    let first = reply(vec![1, 2], DeltaCursor::at("", 0));
+    let cursor = DeltaCursor::at(first["epoch"].as_str().unwrap(), first["seq"].as_u64().unwrap());
+    assert_eq!(first["sidebar_order"], json!([1, 2]));
+    let moved = reply(vec![2, 1], cursor.clone());
+    assert_eq!(moved["sidebar_order"], json!([2, 1]), "{moved}");
+    let mut ids = cursor;
+    ids.ids = Some(vec![1]);
+    let rows = reply(vec![9, 9], ids);
+    assert_eq!(
+        rows["sidebar_order"],
+        json!([2, 1]),
+        "rows by id answer with the newest order kept"
+    );
+}
