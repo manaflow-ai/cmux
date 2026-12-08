@@ -23,7 +23,7 @@ final class SidebarIconView: NSView {
     /// One ink for every symbol, tinted or not (the solid group header's
     /// glyph ink, cx-qno.22: a red icon must not vanish on a red bar); nil
     /// keeps a symbol's tint and draws an uncolored one in the secondary text color.
-    var symbolInk: NSColor? { didSet { if symbolInk != oldValue { paintParts() } } }
+    var symbolInk: NSColor? { didSet { if symbolInk != oldValue { needsDisplay = true } } }
 
     /// Start the glyph's ink (an emoji, a symbol, a favicon, a dot, or an emoji's chip) at the view's leading edge
     /// instead of centering it: a workspace row's icon column, whose box starts at the row inset (Lawrence msg 19643,
@@ -111,15 +111,13 @@ final class SidebarIconView: NSView {
             imageView.image = nil
             imageView.isHidden = true
         }
-        paintParts()
         needsDisplay = true
         needsLayout = true
     }
 
-    /// The image's tint and a favicon's drawing in this theme. They are written where the icon, the symbol ink, the
-    /// favicon style or the theme changes and on the move into a window, never in `updateLayer()`: a view written while
-    /// the layers display costs the window a second display in the same frame (display-pass audit, macOS 27.2.1).
-    private func paintParts() {
+    override func updateLayer() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         performWithTheme {
             let tint: NSColor? = if case let .symbol(_, tint)? = icon {
                 symbolInk ?? tint.map(SidebarStyle.color) ?? Palette.textSecondary
@@ -134,16 +132,6 @@ final class SidebarIconView: NSView {
             }
             if let tint { imageView.setTint(tint) }
             if let favicon = shownFavicon { themeFavicon(favicon) }
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); paintParts() }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { paintParts() } }
-
-    override func updateLayer() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        performWithTheme {
             switch icon {
             case let .swatch(color)?:
                 swatch.isHidden = false
@@ -257,7 +245,7 @@ final class SidebarIconView: NSView {
         }
     }
 
-    /// Inside `paintParts()`'s theme: a theme change can change the drawing (a mono icon tints on dark, not on light;
+    /// Inside `updateLayer`'s theme: a theme change can change the drawing (a mono icon tints on dark, not on light;
     /// a plate is light on dark); a template takes the label colour.
     private func themeFavicon(_ favicon: SidebarFavicon) {
         showFavicon(favicon)
@@ -276,9 +264,9 @@ final class SidebarIconView: NSView {
     }
 
     private func faviconStyleChanged() {
-        guard shownFavicon != nil else { return }
+        guard let favicon = shownFavicon else { return }
         configured?.faviconStyle = SidebarFaviconStyle.tunable.value
-        paintParts()
+        showFavicon(favicon)
         needsDisplay = true
         needsLayout = true
     }
