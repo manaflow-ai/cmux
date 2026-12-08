@@ -1,4 +1,4 @@
-// cmux-web-test-timeout: 400
+// cmux-web-test-timeout: 900
 // l10n-allow-file: typed fixture text and diagnostics, not shipped UI.
 // Shift-Return six times in the chat composer while the page is starved of CPU, the frames read one
 // by one. Leo, 2026-12-08: "also shift entering in the composer the composer growing animation loses
@@ -40,6 +40,16 @@ const REFRESH_MS = 1000 / 60;
 const BURN_MS = 10;
 const BURN_PERIOD_MS = 20;
 const PRESSES = 6;
+// Runs per case: one run's dropped frames swing by a factor of two (Chromium 14 to 28, WebKit 9 to 87), so the
+// budget reads the median over RUNS and the p90 is logged. SHIFT_ENTER_RUNS overrides it.
+const RUNS = Math.max(1, Number(process.env.SHIFT_ENTER_RUNS) || 5);
+// Dropped frames over the PRESSES keys, median of RUNS, in the one-line case (the field grows a line a key).
+// Chromium at 4x CPU throttle. WebKit is not budgeted: its runs span 9 to 87 on one host.
+const DROPPED_MEDIAN_BUDGET: Record<string, number | undefined> = { chromium: 0 };
+const quantile = (values: number[], q: number) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)]!;
+};
 const PRESS_GAP_MS = 300;
 
 await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
@@ -235,6 +245,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         ...(video ? { recordVideo: { dir: videoDir, size: { width: 1100, height: 820 } } } : {}),
       });
       const page = await context.newPage();
+      page.on("console", (m) => { if (m.text().startsWith("GT")) console.log(m.text()); });
       await page.emulateMedia({ reducedMotion: "no-preference" });
       const { port } = vite!.httpServer!.address() as { port: number };
       await page.goto(`http://127.0.0.1:${port}/?mock`);
@@ -289,6 +300,12 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
           transferMode: "ReportEvents",
         } as never);
       }
+      const profiler = process.env.SHIFT_ENTER_CPUPROFILE && throttle > 1 ? await page.context().newCDPSession(page) : undefined;
+      if (profiler) {
+        await profiler.send("Profiler.enable");
+        await profiler.send("Profiler.setSamplingInterval", { interval: 200 });
+        await profiler.send("Profiler.start");
+      }
       await page.evaluate(startBurn, { burn: BURN_MS, period: BURN_PERIOD_MS });
       await page.evaluate(() => (window as any).__sel.start());
       const pressedAt: number[] = [];
@@ -305,6 +322,20 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         (window as any).__burnStop?.();
         return sel.frames;
       })) as Frame[];
+      if (profiler) {
+        const { profile } = (await profiler.send("Profiler.stop")) as any;
+        const dt: number[] = profile.timeDeltas;
+        const self = new Map<number, number>();
+        profile.samples.forEach((id: number, i: number) => self.set(id, (self.get(id) ?? 0) + (dt[i] ?? 0)));
+        const byFn = new Map<string, number>();
+        for (const node of profile.nodes) {
+          const c = node.callFrame;
+          const key = `${c.functionName || "(anon)"} ${String(c.url).split("/").pop()?.split("?")[0]}:${c.lineNumber + 1}`;
+          byFn.set(key, (byFn.get(key) ?? 0) + (self.get(node.id) ?? 0) / 1000);
+        }
+        const top = [...byFn].filter(([k]) => !k.includes("startBurn") && !k.startsWith("tick") && !k.startsWith("(idle)")).sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, ms]) => `${Math.round(ms)}ms ${k}`);
+        console.log(`SHIFT-ENTER-PROFILE ${JSON.stringify(top)}`);
+      }
       const marks = (await page.evaluate(() => (window as any).__sel.marks)) as Record<string, number>;
       if (trace) {
         const done = new Promise((resolve) => trace.once("Tracing.tracingComplete", resolve));
@@ -330,7 +361,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         const top = [...byName]
           .filter(([key]) => !key.includes("tick@") && !key.includes("startBurn"))
           .sort((a, b) => b[1].ms - a[1].ms)
-          .slice(0, 16)
+          .slice(0, 60)
           .map(([key, one]) => `${Math.round(one.ms)}ms x${one.n} ${key}`);
         console.log(`SHIFT-ENTER-TRACE ${name} ${prefill} ${JSON.stringify(top)}`);
       }
@@ -466,20 +497,39 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       ["past the cap", 24],
     ] as const)
       test(`Shift-Return x${PRESSES} under load (${name}, ${draft}): no thumb flashes, one transcript render a key`, async () => {
-        const run = await measure(name, engine, throttle, prefill);
-        if (!run) return;
-        const result = report(`${name} ${draft}`, run);
-        if (!prefill) expect(result.grew, "the card grew a line a key").toBeGreaterThan(0);
-        expect(result.viewThumbFlashes, "transcript thumb flashes with nothing scrolled by hand").toBe(0);
-        expect(result.viewMarkedScrolling, "transcript marked scrolling by a Shift-Return").toBe(0);
-        if (!prefill) {
-          expect(result.fieldThumbFlashes, "composer thumb flashes with nothing scrolled by hand").toBe(0);
-          expect(result.fieldMarkedScrolling, "composer marked scrolling by a growth it fits").toBe(0);
-        } else {
-          // A long draft's caret scrolls it: its thumb shows (scroller-send-no-flash.test.ts), once for keys a
-          // person presses three times a second, never off and on again between them.
-          expect(result.fieldThumbFlashes, "composer thumb off and on again between keys").toBeLessThanOrEqual(1);
+        const results: ReturnType<typeof report>[] = [];
+        for (let n = 0; n < RUNS; n++) {
+          const run = await measure(name, engine, throttle, prefill);
+          if (!run) return;
+          results.push(report(`${name} ${draft} run ${n + 1}/${RUNS}`, run));
         }
-        expect(result.transcriptRenders, "transcript renders over the keys").toBeLessThanOrEqual(PRESSES * 2);
+        const dropped = results.map((one) => one.dropped);
+        const gaps = results.map((one) => one.worstGapMs);
+        const summary = {
+          runs: RUNS,
+          droppedMedian: quantile(dropped, 0.5),
+          droppedP90: quantile(dropped, 0.9),
+          droppedAll: dropped,
+          worstGapMedianMs: quantile(gaps, 0.5),
+          worstGapP90Ms: quantile(gaps, 0.9),
+        };
+        console.log(`SHIFT-ENTER-SUMMARY ${name} ${draft} ${JSON.stringify(summary)}`);
+        for (const result of results) {
+          if (!prefill) expect(result.grew, "the card grew a line a key").toBeGreaterThan(0);
+          expect(result.viewThumbFlashes, "transcript thumb flashes with nothing scrolled by hand").toBe(0);
+          expect(result.viewMarkedScrolling, "transcript marked scrolling by a Shift-Return").toBe(0);
+          if (!prefill) {
+            expect(result.fieldThumbFlashes, "composer thumb flashes with nothing scrolled by hand").toBe(0);
+            expect(result.fieldMarkedScrolling, "composer marked scrolling by a growth it fits").toBe(0);
+          } else {
+            // A long draft's caret scrolls it: its thumb shows (scroller-send-no-flash.test.ts), once for keys a
+            // person presses three times a second, never off and on again between them.
+            expect(result.fieldThumbFlashes, "composer thumb off and on again between keys").toBeLessThanOrEqual(1);
+          }
+          expect(result.transcriptRenders, "transcript renders over the keys").toBeLessThanOrEqual(PRESSES * 2);
+        }
+        const budget = prefill ? undefined : DROPPED_MEDIAN_BUDGET[name];
+        if (budget !== undefined)
+          expect(summary.droppedMedian, `dropped frames over ${PRESSES} keys (median of ${RUNS}: ${dropped.join(",")})`).toBeLessThanOrEqual(budget);
       });
 });

@@ -186,6 +186,7 @@ export function useListDock(
     let last = NO_DOCK;
     /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink).
     const measure = (fromObserver: boolean, toGrow = 0) => {
+      const T0 = performance.now();
       const stack = targetDock.getBoundingClientRect();
       const box = view.getBoundingClientRect();
       const drawn = stack.height > 0 ? Math.max(0, Math.min(stack.height, box.bottom - stack.top)) : 0;
@@ -200,7 +201,10 @@ export function useListDock(
       const changed = !sameDock(last, now);
       if (changed) last = now;
       const next = last;
+      const T1 = performance.now();
       drawNow(() => setMeasured((before) => (sameDock(before, next) ? before : next)), fromObserver && changed);
+      const T2 = performance.now();
+      if (fromObserver) console.log(`GT2 reads ${(T1 - T0).toFixed(1)} flush ${(T2 - T1).toFixed(1)} changed ${changed}`);
     };
     measure(false);
     let toGrow = () => 0;
