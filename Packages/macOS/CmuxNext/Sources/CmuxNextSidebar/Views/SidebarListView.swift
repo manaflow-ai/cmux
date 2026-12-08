@@ -219,6 +219,7 @@ final class SidebarListView: NSView {
     var reportedGooeyLanded = false
     /// The anchor step moves the offset; rows wait for the new layout.
     var isShiftingViewport = false
+    var scrollTick = SidebarScrollTick() // what one clip move has already done (SidebarListView+ScrollTick.swift)
     /// The clip has had a height (`revealFirstViewport`): the first one goes to the selection before any row is realized.
     var hasViewport = false
     /// The rect a list outside a scroll view shows (a space page, `SidebarSpacePaging`): rows are
