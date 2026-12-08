@@ -36,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import action_stages  # noqa: E402  (its `uptime`: the app's clock, and one that exists where the unit tests run)
 import tab_content_pages as pages_module  # noqa: E402
 import tab_content_targets as targets  # noqa: E402
 
@@ -529,10 +530,10 @@ class Lane:
         arm, misses = self.arm, 0
         for index in range(rounds):
             before = self.new_tab_openings()
-            began = time.clock_gettime(time.CLOCK_UPTIME_RAW)
+            began = action_stages.uptime()
             reply = arm.call("debug.action_stages", {"id": row, "run": action, "expect": "tab", "focus": False,
                                                      "timeout_ms": STAGED_TIMEOUT_MS, "sent_at": began}, timeout=60)
-            call_ms = round((time.clock_gettime(time.CLOCK_UPTIME_RAW) - began) * 1000, 1)
+            call_ms = round((action_stages.uptime() - began) * 1000, 1)
             entry = staged_entry(reply, call_ms, opening_kind(before, self.new_tab_openings()))
             self.pair(row, {"round": index, "cmux": entry})
             if entry.get("applied"):
@@ -579,9 +580,9 @@ class Lane:
         arm = self.arm
         for index in range(rounds):
             before = self.page_instances(page)
-            began = time.clock_gettime(time.CLOCK_UPTIME_RAW)
+            began = action_stages.uptime()
             reply = arm.act(action, **args)
-            entry: dict = {"call_ms": round((time.clock_gettime(time.CLOCK_UPTIME_RAW) - began) * 1000, 1)}
+            entry: dict = {"call_ms": round((action_stages.uptime() - began) * 1000, 1)}
             if reply.get("error"):
                 entry["error"] = str(reply["error"])[:160]
             deadline = time.monotonic() + 10

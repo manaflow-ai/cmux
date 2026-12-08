@@ -152,6 +152,15 @@ class FakeArm:
         return [params for params in self.staged if params.get("id") == row]
 
 
+class Clock(unittest.TestCase):
+    def test_sent_at_is_on_the_apps_clock_and_on_the_monotonic_one_where_that_does_not_exist(self):
+        mac, linux = types.SimpleNamespace(CLOCK_UPTIME_RAW=8, CLOCK_MONOTONIC=6), types.SimpleNamespace(CLOCK_MONOTONIC=1)
+        self.assertEqual((stages.uptime_clock(mac), stages.uptime_clock(linux)), (8, 1))
+        with mock.patch.object(stages, "uptime_clock", lambda: stages.time.CLOCK_MONOTONIC):  # a host without the app's clock
+            self.assertGreater(stages.uptime(), 0.0)
+        self.assertGreater(stages.uptime(), 0.0)
+
+
 class Said(unittest.TestCase):
     def test_a_reply_says_why_in_the_apps_own_words(self):
         rejected = {"error": {"code": "invalid_params", "message": "splitBrowserRight has no argument 'url'"}}
