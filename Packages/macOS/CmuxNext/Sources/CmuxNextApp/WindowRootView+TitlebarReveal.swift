@@ -23,7 +23,9 @@ extension WindowRootView {
         titlebarReveal.onChange = { [weak self] revealed in
             guard let self else { return }
             let glass = trafficLightsGlass
-            Motion.feedback.animate(.hover, in: glass) { glass.animator().alphaValue = revealed && self.titlebarReveal.state.pointerInside ? 1 : 0 }
+            // The patch under the lights cues the corner the band opens from: the left one only (R109).
+            let lit = revealed && self.titlebarReveal.state.pointerInside && self.sidebarSide == .left
+            Motion.feedback.animate(.hover, in: glass) { glass.animator().alphaValue = lit ? 1 : 0 }
         }
         // The pointer over a shown or floating sidebar shows its chrome: its + button and these buttons above it.
         sidebar.sidebarView.onChromeRevealChange = { [weak self] revealed in
@@ -53,17 +55,12 @@ extension WindowRootView {
         if titlebarReveal.isEnabled != hidesAtRest { titlebarReveal.isEnabled = hidesAtRest }
     }
 
-    /// The region is the top row above a left sidebar, else (a right or hidden sidebar) the traffic lights and the
-    /// open band's toggle slot, the toggle plus its padding but not Back and Forward; once revealed
-    /// (``titlebarRevealIsSticky``) the whole top row, so the buttons stay until the pointer leaves the tab bar (Leo
-    /// 2026-11-27: "they should stay until you move out of the top tab area / ... should only be around the sidebar
-    /// toggle + maybe its constituent padding? including the back AND the forward button is a bit big..."). The open
-    /// band's extent, never its 0-wide collapsed frame (Lawrence 2026-10-09); the zone grows only under a pointer inside
-    /// it and shrinks only with the pointer out of the row, so its edge never moves under the pointer (no flicker).
-    func layoutTitlebarReveal(rowHeight: CGFloat, openForwardMaxX: CGFloat, openToggleMaxX: CGFloat) {
-        let sidebarMaxX = sidebarSide == .left && !sidebar.isHidden ? sidebar.frame.maxX : 0
-        let width = sidebarMaxX > 0 ? max(sidebarMaxX, openForwardMaxX) : titlebarRevealIsSticky ? bounds.width : openToggleMaxX
-        titlebarRevealRegion.frame = CGRect(x: 0, y: bounds.maxY - rowHeight, width: min(bounds.width, width), height: rowHeight)
+    /// The region is ``ToolbarBandPlacement/revealSpan(openBand:slots:sidebar:sticky:)`` of the top row: it grows
+    /// only under a pointer inside it and shrinks only with the pointer out of the row, so its edge never moves under
+    /// the pointer (no flicker).
+    func layoutTitlebarReveal(rowHeight: CGFloat, placement: ToolbarBandPlacement, openBand: CGRect, slots: TopRowSpacing.Slots) {
+        let span = placement.revealSpan(openBand: openBand, slots: slots, sidebar: sidebar.isHidden ? nil : sidebar.frame, sticky: titlebarRevealIsSticky)
+        titlebarRevealRegion.frame = CGRect(x: span.lowerBound, y: bounds.maxY - rowHeight, width: span.upperBound - span.lowerBound, height: rowHeight)
         guard let window, let lights = WindowTitlebar.trafficLightsFrame(in: window) else {
             trafficLightsGlass.frame = .zero
             return
