@@ -4,36 +4,9 @@ import CmuxHomeCoreTestSupport
 @testable import CmuxHomeCore
 
 @MainActor struct HomeAgentHydrationTests {
-    @Test func defaultStoreOmitsAgentMessagePillRowsFromTranscript() async throws {
-        let source = DeferredAgentSnapshotSource()
-        let store = HomeStore(source: source)
-        #expect(!store.showsAgentMessageRows)
-        store.start()
-        defer { store.stop() }
-        await waitUntil { store.isOnline && !store.rows.isEmpty }
-        let conversation = ConversationID("conv_aziz")
-        await store.open(conversation)
-        await waitUntil { store.agentMessageReads[conversation] == nil }
-        let question = try #require(store.transcript(for: conversation).first?.messageID)
-        let chief = ParticipantID("agent_mux")
-        let spawn = HomeAgentRun(conversation: conversation, id: "spawn", author: chief, turn: nil, answers: [question],
-                                 revision: 1, messages: [
-                                     .init(id: "spawn:a1017:1", sequence: 1, revision: 1, peer: "a1017", outgoing: true,
-                                           text: "New Tab layout shift", date: Date(timeIntervalSince1970: 100), queued: false)
-                                 ])
-        await source.prepare([spawn], deferred: false)
-        store.requestAgentMessages(conversation)
-        let read = try #require(store.agentMessageReads[conversation])
-        await read.value
-
-        #expect(store.transcript(for: conversation).filter { $0.agentMessage != nil }.isEmpty)
-        #expect(store.agentThread("a1017", in: conversation)?.title == "New Tab layout shift")
-    }
-
     @Test func aThreeHundredReportHistoryPageInvalidatesOnceAndRetainsEveryResult() async throws {
         let source = DeferredAgentSnapshotSource()
         let store = HomeStore(source: source)
-        store.showsAgentMessageRows = true
         store.start()
         defer { store.stop() }
         await waitUntil { store.isOnline && !store.rows.isEmpty }
@@ -91,7 +64,6 @@ import CmuxHomeCoreTestSupport
     @Test func deferredCloudSnapshotPreservesLiveRefusalAndFillsMissingSteps() async throws {
         let source = DeferredAgentSnapshotSource()
         let store = HomeStore(source: source)
-        store.showsAgentMessageRows = true
         store.start()
         defer { store.stop() }
         await waitUntil { store.isOnline && !store.rows.isEmpty }
@@ -153,7 +125,6 @@ import CmuxHomeCoreTestSupport
     @Test func aQueuedAgentThatStartsSilentlySaysWorkingOnceItsSessionShows() async throws {
         let source = DeferredAgentSnapshotSource()
         let store = HomeStore(source: source)
-        store.showsAgentMessageRows = true
         store.start()
         defer { store.stop() }
         await waitUntil { store.isOnline && !store.rows.isEmpty }

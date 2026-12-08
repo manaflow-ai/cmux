@@ -90,11 +90,11 @@ public struct HomeAgentMessageRow: Hashable, Sendable {
     public static func title(of text: String) -> String? {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map { $0.trimmingCharacters(in: .whitespaces) }
         if let line = lines.first(where: { $0.lowercased().hasPrefix("title:") }) {
-            let title = line.dropFirst("title:".count).trimmingCharacters(in: .whitespaces)
-            if !title.isEmpty { return title }
+            let title = stripLeadingAgentID(line.dropFirst("title:".count).trimmingCharacters(in: .whitespaces))
+            if !title.isEmpty, !isAgentID(title) { return title }
         }
         guard let first = lines.first else { return nil }
-        var clause = first.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+        var clause = stripLeadingAgentID(first.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: ""))
         // A quoted message's speaker header ("User (Nov 4): \"…\"", "User: …") names who spoke, not the task.
         if let colon = clause.range(of: ":"), isSpeakerHeader(clause[..<colon.lowerBound]) {
             clause = clause[colon.upperBound...].trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"“”'")))
@@ -110,7 +110,39 @@ public struct HomeAgentMessageRow: Hashable, Sendable {
             title = next
         }
         while let last = title.last, ".,;:!?-–—".contains(last) || last.isWhitespace { title.removeLast() }
-        return title.isEmpty ? nil : title
+        return title.isEmpty || isAgentID(title) ? nil : title
+    }
+
+    private static func isAgentID(_ text: String) -> Bool {
+        let s = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard s.first == "a" else { return false }
+        let digits = s.dropFirst()
+        return (1...6).contains(digits.count) && digits.first != "0" && digits.allSatisfy(\.isASCII) && digits.allSatisfy(\.isNumber)
+    }
+
+    /// Drops a leading `a1544`, `[a1544]`, `a1544:` or `a1544 (Title)` prefix so pills never show raw agent numbers.
+    private static func stripLeadingAgentID(_ text: String) -> String {
+        var rest = text.trimmingCharacters(in: .whitespaces)
+        if rest.hasPrefix("["), let close = rest.firstIndex(of: "]") {
+            let id = String(rest[rest.index(after: rest.startIndex)..<close])
+            if isAgentID(id) {
+                rest = String(rest[rest.index(after: close)...])
+                    .trimmingCharacters(in: CharacterSet(charactersIn: ":·-—– ").union(.whitespaces))
+            }
+        }
+        let head = rest.prefix { $0.isLetter || $0.isNumber }
+        if head.count >= 2, isAgentID(String(head)) {
+            let after = rest.dropFirst(head.count)
+            let trimmed = String(after).trimmingCharacters(in: CharacterSet(charactersIn: ":·-—– ").union(.whitespaces))
+            if !trimmed.isEmpty, trimmed.count < after.count {
+                if trimmed.hasPrefix("("), let close = trimmed.firstIndex(of: ")") {
+                    let inside = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close]).trimmingCharacters(in: .whitespaces)
+                    if !inside.isEmpty { return inside }
+                }
+                return trimmed
+            }
+        }
+        return rest
     }
 
     /// Whether `head` (the words before a first line's `:`) is a speaker header: "User", "The user",

@@ -196,7 +196,7 @@ struct HomeAgentMessagesTests {
         #expect(rows.count == 2)
         let row = try #require(rows.last?.agentMessage)
         #expect(row.kind == .fold(count: 1, peers: ["a1"], expanded: false))
-        #expect(row.peerStates == [.reported] && row.peerTitles == ["a1"] && row.latest == "checked")
+        #expect(row.peerStates == [.reported] && row.peerTitles == ["checked"] && row.latest == "checked")
         let open = book.inserting(into: [question()], summary: nil, expanded: [group()])
         #expect(open.last?.agentMessage?.kind == .message(from: "a1", to: "agent_mux", outgoing: false, text: "checked"))
     }
@@ -486,6 +486,10 @@ struct HomeAgentMessagesTests {
     /// first words of the Chief's first message (user 2026-11-03, msg 19960: the ChatGPT-style pills).
     @Test func anAgentsTitleIsItsTasksTitleLineElseItsFirstWords() {
         #expect(HomeAgentMessageRow.title(of: "Title: Fix caret blink\n\nUser msg 1: the caret blinks.") == "Fix caret blink")
+        #expect(HomeAgentMessageRow.title(of: "Title: a1544: New Tab layout shift") == "New Tab layout shift")
+        #expect(HomeAgentMessageRow.title(of: "a1544 (New Tab layout shift): fix it") == "New Tab layout shift")
+        #expect(HomeAgentMessageRow.title(of: "[a1544] New Tab layout shift") == "New Tab layout shift")
+        #expect(HomeAgentMessageRow.title(of: "a1544") == nil)
         #expect(HomeAgentMessageRow.title(of: "**Please** check the `nightly` build and report back today") == "Please check the nightly build")
         #expect(HomeAgentMessageRow.title(of: "\n\n") == nil)
     }

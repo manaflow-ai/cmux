@@ -7,7 +7,6 @@ import CmuxHomeCoreTestSupport
     @Test func aPushedConversationPageRefreshesAgentReports() async throws {
         let source = AgentReportRecoverySource()
         let store = HomeStore(source: source)
-        store.showsAgentMessageRows = true
         store.start()
         defer { store.stop() }
         await waitUntil { store.isOnline && !store.rows.isEmpty }
@@ -26,7 +25,6 @@ import CmuxHomeCoreTestSupport
     func reportMissedWhileDisconnectedAppearsOnRecovery(ownerOnly: Bool) async throws {
         let source = AgentReportRecoverySource()
         let store = HomeStore(source: source)
-        store.showsAgentMessageRows = true
         store.start()
         defer { store.stop() }
         await waitUntil { store.isOnline && !store.rows.isEmpty }

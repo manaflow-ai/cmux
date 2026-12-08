@@ -73,15 +73,6 @@ public final class HomeStore {
     /// not map the window again).
     @ObservationIgnored var transcriptCache: [ConversationID: (version: Int, me: ParticipantID, items: [TranscriptItem])] = [:]
     @ObservationIgnored var agentMessages: [ConversationID: HomeAgentMessages] = [:]
-    /// Whether `transcript(for:)` inserts subagent pill/fold rows beside Chief replies.
-    /// Off by default so Chief communicates outcomes in its own words without synthetic pills.
-    public var showsAgentMessageRows = false {
-        didSet {
-            guard showsAgentMessageRows != oldValue else { return }
-            transcriptCache.removeAll()
-            for id in Array(transcriptVersion.keys) { bumpTranscript(id) }
-        }
-    }
     @ObservationIgnored var agentMessageReads: [ConversationID: Task<Void, Never>] = [:]
     @ObservationIgnored var agentMessageRefreshes: Set<ConversationID> = []
     /// The agent-message folds the user expanded, by conversation (`toggleAgentMessages`).
@@ -337,12 +328,10 @@ public final class HomeStore {
         if let cached = transcriptCache[id], cached.version == version, cached.me == me { return cached.items }
         var items = (mirror.windows[id] ?? TranscriptWindow()).items(pending: log.sends(in: id), me: me)
         if !localFiles.isEmpty { items = items.map(decorated) }
-        if showsAgentMessageRows {
-            items = agentMessages[id]?.inserting(into: items, summary: summary(id),
-                                                 expanded: expandedAgentMessages[id] ?? [], seen: agentSeen[id] ?? [:],
-                                                 started: startedAgents.union(agentSessions[id]?.values.map(\.peer) ?? []),
-                                                 sessionStarts: agentSessionStarts) ?? items
-        }
+        items = agentMessages[id]?.inserting(into: items, summary: summary(id),
+                                             expanded: expandedAgentMessages[id] ?? [], seen: agentSeen[id] ?? [:],
+                                             started: startedAgents.union(agentSessions[id]?.values.map(\.peer) ?? []),
+                                             sessionStarts: agentSessionStarts) ?? items
         if let feed = feedRows, feed.conversation == id {
             // A window that does not reach the start shows no rows older than its first message.
             let since = mirror.windows[id]?.reachedStart == false ? items.first(where: { $0.delivery == .committed })?.createdAt : nil

@@ -26,8 +26,8 @@ struct HomeAgentPills {
     let pills: [Pill]
     let height: CGFloat
 
-    static let gap: CGFloat = 6
-    static let padY: CGFloat = 4
+    static let gap: CGFloat = 7
+    static let padY: CGFloat = 5
 
     /// Laid out from the row's left edge for `width`.
     init(_ p: HomeAgentFoldRowProvider.Payload, shape: Shape, width: CGFloat) {
@@ -64,7 +64,7 @@ struct HomeAgentPills {
 
     private static func titleFont(_ shape: Shape) -> NSFont {
         switch shape {
-        case .pill: HomeFonts.system(ofSize: 13, weight: .regular)
+        case .pill: HomeFonts.system(ofSize: 13, weight: .medium)
         case .twoLine: HomeFonts.system(ofSize: 14, weight: .medium)
         case .chip: HomeFonts.system(ofSize: 12, weight: .medium)
         }
@@ -93,7 +93,7 @@ struct HomeAgentPills {
         let text = NSAttributedString(string: title, attributes: [.font: titleFont(shape)])
         let side = side(shape)
         // Icon, gap, title, the time and its gap, then the dot's and the chevron's room (``draw(_:origin:)``).
-        return side + iconSize(shape) + 8 + min(320, HomeTableGrid.lineWidth(text)) + timeRoom(time, shape: shape) + 30 + side
+        return side + iconSize(shape) + 8 + min(320, HomeTableGrid.lineWidth(text)) + timeRoom(time, shape: shape) + 28 + side
     }
 
     /// The time's font: the title's size less one, tabular figures, so a new minute never jiggles its digits.
@@ -117,6 +117,7 @@ struct HomeAgentPills {
     }
 
     func draw(_ ctx: CGContext, origin: CGPoint) {
+        let light = Fixture.lightAppearance
         let fill = Fixture.incoming
         let ink = Fixture.incomingText
         let muted = Fixture.secondaryText
@@ -125,53 +126,61 @@ struct HomeAgentPills {
             // Pills are capsules (the concentric corner rule leaves capsules whole); the playground's
             // two-line card keeps a fixed radius.
             let radius = shape == .twoLine ? 14 : r.height / 2
-            let path = CGPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius - 0.5, cornerHeight: radius - 0.5, transform: nil)
+            let inset = r.insetBy(dx: 0.5, dy: 0.5)
+            let path = CGPath(roundedRect: inset, cornerWidth: radius - 0.5, cornerHeight: radius - 0.5, transform: nil)
             ctx.saveGState()
             ctx.addPath(path)
-            ctx.setFillColor(fill.withAlphaComponent(shape == .pill ? 0.55 : 1).cgColor)
+            // Frosted Liquid Glass fallback for offscreen bitmap rendering (live views use NSGlassEffectView).
+            let glassFill = light ? NSColor.white.withAlphaComponent(0.76) : fill.withAlphaComponent(0.62)
+            ctx.setFillColor(glassFill.cgColor)
             ctx.fillPath()
-            if shape == .pill {
-                // The target's hairline edge: the pill reads as a control, not a bubble.
-                ctx.addPath(path)
-                ctx.setStrokeColor(muted.withAlphaComponent(0.32).cgColor)
-                ctx.setLineWidth(1)
-                ctx.strokePath()
-            }
+            // Soft top specular rim + subtle hairline edge.
+            ctx.addPath(path)
+            ctx.setStrokeColor((light ? NSColor.black.withAlphaComponent(0.09) : NSColor.white.withAlphaComponent(0.16)).cgColor)
+            ctx.setLineWidth(1)
+            ctx.strokePath()
             ctx.restoreGState()
-            let side = Self.side(shape)
-            let iconSize = Self.iconSize(shape)
-            let mid = shape == .twoLine ? r.minY + 18 : r.midY
-            icon(ctx, state: pill.state, center: CGPoint(x: r.minX + side + iconSize / 2, y: mid), size: iconSize, color: muted)
-            let textX = r.minX + side + iconSize + 8
-            let right = r.maxX - side
-            // The chevron, then the unread dot left of it.
-            chevron(ctx, center: CGPoint(x: right - 4, y: shape == .twoLine ? r.midY : mid), color: muted)
-            let unread = pill.unread
-            if unread { dot(ctx, center: CGPoint(x: right - 20, y: mid), radius: 3.5, color: NSColor.systemBlue) }
-            let trailing = right - (unread ? 30 : 16)
-            let timeRoom = Self.timeRoom(pill.time, shape: shape)
-            if timeRoom > 0 {
-                // The time ends where the dot's or chevron's room begins, muted beside the title's ink.
-                let time = NSAttributedString(string: pill.time, attributes: [.font: Self.timeFont(shape), .foregroundColor: muted])
-                line(ctx, time, x: trailing - (timeRoom - 8), mid: mid, width: timeRoom)
-            }
-            let titleRoom = trailing - timeRoom - textX
-            let title = NSAttributedString(string: pill.title, attributes: [.font: Self.titleFont(shape), .foregroundColor: ink])
-            line(ctx, title, x: textX, mid: mid, width: titleRoom)
-            #if DEBUG
-            // The two-line shape is the DEBUG playground's alone; its status words are DEV-only English.
-            if shape == .twoLine {
-                let status = switch pill.state {
-                case "reported": "Reported · \(pill.peer)"
-                case "stopped": "Stopped without a report · \(pill.peer)"
-                case "queued": "Queued · \(pill.peer)"
-                default: "Working · \(pill.peer)"
-                }
-                let sub = NSAttributedString(string: status, attributes: [.font: HomeFonts.system(ofSize: 12, weight: .regular), .foregroundColor: muted])
-                line(ctx, sub, x: textX, mid: r.minY + 35, width: titleRoom)
-            }
-            #endif
+            drawContent(for: pill, in: ctx, rect: r, ink: ink, muted: muted)
         }
+    }
+
+    /// Draws the pill's foreground (status icon, title, time, unread dot, chevron) inside `r`.
+    /// Shared by both the live Liquid Glass capsule view (`HomeAgentPillGlassOverlay`) and the
+    /// CoreGraphics bitmap fallback (`draw(_:origin:)`), guaranteeing pixel-identical layout.
+    func drawContent(for pill: Pill, in ctx: CGContext, rect r: CGRect, ink: NSColor, muted: NSColor) {
+        let side = Self.side(shape)
+        let iconSize = Self.iconSize(shape)
+        let mid = shape == .twoLine ? r.minY + 18 : r.midY
+        icon(ctx, state: pill.state, center: CGPoint(x: r.minX + side + iconSize / 2, y: mid), size: iconSize, color: muted)
+        let textX = r.minX + side + iconSize + 8
+        let right = r.maxX - side
+        // The chevron, then the unread dot left of it.
+        chevron(ctx, center: CGPoint(x: right - 4, y: shape == .twoLine ? r.midY : mid), color: muted.withAlphaComponent(0.75))
+        let unread = pill.unread
+        if unread { dot(ctx, center: CGPoint(x: right - 19, y: mid), radius: 3.25, color: NSColor.systemBlue) }
+        let trailing = right - (unread ? 28 : 15)
+        let timeRoom = Self.timeRoom(pill.time, shape: shape)
+        if timeRoom > 0 {
+            // The time ends where the dot's or chevron's room begins, muted beside the title's ink.
+            let time = NSAttributedString(string: pill.time, attributes: [.font: Self.timeFont(shape), .foregroundColor: muted])
+            line(ctx, time, x: trailing - (timeRoom - 8), mid: mid, width: timeRoom)
+        }
+        let titleRoom = trailing - timeRoom - textX
+        let title = NSAttributedString(string: pill.title, attributes: [.font: Self.titleFont(shape), .foregroundColor: ink])
+        line(ctx, title, x: textX, mid: mid, width: titleRoom)
+        #if DEBUG
+        // The two-line shape is the DEBUG playground's alone; its status words are DEV-only English.
+        if shape == .twoLine {
+            let status = switch pill.state {
+            case "reported": "Reported · \(pill.peer)"
+            case "stopped": "Stopped without a report · \(pill.peer)"
+            case "queued": "Queued · \(pill.peer)"
+            default: "Working · \(pill.peer)"
+            }
+            let sub = NSAttributedString(string: status, attributes: [.font: HomeFonts.system(ofSize: 12, weight: .regular), .foregroundColor: muted])
+            line(ctx, sub, x: textX, mid: r.minY + 35, width: titleRoom)
+        }
+        #endif
     }
 }
 
