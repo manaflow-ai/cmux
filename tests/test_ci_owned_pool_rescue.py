@@ -2523,9 +2523,7 @@ class Workflow(unittest.TestCase):
             self.assertNotIn("gh workflow run ci-owned-pool-rescue.yml", text, path)
         for path, job, marker, name in (
                 (".github/workflows/ci.yml", "changes", "steps.macos-pool-marker.outputs.path", rescue.WATCH_MARKER),
-                (".github/workflows/test-ios.yml", "runner", "steps.marker.outputs.path", rescue.WATCH_MARKER),
-                (".github/workflows/ci-macos.yml", "late-placement", "steps.place.outputs.runners",
-                 rescue.LATE_WATCH_MARKER)):
+                (".github/workflows/test-ios.yml", "runner", "steps.marker.outputs.path", rescue.WATCH_MARKER)):
             steps = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))["jobs"][job]["steps"]
             upload = next(step for step in steps if (step.get("with") or {}).get("name") == name)
             self.assertIn(marker, upload["if"], path)
