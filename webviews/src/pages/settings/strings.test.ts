@@ -47,7 +47,10 @@ test("every key the page uses exists in all 21 locales", () => {
   }
   expect(used.size).toBeGreaterThan(200);
   const missing = LOCALES.flatMap((locale: string) =>
-    [...used].filter((key) => !catalog[locale]?.[key]).map((key) => `${locale}:${key}`),
+    // A plural string is in the table as `key#<category>` (gen-strings.mjs); `t` reads its `#other` form.
+    [...used]
+      .filter((key) => !catalog[locale]?.[key] && !catalog[locale]?.[`${key}#other`])
+      .map((key) => `${locale}:${key}`),
   );
   expect(missing).toEqual([]);
 });
