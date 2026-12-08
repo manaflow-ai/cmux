@@ -398,8 +398,9 @@ jobs:
             # and the post below caps it there too: run 45839458055 (2026-11-26 14:29Z) left this status unposted.
             desc="Land tier runs here: full, affected (full tier hourly on feat-cmux-next), or carried from the base merge's head"
           else
-            # A pending names what starts it: cmux#77413 sat on this status with nothing saying how to move it.
-            desc="Waits for the land tier: adding ready-to-land or full-ci starts it (cmux-ci merge and land-judge add it)"
+            # A pending names what starts it (cmux#77413 sat on it with no next step). leo-workspace land_judge's
+            # land_tier.GATE_SAID reads "runs when ... ready-to-land ... is added" here: keep those words.
+            desc="Cheap tier: the full tier runs when ready-to-land or full-ci is added (cmux-ci merge and land-judge add it)"
           fi
           if [ "$STATE" = pending ]; then
             # A pending never replaces a success already on this head (cmux#75287). A slow run started by an earlier

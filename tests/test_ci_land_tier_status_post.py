@@ -137,6 +137,8 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("ready-to-land", calls[0])
         self.assertIn("cmux-ci merge", calls[0])
+        # land-judge's land_tier.GATE_SAID reads this description to pulse ready-to-land on a labelled cheap head.
+        self.assertRegex(calls[0], r"runs when\b.{0,120}?ready-to-land.{0,120}?\bis added\b")
 
     def test_a_pending_never_replaces_a_success_at_the_head(self) -> None:
         # cmux#75287: a slow earlier run's pending landed over the ready-to-land run's success (cmux#75247).
