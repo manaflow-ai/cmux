@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { pathName } from "../chips/paths";
 import { mcpTitleName } from "../conversation/mcpCalls";
 import { toolIcon } from "../conversation/toolRowModel";
@@ -186,9 +186,9 @@ function AnswerButton({
 
 /// An edit's proposed change in a batch's well, under its row's list, with its own file header.
 function ItemEdits({ item, tool }: { item: PermissionGroupItem; tool: unknown }) {
-  const diffs = permissionDiffs(tool as Parameters<typeof permissionDiffs>[0]);
+  const diffs = useMemo(() => permissionDiffs(tool as Parameters<typeof permissionDiffs>[0]), [tool]);
   const files = useProposedFiles(item.permissionId, diffs);
-  return files.length ? <ProposedEdits files={files} /> : null;
+  return files.length ? <ProposedEdits files={files} headless={false} /> : null;
 }
 
 /// One waiting group as the single card draws an ask (Unified C2): its glyph and what it asks in the
@@ -213,14 +213,18 @@ function GroupAsk({
   const [overflow, setOverflow] = useState(false);
   const wellId = useId();
   const { expand } = well;
-  // The app's Expand shortcut (permissionExpand) opens the well.
+  const lastSignal = useRef(expandSignal);
+  // The app's Expand shortcut (permissionExpand) opens an overflowing well on a new signal only.
   useEffect(() => {
-    if (expandSignal !== 0) expand();
-  }, [expandSignal, expand]);
+    if (expandSignal === lastSignal.current) return;
+    lastSignal.current = expandSignal;
+    if (overflow) expand();
+  }, [expandSignal, expand, overflow]);
   // whole-list-ok: a group's requests are this card's own entry; it draws every one of them
   const asks = group.items.map((item) => ({ item, ask: askOf(item, t("permission.toolRequest")) }));
   const single = asks.length === 1 ? asks[0] : undefined;
-  const diffs = single ? permissionDiffs(single.ask.tool) : undefined;
+  const singleTool = single?.ask.tool;
+  const diffs = useMemo(() => (singleTool ? permissionDiffs(singleTool) : undefined), [singleTool]);
   const files = useProposedFiles(single?.item.permissionId ?? group.groupId, diffs);
   const file = files.length === 1 ? files[0] : undefined;
   const label = (ask: ReturnType<typeof askOf>) => (ask.verb ? `${t(ask.verb)} ${ask.subject}` : ask.subject);
@@ -234,8 +238,9 @@ function GroupAsk({
       wellKind = "code";
       wellBody = <AskCode>{ask.command}</AskCode>;
     } else if (files.length) {
+      const headless = Boolean(file && ask.summary === undefined);
       title =
-        file && ask.summary === undefined ? (
+        headless && file ? (
           <AskTitle
             text={t("permission.verb.edit")}
             code={pathName(file.path)}
@@ -252,7 +257,7 @@ function GroupAsk({
           />
         );
       wellKind = "diff";
-      wellBody = <ProposedEdits files={files} />;
+      wellBody = <ProposedEdits files={files} headless={headless} />;
     } else {
       title = ask.code ? (
         <AskTitle text={ask.verb ? t(ask.verb) : undefined} code={ask.subject} full={ask.scope} />
@@ -260,6 +265,8 @@ function GroupAsk({
         <AskTitle text={ask.subject} full={ask.scope} />
       );
     }
+  } else if (asks.length === 0) {
+    title = <AskTitle text={t("permission.title")} />;
   } else {
     title = <AskTitle text={t("permission.actions", { n: asks.length })} />;
     // whole-list-ok: a group's requests are this card's own entry; a diff in any of them sizes its well

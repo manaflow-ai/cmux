@@ -1175,6 +1175,7 @@ fieldset.acpmux-question[hidden]{display:none}
 /* Folder trust ask (TrustAsk.tsx): unified on `<Surface role="ask">` with the same 12px 14px card shell,
    recessed inset well, and subtle/solid action hierarchy as the C2 permission cards. */
 .acpmux-trust-ask[data-surface-role]{padding:var(--ds-space-3) calc(var(--ds-space-3) + var(--grid-half-step));margin-bottom:var(--ds-space-fixed-2)}
+.acpmux-asks-stack .acpmux-trust-ask[data-surface-role]{margin-bottom:0}
 .acpmux-trust-ask[data-surface-role][data-compact]{padding:var(--ds-space-2) calc(var(--ds-space-3) + var(--grid-half-step))}
 .acpmux-trust-ask[data-surface-role] .acpmux-trust-ask-text{display:block;flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .acpmux-trust-ask[data-surface-role] .acpmux-trust-ask-detail{margin:0;color:var(--ds-color-muted);font-size:var(--text-detail);line-height:var(--text-detail--line-height);letter-spacing:var(--text-detail--letter-spacing);overflow-wrap:anywhere}

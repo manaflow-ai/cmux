@@ -310,7 +310,7 @@ export function PermissionCard({
     allowAlways &&
     (permissionOptionKind(allowAlways) === "allow_chat" ? t("permission.allowChat") : t("permission.alwaysAllow"));
   const otherLabels = useMemo(() => {
-    const taken = new Set<string>([t("permission.allowOnce"), t("permission.deny")]);
+    const taken = new Set<string>([t("permission.allow"), t("permission.deny")]);
     if (allowAlwaysLabel) taken.add(allowAlwaysLabel);
     return others.map((option) => {
       const label = optionButtonLabel(option, t, taken);
@@ -621,6 +621,9 @@ export function PermissionCard({
     if (onCard) field.current?.focus();
   };
 
+  // An edit of one file names it once, in the header, with its line counts (Unified C2).
+  const file = files.length === 1 ? files[0] : undefined;
+  const fileTitle = Boolean(file && !external && !permission.description?.trim());
   const commandWell = command && (
     <AskWell kind="code" expanded={well.expanded} onOverflow={setCodeOverflow} id={`${wellId}-code`}>
       <AskCode>{unwrapShell(command).trim()}</AskCode>
@@ -628,12 +631,9 @@ export function PermissionCard({
   );
   const diffWell = files.length > 0 && (
     <AskWell kind="diff" expanded={well.expanded} onOverflow={setDiffOverflow} id={`${wellId}-diff`}>
-      <ProposedEdits files={files} />
+      <ProposedEdits files={files} headless={fileTitle} />
     </AskWell>
   );
-  // An edit of one file names it once, in the header, with its line counts (Unified C2).
-  const file = files.length === 1 ? files[0] : undefined;
-  const fileTitle = file && !external && !permission.description?.trim();
   // The folder line is gone: what the ask covers is the title's hover and the answers' description.
   const scopeNotes = (scopeText || alwaysScope) && (
     <>

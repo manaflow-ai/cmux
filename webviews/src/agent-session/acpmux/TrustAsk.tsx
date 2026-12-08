@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Surface } from "../../ui/surface/Surface";
 import { Tooltip } from "../../ui/Tooltip";
@@ -44,6 +44,8 @@ export function TrustAsk({
   onContinueReadOnly?(): void | Promise<void>;
 }) {
   const t = useT();
+  const readOnlyDetailId = useId();
+  const withoutFolderDetailId = useId();
   const [continuing, setContinuing] = useState(false);
   const continuingRef = useRef(false);
   const [continueError, setContinueError] = useState(false);
@@ -194,6 +196,7 @@ export function TrustAsk({
                 className="acpmux-trust-option"
                 disabled={continuing}
                 aria-label={t("trust.continueReadOnlyLabel")}
+                aria-describedby={readOnlyDetailId}
                 onClick={() => runRecovery(onContinueReadOnly)}
               >
                 <span className="acpmux-trust-option-icon" aria-hidden="true">
@@ -201,7 +204,7 @@ export function TrustAsk({
                 </span>
                 <span className="acpmux-trust-option-body">
                   <span className="acpmux-trust-option-label">{t("trust.continueReadOnlyLabel")}</span>
-                  <span className="acpmux-trust-option-detail acpmux-trust-ask-detail">
+                  <span id={readOnlyDetailId} className="acpmux-trust-option-detail acpmux-trust-ask-detail">
                     {t("trust.continueReadOnly")}
                   </span>
                 </span>
@@ -216,6 +219,7 @@ export function TrustAsk({
                 className="acpmux-trust-option"
                 disabled={continuing}
                 aria-label={t("trust.continueWithoutFolderLabel")}
+                aria-describedby={withoutFolderDetailId}
                 onClick={() => runRecovery(onContinueWithoutFolder)}
               >
                 <span className="acpmux-trust-option-icon" aria-hidden="true">
@@ -223,7 +227,7 @@ export function TrustAsk({
                 </span>
                 <span className="acpmux-trust-option-body">
                   <span className="acpmux-trust-option-label">{t("trust.continueWithoutFolderLabel")}</span>
-                  <span className="acpmux-trust-option-detail acpmux-trust-ask-detail">
+                  <span id={withoutFolderDetailId} className="acpmux-trust-option-detail acpmux-trust-ask-detail">
                     {t("trust.continueWithoutFolder")}
                   </span>
                 </span>

@@ -34,6 +34,9 @@ export function AskWell({
   const scroller = useRef<HTMLDivElement>(null);
   const [fade, setFade] = useState<Fade>();
   useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [id, kind]);
+  useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
     const measure = () => {
@@ -56,8 +59,9 @@ export function AskWell({
     return () => {
       element.removeEventListener("scroll", measure);
       observer?.disconnect();
+      onOverflow?.(false);
     };
-  }, [expanded, onOverflow]);
+  }, [expanded, kind, onOverflow]);
   return (
     <Surface.Inset className="acpmux-ask-well" data-kind={kind} data-expanded={expanded ? "" : undefined}>
       <div ref={scroller} id={id} className="acpmux-ask-well-scroll" data-fade={fade} aria-label={label}>

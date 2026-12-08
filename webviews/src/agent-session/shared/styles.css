@@ -126,7 +126,8 @@ textarea {
       .acpmux-harness-action.is-primary,
       .acpmux-replay-continue,
       .acpmux-pr-merge-confirm,
-      .acpmux-permission-feedback-send
+      .acpmux-permission-feedback-send,
+      .ui-btn[data-variant="solid"]
     ) {
     --acpmux-focus-pill: color-mix(in srgb, var(--acpmux-base, Canvas) 12%, transparent);
   }
