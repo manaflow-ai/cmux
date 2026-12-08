@@ -67,6 +67,14 @@ APP_TOKEN_EXEMPT = {
         "reads the tested DMG back from R2 with the nightly-next R2 keys and uploads the variant artifact; "
         "it writes nothing to a release and sends no github.token"
     ),
+    "admit-nightly-next-source": (
+        "reserves the Nightly build source in R2 with the nightly-next R2 keys before a signer is picked (#76932); "
+        "it writes nothing to a release and sends no github.token"
+    ),
+    "release-unadopted-nightly-next-source": (
+        "releases that R2 source reservation when the signer did not adopt it (#76932); it writes nothing to a "
+        "release and sends no github.token"
+    ),
 }
 RELEASE_APP_SECRETS = ("CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY")
 # nightly-next-one builds before it publishes: its build steps' gh calls already wait through a rate limit

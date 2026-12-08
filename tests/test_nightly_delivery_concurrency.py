@@ -118,6 +118,10 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
         group = concurrency if isinstance(concurrency, str) else str(concurrency.get("group", ""))
         if isinstance(concurrency, dict):
             assert concurrency.get("cancel-in-progress") is not True, name
+            # `queue: max` keeps every pending job of the group in line, so a newer run replaces none
+            # (admit-nightly-next-source, #76932, waits its turn per source this way).
+            if concurrency.get("queue") == "max":
+                continue
         if RUN_SCOPED.fullmatch(group):
             continue
         if name in PUSH_SLOT_JOBS and group == PUSH_SLOT_JOBS[name]:
