@@ -24,9 +24,7 @@ final class SidebarUpdateToggle: NSView {
     /// The label (internal for the alignment test).
     let label = ChromeLabel(labelWithString: "")
     /// The look this control draws (tests set it; nil follows `sidebar.updateCard.automaticControl`).
-    var fixedLook: SidebarUpdateToggleLook? {
-        didSet { if fixedLook != oldValue { paintParts(); needsLayout = true; needsDisplay = true } }
-    }
+    var fixedLook: SidebarUpdateToggleLook? { didSet { if fixedLook != oldValue { needsLayout = true; needsDisplay = true } } }
     var look: SidebarUpdateToggleLook { fixedLook ?? SidebarTunables.updateCardAutomaticControl.value }
 
     /// Full Keyboard Access focus: the box's edge in the theme's focus color, not the system's blue ring.
@@ -94,23 +92,8 @@ final class SidebarUpdateToggle: NSView {
         setAccessibilityLabel(title)
         setAccessibilityValue(isOn ? 1 : 0)
         setAccessibilitySubrole(look == .switchControl ? .switch : nil)
-        paintParts()
         needsLayout = true
         needsDisplay = true
-    }
-
-    /// The checkbox's mark (shown while on, never in the switch look) and the label's ink. They are set where
-    /// their inputs change: `configure`, a change of the look (the tunable's reaches `layout()`), the theme hook
-    /// and the move into a window. Never in `updateLayer()`: a view written while the layers display is displayed
-    /// again in a second pass of the same frame, and an image view's tint marks it on every set, equal or not
-    /// (display-pass audit, macOS 27.2.1).
-    private func paintParts() {
-        let look = self.look
-        mark.isHidden = look == .switchControl || !isOn
-        performWithTheme {
-            if look == .checkbox { mark.setTint(Palette.textOnPrimary) }
-            label.textColor = Palette.textSecondary
-        }
     }
 
     /// The label as drawn.
@@ -166,6 +149,7 @@ final class SidebarUpdateToggle: NSView {
             knob.frame = Self.knobFrame(in: trackFrame, isOn: isOn)
             knob.cornerRadius = knob.frame.height / 2
             knob.isHidden = false
+            mark.isHidden = true
             let x = trackFrame.maxX + Metrics.space2
             label.frame = NSRect(x: x, y: labelTop, width: max(0, b.width - x), height: th)
         case .checkbox:
@@ -181,7 +165,6 @@ final class SidebarUpdateToggle: NSView {
             label.frame = NSRect(x: x, y: (b.height - th) / 2, width: max(0, b.width - x), height: th)
         }
         CATransaction.commit()
-        paintParts()
     }
 
     /// The switch's knob in `track`: a circle inset by 2 pt, at the trailing end when on.
@@ -217,17 +200,20 @@ final class SidebarUpdateToggle: NSView {
                 knob.shadowOpacity = Float(PopupStyle.elevation1.alpha)
                 knob.shadowRadius = PopupStyle.elevation1.layerRadius
                 knob.shadowOffset = PopupStyle.elevation1.layerOffset(flipped: isFlipped)
+                mark.isHidden = true
             case .checkbox:
                 box.backgroundColor = (isOn ? Palette.textPrimary : NSColor.clear).cgColor
                 box.borderColor = (showsKeyFocus ? Palette.focusRing : isOn ? Palette.textPrimary : Palette.textTertiary).cgColor
                 box.borderWidth = showsKeyFocus ? Metrics.lineWidth(1.5) : 1
+                mark.contentTintColor = Palette.textOnPrimary
+                mark.isHidden = !isOn
             }
+            label.textColor = Palette.textSecondary
         }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        paintParts()
         needsDisplay = true
     }
 
@@ -249,7 +235,6 @@ final class SidebarUpdateToggle: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         keyRepaint.track()
-        if window != nil { paintParts() }
     }
 
     override func becomeFirstResponder() -> Bool {

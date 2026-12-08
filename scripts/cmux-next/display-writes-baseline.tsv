@@ -48,6 +48,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarItemListRowView.swi
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarStuckVeilView.swift	1	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarUpdateCardControls.swift	1	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarUpdateCardView.swift	2	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
+Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarUpdateToggle.swift	4	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/StatusHeaderRowView.swift	3	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/UnreadBadgeView.swift	1	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/WorkspaceRowView+AgentPill.swift	1	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
