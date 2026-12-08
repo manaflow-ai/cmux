@@ -15,7 +15,8 @@ for (const size of sizes) {
   let baselineMoves = 0;
   let baselineMs = 0;
   for (let arrival = 0; arrival < arrivals; arrival += 1) {
-    const recent = [projects[(arrival * 7919) % size]!.cwd, ...initialRecent];
+    const picked = (arrival * 7919) % size;
+    const recent = [projects[picked]!.cwd, ...initialRecent.slice(0, picked), ...initialRecent.slice(picked + 1)];
     const started = performance.now();
     const next = byRecentUse(projects, recent);
     baselineMs += performance.now() - started;
@@ -29,7 +30,8 @@ for (const size of sizes) {
   let stableMoves = 0;
   let stableMs = 0;
   for (let arrival = 0; arrival < arrivals; arrival += 1) {
-    const recent = [projects[(arrival * 7919) % size]!.cwd, ...initialRecent];
+    const picked = (arrival * 7919) % size;
+    const recent = [projects[picked]!.cwd, ...initialRecent.slice(0, picked), ...initialRecent.slice(picked + 1)];
     const started = performance.now();
     const next = stable.order(projects, recent, 0);
     stableMs += performance.now() - started;
