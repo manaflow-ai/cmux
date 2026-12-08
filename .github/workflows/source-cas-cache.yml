@@ -27,7 +27,7 @@ env:
 jobs:
   bucket:
     if: github.ref == 'refs/heads/feat-cmux-next'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: billing-e2e environment and a Cloudflare token keep the owned label, never the overflow
     environment: billing-e2e
     timeout-minutes: 10
     steps:
