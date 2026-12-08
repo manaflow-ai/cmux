@@ -140,7 +140,7 @@ public final class HomeClipboardHistory {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             waiters.append(Waiter(id: waiterID, needsForeground: !backgroundRead, resume: { continuation.resume() }))
             if let timeout {
-                timeoutTimer.schedule(after: timeout) { [weak self] in
+                timeoutTimer.schedule(after: timeout) { @MainActor [weak self] in
                     self?.resumeWaiters(upTo: waiterID)
                 }
             }

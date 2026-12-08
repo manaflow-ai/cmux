@@ -190,7 +190,7 @@ enum HomeAttachmentIntake {
     }
 
     nonisolated private static func readablePicture(_ board: any HomePasteboardReadable) -> HomeDraftInput? {
-        guard let type = acceptedPictureType(hasType: board.hasType), let data = board.data(forType: type) else { return nil }
+        guard let type = acceptedPictureType(board), let data = board.data(forType: type) else { return nil }
         return .data(data, typeIdentifier: type.rawValue)
     }
 
@@ -228,18 +228,19 @@ enum HomeAttachmentIntake {
     /// (whose picture is of the text itself) a lone link counts as text
     /// unless the pasteboard also marks it as a URL, as a browser does.
     static func hasText(_ board: any HomePasteboardContents) -> Bool {
-        hasText(hasType: board.hasType, string: board.string(forType:))
+        guard board.hasType([.string]) else { return false }
+        if board.hasType(richTextTypes) && !board.hasType([.URL]) { return true }
+        return isPlainText(board.string(forType: .string) ?? "")
     }
 
     nonisolated static func hasText(_ board: any HomePasteboardReadable) -> Bool {
-        hasText(hasType: board.hasType, string: board.string(forType:))
+        guard board.hasType([.string]) else { return false }
+        if board.hasType(richTextTypes) && !board.hasType([.URL]) { return true }
+        return isPlainText(board.string(forType: .string) ?? "")
     }
 
-    nonisolated private static func hasText(hasType: ([NSPasteboard.PasteboardType]) -> Bool,
-                                            string: (NSPasteboard.PasteboardType) -> String?) -> Bool {
-        guard hasType([.string]) else { return false }
-        if hasType(richTextTypes) && !hasType([.URL]) { return true }
-        let text = (string(.string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    nonisolated private static func isPlainText(_ raw: String) -> Bool {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return false }
         if text.contains(where: \.isWhitespace) { return true }
         guard let url = URL(string: text), let scheme = url.scheme?.lowercased() else { return true }
@@ -252,10 +253,10 @@ enum HomeAttachmentIntake {
     ]
 
     private static func acceptedPictureType(_ board: any HomePasteboardContents) -> NSPasteboard.PasteboardType? {
-        acceptedPictureType(hasType: board.hasType)
+        pictureTypes.first { board.hasType([$0]) && HomeAttachmentPolicy.accepts(typeIdentifier: $0.rawValue) }
     }
 
-    nonisolated private static func acceptedPictureType(hasType: ([NSPasteboard.PasteboardType]) -> Bool) -> NSPasteboard.PasteboardType? {
-        pictureTypes.first { hasType([$0]) && HomeAttachmentPolicy.accepts(typeIdentifier: $0.rawValue) }
+    nonisolated private static func acceptedPictureType(_ board: any HomePasteboardReadable) -> NSPasteboard.PasteboardType? {
+        pictureTypes.first { board.hasType([$0]) && HomeAttachmentPolicy.accepts(typeIdentifier: $0.rawValue) }
     }
 }
