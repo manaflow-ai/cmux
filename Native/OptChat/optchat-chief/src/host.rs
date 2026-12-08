@@ -111,8 +111,8 @@ pub fn compactor_harness_for(
 /// when acpmux admits it as a Claude harness, else the host's `turn`. As the
 /// compactor (``compactor_harness_for``): engine.json is the person's choice
 /// of Claude, so a Chief whose turns run on `claude-sr2-pipe` never sends its
-/// subagents to a `claude` route this Mac refuses (cosmic-gray 2026-12-08,
-/// spawn s67: "Chief answers through Claude Code, which is not on this Mac
+/// subagents to a `claude` route the Mac refuses (reported 2026-12-08: every
+/// spawn said "Chief answers through Claude Code, which is not on this Mac
 /// yet" while every turn answered on Claude Code).
 pub fn subagent_harness_for(
     answer: &serde_json::Value,

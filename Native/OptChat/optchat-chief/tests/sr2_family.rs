@@ -135,10 +135,10 @@ fn engine_show_prints_the_resolved_cli_of_each_role() {
     }
 }
 
-/// cosmic-gray 2026-12-08 (spawn s67): engine.json ran the turns on
+/// A Mac reported 2026-12-08: engine.json ran the turns on
 /// `claude-sr2-pipe` and the compactor followed it, but the subagents stayed
-/// on the default `claude` route, which this Mac's acpmux refuses (its
-/// `claude` profile runs a launcher, `claude-coord-cap`, not `claude`). Every
+/// on the default `claude` route, which that Mac's acpmux refuses (its
+/// `claude` profile runs a launcher, not `claude`). Every
 /// spawn then said "Chief answers through Claude Code, which is not on this
 /// Mac yet" while the turns themselves answered on Claude Code. With no
 /// subagent harness set, subagents follow engine.json's harness when it is an
@@ -151,9 +151,9 @@ fn subagents_follow_the_engines_claude_harness() {
     use optchat_chief::host::subagent_harness_for;
     let answer = json!({"harnesses": {
         "claude": {"kind": "claude-stdio", "family": "claude",
-                   "argv": ["/u/.local/bin/claude-coord-cap", "207293", "Workflow", "/u/bin/sr2", "claude2"]},
+                   "argv": ["/u/.local/bin/claude-launcher", "/u/bin/sr2", "claude2"]},
         "claude-sr2-pipe": {"kind": "claude-stdio", "family": "claude-sr2",
-                            "argv": ["/u/.local/bin/claude-coord-cap", "207293", "Workflow", "/u/bin/sr2", "claude2"]},
+                            "argv": ["/u/.local/bin/claude-launcher", "/u/bin/sr2", "claude2"]},
         "claude-gone": {"kind": "claude-stdio", "argv": ["/u/bin/claude"], "unavailable": "not found"},
         "codex": {"argv": ["/x/codex-acp"], "family": "codex"},
     }});
