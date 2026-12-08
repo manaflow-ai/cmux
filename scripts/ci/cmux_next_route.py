@@ -883,7 +883,8 @@ def _scheme_phase_rust_inputs(root: Path) -> list[str]:
                 check=True, capture_output=True, text=True, timeout=10,
             ).stdout
         except (OSError, subprocess.SubprocessError):
-            pass
+            # A prefix matches the input itself and any children if Git cannot tell them apart.
+            directories.update(missing)
         else:
             directories.update(tracked.rstrip("\0").split("\0"))
     return sorted(entry + "/" if entry in directories else entry for entry in entries)

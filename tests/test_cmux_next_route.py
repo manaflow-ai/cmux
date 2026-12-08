@@ -652,7 +652,7 @@ class PullRequestTiers(unittest.TestCase):
             (root / directory / "client.ts").touch()
             (root / lockfile).touch()
             git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.com"]
-            subprocess.run([*git, "init", "-q"], check=True)
+            git_fixture_env.init_repo(root)
             subprocess.run([*git, "add", "."], check=True)
             subprocess.run([*git, "commit", "-qm", "scheme inputs"], check=True)
             expected = [lockfile, directory + "/"]
@@ -662,6 +662,10 @@ class PullRequestTiers(unittest.TestCase):
             self.assertFalse((root / directory).exists())
             self.assertFalse((root / lockfile).exists())
             self.assertEqual(route_module._scheme_phase_rust_inputs(root), expected)
+            with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("git ls-tree", 10)):
+                fallback = route_module._scheme_phase_rust_inputs(root)
+            self.assertTrue(any(route_module.matches(lockfile, entry) for entry in fallback))
+            self.assertTrue(any(route_module.matches(f"{directory}/client.ts", entry) for entry in fallback))
 
     def test_a_file_a_test_reads_selects_that_test(self):
         # CmuxNextSettingsTests reads the schema. The schema is also a web-bundle input, but
