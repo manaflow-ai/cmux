@@ -5,7 +5,13 @@
 import type { CategoryGroup } from "./categories";
 import { rowsByKey, type SchemaRow } from "./schema";
 import { ROW_LEVELS } from "./rowLevelsData";
-import { PHASE1_PAGES, isPhase1CustomRowKey, type Phase1CustomRowKey, type Phase1LeadWidget } from "./phase1Overhaul";
+import {
+  PHASE1_PAGES,
+  isPhase1CustomRowKey,
+  type Phase1ConditionalSpec,
+  type Phase1CustomRowKey,
+  type Phase1LeadWidget,
+} from "./phase1Overhaul";
 
 export type Phase1GroupEntry = { kind: "schema"; row: SchemaRow } | { kind: "custom"; key: Phase1CustomRowKey };
 
@@ -15,6 +21,8 @@ export type ArrangedGroup = CategoryGroup & {
   more?: SchemaRow[];
   untitled?: boolean;
   leadWidget?: Phase1LeadWidget;
+  /** Drawn only while its parent setting has this value (phase1Layout.json `visibleWhen`). */
+  visibleWhen?: Phase1ConditionalSpec;
   entries?: readonly Phase1GroupEntry[];
 };
 
@@ -57,6 +65,7 @@ export function arrangeGroups(
           title: { text: spec.title, key: null },
           rows,
           leadWidget: spec.leadWidget,
+          visibleWhen: spec.visibleWhen,
           entries,
         });
       }

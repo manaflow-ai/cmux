@@ -7,7 +7,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Device hub address"
+            "value" : "The hub Screen Sharing and Your Devices connect through. Empty uses cmux's. DEV builds only."
           }
         },
         "ar" : {

@@ -7,7 +7,7 @@
 //
 // Leo, 2026-11-25: "Should we be offering tokens/api keys for people to be accessing our stuff
 // with?" and "Convienient beats all. Just make good ui for it so people flow."
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useStore } from "../context";
@@ -608,10 +608,47 @@ function GithubGroup({
   );
 }
 
+/** Reads the list again: every way the card can end short of a list has one. */
+function RetryButton({ onRetry }: { onRetry: () => Promise<void> }) {
+  return (
+    <Button
+      type="button"
+      variant="subtle"
+      size="sm"
+      className="button"
+      data-tokens-retry=""
+      onClick={() => void onRetry()}
+    >
+      {t("settingsWindow.tokens.retry")}
+    </Button>
+  );
+}
+
 function isSignInError(error: DeveloperTokensState["listError"]): boolean {
   if (!error) return false;
   if (error.code === "unauthenticated" || error.code === "sign_in_required") return true;
   return /sign.?in|cmux login|exit status:\s*3/i.test(error.message ?? "");
+}
+
+/** How long the card says "Checking your tokens…" before it says the read did not finish, with Retry.
+ * The host's read runs the CLI (`cmux token list`, 30 s per request, the process bounded at 60 s);
+ * an answer that lands later still replaces the error. An object so a test can shorten it. */
+export const tokensReadBound = { ms: 20_000 };
+
+/** The card's state when the read gave none: the host did not answer in time, threw, or has no
+ * state. Always a problem, so the card ends in an error with Retry, never "Checking". */
+export function tokensReadFailure(code: "timeout" | "error", message: string): DeveloperTokensState {
+  return {
+    loading: false,
+    problem: "failed",
+    listError: { code: `tokens.read.${code}`, message },
+    platform: null,
+    team: null,
+    tokens: [],
+    canManageTeamTokens: false,
+    githubRules: null,
+    error: null,
+  };
 }
 
 export function DeveloperTokensCard() {
@@ -620,13 +657,39 @@ export function DeveloperTokensCard() {
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  // Only the newest read writes the card (Retry while an older read still runs).
+  const reads = useRef(0);
+  // The card's one way out of "Checking your tokens…": the host's answer, its rejection, an answer
+  // with no state, or the bound, whichever comes first (Leo's NIGHTLY sat on "Checking" for good:
+  // nothing caught a rejected or unanswered read, and a null state put the card back to Checking).
   const refresh = useCallback(async () => {
-    const { state: next } = await store.runTokens({ action: "refresh" });
-    setState(next);
+    const read = ++reads.current;
+    setState(null);
+    let answered = false;
+    const timer = setTimeout(() => {
+      if (answered || read !== reads.current) return;
+      setState(tokensReadFailure("timeout", "cmux didn’t answer in time. Check your connection, then try again."));
+    }, tokensReadBound.ms);
+    try {
+      const { state: next } = await store.runTokens({ action: "refresh" });
+      answered = true;
+      if (read !== reads.current) return;
+      setState(next ?? tokensReadFailure("error", ""));
+    } catch (error) {
+      answered = true;
+      if (read !== reads.current) return;
+      setState(tokensReadFailure("error", error instanceof Error && error.message ? error.message : ""));
+    } finally {
+      clearTimeout(timer);
+    }
     setNow(Date.now());
   }, [store]);
   useEffect(() => {
     void refresh();
+    return () => {
+      // Unmounted: no late answer writes the card.
+      reads.current += 1;
+    };
   }, [refresh]);
   const run = useCallback<Run>(
     async (gesture) => {
@@ -634,7 +697,8 @@ export function DeveloperTokensCard() {
       const reply = await store.runTokens(gesture).catch(() => null);
       setBusy(false);
       if (!reply) return { ok: false, created: null };
-      setState(reply.state);
+      // A gesture whose after-read gave no state still ends in an error, never back to Checking.
+      setState(reply.state ?? tokensReadFailure("error", ""));
       setNow(Date.now());
       return { ok: reply.ok, created: reply.created };
     },
@@ -661,6 +725,7 @@ export function DeveloperTokensCard() {
           <div className="rows">
             <div className="row row-callout" data-tokens-problem="unavailable">
               <EmptyCallout icon="token" body={t("settingsWindow.tokens.problem.unavailable")} />
+              <RetryButton onRetry={refresh} />
             </div>
           </div>
         )}
@@ -672,6 +737,7 @@ export function DeveloperTokensCard() {
                 body="Sign in to cmux to manage API tokens."
                 hint="Create personal or team tokens to call cmux from scripts and CI."
               />
+              <RetryButton onRetry={refresh} />
             </div>
           </div>
         )}
@@ -685,6 +751,7 @@ export function DeveloperTokensCard() {
               >
                 {state.listError?.message || t("settingsWindow.tokens.problem.failed")}
               </div>
+              <RetryButton onRetry={refresh} />
             </div>
           </div>
         )}

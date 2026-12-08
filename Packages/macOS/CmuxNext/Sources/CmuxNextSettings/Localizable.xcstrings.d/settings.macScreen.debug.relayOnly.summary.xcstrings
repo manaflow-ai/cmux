@@ -7,7 +7,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac Screen streams use the relay only"
+            "value" : "Screen Sharing streams only through the TURN relay, skipping direct paths. DEV builds only."
           }
         },
         "ar" : {
