@@ -5,6 +5,8 @@ import SwiftUI
 
 /// The Todo page: a field that adds an item, then the workspace's checklist.
 struct WorkspaceTodoPageView: View {
+    /// The page in the AppKit view a tab or a test window shows.
+    static func hosted(model: WorkspaceTodoPageModel) -> NSView { NSHostingView(rootView: Self(model: model)) }
     @Bindable var model: WorkspaceTodoPageModel
 
     var body: some View {
@@ -21,11 +23,11 @@ struct WorkspaceTodoPageView: View {
                     Text(WorkspaceChecklistStrings.empty).foregroundStyle(.secondary)
                 } else {
                     let editing = model.editing
-                    let actions = rowActions
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(items) { item in
-                                WorkspaceTodoRow(item: item, isEditing: editing == item.id, actions: actions)
+                                WorkspaceTodoRow(item: item, isEditing: editing == item.id, actions: rowActions, work: model.listWork)
+                                    .equatable()
                             }
                         }
                         .thinScrollers()

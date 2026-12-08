@@ -89,7 +89,7 @@
     "CmuxNextHistoryDaemon": {"layer": "ui", "mixes": ["service"]},
     "CmuxNextFeedClient": {"layer": "ui", "mixes": ["service"]},
     "CmuxNextBookmarks": {"layer": "ui", "mixes": ["domain", "service"]},
-    "CmuxNextChecklist": {"layer": "ui", "note": "the workspace checklist strings only (CmuxNextTasks before)"},
+    "CmuxNextChecklist": {"layer": "ui", "note": "the workspace checklist strings and the Todo row actions (CmuxNextTasks before)"},
     "CmuxNextApps": {"layer": "ui", "mixes": ["domain", "service"]},
     "CmuxNextAgentActivity": {"layer": "ui", "mixes": ["domain"]},
     "CmuxNextAgentList": {"layer": "ui", "mixes": ["service"]},
