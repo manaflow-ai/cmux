@@ -289,6 +289,9 @@ public final class WorkspaceSync {
     /// The daemon pages `list-workspaces` (`list-workspaces-page-v1`): the whole tree is then read
     /// as pages (``wholeList(params:pages:request:)``), never as one reply.
     @ObservationIgnored private var listsPages = false
+    /// The daemon serves `workspace-list-sync-v1`: a list is read as rows by id in the Mac's order
+    /// and kept current with `since` (``syncList(from:first:prefix:request:)``), never as the whole tree.
+    @ObservationIgnored private var listsSync = false
     @ObservationIgnored private var agents = AgentStates()
     /// When each surface's agent last started a turn the person prompted (Jump to Last
     /// Prompt), kept across reconnects as the Mac's `AgentRoster.lastPromptBySurface` is.
@@ -364,7 +367,8 @@ public final class WorkspaceSync {
             await channel.close(code: "eof", reason: "binding superseded")
             return
         }
-        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID))
+        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
+                                          sync: Self.syncSeed(macID))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -381,6 +385,9 @@ public final class WorkspaceSync {
         let replies: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>
         /// The setup asked for the list's first page (`prepare`'s `pages`), not the whole tree.
         var paged = false
+        /// The setup asked for the list with `workspace-list-sync-v1` from this load (`prepare`'s
+        /// `sync`): a `since` from the list the phone held at its cursor, or from nothing.
+        var sync: WorkspaceListLoad?
     }
 
     /// Starts `channel`'s client and sends the whole setup in one write (one
@@ -395,6 +402,7 @@ public final class WorkspaceSync {
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false,
+        sync: WorkspaceListLoad? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
@@ -410,14 +418,14 @@ public final class WorkspaceSync {
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
-                ("list-workspaces", pages ? ["known": [String: Any](), "limit": Self.wholeListPageLimit] : [:]),
+                ("list-workspaces", sync?.sinceParams ?? (pages ? ["known": [String: Any](), "limit": Self.wholeListPageLimit] : [:])),
             ], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
             ConnectTimeline.shared.mark("first_daemon_response")
             return replies
         }
-        return Prepared(client: client, replies: replies, paged: pages)
+        return Prepared(client: client, replies: replies, paged: pages && sync == nil, sync: sync)
     }
 
     /// Binds a prepared `daemon` channel for `macID` and publishes its list
@@ -440,6 +448,7 @@ public final class WorkspaceSync {
         arrangementStale = true
         listsKnown = false
         listsPages = false
+        listsSync = false
         // This line's daemon says what it serves in its own setup answer.
         daemonCapabilities = nil
         self.macID = macID
@@ -499,6 +508,8 @@ public final class WorkspaceSync {
             daemonCapabilities = setup.capabilities
             listsKnown = setup.listsKnown
             listsPages = setup.pages
+            listsSync = setup.capabilities?.contains(Self.syncCapability) == true
+            Self.noteSync(listsSync, macID: macID)
             // A reconnect's list counts a prompt only by its own time (a turn already running
             // when the link came back is not a new prompt at the moment it is seen).
             for (surface, state) in setup.agents.bySurface where state.updatedAt != nil {
@@ -526,8 +537,15 @@ public final class WorkspaceSync {
                     if first.documentRows != nil { arrangement = first }
                 }
             }
-            // A setup that asked for the first page reads the rest now, showing the rows as they come.
-            let snapshot = prepared.paged ? try await firstList(listed, pages: setup.pages, from: client) : listed
+            // A setup that asked for the first page reads the rest now, showing the rows as they come;
+            // one that asked with `since` reads the rows it lacks, showing the top of the list as it
+            // is held (`syncList`).
+            let snapshot: Data
+            if let seed = prepared.sync {
+                snapshot = try await syncedList(from: seed, first: listed, macID: macID, client: client) ?? listed
+            } else {
+                snapshot = prepared.paged ? try await firstList(listed, pages: setup.pages, from: client) : listed
+            }
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return
@@ -1223,6 +1241,7 @@ public final class WorkspaceSync {
     /// Asks the Mac for its whole list, every row anew: a row's tabs could not be read back from
     /// this phone's disk (`WorkspacePayloads.onLost`), and each row of a new list holds its own.
     public func listWhole() async {
+        Self.heldLists.forget(macID)
         await projection.forgetKnown()
         await refresh()
     }
@@ -1288,9 +1307,25 @@ public final class WorkspaceSync {
                     let params = try JSONSerialization.data(withJSONObject: Self.listParams(known: held, sendsKnown: sendsKnown))
                     // A line with no tree yet (its setup's list failed) shows the pages as they come.
                     let firstRows = firstRowsHandler(for: client)
-                    let reply = try await Self.wholeList(params: params, pages: listsPages, firstRows: firstRows) { json in
-                        let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-                        return try await client.requestReceiving("list-workspaces", params: fields).data
+                    let reply: Data
+                    if listsSync, let seed = Self.heldLists.load(for: macID) {
+                        // The list held at a cursor: only what changed past it (`since`).
+                        reply = try await syncedList(from: seed, macID: macID, client: client, unchangedReply: true) ?? Data()
+                    } else {
+                        // `known` first (a current tree costs the ~300-byte `unchanged`), with a
+                        // `limit` when the list is read by id after it, so a tree that changed costs one page.
+                        var fields = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
+                        if listsSync { fields["limit"] = 1 }
+                        let request = try JSONSerialization.data(withJSONObject: fields)
+                        let answered = try await Self.wholeList(params: request, pages: listsPages && !listsSync, firstRows: firstRows) { json in
+                            let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+                            return try await client.requestReceiving("list-workspaces", params: fields).data
+                        }
+                        if listsSync, !(sendsKnown && Self.isUnchanged(answered)) {
+                            reply = try await syncedList(from: WorkspaceListLoad(), macID: macID, client: client) ?? answered
+                        } else {
+                            reply = answered
+                        }
                     }
                     guard self.client === client, !Task.isCancelled else { return }
                     if sendsKnown, Self.isUnchanged(reply) {
@@ -1471,5 +1506,77 @@ enum HeldTreeTimer {
         once.timers = [atRest, bound]
         RunLoop.main.add(atRest, forMode: .default)
         RunLoop.main.add(bound, forMode: .common)
+    }
+}
+
+// MARK: - `workspace-list-sync-v1`
+
+extension WorkspaceSync {
+    /// Reads the list with `workspace-list-sync-v1` from `seed` (`syncList`), showing the held top
+    /// of the list while rows are read on a line with no tree yet, and holds what it read for the
+    /// next `since`. Returns the whole list, or (`unchangedReply`) the daemon's `unchanged` shape
+    /// when `seed` held the list and nothing past its cursor changed, so the caller keeps its
+    /// tree. A daemon that answered a whole tree returns that tree.
+    func syncedList(from seed: WorkspaceListLoad, first: Data? = nil, macID: String, client: DaemonClient,
+                    unchangedReply: Bool = false) async throws -> Data? {
+        let result = try await Self.syncList(from: seed, first: first, prefix: firstRowsHandler(for: client)) { body in
+            let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+            return try await client.requestReceiving("list-workspaces", params: fields).data
+        }
+        switch result {
+        case .whole(let tree):
+            Self.heldLists.forget(macID)
+            return tree
+        case .synced(let list, let load):
+            Self.heldLists.hold(load, for: macID)
+            if unchangedReply, seed.isComplete, load.changes == seed.changes {
+                return Self.unchangedReply
+            }
+            return list
+        }
+    }
+
+    /// What `isUnchanged` reads as the daemon's `unchanged` answer.
+    nonisolated static let unchangedReply = Data(#"{"ok":true,"data":{"unchanged":true,"workspaces":[]}}"#.utf8)
+
+    /// The list each Mac's line last read with `workspace-list-sync-v1`, at its cursor, for this run
+    /// of the app: the next line to the same Mac asks only for what changed past it. Not kept
+    /// across launches (the launch snapshot holds the rows, not their ids and cursor).
+    final class HeldLists: @unchecked Sendable {
+        private let lock = NSLock()
+        private var loads: [String: WorkspaceListLoad] = [:]
+
+        func load(for macID: String) -> WorkspaceListLoad? {
+            lock.withLock { loads[macID] }
+        }
+
+        func hold(_ load: WorkspaceListLoad, for macID: String) {
+            lock.withLock { loads[macID] = load }
+        }
+
+        func forget(_ macID: String) {
+            _ = lock.withLock { loads.removeValue(forKey: macID) }
+        }
+    }
+
+    nonisolated static let heldLists = HeldLists()
+
+    /// The Macs whose daemon served `workspace-list-sync-v1` at their last setup.
+    nonisolated static let syncMacsKey = "cmuxMobile.workspaces.syncMacs"
+
+    nonisolated static func noteSync(_ sync: Bool, macID: String) {
+        note(macID, in: syncMacsKey, sync)
+        if !sync { heldLists.forget(macID) }
+    }
+
+    /// What the next setup with `macID` asks its list from: the list held at its cursor (a `since`
+    /// for what changed), else nothing (the Mac's order, then its rows by id) when its daemon
+    /// served `workspace-list-sync-v1` last time; nil for a Mac read as pages. The developer
+    /// switch `workspaces.firstList` set to `whole` or `pages` keeps the older reads, to compare.
+    nonisolated static func syncSeed(_ macID: String) -> WorkspaceListLoad? {
+        let defaults = UserDefaults.standard
+        guard !["whole", "pages"].contains(defaults.string(forKey: "devswitch.workspaces.firstList") ?? ""),
+              defaults.stringArray(forKey: syncMacsKey)?.contains(macID) == true else { return nil }
+        return heldLists.load(for: macID) ?? WorkspaceListLoad()
     }
 }

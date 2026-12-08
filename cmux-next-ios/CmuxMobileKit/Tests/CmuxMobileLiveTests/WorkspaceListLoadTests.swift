@@ -1,0 +1,296 @@
+import Foundation
+import Testing
+@testable import CmuxMobileLive
+
+/// `workspace-list-sync-v1` on the phone (2026-12-07). Aziz's rule: the person never sees a gap, a
+/// placeholder row, or incorrect data; rows appear only whole, in the Mac's current order.
+@Suite struct WorkspaceListLoadTests {
+    /// A daemon that answers `workspace-list-sync-v1` as cmux-tui's `workspace_delta.rs` does:
+    /// every reply with the sidebar order and the cursor, rows by id, `since` with what changed
+    /// (rows past the reply's bound as `stale`), `too_old` with the order's first rows.
+    final class SyncDaemon: @unchecked Sendable {
+        let lock = NSLock()
+        var epoch = "e1"
+        var seq = 1
+        /// A cursor older than this is `too_old` (the ring let its ids go).
+        var floor = 1
+        var order: [Int]
+        var names: [Int: String]
+        /// The seq each id last changed at (closed ids too).
+        var changed: [Int: Int] = [:]
+        /// Rows one reply carries at most (the daemon's 64 KiB).
+        var perReply: Int
+        var nextID: Int
+        var replies = 0
+        var bytes = 0
+        var requests: [[String: Any]] = []
+        /// What the daemon sent: each reply's order, by its seq.
+        var ordersSent: [Int: [Int]] = [:]
+        /// Every name each id has had, with the seq it took it at.
+        var history: [Int: [(seq: Int, name: String)]] = [:]
+        /// Runs before each reply (a Mac that changes while the list is read).
+        var beforeReply: ((SyncDaemon) -> Void)?
+
+        init(count: Int, perReply: Int = 20) {
+            order = Array(1...max(count, 1)).prefix(count).map { $0 }
+            names = Dictionary(uniqueKeysWithValues: order.map { ($0, "ws \($0)") })
+            for id in order { history[id] = [(1, "ws \(id)")] }
+            self.perReply = perReply
+            nextID = count + 1
+        }
+
+        func row(_ id: Int) -> [String: Any] {
+            ["id": id, "key": "k\(id)", "name": names[id]!, "screens": [] as [Any]]
+        }
+
+        // Changes (each moves the seq).
+        func rename(_ id: Int, _ name: String) {
+            guard names[id] != nil else { return }
+            seq += 1
+            names[id] = name
+            changed[id] = seq
+            history[id, default: []].append((seq, name))
+        }
+
+        func insert(at index: Int) {
+            seq += 1
+            let id = nextID
+            nextID += 1
+            names[id] = "new \(id)"
+            order.insert(id, at: min(index, order.count))
+            changed[id] = seq
+            history[id] = [(seq, "new \(id)")]
+        }
+
+        func close(_ id: Int) {
+            guard names[id] != nil else { return }
+            seq += 1
+            names[id] = nil
+            order.removeAll { $0 == id }
+            changed[id] = seq
+        }
+
+        func move(_ id: Int, to index: Int) {
+            guard let from = order.firstIndex(of: id) else { return }
+            seq += 1
+            order.remove(at: from)
+            order.insert(id, at: min(index, order.count))
+        }
+
+        func answer(_ json: Data) -> Data {
+            lock.lock()
+            defer { lock.unlock() }
+            beforeReply?(self)
+            let params = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+            requests.append(params)
+            let since = params["since"] as? [String: Any] ?? [:]
+            var data: [String: Any] = [
+                "registry_id": "reg", "generation": "gen", "workspace_revision": seq, "groups": [] as [Any],
+                "tree_revision": "t\(seq)", "epoch": epoch, "seq": seq, "sidebar_order": order, "workspaces": [] as [Any],
+            ]
+            ordersSent[seq] = order
+            if let ids = since["ids"] as? [Int] {
+                let present = ids.filter { names[$0] != nil }
+                data["rows"] = present.prefix(perReply).map(row)
+                data["rest"] = Array(present.dropFirst(perReply))
+                data["closed"] = ids.filter { names[$0] == nil }
+            } else if since["epoch"] as? String == epoch, let cursor = since["seq"] as? Int, cursor >= floor, cursor <= seq {
+                let ids = changed.filter { $0.value > cursor }.map(\.key).sorted()
+                let present = ids.filter { names[$0] != nil }
+                data["delta"] = true
+                data["changed"] = present.prefix(perReply).map(row)
+                data["stale"] = Array(present.dropFirst(perReply))
+                data["removed"] = ids.filter { names[$0] == nil }
+            } else {
+                data["too_old"] = true
+                data["rows"] = order.prefix(perReply).map(row)
+            }
+            let line = try! JSONSerialization.data(withJSONObject: ["ok": true, "data": data])
+            replies += 1
+            bytes += line.count
+            return line
+        }
+
+        var current: [(id: Int, name: String)] {
+            lock.lock()
+            defer { lock.unlock() }
+            return order.map { ($0, names[$0]!) }
+        }
+    }
+
+    /// The list's `(id, name)` rows from a snapshot.
+    static func rows(_ snapshot: Data) -> [(id: Int, name: String)] {
+        let object = try! JSONSerialization.jsonObject(with: snapshot) as! [String: Any]
+        let data = object["data"] as? [String: Any] ?? object
+        return (data["workspaces"] as! [[String: Any]]).map { ($0["id"] as! Int, $0["name"] as! String) }
+    }
+
+    final class Shown: @unchecked Sendable {
+        let lock = NSLock()
+        var parts: [Data] = []
+        func add(_ part: Data) {
+            lock.withLock { parts.append(part) }
+        }
+    }
+
+    static func read(_ daemon: SyncDaemon, from seed: WorkspaceListLoad = WorkspaceListLoad(), shown: Shown? = nil) async throws
+        -> (Data, WorkspaceListLoad) {
+        let result = try await WorkspaceSync.syncList(from: seed, prefix: shown.map { shown in { shown.add($0) } }) { daemon.answer($0) }
+        guard case .synced(let list, let load) = result else {
+            Issue.record("not synced")
+            throw WorkspaceListLoad.Malformed()
+        }
+        return (list, load)
+    }
+
+    /// The invariant, under a Mac that renames, opens, closes and moves workspaces while the list
+    /// is read, over many seeds: every part shown is the top of an order the Mac sent, with no id
+    /// missing or repeated, each row a name the Mac gave that workspace; the whole list at the end
+    /// is the Mac's list as it is then.
+    @Test(arguments: 0..<24)
+    func everyPartShownIsTheTopOfTheMacsOrderWithWholeRows(seed: Int) async throws {
+        let daemon = SyncDaemon(count: 300, perReply: 7 + seed % 11)
+        var rng = UInt64(seed * 7919 + 17)
+        func random(_ bound: Int) -> Int {
+            rng = rng &* 6364136223846793005 &+ 1442695040888963407
+            return Int((rng >> 33) % UInt64(max(bound, 1)))
+        }
+        daemon.beforeReply = { daemon in
+            for _ in 0..<(1 + random(4)) {
+                let id = daemon.order.isEmpty ? 0 : daemon.order[random(daemon.order.count)]
+                switch random(10) {
+                case 0: daemon.insert(at: random(daemon.order.count + 1))
+                case 1: daemon.close(id)
+                case 2: daemon.move(id, to: random(daemon.order.count))
+                default: daemon.rename(id, "renamed \(daemon.seq)")
+                }
+            }
+        }
+        let shown = Shown()
+        let (list, _) = try await Self.read(daemon, shown: shown)
+        daemon.beforeReply = nil
+        #expect(!shown.parts.isEmpty, "a long list shows its top while the rest is read")
+        for part in shown.parts {
+            let rows = Self.rows(part)
+            let ids = rows.map(\.id)
+            #expect(Set(ids).count == ids.count, "no row twice")
+            // The top of some order the Mac sent, with nothing skipped.
+            let matches = daemon.ordersSent.values.contains { Array($0.prefix(ids.count)) == ids }
+            #expect(matches, "part \(ids.prefix(8))… is not the top of an order the Mac sent")
+            for row in rows {
+                let names = daemon.history[row.id]?.map(\.name) ?? []
+                #expect(names.contains(row.name), "row \(row.id) shows \(row.name), never its name")
+            }
+        }
+        let final = Self.rows(list)
+        let current = daemon.current
+        #expect(final.map(\.id) == current.map(\.id))
+        #expect(final.map(\.name) == current.map(\.name))
+    }
+
+    /// A volatile Mac: hundreds of changes land during the read; the list read is the Mac's list
+    /// at its end, and every reply stayed bounded.
+    @Test func aVolatileLoadEndsAsTheMacsList() async throws {
+        let daemon = SyncDaemon(count: 1_500, perReply: 25)
+        var step = 0
+        daemon.beforeReply = { daemon in
+            step += 1
+            daemon.rename(daemon.order[(step * 37) % daemon.order.count], "busy \(step)")
+            if step % 5 == 0 { daemon.insert(at: (step * 13) % daemon.order.count) }
+            if step % 7 == 0 { daemon.close(daemon.order[(step * 11) % daemon.order.count]) }
+            if step % 3 == 0 { daemon.move(daemon.order[(step * 17) % daemon.order.count], to: 0) }
+        }
+        let (list, load) = try await Self.read(daemon)
+        daemon.beforeReply = nil
+        #expect(Self.rows(list).map(\.id) == daemon.current.map(\.id))
+        #expect(Self.rows(list).map(\.name) == daemon.current.map(\.name))
+        #expect(load.isComplete)
+        #expect(daemon.replies < 200, "\(daemon.replies) replies for 1,500 rows at 25 a reply")
+    }
+
+    /// Warm: the list held at its cursor costs one short `since` for one rename, and one that
+    /// finds nothing leaves the load's change count as it was.
+    @Test func aHeldListReadsOnlyWhatChanged() async throws {
+        let daemon = SyncDaemon(count: 1_500, perReply: 25)
+        let (_, held) = try await Self.read(daemon)
+        let (repliesBefore, bytesBefore) = (daemon.replies, daemon.bytes)
+        daemon.rename(42, "one rename")
+        let (list, after) = try await Self.read(daemon, from: held)
+        #expect(daemon.replies - repliesBefore == 1, "one since")
+        let warmBytes = daemon.bytes - bytesBefore
+        #expect(warmBytes < bytesBefore / 10, "warm \(warmBytes) bytes vs cold \(bytesBefore)")
+        #expect(Self.rows(list).first { $0.id == 42 }?.name == "one rename")
+        #expect(Self.rows(list).map(\.id) == daemon.current.map(\.id))
+        let (_, again) = try await Self.read(daemon, from: after)
+        #expect(again.changes == after.changes, "nothing changed past the cursor")
+    }
+
+    /// `too_old` (the ring let the cursor go, or another daemon run): every held row is read again,
+    /// and the list read is the Mac's.
+    @Test func aCursorTooOldReadsTheListAgain() async throws {
+        let daemon = SyncDaemon(count: 200, perReply: 30)
+        let (_, held) = try await Self.read(daemon)
+        for id in 1...50 { daemon.rename(id, "while away \(id)") }
+        daemon.floor = daemon.seq
+        let (list, load) = try await Self.read(daemon, from: held)
+        #expect(Self.rows(list).map(\.name) == daemon.current.map(\.name))
+        #expect(load.isComplete)
+        let tooOld = daemon.requests.contains { ($0["since"] as? [String: Any])?["ids"] == nil } // a since went out
+        #expect(tooOld)
+        // Another daemon run (a new epoch): read again too.
+        daemon.epoch = "e2"
+        let (relisted, _) = try await Self.read(daemon, from: load)
+        #expect(Self.rows(relisted).map(\.id) == daemon.current.map(\.id))
+    }
+
+    /// A Mac whose daemon does not serve `workspace-list-sync-v1` answers its whole tree (it
+    /// ignored the field): that tree is the list.
+    @Test func anOldDaemonsWholeTreeIsTheList() async throws {
+        let tree = try JSONSerialization.data(withJSONObject: ["ok": true, "data": [
+            "registry_id": "reg", "workspace_revision": 3,
+            "workspaces": [["id": 1, "key": "k1", "name": "one", "screens": [] as [Any]]],
+        ] as [String: Any]])
+        let result = try await WorkspaceSync.syncList(from: WorkspaceListLoad()) { _ in tree }
+        guard case .whole(let whole) = result else {
+            Issue.record("expected the whole tree")
+            return
+        }
+        #expect(whole == tree)
+    }
+
+    /// The order's reply carries the first rows: a list from nothing shows its first screen after
+    /// that one round trip.
+    @Test func theFirstRowsComeWithTheOrder() async throws {
+        let daemon = SyncDaemon(count: 100, perReply: 20)
+        let shown = Shown()
+        _ = try await Self.read(daemon, shown: shown)
+        let first = try #require(shown.parts.first)
+        #expect(Self.rows(first).map(\.id) == Array(1...20))
+        let firstRequest = daemon.requests.first?["since"] as? [String: Any]
+        #expect(firstRequest?["ids"] == nil, "the first request is the order")
+    }
+
+    /// The window starts at two requests out and grows while the throughput rises, never past its cap.
+    @Test func theWindowGrowsWithTheLinkAndStopsAtItsCap() {
+        let start = ContinuousClock.now
+        var window = WorkspaceSync.SyncWindow(started: start)
+        #expect(window.limit == 2)
+        // A slow, long link: 300 ms round trips, 64 KiB replies arriving faster and faster.
+        for i in 1...40 {
+            let now = start + .milliseconds(300 + i * 40)
+            window.reply(bytes: 65_536 * i, sent: now - .milliseconds(300), now: now)
+        }
+        #expect(window.limit > 2)
+        #expect(window.limit <= WorkspaceSync.SyncWindow.cap)
+    }
+
+    /// The projection takes a synced list as it takes a whole tree.
+    @Test func theProjectionTakesASyncedList() async throws {
+        let daemon = SyncDaemon(count: 50, perReply: 9)
+        let (list, _) = try await Self.read(daemon)
+        let projection = WorkspaceProjection()
+        let tree = try await projection.reset(snapshot: list, macID: "mac")
+        #expect(tree.workspaces.count == 50)
+        #expect(await projection.known != nil, "the synced list holds a tree revision for `known`")
+    }
+}

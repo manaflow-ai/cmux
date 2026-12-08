@@ -125,6 +125,7 @@ extension LiveCoordinator {
             }
             session.daemonError = nil
             self.store.replaceWorkspaces(macID: macID, with: part.workspaces)
+            if !self.store.listsLoadingMore.contains(macID) { self.store.listsLoadingMore.insert(macID) }
             self.store.handleMacData(.received(count: part.workspaces.count), macID: macID)
             ConnectTimeline.shared.mark("workspaces_first_rows", detail: "\(part.workspaces.count) workspaces")
         }
@@ -294,7 +295,9 @@ extension LiveCoordinator {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             ConnectTimeline.shared.mark("daemon_channel_open")
             let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
-            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: pages)))
+            let sync = macID.flatMap(WorkspaceSync.syncSeed)
+            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
+                                                                                         pages: pages, sync: sync)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
         }
@@ -1397,6 +1400,7 @@ extension LiveCoordinator {
             resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
         session.showsFirstRows = false
+        if store.listsLoadingMore.contains(macID) { store.listsLoadingMore.remove(macID) }
         // Paced: a Mac whose workspaces come and go many times a second lists whole each time.
         scheduleSnapshotSave(paced: true)
         // History items name their workspace and tab once the tree places their session.

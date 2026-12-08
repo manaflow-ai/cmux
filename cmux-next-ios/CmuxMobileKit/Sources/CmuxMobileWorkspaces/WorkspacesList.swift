@@ -902,6 +902,10 @@ public struct WorkspacesList: View {
         // Loading with Mac lines shown: the placeholder rows go below them, never over
         // them (full verify D7, D11: an overlay drew over the lines and took their Connect taps).
         if inbox.isLoading, !inbox.folds.isEmpty, !pages.cut { add("loading", [("loading", .loading)]) }
+        // A Mac whose list shows its top while the rest is read: the line under the rows held.
+        if !pages.cut, Self.listLoadsMore(store.listsLoadingMore, scope: input.scopeMacID) {
+            add("loadingMore", [("loadingMore", .loadingMore)])
+        }
         model.pageWindow = input.pages
         model.hasMore = pages.cut
         model.pageBreaks = pages.breaks
@@ -946,6 +950,8 @@ public struct WorkspacesList: View {
         case let .fold(line):
             // The line's "Last seen 4m ago" reads the minute clock in its own view: a tick redraws this line only.
             AnyView(OnMinute { now in foldLine(line.fold, now: now) })
+        case .loadingMore:
+            AnyView(LoadingMoreFooter())
         case .loading:
             // Its show delay keeps a quick load from flashing rows. Taking over from the page's
             // rows, already on screen, it waited with nothing shown: the rows blinked out.

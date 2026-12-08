@@ -9,7 +9,7 @@ use crate::server::{Command, handle_command};
 use cmux_json::JsonSet as _;
 
 fn cursor(ring: &WorkspaceDeltaRing, seq: u64) -> DeltaCursor {
-    DeltaCursor { epoch: ring.epoch().to_string(), seq }
+    DeltaCursor::at(ring.epoch(), seq)
 }
 
 fn ids(delta: &Delta) -> Vec<u64> {
@@ -52,21 +52,30 @@ fn a_removed_or_added_id_and_a_new_order_or_groups_say_so() {
 }
 
 #[test]
-fn the_ring_wraps_and_a_cursor_older_than_it_gets_none() {
+fn the_ring_holds_each_id_once_and_a_cursor_older_than_it_gets_none() {
     let mut ring = WorkspaceDeltaRing::new("e".into(), 4);
     let base = ring.record(&[(1, 0), (2, 0)], 0);
-    // Six one-id changes into a ring of four ids: the two oldest seqs leave it.
-    for round in 1..=6u64 {
+    // A thousand retitles of one workspace hold one id: every cursor stays answerable.
+    for round in 1..=1000u64 {
         ring.record(&[(1, round), (2, 0)], 0);
     }
-    assert_eq!(ring.seq(), base + 6);
+    assert_eq!(ring.seq(), base + 1000);
+    assert_eq!(ids(&ring.since(&cursor(&ring, base)).unwrap()), vec![1]);
+    // Four more distinct ids change one after another: 1 (the oldest) leaves the ring.
+    let mut entries = vec![(1, 1000), (2, 0)];
+    for id in 3..=6u64 {
+        entries.push((id, 0));
+        ring.record(&entries, 0);
+    }
+    let after_one = base + 1000;
     assert_eq!(ring.since(&cursor(&ring, base)), None, "older than the ring");
-    assert_eq!(ring.since(&cursor(&ring, base + 1)), None, "still older than the ring");
-    let delta = ring.since(&cursor(&ring, base + 2)).unwrap();
-    assert_eq!(ids(&delta), vec![1]);
+    assert_eq!(ring.since(&cursor(&ring, after_one - 1)), None, "1 left at its seq");
+    let delta = ring.since(&cursor(&ring, after_one)).unwrap();
+    assert_eq!(ids(&delta), vec![3, 4, 5, 6]);
     // A change bigger than the whole ring leaves no seq before it answerable.
     let before = ring.seq();
-    ring.record(&[(1, 99), (2, 99), (3, 99), (4, 99), (5, 99)], 0);
+    let many = (1..=9u64).map(|id| (id, 99)).collect::<Vec<_>>();
+    ring.record(&many, 0);
     assert_eq!(ring.since(&cursor(&ring, before)), None);
     assert_eq!(ring.since(&cursor(&ring, ring.seq())), Some(Delta::default()));
 }
@@ -75,7 +84,7 @@ fn the_ring_wraps_and_a_cursor_older_than_it_gets_none() {
 fn another_epoch_or_a_seq_never_given_gets_none() {
     let mut ring = WorkspaceDeltaRing::new("e".into(), 8);
     let base = ring.record(&[(1, 0)], 0);
-    assert_eq!(ring.since(&DeltaCursor { epoch: "other".into(), seq: base }), None);
+    assert_eq!(ring.since(&DeltaCursor::at("other", base)), None);
     assert_eq!(ring.since(&cursor(&ring, base + 1)), None, "a seq from the future");
 }
 
@@ -169,4 +178,200 @@ fn a_list_without_since_is_byte_identical_and_the_capability_is_advertised() {
         "{identify}"
     );
     mux.shutdown();
+}
+
+fn sync(mux: &Arc<Mux>, since: Value) -> Value {
+    let reply = run(mux, json!({"cmd": "list-workspaces", "since": since}));
+    assert!(reply.get("sidebar_order").is_some(), "every sync reply has the order: {reply}");
+    reply
+}
+
+#[test]
+fn sync_never_answers_the_whole_tree_and_reads_rows_by_id_in_sidebar_order() {
+    let mux = Mux::new_for_test("workspace-sync", SurfaceOptions::default());
+    let mut workspaces = Vec::new();
+    for index in 0..30 {
+        let created =
+            mux.create_empty_workspace(Some(format!("workspace {index}")), None, None).unwrap();
+        workspaces.push(created.workspace);
+    }
+    // No cursor: `too_old`, the cursor, the sidebar order and no rows.
+    let first = sync(&mux, json!({"epoch": "", "seq": 0, "whole": false}));
+    assert_eq!(first["too_old"], json!(true), "{first}");
+    assert_eq!(first["workspaces"], json!([]));
+    assert!(first.get("changed").is_none());
+    // The first rows come with the order, in its order.
+    let inline = first["rows"].as_array().unwrap();
+    assert!(!inline.is_empty());
+    let order = first["sidebar_order"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(order.len(), mux.with_state(|state| state.workspaces.len()));
+    for id in &workspaces {
+        assert!(order.contains(id), "{id} in {order:?}");
+    }
+    for (row, id) in inline.iter().zip(&order) {
+        assert_eq!(row["id"].as_u64(), Some(*id));
+    }
+    let (epoch, seq) = (first["epoch"].clone(), first["seq"].clone());
+
+    // Rows by id, in the order asked; an id the Mac closed comes back as `closed`.
+    let ask = vec![order[5], 999_999, order[0], order[1]];
+    let rows = sync(&mux, json!({"epoch": epoch, "seq": seq, "whole": false, "ids": ask}));
+    let got = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(got, vec![order[5], order[0], order[1]], "{rows}");
+    assert_eq!(rows["closed"], json!([999_999]));
+    assert_eq!(rows["rest"], json!([]));
+    // Each row is the entry the whole tree renders.
+    let tree = run(&mux, json!({"cmd": "list-workspaces"}));
+    for row in rows["rows"].as_array().unwrap() {
+        let rendered = tree["workspaces"].as_array().unwrap().iter().find(|w| w["id"] == row["id"]);
+        assert_eq!(Some(row), rendered);
+    }
+
+    // A rename past the cursor: one changed row, no `too_old`.
+    assert!(mux.rename_workspace(workspaces[9], "renamed".into()));
+    let delta = sync(&mux, json!({"epoch": epoch, "seq": seq, "whole": false}));
+    assert_eq!(delta["delta"], json!(true), "{delta}");
+    let changed = delta["changed"].as_array().unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0]["name"], json!("renamed"));
+    assert_eq!(delta["stale"], json!([]));
+    assert_eq!(delta["removed"], json!([]));
+
+    // A close: a removed id, and the order without it.
+    let seq = delta["seq"].clone();
+    assert!(mux.close_workspace(workspaces[2]));
+    let closed = sync(&mux, json!({"epoch": epoch, "seq": seq, "whole": false}));
+    assert_eq!(closed["removed"], json!([workspaces[2]]), "{closed}");
+    assert!(!closed["sidebar_order"].as_array().unwrap().contains(&json!(workspaces[2])));
+
+    // Another daemon run's cursor: `too_old`, never the tree.
+    let other = sync(&mux, json!({"epoch": "0000000000000000", "seq": 1, "whole": false}));
+    assert_eq!(other["too_old"], json!(true));
+    assert_eq!(other["workspaces"], json!([]));
+
+    let identify = run(&mux, json!({"cmd": "identify"}));
+    assert!(
+        identify["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == WORKSPACE_LIST_SYNC_CAPABILITY)
+    );
+    mux.shutdown();
+}
+
+#[test]
+fn sync_rows_and_changes_stop_at_the_byte_bound_and_name_the_rest() {
+    let mux = Mux::new_for_test("workspace-sync-bound", SurfaceOptions::default());
+    // Long names, so 64 KiB holds far fewer rows than the Mac has.
+    let long = "x".repeat(4000);
+    let mut workspaces = Vec::new();
+    for index in 0..40 {
+        let created =
+            mux.create_empty_workspace(Some(format!("{index} {long}")), None, None).unwrap();
+        workspaces.push(created.workspace);
+    }
+    let first = sync(&mux, json!({"epoch": "", "seq": 0, "whole": false}));
+    let (epoch, seq) = (first["epoch"].clone(), first["seq"].clone());
+    let order = first["sidebar_order"].clone();
+    let rows = sync(&mux, json!({"epoch": epoch, "seq": seq, "whole": false, "ids": order}));
+    let taken = rows["rows"].as_array().unwrap().len();
+    let rest = rows["rest"].as_array().unwrap().len();
+    assert!(taken >= 1 && rest >= 1, "{taken} rows, {rest} rest");
+    assert_eq!(taken + rest, order.as_array().unwrap().len());
+    let bytes = serde_json::to_vec(&rows["rows"]).unwrap().len();
+    assert!(bytes <= crate::workspace_delta::SYNC_ROWS_BYTES + 4096, "{bytes}");
+
+    for (index, id) in workspaces.iter().enumerate() {
+        assert!(mux.rename_workspace(*id, format!("{index} renamed {long}")));
+    }
+    let delta = sync(&mux, json!({"epoch": epoch, "seq": seq, "whole": false}));
+    let changed = delta["changed"].as_array().unwrap().len();
+    let stale = delta["stale"].as_array().unwrap().len();
+    assert!(changed >= 1 && stale >= 1, "{changed} changed, {stale} stale");
+    assert!(changed + stale >= workspaces.len());
+    mux.shutdown();
+}
+
+#[test]
+fn a_ring_written_and_opened_again_keeps_cursors_from_before_its_last_write() {
+    let directory = std::env::temp_dir().join(format!(
+        "cmux-workspace-delta-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let registry = "registry-a";
+    let tree = |names: &[(u64, &str)]| {
+        json!({"workspaces": names.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>(),
+               "groups": []})
+    };
+    let reply = |delta: &crate::workspace_delta::WorkspaceDelta,
+                 revision: &str,
+                 tree: Value,
+                 cursor: DeltaCursor| {
+        delta
+            .sync_reply(|| revision.to_string(), || Ok(tree), || Ok(vec![1, 2, 3]), &cursor)
+            .unwrap()
+    };
+    let at = |epoch: &Value, seq: &Value| DeltaCursor {
+        epoch: epoch.as_str().unwrap().to_string(),
+        seq: seq.as_u64().unwrap(),
+        whole: false,
+        ids: None,
+    };
+    let first = {
+        let delta =
+            crate::workspace_delta::WorkspaceDelta::open(Some(directory.as_path()), registry);
+        let first =
+            reply(&delta, "r1", tree(&[(1, "a"), (2, "b"), (3, "c")]), DeltaCursor::at("", 0));
+        assert_eq!(first["too_old"], json!(true));
+        first
+    };
+    // Another run of the daemon (the Mac app restarted): the cursor holds, and the change made
+    // while it was down comes as a change, not `too_old`.
+    let delta = crate::workspace_delta::WorkspaceDelta::open(Some(directory.as_path()), registry);
+    let after = reply(
+        &delta,
+        "r2",
+        tree(&[(1, "a"), (2, "B"), (3, "c")]),
+        at(&first["epoch"], &first["seq"]),
+    );
+    assert_eq!(after["delta"], json!(true), "{after}");
+    assert_eq!(after["epoch"], first["epoch"]);
+    let changed = after["changed"].as_array().unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0]["name"], json!("B"));
+    assert!(after["seq"].as_u64() > first["seq"].as_u64());
+    // Another registry's file is not this one's.
+    let other =
+        crate::workspace_delta::WorkspaceDelta::open(Some(directory.as_path()), "registry-b");
+    let fresh = reply(&other, "r3", tree(&[(1, "a")]), at(&first["epoch"], &first["seq"]));
+    assert_eq!(fresh["too_old"], json!(true));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_seq_given_out_after_the_last_write_is_never_given_out_again_for_another_state() {
+    let mut ring = WorkspaceDeltaRing::new("e".into(), 64);
+    ring.record(&[(1, 0), (2, 0)], 0);
+    let written = ring.seq();
+    // The state the file holds; the run goes on giving out seqs past it, then stops.
+    let persisted = serde_json::to_value(ring.persisted_for_test("r", written + 10)).unwrap();
+    ring.record(&[(1, 1), (2, 0)], 0);
+    let lost = ring.seq();
+    let restored = WorkspaceDeltaRing::restored_for_test(persisted, 64);
+    assert!(restored.seq() > written + 10);
+    assert_eq!(restored.since(&cursor(&restored, lost)), None, "a cursor the file never saw");
+    assert_eq!(restored.since(&cursor(&restored, written)), Some(Delta::default()));
 }
