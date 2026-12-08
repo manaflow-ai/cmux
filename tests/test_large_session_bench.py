@@ -42,6 +42,49 @@ class Verdict(unittest.TestCase):
         rows = bench.count_rows({"new_tab": {"counts": {"rows_made": 10}}}, {"new_tab": {"counts": {"rows_made": 37}}})
         self.assertFalse(rows[0]["ok"])
 
+    def test_a_switch_that_leaves_the_view_is_allowed_one_measured_window_of_rows(self):
+        small = {"switch": {"counts": {"row_configures": 6.3, "ffi_calls": 12.6}}}
+        source = "debug.sidebar_rows after the switch row: 46 of the window's 1529 rows have a view"
+        large = lambda configures: {"switch": {"counts": {"row_configures": configures, "ffi_calls": 20.0},  # noqa: E731
+                                               "window_rows": 46, "window_rows_source": source}}
+        row = lambda rows, counter="row_configures": next(r for r in rows if r["counter"] == counter)  # noqa: E731
+        before = row(bench.count_rows(small, large(344.3), far_switch=True))
+        self.assertEqual((before["allowed"], before["ok"], before["window_rows"], before["window_rows_source"]), (74.6, False, 46.0, source))
+        after = row(bench.count_rows(small, large(33.0), far_switch=True))
+        self.assertEqual((after["allowed"], after["ok"]), (74.6, True))
+        # Every other counter of the switch, and large against huge (two far switches), keep the plain bound.
+        calls = row(bench.count_rows(small, large(33.0), far_switch=True), "ffi_calls")
+        self.assertEqual((calls["allowed"], calls["ok"]), (41.2, True))
+        self.assertNotIn("window_rows", calls)
+        flat = row(bench.count_rows(small, large(33.0)))
+        self.assertEqual((flat["allowed"], flat["ok"]), (28.6, False))
+        self.assertNotIn("window_rows", flat)
+        other = bench.count_rows({"rename": {"counts": {"row_configures": 1}}}, {"rename": {"counts": {"row_configures": 30}, "window_rows": 46}}, far_switch=True)
+        self.assertEqual((other[0]["allowed"], other[0]["ok"]), (18.0, False))
+
+    def test_a_window_of_rows_that_was_not_measured_keeps_the_plain_bound_and_says_why(self):
+        small = {"switch": {"counts": {"row_configures": 6.3}}}
+        why = "debug.sidebar_rows listed no rows: unknown method"
+        rows = bench.count_rows(small, {"switch": {"counts": {"row_configures": 33.0}, "window_rows": None, "window_rows_source": why}}, far_switch=True)
+        self.assertEqual((rows[0]["allowed"], rows[0]["ok"], rows[0]["window_rows"], rows[0]["window_rows_source"]), (28.6, False, None, why))
+        rows = bench.count_rows(small, {"switch": {"counts": {"row_configures": 33.0}}}, far_switch=True)
+        self.assertEqual((rows[0]["allowed"], rows[0]["window_rows"]), (28.6, None))
+        self.assertIn("did not measure", rows[0]["window_rows_source"])
+
+    def test_the_window_of_rows_is_the_rows_the_sidebar_holds_views_for(self):
+        rows = [{"key": f"ws_{i}", "view_frame": [0, i * 28, 240, 28] if i < 46 else None, "in_list": i < 46} for i in range(1529)]
+        rows.append({"key": "ws_pooled", "view_frame": [0, 0, 240, 28], "in_list": False})  # a view kept for reuse, not in the list
+        held = bench.window_rows({"windows": [{"rows": rows}, {"rows": rows}]})
+        self.assertEqual(held["window_rows"], 46)
+        self.assertIn("46 of the window's 1530 rows have a view", held["window_rows_source"])
+        none = bench.window_rows({"windows": [{"rows": [{"key": "a", "view_frame": None, "in_list": False}]}]})
+        self.assertIsNone(none["window_rows"])
+        self.assertIn("none of the window's 1 rows has a view", none["window_rows_source"])
+        gone = bench.window_rows({"error": {"code": "unknown_method", "message": "no such method"}})
+        self.assertIsNone(gone["window_rows"])
+        self.assertIn("no such method", gone["window_rows_source"])
+        self.assertIsNone(bench.window_rows(None)["window_rows"])
+
     def test_no_finished_turn_is_blind_never_a_pass(self):
         large = arm(workspaces=1500, wanted=1500, died=range(60), seen_max=100)
         large["churn"] = {"turns": {"turns": 0, "failed": 12}}

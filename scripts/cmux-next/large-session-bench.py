@@ -46,7 +46,14 @@ difference of two readings, and a journal that could not be read gives "not meas
 
 The verdict compares the arms. Counts do not depend on the Mac, so they decide it: an action's count in the large arm
 may be at most COUNT_FACTOR x the small arm's + COUNT_SLACK (an action must cost what it changes, not what the session
-holds); `count_rows` carries every compared count whatever the verdict. Timed rows are reported as large / small and
+holds); `count_rows` carries every compared count whatever the verdict. One row of it is not like for like and has
+its own rule: `switch` alternates the far workspace and the bench one, which in the small arm are in view together and
+in the large arm are many viewports apart, so the large arm's switch must set up the rows at its destination whatever
+the app does. For `switch`'s `row_configures` the allowance adds one window of rows W, measured in the large arm from
+the app's own `debug.sidebar_rows` (the rows the window's sidebar holds views for at one place: those in view and its
+overscan): COUNT_FACTOR x small + COUNT_SLACK + W, with `window_rows` and `window_rows_source` in the row; when W can
+not be read the row keeps the plain bound and says why. Large against huge compares two far switches and keeps the
+plain bound. Timed rows are reported as large / small and
 never decide the verdict. `blind`: the watchdog missed the probe, the large arm did not reach half its workspaces, no
 mock chat finished a turn, or the run did not do what its rows say (`harness_failures`: a refused or effectless action,
 a lost target, a refused burst step). `skipped` (fail open): no GUI session, or the app did not come up for a reason of
@@ -131,8 +138,30 @@ def ratio(large, small):
     return round(large / small, 2) if large is not None and small else None
 
 
-def count_rows(small: dict, large: dict) -> list:
-    """One row per (action, counter) both arms measured: small, large, the allowed bound, and whether it holds (pure)."""
+# The counters of `switch` that follow the rows it configures, and how many each adds per configured row: the large
+# arm's allowance for them adds that many windows of rows (count_rows). Only what the lane's note names as fixed.
+WINDOW_ROW_COUNTERS = {"row_configures": 1}
+
+
+def window_rows(report) -> dict:
+    """W, the rows the first window's sidebar holds views for at one place (those in view and its overscan), from the
+    app's `debug.sidebar_rows`: {"window_rows", "window_rows_source"}; `window_rows` is None, with the reason as the
+    source, when the reply lists no row or no row with a view (pure)."""
+    windows = [w for w in (report.get("windows") or []) if isinstance(w, dict)] if isinstance(report, dict) else []
+    rows = [r for r in (windows[0].get("rows") or []) if isinstance(r, dict)] if windows else []
+    if not rows:
+        return {"window_rows": None, "window_rows_source": f"debug.sidebar_rows listed no rows: {refusal(report) or 'no window with rows'}"[:200]}
+    held = sum(1 for r in rows if r.get("view_frame") and r.get("in_list") is not False)
+    if not held:
+        return {"window_rows": None, "window_rows_source": f"debug.sidebar_rows: none of the window's {len(rows)} rows has a view"}
+    return {"window_rows": held, "window_rows_source": f"debug.sidebar_rows after the switch row: {held} of the window's {len(rows)} rows have a view"}
+
+
+def count_rows(small: dict, large: dict, far_switch: bool = False) -> list:
+    """One row per (action, counter) both arms measured: small, large, the allowed bound, and whether it holds (pure).
+    `far_switch` (small against large, where only the large arm's switch leaves the view): the allowance of `switch`'s
+    WINDOW_ROW_COUNTERS adds the large arm's measured window of rows; without a measured one the plain bound stays and
+    the row says why."""
     rows = []
     for action in ACTIONS:
         a, b = (small.get(action) or {}), (large.get(action) or {})
@@ -144,9 +173,14 @@ def count_rows(small: dict, large: dict) -> list:
             low, high = number(low), number(high)
             if low is None or high is None:
                 continue
-            allowed = round(low * COUNT_FACTOR + COUNT_SLACK, 2)
+            allowed, window = round(low * COUNT_FACTOR + COUNT_SLACK, 2), None
+            if far_switch and action == "switch" and key in WINDOW_ROW_COUNTERS:
+                held = number(b.get("window_rows"))
+                window = {"window_rows": held, "window_rows_source": b.get("window_rows_source") or "the large arm did not measure it"}
+                if held is not None:
+                    allowed = round(allowed + held * WINDOW_ROW_COUNTERS[key], 2)
             rows.append({"action": action, "counter": key, "small": low, "large": high, "allowed": allowed,
-                         "ok": high <= allowed})
+                         "ok": high <= allowed, **(window or {})})
     return rows
 
 
@@ -351,7 +385,7 @@ def verdict(report: dict) -> tuple[str, int, list[str]]:
         if (agents.get("chats") or 0) > 0 and "turns" in turns and not (turns.get("turns") or 0):
             blind.append(f"{name}: no mock chat finished a turn during the churn ({turns})")
     # The counted rows are the report's whatever the verdict: a blind run still says what it counted.
-    rows = count_rows(small.get("actions") or {}, large.get("actions") or {})
+    rows = count_rows(small.get("actions") or {}, large.get("actions") or {}, far_switch=True)
     report["count_rows"] = rows
     report["harness_failures"] = harness_failures(report)
     blind += report["harness_failures"]
@@ -1056,6 +1090,8 @@ class Arm:
         rows["split"] = self.one_action("split", lambda _: self.act("splitRight"), rounds, bench_panes, +1)
         rows["close_pane"] = self.one_action("close_pane", lambda _: self.act("closePane"), rounds, bench_panes, -1)
         rows["switch"] = self.one_action("switch", switch, rounds * 2)
+        # One window of rows, for the bound of a switch that leaves the view (count_rows): read once, outside the measured window.
+        rows["switch"].update(window_rows(self.call("debug.sidebar_rows", timeout=120)))
         shown = self.focused().get("workspace")
         if shown != self.bench_ws and not rows["switch"].get("error"):
             rows["switch"]["error"] = f"after the last switch the window shows {shown}, not the bench workspace {self.bench_ws}"
