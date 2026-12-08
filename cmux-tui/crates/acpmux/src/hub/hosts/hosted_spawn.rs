@@ -70,6 +70,11 @@ impl Hub {
             cwd: meta.cwd.clone(),
             codex_bridge,
             codex_prompt_suggestions: codex_bridge && self.codex_suggests(session),
+            codex_broker_cache: if codex_bridge {
+                crate::codex_app_server::broker_cache::local_root(meta.remote_origin)
+            } else {
+                None
+            },
             translator,
             socket: crate::agent_host::socket_path(&hosts, &session.id),
             hosts_dir: hosts,
@@ -192,6 +197,8 @@ impl Hub {
         let record = crate::agent_host::program_wait::spawn(launcher, spec)
             .await
             .map_err(|error| HostStartFailed { error, started: None })?;
+        // Its record is written: the rows' view of the hosts reads it (`host_view.rs`).
+        self.hosts_changed(None);
         // Not at a background class another process set (`cpu_class.rs`, item 1). Its host reaps
         // it: a harness that already ended leaves the pid to a process of this user at most.
         if let Some(pid) = record.harness_pid {

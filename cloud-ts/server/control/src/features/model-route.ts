@@ -24,6 +24,7 @@ import type {
 import {
   MODEL_ROUTE_ACCOUNT_TOKEN,
   MODEL_ROUTE_NS,
+  MODEL_ROUTE_EFFORT_HEADER,
   MODEL_ROUTE_THREAD_HEADER,
   MODEL_LOGIN_EVENT,
   MODEL_LOGIN_NEEDED_CODE,
@@ -74,6 +75,8 @@ export function includedOffers(
     tier,
     rank,
     ...(rank === 0 ? { preselect: "no_login" as const } : {}),
+    // The model's reasoning levels, as the router lists them: the picker's, since the agent offers none for it.
+    ...(listed.get(model)?.efforts?.length ? { efforts: [...listed.get(model)!.efforts!], default_effort: listed.get(model)!.default_effort ?? listed.get(model)!.efforts![0]! } : {}),
   }));
 }
 
@@ -659,6 +662,16 @@ export function modelRoute(): ModelRouteFeature {
 
   // ---------- the proxy ----------
 
+  /**
+   * An included call says the thread's reasoning level to the router: Claude Code offers no levels for a model it
+   * does not know, so the level picked for the chat (the thread's `effort`) cannot arrive in its request. With none
+   * picked the model runs at its own default. Whatever the machine sent in this header is replaced.
+   */
+  const includedHeaders = (h: Headers, thread: ThreadInfo | null): Headers => {
+    h.set(MODEL_ROUTE_EFFORT_HEADER, thread?.effort || "default");
+    return h;
+  };
+
   const proxy =
     (api: Api): RouteHandler =>
     async (req, rc) => {
@@ -714,7 +727,7 @@ export function modelRoute(): ModelRouteFeature {
       try {
         up = await (source === "included" ? includedFetch : fetch)(upstreamUrl(ctx.env, cred, api.path, rc.url.search), {
           method: req.method,
-          headers: upstreamHeaders(req.headers, cred),
+          headers: source === "included" ? includedHeaders(upstreamHeaders(req.headers, cred), thread) : upstreamHeaders(req.headers, cred),
           body,
           signal: abort.signal,
           redirect: "manual",

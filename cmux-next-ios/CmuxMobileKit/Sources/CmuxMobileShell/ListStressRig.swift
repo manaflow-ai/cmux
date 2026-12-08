@@ -1,7 +1,6 @@
 // DEBUG and Demo builds only: the list scroll stress rig (verify/listperf/).
 #if os(iOS) && DEBUG
 import CmuxMobileAgentChat
-import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileFeed
 import CmuxMobileLive
@@ -199,9 +198,6 @@ final class ListStressRig: NSObject {
         case "feed":
             // The Feed's own seeding (`CMUX_MOBILE_FEED_STRESS=N`); this rig only scrolls, as a reference.
             shell.showFeedForDemo()
-        case "home":
-            MacHomeFeed.shared.seedStressRows(count: settings.count, macID: "mac-studio")
-            shell.tab = .home
         case "subagent", "subagents", "inspector":
             // A subagent's transcript, the Subagents list or the Event Inspector (ListStressChatScreens),
             // presented over the shell with its live load.

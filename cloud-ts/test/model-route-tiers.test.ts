@@ -453,6 +453,11 @@ test("the page's way: the bridge reads the tiers and records the person's agreem
     expect(state.puts).toEqual([{ consent: true }, { consent: false }]);
     await expect(ask("yes please")).rejects.toBeDefined();
     expect(state.puts).toHaveLength(2);
+    // A team admin's one press: the team's switch and their own agreement are one change, in one request.
+    await ask("agree:team");
+    expect(state.puts.at(-1)).toEqual({ team_enabled: true, consent: true });
+    expect(state.puts).toHaveLength(3);
+    await ask("revoke");
     // Buy credits: the payment page of one pack, https only; where nothing is sold the ask is refused in those words.
     const buy = async (value: string) => ((await peer.request<{ _meta: Record<string, any> }>("session/set_config_option", { sessionId, configId: "cloud_inference", value }))._meta["cmux.cloud"] as { checkout?: { url: string } }).checkout;
     state.shop = true;
@@ -523,14 +528,14 @@ test("the offer lists every included model with its own tier, the default first"
     default_model: "particle-ai/particle-1",
     models: [
       { id: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash", zdr: true, via: "Particle" },
-      { id: "particle-ai/particle-1", name: "Particle-1", zdr: true, via: "Particle" },
+      { id: "particle-ai/particle-1", name: "Particle-1", zdr: true, via: "Particle", efforts: ["none", "low", "medium", "high"], default_effort: "medium" },
       { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", zdr: false, via: "Particle" },
       { id: "anthropic/claude-opus-5.5", name: "Claude Opus 5.5", zdr: false },
     ],
   } as Exclude<IncludedModels, { state: "unavailable" }>;
   const retention = { available: true, models: [{ id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" }] } as InferenceRetention;
   expect(includedOffers(read, retention, "particle-ai/particle-1", false)).toEqual([
-    { id: "included:particle-ai/particle-1", agent: "claude", model: "particle-ai/particle-1", name: "Particle-1", provider: "Particle", tier: "zdr", rank: 0, preselect: "no_login" },
+    { id: "included:particle-ai/particle-1", agent: "claude", model: "particle-ai/particle-1", name: "Particle-1", provider: "Particle", tier: "zdr", rank: 0, preselect: "no_login", efforts: ["none", "low", "medium", "high"], default_effort: "medium" },
     { id: "included:deepseek-ai/deepseek-v41-flash-1017", agent: "claude", model: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash", provider: "Particle", tier: "zdr", rank: 1 },
     { id: "included:moonshotai/kimi-k3.1-pro", agent: "claude", model: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "Particle", tier: "retained", rank: 2 },
   ]);

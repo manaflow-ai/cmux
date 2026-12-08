@@ -1357,7 +1357,11 @@ impl Brain {
         match self.settings.families.get(harness) {
             Some(f) => *f,
             None if self.settings.families.is_empty() && self.settings.turn_preset.is_some() => {
-                crate::acpmux::Family::Claude
+                if harness == self.settings.harness {
+                    crate::acpmux::Family::Claude
+                } else {
+                    crate::acpmux::Family::from_name(harness.split('-').next().unwrap_or(harness))
+                }
             }
             None => crate::acpmux::Family::Other,
         }
@@ -1478,8 +1482,13 @@ impl Brain {
             .refusal(&engine.harness, std::time::Instant::now())?;
         let to = self.brain_fallback_harness();
         let from = std::mem::replace(&mut engine.harness, to);
-        engine.model = self.settings.model.clone();
-        engine.effort = self.settings.effort.clone();
+        if engine.harness == self.settings.harness {
+            engine.model = self.settings.model.clone();
+            engine.effort = self.settings.effort.clone();
+        } else {
+            engine.model = None;
+            engine.effort = crate::effort::turn_effort(None, self.family_of(&engine.harness));
+        }
         Some((from, reason))
     }
 

@@ -33,7 +33,8 @@
 # feat-cmux-next tree run's Linux build legs: no cmux-tui tree was published and the NIGHTLY promoted nothing for
 # hours (cmux-tui artifacts run 46937633476; fixed in #73020).
 #
-# Env: CMUX_CI_CLIENT (default ~/.local/bin/cmux-ci); HEAD_COMPILE_QUEUE_TIMEOUT (1800 s);
+# Env: CMUX_CI_CLIENT (default ~/.local/bin/cmux-ci); HEAD_COMPILE_PRIORITY (pr); HEAD_COMPILE_URGENT (1);
+# HEAD_COMPILE_QUEUE_TIMEOUT (1800 s);
 # HEAD_COMPILE_TIMEOUT (2400 s, from the claim); HEAD_COMPILE_SPILL_WAIT (120 s for each read of a spilled step's
 # log: cmux-tui-compile-beside.sh runs this inside a 25-minute job; 0 reads none); HEAD_COMPILE_LOCKS (the
 # Cargo.lock files, repo paths separated by spaces, whose staleness is a linux red; unset or empty, every one. A
@@ -52,9 +53,19 @@ fi
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 pids=() legs=()
+# The app leg asks for the pr class (HEAD_COMPILE_PRIORITY): a merged head's verdict ranks with PR builds, never
+# behind every agent's own checks. At the default agent class, run 47454505784's app check for da4853672b6 sat
+# 42 min in the Linux pool's queue (00:28 to 01:10Z), ran 8 min, and the client's limit cancelled it: no verdict.
+# It is also urgent (HEAD_COMPILE_URGENT=0 drops it): on 2026-12-06 from 17:38Z every head compile's app leg sat its
+# whole 30-minute queue bound behind hundreds of queued tip checks for the same 4 workers and was cancelled
+# unstarted, so the NIGHTLY had no compile verdict for over 4 hours. The workflow runs one head at a time
+# (its concurrency group), so this is at most one urgent compile in the pool.
+urgent=()
+[ "${HEAD_COMPILE_URGENT:-1}" = 0 ] \
+  || urgent=(--urgent --reason "feat-cmux-next head compile ${sha:0:12}: the NIGHTLY's compile verdict")
 if [[ ",$checks," == *,app,* ]]; then
   "$client" compile-check --ref "$sha" --app --release --tests --timeout "$limit" --queue-timeout "$queue" \
-    > "$dir/app.log" 2>&1 &
+    --priority "${HEAD_COMPILE_PRIORITY:-pr}" ${urgent[@]+"${urgent[@]}"} > "$dir/app.log" 2>&1 &
   pids+=($!) legs+=(app)
 fi
 if [[ ",$checks," == *,linux,* ]]; then

@@ -67,6 +67,27 @@ extension EnvironmentValues {
     @Entry var chatDisclosures: ChatDisclosures?
 }
 
+/// Whether a disclosure row has anything to open to (Aziz, 2026-12-06: a chevron on a row with
+/// nothing under it sends the reader into nothing). A row that does not open draws no chevron and
+/// takes no tap; the chevron's place stays reserved, so the title is laid out the same when the
+/// first content arrives and the chevron appears. The native rows (`ChatNativeWidgets`) and the
+/// SwiftUI rows (`ToolRowView`, `ToolGroupView`, `ThoughtRow`) both ask here, as the Mac's rows ask
+/// `expandable` (ToolRow.tsx) and `opens` (ThoughtRow.tsx).
+enum DisclosureContent {
+    /// A tool call: a shell call opens to its command line even before any output (as on the
+    /// Mac); any other opens to its output, its images, or an output the Mac sent cut.
+    static func opens(_ call: ACPToolCall) -> Bool {
+        call.kind == .execute || call.outputCut != nil || call.hasImages
+            || call.outputText.contains { !$0.isWhitespace }
+    }
+
+    /// A run of calls opens to its calls.
+    static func opens(group calls: [ACPToolCall]) -> Bool { !calls.isEmpty }
+
+    /// A thought opens to its words.
+    static func opens(thought text: String) -> Bool { text.contains { !$0.isWhitespace } }
+}
+
 extension DisclosureChoice {
     /// The end of `text` that fits three lines: its last three lines, and of a long last
     /// line only its end, cut at a word ("…" says text comes before it).

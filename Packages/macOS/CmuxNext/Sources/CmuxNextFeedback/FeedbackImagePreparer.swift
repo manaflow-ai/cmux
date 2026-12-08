@@ -1,23 +1,30 @@
+import AVFoundation
 import CmuxNextCompat
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Fits the picked images into one request, as Classic does: the largest image first, each given an even share
-/// of what is left of the budget; an image already under its share in a type the route accepts goes as it is,
-/// any other is downsampled to a JPEG, smaller and lower in quality until it fits. Runs off the main thread
-/// (``FeedbackClient`` calls it from a `@concurrent` function): it reads files and decodes images.
+/// Fits the picked images and videos into one request: the largest file first, each given an even share
+/// of what is left of the budget; an image or video already under its share in a type the route accepts goes
+/// as it is; larger images are downsampled to JPEG and larger videos are compressed to MP4 via
+/// `AVAssetExportSession`. Runs off the main thread (`FeedbackClient` calls it from a `@concurrent` function).
 nonisolated struct FeedbackImagePreparer: Sendable {
-    /// The types the route keeps (`allowedImageTypes` in `web/app/api/feedback/route.ts`).
+    /// Image types the route keeps (`allowedImageTypes` in `web/app/api/feedback/route.ts`).
     static let passthroughMIMETypes: Set<String> = [
         "image/gif", "image/heic", "image/heif", "image/jpeg", "image/png", "image/tiff", "image/webp",
     ]
+    /// Video types the route keeps (`allowedVideoTypes` in `web/app/api/feedback/route.ts`).
+    static let passthroughVideoMIMETypes: Set<String> = [
+        "video/mp4", "video/quicktime", "video/webm", "video/x-m4v",
+    ]
     static let dimensions = [2_800, 2_400, 2_000, 1_600, 1_280, 1_024, 768, 640, 512]
     static let qualities: [CGFloat] = [0.82, 0.72, 0.62, 0.52, 0.42, 0.32]
+    static let videoPresets = [AVAssetExportPresetMediumQuality, AVAssetExportPresetLowQuality]
 
     let budget: Int
 
-    func prepare(_ attachments: [FeedbackAttachment]) throws(FeedbackSubmissionError) -> [PreparedFeedbackAttachment] {
+    @concurrent
+    func prepare(_ attachments: [FeedbackAttachment]) async throws(FeedbackSubmissionError) -> [PreparedFeedbackAttachment] {
         guard !attachments.isEmpty else { return [] }
         let largestFirst = attachments.indices.sorted { attachments[$0].fileSize > attachments[$1].fileSize }
         var prepared: [Int: PreparedFeedbackAttachment] = [:]
@@ -25,7 +32,7 @@ nonisolated struct FeedbackImagePreparer: Sendable {
         var left = attachments.count
         for index in largestFirst {
             let share = max(1, remaining / max(left, 1))
-            let one = try Self.prepare(attachments[index], maximumByteCount: share)
+            let one = try await Self.prepare(attachments[index], maximumByteCount: share)
             prepared[index] = one
             remaining -= one.data.count
             left -= 1
@@ -35,11 +42,16 @@ nonisolated struct FeedbackImagePreparer: Sendable {
         return ordered
     }
 
+    @concurrent
     static func prepare(_ attachment: FeedbackAttachment,
-                        maximumByteCount: Int) throws(FeedbackSubmissionError) -> PreparedFeedbackAttachment {
+                        maximumByteCount: Int) async throws(FeedbackSubmissionError) -> PreparedFeedbackAttachment {
+        if attachment.isVideo {
+            return try await prepareVideo(attachment, maximumByteCount: maximumByteCount)
+        }
         if attachment.fileSize > 0, attachment.fileSize <= Int64(maximumByteCount),
            passthroughMIMETypes.contains(attachment.mimeType),
-           let data = try? Data(blockingContentsOf: attachment.url, options: .mappedIfSafe) {
+           let data = try? Data(blockingContentsOf: attachment.url, options: .mappedIfSafe),
+           !data.isEmpty, data.count <= maximumByteCount {
             return PreparedFeedbackAttachment(fileName: attachment.fileName, mimeType: attachment.mimeType, data: data)
         }
         guard let source = CGImageSourceCreateWithURL(attachment.url as CFURL, nil) else { throw .attachmentReadFailed }
@@ -48,6 +60,45 @@ nonisolated struct FeedbackImagePreparer: Sendable {
             for quality in qualities {
                 guard let jpeg = jpegData(image, quality: quality), jpeg.count <= maximumByteCount else { continue }
                 return PreparedFeedbackAttachment(fileName: jpegName(attachment.fileName), mimeType: "image/jpeg", data: jpeg)
+            }
+        }
+        throw .attachmentPreparationFailed
+    }
+
+    @concurrent
+    private static func prepareVideo(_ attachment: FeedbackAttachment,
+                                     maximumByteCount: Int) async throws(FeedbackSubmissionError) -> PreparedFeedbackAttachment {
+        if attachment.fileSize > 0, attachment.fileSize <= Int64(maximumByteCount),
+           passthroughVideoMIMETypes.contains(attachment.mimeType),
+           let data = try? Data(blockingContentsOf: attachment.url, options: .mappedIfSafe),
+           !data.isEmpty, data.count <= maximumByteCount {
+            return PreparedFeedbackAttachment(fileName: attachment.fileName, mimeType: attachment.mimeType, data: data)
+        }
+        let asset = AVURLAsset(url: attachment.url)
+        for preset in videoPresets {
+            guard !Task.isCancelled else { throw .attachmentPreparationFailed }
+            guard let session = AVAssetExportSession(asset: asset, presetName: preset),
+                  await session.compatibleFileTypes.contains(.mp4) else { continue }
+            session.shouldOptimizeForNetworkUse = true
+            // Skip presets whose estimated size is far above the budget so long clips jump straight to lower quality
+            // without churning large temp files (never set fileLengthLimit, which silently truncates the end of a clip).
+            if let estimated = try? await session.estimatedOutputFileLengthInBytes,
+               estimated > Int64(maximumByteCount) * 2 {
+                continue
+            }
+            let outputURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("cmux-feedback-video-\(UUID().uuidString).mp4")
+            defer { try? FileManager.checked.removeItem(at: outputURL) }
+            do {
+                try await session.export(to: outputURL, as: .mp4)
+                let data = try Data(blockingContentsOf: outputURL)
+                if !data.isEmpty, data.count <= maximumByteCount {
+                    return PreparedFeedbackAttachment(fileName: mp4Name(attachment.fileName), mimeType: "video/mp4", data: data)
+                }
+            } catch is CancellationError {
+                throw .attachmentPreparationFailed
+            } catch {
+                continue
             }
         }
         throw .attachmentPreparationFailed
@@ -77,5 +128,11 @@ nonisolated struct FeedbackImagePreparer: Sendable {
     static func jpegName(_ fileName: String) -> String {
         let base = (fileName as NSString).deletingPathExtension
         return "\(base.isEmpty ? "feedback-image" : base).jpg"
+    }
+
+    /// "clip.mov" becomes "clip.mp4"; an empty name becomes "feedback-video.mp4".
+    static func mp4Name(_ fileName: String) -> String {
+        let base = (fileName as NSString).deletingPathExtension
+        return "\(base.isEmpty ? "feedback-video" : base).mp4"
     }
 }

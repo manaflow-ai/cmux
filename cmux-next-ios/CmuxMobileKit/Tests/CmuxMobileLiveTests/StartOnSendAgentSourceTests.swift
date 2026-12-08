@@ -1,5 +1,6 @@
 @testable import CmuxMobileAgentChat
 import CmuxMobileModel
+import CmuxMobileTransport
 import Foundation
 import Testing
 @testable import CmuxMobileLive
@@ -55,6 +56,30 @@ import Testing
             holdStarts = false
             gate?.resume()
             gate = nil
+        }
+
+        /// The folders the person trusted from the phone (`acp.trust.set`), and the Mac's refusal
+        /// of that answer, if any.
+        var trusted: [String] = []
+        var trustRefusal: (any Error)?
+        /// The folders the person marked Don't Trust (acpmux `acp.trust.get`'s own decision).
+        var distrusted: Set<String> = []
+
+        /// ``hooks()`` with the phone's Trust Folder (T45: the trust question is answered here).
+        func trustingHooks() -> StartOnSendAgentSource.Hooks {
+            StartOnSendAgentSource.Hooks(
+                startWith: { [self] homeConfirmed, _ in
+                    starts += 1
+                    homeConfirmations.append(homeConfirmed)
+                    return try results.removeFirst().get()
+                },
+                sessionSource: { [self] _ in sink },
+                waitForMac: { true },
+                trust: { [self] cwd in
+                    if let trustRefusal { throw trustRefusal }
+                    trusted.append(cwd)
+                },
+                markedUntrusted: { [self] cwd in distrusted.contains(cwd) })
         }
     }
 
@@ -119,7 +144,8 @@ import Testing
         #expect(mac.sink.promptIDs == ["p1", "p2", "p3", "p4"])
     }
 
-    @Test func anUntrustedFolderGivesTheMessageBackToTrustOnTheMac() async throws {
+    /// A source with no way to answer the trust question (no hook): the messages come back.
+    @Test func anUntrustedFolderWithNoTrustAnswerGivesTheMessageBack() async throws {
         let mac = Mac([.success(.untrusted(cwd: "/Users/me/app"))])
         let source = source(mac)
         let (store, task) = store(source)
@@ -135,6 +161,114 @@ import Testing
         #expect(store.pendingPermission == nil)
         #expect(mac.starts == 1)
         #expect(mac.sink.sent.isEmpty)
+    }
+
+    /// T45 (Aziz: "Everything should be allowed by default"): the Mac's own trust
+    /// question shows in the chat and is answered here; Trust Folder records it on the Mac and the
+    /// chat starts, with no trip to the Mac.
+    @Test func anUntrustedFolderAsksTheTrustQuestionHereAndTrustStartsTheChat() async throws {
+        let mac = Mac([.success(.untrusted(cwd: "/Users/me/app")), .success(.bound(session: "sess-9"))])
+        let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
+                                            hooks: mac.trustingHooks())
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission != nil }
+        let ask = try #require(store.pendingPermission?.request)
+        #expect(ask.heading == AgentStartCopy.trustTitle)
+        #expect(ask.cwd == "/Users/me/app")
+        #expect(ask.options.map(\.name) == [AgentStartCopy.trustFolder, AgentStartCopy.notNow])
+        #expect(mac.trusted.isEmpty, "nothing is trusted before the person answers")
+        store.respond(to: ask, option: ask.options.first)
+        try await waitUntil { mac.sink.promptIDs == ["p1"] }
+        #expect(mac.trusted == ["/Users/me/app"])
+        #expect(mac.starts == 2)
+        #expect(source.phase == .bound(session: "sess-9"))
+    }
+
+    @Test func notNowOnTheTrustQuestionGivesTheMessageBackAndTrustsNothing() async throws {
+        let mac = Mac([.success(.untrusted(cwd: "/Users/me/app"))])
+        let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
+                                            hooks: mac.trustingHooks())
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission != nil }
+        let ask = try #require(store.pendingPermission?.request)
+        store.respond(to: ask, option: ask.options.last)
+        try await waitUntil { store.returnedDraft != nil }
+        #expect(store.returnedDraft?.text == "hello")
+        #expect(store.clientError == AgentStartCopy.notTrusted("app"))
+        #expect(mac.trusted.isEmpty)
+        #expect(mac.starts == 1)
+    }
+
+    /// T45 review: the Mac refuses a folder the person marked Don't Trust as it refuses one nobody
+    /// answered for. The phone reads which it is and asks no trust question over the person's
+    /// answer: the message comes back saying so, and nothing is trusted.
+    @Test func aFolderMarkedDontTrustGivesTheMessageBackWithNoTrustQuestion() async throws {
+        let mac = Mac([.success(.untrusted(cwd: "/Users/me/app"))])
+        mac.distrusted = ["/Users/me/app"]
+        let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
+                                            hooks: mac.trustingHooks())
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.returnedDraft != nil }
+        #expect(store.returnedDraft?.text == "hello")
+        #expect(store.clientError == AgentStartCopy.markedUntrusted("app"))
+        #expect(store.pendingPermission == nil)
+        #expect(mac.trusted.isEmpty)
+        #expect(mac.starts == 1)
+    }
+
+    /// Don't Trust is acpmux's own decision (`decided`) at `untrusted`; an agent's own level, a
+    /// folder nobody answered for and a trusted one are not, so those still get the question.
+    @Test func dontTrustIsAcpmuxsOwnUntrustedDecision() async throws {
+        let answers = [
+            "/marked": #"{"cwd":"/marked","level":"untrusted","decided":true,"harnesses":{"claude":"unknown","codex":"unknown"}}"#,
+            "/agent": #"{"cwd":"/agent","level":"untrusted","decided":false,"harnesses":{"claude":"unknown","codex":"untrusted"}}"#,
+            "/unknown": #"{"cwd":"/unknown","level":"unknown","decided":false,"harnesses":{"claude":"unknown","codex":"unknown"}}"#,
+            "/trusted": #"{"cwd":"/trusted","level":"trusted","decided":true,"harnesses":{"claude":"unknown","codex":"unknown"}}"#,
+        ]
+        let link = MockMacLink { _, data in
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let method = object["method"] as? String else { return [] }
+            let id = object["id"].map { "\($0)" } ?? "null"
+            let cwd = (object["params"] as? [String: Any])?["cwd"] as? String ?? ""
+            let result: String
+            switch method {
+            case "initialize": result = #"{"protocolVersion":1}"#
+            case "_acpmux/watch": result = #"{"sessions":[]}"#
+            case "acp.trust.get": result = answers[cwd] ?? "{}"
+            default: result = "{}"
+            }
+            return [Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8)]
+        }
+        let hub = AcpmuxHub()
+        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+        #expect(try await hub.isMarkedUntrusted("/marked"))
+        for cwd in ["/agent", "/unknown", "/trusted"] {
+            #expect(try await hub.isMarkedUntrusted(cwd) == false, "\(cwd)")
+        }
+    }
+
+    /// The Mac refuses the trust answer (a phone whose Full access the person turned off): its
+    /// own words come back with the message, never a notice of the phone's.
+    @Test func aRefusedTrustAnswerShowsTheMacsRefusal() async throws {
+        let mac = Mac([.success(.untrusted(cwd: "/Users/me/app"))])
+        mac.trustRefusal = Refused()
+        let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
+                                            hooks: mac.trustingHooks())
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission != nil }
+        let ask = try #require(store.pendingPermission?.request)
+        store.respond(to: ask, option: ask.options.first)
+        try await waitUntil { store.returnedDraft != nil }
+        #expect(store.clientError == AgentStartCopy.failed("the folder is gone"))
+        #expect(mac.starts == 1)
     }
 
     @Test func theHomeFolderAsksTheMacsQuestionAndUseHomeStartsWithItConfirmed() async throws {

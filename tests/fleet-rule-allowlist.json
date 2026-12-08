@@ -170,7 +170,10 @@
     "cmux-tui/crates/cmux-tui/src/cli/vm_tailnet/tests.rs": {"count": 3, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"},
     "scripts/cmux-next/cloud-scenarios.ts": {"count": 1, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"},
     "scripts/measure/ext-rows-nightly.sh": {"count": 1, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"},
-    "web/services/vms/workUser.ts": {"count": 1, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"}
+    "web/services/vms/workUser.ts": {"count": 1, "reason": "safe: this code only signals processes owned by the current handoff/test or documents the rule; it cannot target another run"},
+    "cloud-ts/server/image/build.ts": {"count": 1, "reason": "safe: the smoke probe's `kill -0` signals nothing and only tests the PID the guest's launcher wrote to its pid file; the pgrep on that line only checks the warm harness runs, inside the smoke clone VM the build just made, and its PIDs feed no kill"},
+    "cmux-tui/crates/cmux-tui/tests/holder_terminals/reboot_scrollback.rs": {"count": 2, "reason": "safe: killall is the name of a test scenario (the shell's label and its printed lines), not a command; the test kills the daemon, holder and shell it started, by their PIDs"},
+    "scripts/ci/macos-tailnet-keep-dns.sh": {"count": 1, "reason": "safe: `killall -HUP mDNSResponder` is the documented macOS DNS cache flush after the tailnet resolver is reset: a reload signal to the OS's one DNS daemon, which no run started and none can name; it stops nothing"}
   },
   "big-red": {
     "cmux-tui/crates/cmux-design-core/tests/theme_scope.rs": {"count": 33, "reason": "safe: a machine name used as a test fixture for per-machine color overrides (case folding, presence colors); the test runs on any host and nothing depends on that machine"},

@@ -75,7 +75,7 @@ rows' statuses are unverified until they come back.
 | 39 | Feed | top x pull to refresh | only from the top | OK | |
 | 40 | Feed | list x interactive dismissal | keyboard follows | OK | |
 | 41 | Home, workspaces | search results x drag with keyboard | keyboard follows the finger (interactive) | OPEN | cluster C |
-| 42 | Home, workspaces | rows x scroll, swipe, long press | native | OK | `HomeRowSwipeUITests` |
+| 42 | Home, workspaces | rows x scroll, swipe, long press | native | OK | `WorkspacesListUITests` (`HomeRowSwipeUITests` until Home's list became the Chief tab, 2026-12-06) |
 | 43 | Home, workspaces | top x pull to search, refresh | only from the top | OK | |
 | 44 | Sidebar | search field x rightward drag | caret moves, drawer stays shut | OPEN | cluster B |
 | 45 | Sidebar | drawer pan x simultaneous scroll views | only the touched scroller | OPEN | cluster B |

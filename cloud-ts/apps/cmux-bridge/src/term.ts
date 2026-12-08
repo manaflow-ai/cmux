@@ -8,6 +8,15 @@ import type { FromControl, MachineState, ToControl } from "@cloud-ts/protocol";
 export const TERM_WIPE = "\x1b[H\x1b[2J\x1b[3J";
 /** Back to the line's start and erase it: the status line gives way to the next one, or to the shell. */
 const LINE_CLEAR = "\r\x1b[2K";
+/**
+ * Cursor home and erase the screen, for the shell's first bytes after a status line. The line alone is not enough:
+ * a pane that got narrower meanwhile (the tab moved into a split) wrapped the status line onto two rows, and
+ * erasing one row left "Connecting to the Cloud ma" above the prompt. Nothing but the status line is on the
+ * screen then, and the scrollback is left alone.
+ */
+const STATUS_WIPE = "\x1b[H\x1b[2J";
+/** Ctrl-L: the shell clears the screen and draws its prompt once, at the width it now has. */
+const TERM_REDRAW = "\x0c";
 
 /** No word from the machine for this long: the terminal says so and stops waiting. */
 export const TERM_GIVE_UP_MS = 240_000;
@@ -24,16 +33,19 @@ export function termWipes(f: Record<string, string | true>, tty: boolean): boole
 }
 
 /**
- * The one line a terminal shows while its machine has not answered: nothing for the first moment (an awake
- * machine answers within it), then that it connects, then that the machine wakes, with the seconds waited.
- * A machine known to sleep says so at once. The list of machines may still call a paused machine ready, so
- * a long wait reads as waking whatever the state said.
+ * The one line a terminal shows while its machine has not answered: nothing while it only connects (the person,
+ * 2026-12-06: "dont need to see connecting to the cloud"; an awake machine answers in a second or two), then
+ * that the machine wakes, with the seconds waited. A machine known to sleep says so at once. The list of machines
+ * may still call a paused machine ready, so a long wait reads as waking whatever the state said.
  */
+/** How long a machine that is not known to sleep or start may take before the terminal says anything. */
+export const TERM_QUIET_MS = 4000;
+
 export function termStatus(state: MachineState | undefined, waitedMs: number): string | undefined {
   const asleep = state === "paused" || state === "pausing" || state === "resuming";
   const starting = state === "creating" || state === "booting";
-  if (!asleep && !starting && waitedMs < 1500) return undefined;
-  const words = starting ? "Starting the Cloud machine…" : asleep || waitedMs >= 8000 ? "Waking the Cloud machine…" : "Connecting to the Cloud machine…";
+  if (!asleep && !starting && waitedMs < TERM_QUIET_MS) return undefined;
+  const words = starting ? "Starting the Cloud machine…" : "Waking the Cloud machine…";
   return waitedMs >= 5000 ? `${words} ${Math.floor(waitedMs / 1000)} s` : words;
 }
 
@@ -96,6 +108,19 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
   let lost: number | undefined;
   let rejoin: number | undefined;
   let now = 0;
+  // The shell shows nothing but its own prompt: it answered and nobody has typed into it. Never with `run`. Such a
+  // shell is asked to redraw (`TERM_REDRAW`) after every change of size, however late: bash redraws a prompt that
+  // the new width wraps from the wrong row and leaves the old one above it (seen in a pane 52 wide: the prompt
+  // twice), and a tab on its way into a split is resized after it opened, sometimes seconds after.
+  let pristine = false;
+  // The size the open carried: the shell starts at it, so only another size is sent once it answers.
+  let openedAt: { cols: number; rows: number } | undefined;
+  const resized = () => {
+    const size = io.size();
+    send({ op: "term.resize", termId, ...size });
+    openedAt = size;
+    if (pristine && io.tty) keys(Buffer.from(TERM_REDRAW));
+  };
   const keys = (d: Uint8Array) => send({ op: "term.input", termId, data: Buffer.from(d).toString("base64") });
   const joined = () => {
     rejoin = undefined;
@@ -103,7 +128,10 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
     for (const d of ahead.splice(0)) keys(d);
   };
   // The chat is named with it: its terminal opens where its agent works on the machine, not at home.
-  const open = () => send({ op: "term.open", machineId: o.machineId, termId, ...io.size(), ...(o.threadId ? { threadId: o.threadId } : {}) });
+  const open = () => {
+    openedAt = io.size();
+    send({ op: "term.open", machineId: o.machineId, termId, ...openedAt, ...(o.threadId ? { threadId: o.threadId } : {}) });
+  };
   let wipe = o.wipe === true;
   const ahead: Uint8Array[] = [];
   const status = (line: string | undefined) => {
@@ -120,10 +148,16 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
         if (!answered) {
           answered = true;
           if (wipe) io.out(TERM_WIPE);
-          else if (shown && io.tty) io.out(LINE_CLEAR);
+          else if (shown && io.tty) io.out(STATUS_WIPE);
           shown = undefined;
+          // Typed ahead or `run`: the redraw goes first, the line is still empty; from then on the screen is theirs.
+          pristine = true;
           wipe = false;
-          send({ op: "term.resize", termId, ...io.size() });
+          // The pane was laid out while the machine was asked (a resize then would have been dropped): the size it has
+          // now, and the prompt the shell drew at the old one is drawn again. The same size sends nothing.
+          const size = io.size();
+          if (size.cols !== openedAt?.cols || size.rows !== openedAt?.rows) resized();
+          if (o.run || ahead.length) pristine = false;
           for (const d of ahead.splice(0)) keys(d);
           if (o.run) keys(Buffer.from(`${o.run}\n`));
         } else if (rejoin !== undefined) joined();
@@ -162,7 +196,10 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
       if (failed) return io.exit(1);
       // Keys typed while the terminal is away wait: the control plane drops input for a terminal it has not opened.
       if (lost !== undefined || rejoin !== undefined) return void ahead.push(d);
-      if (answered) return keys(d);
+      if (answered) {
+        pristine = false;
+        return keys(d);
+      }
       if (d.includes(3) || d.includes(4)) {
         if (shown && io.tty) io.out(`${LINE_CLEAR}`);
         send({ op: "term.close", termId });
@@ -171,7 +208,9 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
       ahead.push(d);
     },
     resize() {
-      if (answered && lost === undefined) send({ op: "term.resize", termId, ...io.size() });
+      if (!answered || lost !== undefined) return;
+      // A shell nobody typed into is asked for a clean screen with it (`pristine`).
+      resized();
     },
     tick(waitedMs) {
       now = waitedMs;

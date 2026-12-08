@@ -53,7 +53,7 @@ html.cmux-immersive cmux-live-note {
   padding: 14px 24px 0;
   pointer-events: none;
   z-index: 30;
-  transition: opacity 180ms ease-out;
+  transition: opacity var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
 }
 
 .imm-top-chrome[data-fading="true"] {
@@ -163,7 +163,7 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.8);
   font-size: 11px;
   font-weight: 500;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition: background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out), color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }
 
 .imm-dev-chip:hover {
@@ -712,7 +712,7 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.92);
   font-size: 12.5px;
   font-weight: 500;
-  transition: border-color 180ms ease-out, background-color 180ms ease-out, box-shadow 180ms ease-out;
+  transition: border-color var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out), background-color var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out), box-shadow var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
 }
 
 .imm-sidebar-hint strong {
@@ -2479,7 +2479,7 @@ html.cmux-immersive cmux-live-note {
   right: 0;
   bottom: 26px;
   padding-bottom: 0;
-  transition: opacity 180ms ease-out, transform 180ms ease-out;
+  transition: opacity var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out), transform var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
 }
 
 .imm-finale[data-launching="true"] .imm-finale-copy,
@@ -2868,7 +2868,7 @@ html.cmux-immersive cmux-live-note {
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
     0 1px 2px rgba(0, 0, 0, 0.42),
     0 10px 28px rgba(0, 0, 0, 0.44);
-  transition: transform 120ms ease-out, filter 120ms ease-out;
+  transition: transform var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out), filter var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }
 
 .imm-bb-hero-cta:hover {

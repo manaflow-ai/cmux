@@ -37,6 +37,6 @@ impl Config {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "file_section_tests.rs"]
 mod tests;

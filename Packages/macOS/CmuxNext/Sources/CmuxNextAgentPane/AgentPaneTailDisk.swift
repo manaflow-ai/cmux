@@ -101,6 +101,57 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         }
     }
 
+    /// Loads up to `limit` newest valid tails from disk (bounded by `maxTotalBytes` combined) off
+    /// the main thread, oldest first so the caller can insert them in recency order.
+    public func readRecent(limit: Int, maxTotalBytes: Int = 6 * 1024 * 1024) async -> [(sessionId: String, tail: JSONValue)] {
+        guard limit > 0, maxTotalBytes > 0 else { return [] }
+        let directory = directory
+        let limitBytes = limitBytes
+        let accepts = accepts
+        return await withCheckedContinuation { (done: CheckedContinuation<[(sessionId: String, tail: JSONValue)], Never>) in
+            queue.async {
+                let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+                guard let files = try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
+                else {
+                    done.resume(returning: [])
+                    return
+                }
+                let dated = files
+                    .filter { $0.pathExtension == "json" }
+                    .map { file -> (URL, Date, Int) in
+                        let values = try? file.blockingResourceValues(forKeys: keys)
+                        return (file, values?.contentModificationDate ?? .distantPast, values?.fileSize ?? 0)
+                    }
+                    .sorted(by: { $0.1 > $1.1 })
+                var loaded: [(sessionId: String, tail: JSONValue)] = []
+                var total = 0
+                for (file, _, size) in dated {
+                    guard loaded.count < limit else { break }
+                    if size <= 0 || size > limitBytes || (total + size > maxTotalBytes && !loaded.isEmpty) { continue }
+                    guard let tail = Self.load(file, limit: limitBytes, accepts: accepts),
+                          let sessionId = Self.sessionId(of: tail),
+                          !sessionId.isEmpty,
+                          Self.filename(for: sessionId) == file.lastPathComponent
+                    else { continue }
+                    loaded.append((sessionId, tail))
+                    total += size
+                }
+                done.resume(returning: loaded.reversed())
+            }
+        }
+    }
+
+    private static func filename(for sessionId: String) -> String {
+        let digest = SHA256.hash(data: Data(sessionId.utf8)).map { String(format: "%02x", $0) }.joined()
+        return "\(digest).json"
+    }
+
+    private static func sessionId(of tail: JSONValue) -> String? {
+        if let id = tail["summary"]?["sessionId"]?.stringValue, !id.isEmpty { return id }
+        if let id = tail["events"]?.arrayValue?.first?["sessionId"]?.stringValue, !id.isEmpty { return id }
+        return nil
+    }
+
     /// Removes every kept tail, after the saves queued before this call.
     public func clear() {
         writer.discardPending()

@@ -31,9 +31,10 @@ public final class BrowserToolbarButtonsView: NSStackView {
         let side = ProfileBadgeView.side(forGlyph: OmnibarStyle.toolbarIconSize, limit: OmnibarStyle.buttonSize - 4)
         let avatar = profileAvatar ?? ProfileBadgeView(side: side)
         avatar.setSide(side)
-        avatar.show(profileBadge)
         profileAvatar = avatar
+        // Attach before `show` so `ProfileBadgeView.updateLayer` sees its `BrowserChromeView` ancestor on first paint.
         button.glyphReplacement = avatar
+        avatar.show(profileBadge)
     }
     /// The App's downloads, read while rendering so an observable list
     /// redraws the button as downloads start and end. Set after `bind`, so
@@ -118,7 +119,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
         view.setAccessibilityIdentifier(button.identifier)
         view.rightClickPresses = button.opensMenu
         view.opensOnPress = button.followsPress
-        // One ⋮ in the pane: More draws the tab bar's glyph at its size (Lawrence msg 19627).
+        // One ⋮ in the pane: More draws the tab bar's glyph at Chrome's 20 pt box / 12 pt ink size (Lawrence msg 19627).
         if button == .overflow { view.iconSide = { OverflowButton.paneGlyphSize } }
         let order = BrowserToolbarButton.allCases
         view.tag = order.firstIndex(of: button) ?? 0

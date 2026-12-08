@@ -61,6 +61,8 @@ extension BrowserPermissionKind {
         case .clipboard: [.clipboard]
         case .location: [.location]
         case .notifications: [.notifications]
+        case .localNetwork: [.localNetwork]
+        case .loopbackNetwork: [.loopbackNetwork]
         case .automaticDownloads, .screenShare: []
         }
     }

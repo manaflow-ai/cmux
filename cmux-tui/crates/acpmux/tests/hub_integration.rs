@@ -49,6 +49,8 @@ mod codex_full_access_pending;
 mod cursor_requests;
 #[path = "hub_integration/drafts.rs"]
 mod drafts;
+#[path = "hub_integration/elicitation_requests.rs"]
+mod elicitation_requests;
 #[path = "hub_integration/full_access_guards.rs"]
 mod full_access_guards;
 #[path = "hub_integration/held_queue.rs"]
