@@ -131,6 +131,9 @@
   "cmux_tui::cli::automation_webhook_fire": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/automation_webhook_fire_tests.rs::the_seeded_secret_never_leaves_the_machine"
   },
+  "cmux_tui::cli::billing_usage": {
+   "test": "cmux-tui/crates/cmux-tui/src/cli/billing_usage_tests.rs::seeded_sign_in_rides_only_in_authorization"
+  },
   "cmux_tui::cli::cloud_client_session": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_client_session/tests.rs::seeded_secrets_ride_only_in_authorization_the_team_header_and_the_exec_body"
   },
