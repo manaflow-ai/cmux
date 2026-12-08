@@ -135,7 +135,7 @@ pub fn dual_safe(method: &str, params: &Value) -> bool {
         return false;
     }
     if method == crate::rpc::method::SESSION_PROMPT {
-        // A cloud turn is prepared on one connection and runs only there (`validate_prepared`).
+        // A cloud turn runs only on the connection that asked for it.
         if params.get("cloud_turn").is_some() {
             return false;
         }
