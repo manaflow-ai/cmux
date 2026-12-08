@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::record::{Kept, Promoted, Record};
-use super::{Change, NOT_CANDIDATE, decide};
+use super::{Change, NOT_CANDIDATE, decide, keeps_root};
 
 fn kept(promoted: bool) -> Record {
     Record {
@@ -143,4 +143,14 @@ fn parses_promote_with_a_socket_and_undo_without_one() {
     assert!(parse(&args(&["promote", "--socket", "/s", "/a", "relative"])).is_none());
     assert!(parse(&args(&["push", "--socket", "/s", "/a", "/b", "--undo"])).is_none());
     assert!(parse(&args(&["promote", "--socket", "/s", "/a", "/b", "--since-last"])).is_none());
+}
+
+#[test]
+fn only_a_folder_left_promoted_keeps_its_store_root_alive() {
+    // A promote, or a promote of a folder already promoted.
+    assert!(keeps_root(false, true));
+    // An undo frees it to the usual 90-day expiry, as does a folder that is not promoted.
+    assert!(!keeps_root(true, false));
+    assert!(!keeps_root(true, true));
+    assert!(!keeps_root(false, false));
 }
