@@ -87,4 +87,100 @@ struct KeptPictureReadAheadTests {
         #expect(probe.reads == [false], "the kept picture's file was not read once, off the main thread: \(probe.reads)")
         #expect(images.take("tab_0", size: Self.size) == nil, "the picture was handed out twice")
     }
+
+    /// Ahead of the switch: the released tabs a person can switch to next are read before any pane asks, off the
+    /// main thread, and the ask is then answered in its own turn.
+    @Test(.timeLimit(.minutes(1))) func aPicturePreparedAheadIsHandedOutInTheTurnItIsAskedFor() async throws {
+        let probe = ReadProbe()
+        let images = AgentPaneLaunchImages(directory: nil, reader: probe.reader)
+        for index in 0..<24 {
+            #expect(await images.hold("tab_\(index)", try Self.bitmap(), size: Self.size, appearance: nil))
+        }
+        await images.heldFramesSettled()
+
+        images.prepare(["tab_0", "tab_1"])
+        await images.readAheadSettled()
+        let picture = try #require(images.take("tab_0", size: Self.size), "a picture prepared ahead was not ready when its pane asked")
+        #expect(Self.isBitmap(picture))
+        #expect(images.take("tab_1", size: Self.size) != nil, "the second prepared picture was not ready")
+        #expect(probe.reads == [false, false], "the prepared pictures were not each read once, off the main thread: \(probe.reads)")
+    }
+
+    /// A pane that asked and then lost its picture (the tab closed, or its live page showed) still hears that the
+    /// read ended, and the picture read for it is not kept.
+    @Test(.timeLimit(.minutes(1))) func aPictureDroppedWhileItIsReadIsNotKept() async throws {
+        let images = AgentPaneLaunchImages(directory: nil)
+        for index in 0..<24 {
+            #expect(await images.hold("tab_\(index)", try Self.bitmap(), size: Self.size, appearance: nil))
+        }
+        await images.heldFramesSettled()
+        await images.readAheadSettled()
+        let before = images.readyCounts.count
+
+        #expect(images.take("tab_0", size: Self.size) == nil, "setup: the first chat's picture was still kept decoded")
+        let (heard, signal) = AsyncStream.makeStream(of: Void.self)
+        #expect(images.whenReadEnds("tab_0") { signal.yield() }, "the pane was not told that its picture is being read")
+        images.drop("tab_0")
+        for await _ in heard { break }
+        #expect(images.take("tab_0", size: Self.size) == nil, "a dropped picture was handed out")
+        #expect(images.readyCounts.count == before, "the picture read for a dropped chat was kept decoded")
+        #expect(images.readyCounts.reading == 0)
+    }
+
+    /// A session of 1,500 workspaces releases a chat's page in each. Every one keeps its picture as a file, and no
+    /// more of them than the stated ceiling are ever decoded in memory: as they are kept, when every tab is prepared
+    /// at once, and as panes ask for them.
+    @Test(.timeLimit(.minutes(3))) func aSessionOf1500ReleasedChatsNeverHoldsMoreDecodedPicturesThanTheCeiling() async throws {
+        let images = AgentPaneLaunchImages(directory: nil)
+        let limits = AgentPaneLaunchImages.readyLimits
+        let keys = (0..<1500).map { "tab_\($0)" }
+        var most = (count: 0, bytes: 0, reading: 0)
+        func note() {
+            let now = images.readyCounts
+            most = (max(most.count, now.count), max(most.bytes, now.bytes), max(most.reading, now.reading))
+        }
+        for key in keys {
+            #expect(await images.hold(key, try Self.bitmap(), size: Self.size, appearance: nil))
+            note()
+        }
+        await images.heldFramesSettled()
+        #expect(images.heldFrameCounts.count == keys.count, "a released chat lost its picture: \(images.heldFrameCounts.count) of \(keys.count) kept")
+        #expect(images.readyCounts.count == limits.count, "the chats released last are not kept decoded")
+
+        images.prepare(keys)
+        note()
+        await images.readAheadSettled()
+        note()
+        for key in keys.prefix(200) {
+            #expect(await Self.ask(images, key) != nil, "\(key)'s pane got no picture")
+            note()
+        }
+        await images.readAheadSettled()
+        note()
+        #expect(most.count <= limits.count, "\(most.count) pictures were decoded in memory at once; the ceiling is \(limits.count)")
+        #expect(most.bytes <= limits.bytes, "\(most.bytes) bytes of decoded pictures were in memory at once; the ceiling is \(limits.bytes)")
+        #expect(most.reading <= limits.count, "\(most.reading) pictures were being read ahead at once; the ceiling is \(limits.count)")
+    }
+
+    /// The ceiling is of bytes too: with room for three pictures' pixels, no fourth stays decoded, and a picture
+    /// larger than the whole ceiling is not kept at all (it could never be handed out).
+    @Test(.timeLimit(.minutes(1))) func theCeilingOfDecodedPicturesIsOfTheirBytesToo() async throws {
+        let cost = DecodedPictures.cost(try Self.bitmap())
+        let roomForThree = AgentPaneLaunchImages(directory: nil, reader: LaunchFileReader(), clock: ContinuousClock(),
+                                                 ready: DecodedPictures.Limits(count: 100, bytes: cost * 3))
+        for index in 0..<40 {
+            #expect(await roomForThree.hold("tab_\(index)", try Self.bitmap(), size: Self.size, appearance: nil))
+            #expect(roomForThree.readyCounts.bytes <= cost * 3 && roomForThree.readyCounts.count <= 3)
+        }
+        #expect(roomForThree.readyCounts.count == 3)
+        await roomForThree.heldFramesSettled()
+        roomForThree.prepare((0..<40).map { "tab_\($0)" })
+        await roomForThree.readAheadSettled()
+        #expect(roomForThree.readyCounts.bytes <= cost * 3, "preparing more pictures than fit went over the ceiling of bytes")
+
+        let noRoom = AgentPaneLaunchImages(directory: nil, reader: LaunchFileReader(), clock: ContinuousClock(),
+                                           ready: DecodedPictures.Limits(count: 100, bytes: cost - 1))
+        #expect(await noRoom.hold("tab_large", try Self.bitmap(), size: Self.size, appearance: nil) == false)
+        #expect(noRoom.heldFrameCounts.count == 0, "a picture that can never be handed out was kept")
+    }
 }
