@@ -635,11 +635,16 @@ public final class AddressBarView: NSView {
             if !isServedByPanePointerArea { window?.invalidateCursorRects(for: field) }
         }
         pill.state = state.isPopupOpen ? .card : (state.hasFocus ? .editing : .idle)
-        // The bar's card top fades in with the card (`MotionFade.omniboxPopup`) and goes with it at once.
+        // The bar's card top appears immediately in the rounded shell, or fades in with Helium's card otherwise.
         if state.isPopupOpen, backdrop.isHidden {
-            backdrop.alphaValue = 0
-            backdrop.isHidden = false
-            Motion.overlays.animate(.omniboxPopup, in: backdrop) { backdrop.animator().alphaValue = 1 }
+            if OmnibarStyle.drawsUnifiedCardBorder {
+                backdrop.alphaValue = 1
+                backdrop.isHidden = false
+            } else {
+                backdrop.alphaValue = 0
+                backdrop.isHidden = false
+                Motion.overlays.animate(.omniboxPopup, in: backdrop) { backdrop.animator().alphaValue = 1 }
+            }
         } else if !state.isPopupOpen, !backdrop.isHidden {
             backdrop.isHidden = true
         }
@@ -673,9 +678,8 @@ public final class AddressBarView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if !field.isFieldEditorActive {
-            field.write(controller.state.fieldText, style: OmnibarPresentation(controller.state).style)
-        }
+        repaintInk()
+        updateChrome()
     }
 
     /// Every mark on the bar takes the bar's ink again (`OmnibarStyle.ink`): the look changed (glass, transparent,
@@ -683,6 +687,6 @@ public final class AddressBarView: NSView {
     func repaintInk() {
         field.repaintInk()
         chip.repaintInk()
-        for view in [starButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
+        for view in [starButton, annotateButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
     }
 }

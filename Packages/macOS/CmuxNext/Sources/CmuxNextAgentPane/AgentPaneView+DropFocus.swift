@@ -30,7 +30,10 @@ extension AgentPaneView {
     }
 }
 
-#if DEBUG
+// DEBUG and bench builds: its caller (CmuxNextApp/Control/DebugAgentPane.swift) and the sibling
+// AgentPaneView+DebugClick.swift compile under both, and a bench build (reload.sh --config bench: Release with
+// CMUX_BENCH_HOOKS) did not compile while this was DEBUG only.
+#if DEBUG || CMUX_BENCH_HOOKS
 extension AgentPaneView {
     /// `debug.agent_pane drop_files` (`paths`): the files at `paths` dropped on the chat as a person's drag
     /// from Finder lands, past AppKit's drag session (a scripted run on a capture Mac has no real pointer):
