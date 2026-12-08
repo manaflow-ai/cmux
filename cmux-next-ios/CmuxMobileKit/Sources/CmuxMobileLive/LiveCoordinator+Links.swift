@@ -609,7 +609,7 @@ extension LiveCoordinator {
         if !session.link.phase.isConnected { session.workspacesAwaitLinkDrop = false }
         guard session.workspacesLost, !session.workspacesAwaitLinkDrop, session.workspacesRebind == nil, session.link.phase.isConnected,
               sessions[macID] === session, let link = session.servedLink, session.currentLink === link,
-              Self.hasRoute(session.link.phase), session.workspaces.daemon == nil, !listWhole(session) else { return }
+              session.workspaces.daemon == nil, !listWhole(session) else { return }
         log.info("workspaces: their link is back: binding them again")
         resetWorkspacesRebindTries(session)
         store.handleMacData(.connecting, macID: macID)
@@ -662,12 +662,21 @@ extension LiveCoordinator {
                 // the link as standby, all six went by in 30 s with nothing opened, then said cmux wasn't
                 // answering, though nothing had asked it). The link's return binds the list again.
                 guard owner.link.phase.isConnected else { return finished() }
-                // No route (a network switch under way): the try would fail for the path. The loop
-                // ends unsaid and the route's return binds the list (`workspacesLinkBack`), its tries
-                // over (review B2 at 6832b5ac: six tries spent in a long no-route gap left it lost).
-                guard Self.hasRoute(owner.link.phase) else { return finished() }
-                owner.workspacesRebindTries = tries + 1
-                log.info("workspaces: binding again after their channel was lost (try \(tries + 1, privacy: .public))")
+                // No route said (a network switch under way, or a standby promoted with no path noted,
+                // which can stay `.noPath` while its probes answer): the loop waits `noPathDrop` for a
+                // route, then tries anyway, uncounted. A link that works binds the list; one with no
+                // route spends none of the tries, so a long gap never ends in Offline (review B2 at
+                // 6832b5ac, and its re-review at 7c5d21eb: a loop that ended on `.noPath` left a working
+                // link's list dimmed).
+                var counted = true
+                if !Self.hasRoute(owner.link.phase) {
+                    do { try await clock.sleep(for: Self.noPathDrop) } catch { return finished() }
+                    guard !Task.isCancelled, let coordinator = self, let owner = session, owns(coordinator, owner),
+                          owner.link.phase.isConnected else { return finished() }
+                    counted = Self.hasRoute(owner.link.phase)
+                }
+                if counted { owner.workspacesRebindTries = tries + 1 }
+                log.info("workspaces: binding again after their channel was lost (try \(tries + 1, privacy: .public)\(counted ? "" : ", no route said: uncounted", privacy: .public))")
                 // The try runs beside this loop, so the list's deadline can end it (`armWorkspacesDeadline`):
                 // a setup the Mac never answers is closed at 10 s and counts as failed (review M1: each try
                 // waited out the setup's 210 s pairing grace, with no Retry, while folder taps went into it).
@@ -695,7 +704,7 @@ extension LiveCoordinator {
                 }
                 // A try the link went down under failed for the link, not for cmux: nothing is said, and
                 // the link's return starts the tries over.
-                guard Self.hasRoute(owner.link.phase) else { return finished() }
+                guard owner.link.phase.isConnected else { return finished() }
                 lastTimedOut = attempt.isCancelled
             }
             finished()
@@ -807,7 +816,7 @@ extension LiveCoordinator {
     /// nothing was read yet (a Mac that answers nothing still fails as before).
     func resumeWorkspaces(_ session: MacSession, _ link: any MacLink) async -> Bool {
         guard session.currentLink === link, session.link.phase.isConnected,
-              let resume = session.workspaces.listResume, resume.macID == session.macID,
+              let resume = session.workspaces.freshResume, resume.macID == session.macID,
               let client = session.workspaces.daemon else { return false }
         log.info("workspaces: the list stopped after \(resume.count, privacy: .public) pages: going on from there on a new channel")
         await client.close()

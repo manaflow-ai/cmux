@@ -1429,10 +1429,10 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!rig.saidNotAnswering)
     }
 
-    /// The list's channel is lost while the link has no route (a network switch that takes 90 s):
-    /// no try is spent while there is no route, nothing says Offline, and the route's return binds
-    /// the list (review B2 at 6832b5ac: all six tries ran during the gap and, with no drop noted,
-    /// the route's return never bound it again).
+    /// The list's channel is lost while the link has no route and the Mac cannot be reached (a network
+    /// switch that takes 90 s): the tries made while no route is said are not counted, so nothing
+    /// says Offline, and once the route is back the list binds (review B2 at 6832b5ac: all six tries
+    /// ran during the gap, and the route's return never bound it again).
     @Test func aListLostInALongNoRouteGapBindsWhenTheRouteComesBack() async throws {
         let rig = try await rig()
         defer { rig.stop() }
@@ -1440,29 +1440,64 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         func path(_ path: LinkPathKind) {
             rig.session.link.send(.linkUpdated(generation: generation, path: path, rttMillis: 9))
         }
-        let opened = rig.dialer.daemonOpens
         path(.noPath)
         try await eventually("the link to have no route") {
             if case .connected(_, .noPath, _) = rig.session.link.phase { return true }
             return false
         }
+        rig.dialer.refusesDaemon = true
+        let opened = rig.dialer.daemonOpens
         rig.dialer.closeDaemonChannels()
         try await eventually("the list's loss") { rig.session.workspacesLost }
-        // 90 s with no route, ten seconds at a time.
-        for _ in 0..<9 {
-            rig.clock.advance(by: .seconds(10))
-            try await letWokenTasksRun()
+        // 90 s with no route, a second at a time: the loop's uncounted tries fail.
+        for _ in 0..<90 {
+            rig.clock.advance(by: .seconds(1))
+            try await Task.sleep(for: .milliseconds(5)) // test: lets the woken loop step
         }
-        #expect(rig.dialer.daemonOpens == opened, "tries were spent with no route")
+        #expect(rig.dialer.daemonOpens > opened, "the loop stopped trying while no route was said")
+        #expect(rig.session.workspacesRebindTries == 0, "tries were counted with no route")
+        #expect(rig.session.workspacesRebind != nil, "the loop ended in the gap")
+        #expect(!rig.saidNotAnswering)
+        // The route is back, and the Mac answers.
+        rig.dialer.refusesDaemon = false
+        path(.direct)
+        var steps = 0
+        while !(rig.phase == .live && rig.session.workspaces.daemon != nil) {
+            rig.clock.advance(by: .seconds(1))
+            try await Task.sleep(for: .milliseconds(5)) // test: lets the woken loop step
+            steps += 1
+            try #require(steps < 60, "the list never bound once the route was back")
+        }
+        #expect(!rig.saidNotAnswering)
+    }
+
+    /// A link up and answering whose phase says no route (a standby promoted with no path noted, and
+    /// probes that re-send it): the list's loss on it binds again on its own, with no Retry (re-review
+    /// B2 at 7c5d21eb: the loop ended on `.noPath` and the list stayed dimmed).
+    @Test func aListLostOnAWorkingLinkThatSaysNoRouteBindsAgain() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let generation = rig.session.link.dialGeneration
+        rig.session.link.send(.linkUpdated(generation: generation, path: .noPath, rttMillis: 9))
+        try await eventually("the link to say no route") {
+            if case .connected(_, .noPath, _) = rig.session.link.phase { return true }
+            return false
+        }
+        rig.dialer.closeDaemonChannels()
+        try await eventually("the list's loss") { rig.session.workspacesLost }
+        var steps = 0
+        while !(rig.phase == .live && rig.session.workspaces.daemon != nil) {
+            rig.clock.advance(by: .seconds(1))
+            try await Task.sleep(for: .milliseconds(5)) // test: lets the woken loop step
+            steps += 1
+            try #require(steps < 30, "the list never bound on the working link")
+        }
+        if case .connected(_, .noPath, _) = rig.session.link.phase {} else {
+            Issue.record("the link's phase moved off no route: the test no longer covers it")
+        }
         #expect(rig.session.workspacesRebindTries == 0)
         #expect(!rig.saidNotAnswering)
-        #expect(!rig.session.workspacesAwaitLinkDrop)
-        path(.direct)
-        try await nextTry(rig, in: Self.tries[0], "the first try once the route is back")
-        try await eventually("the list to bind once the route is back") {
-            rig.phase == .live && rig.session.workspaces.daemon != nil
-        }
-        #expect(rig.dialer.daemonOpens == opened + 1)
+        #expect(!rig.offersRetry)
     }
 
     /// The tries ran out on a link that stayed up: nothing tries again while that link stays up, but

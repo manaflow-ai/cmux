@@ -297,7 +297,7 @@ public final class WorkspaceSync {
     /// read starts over (a read that finishes, or a reply that is not paged, clears it at once).
     nonisolated static let listResumeAge: TimeInterval = 10 * 60
     /// `listResume`, unless it is too old to go on from.
-    private var freshResume: WholeListResume? {
+    var freshResume: WholeListResume? {
         guard let listResume, Date().timeIntervalSince(listResume.savedAt) < Self.listResumeAge else { return nil }
         return listResume
     }
