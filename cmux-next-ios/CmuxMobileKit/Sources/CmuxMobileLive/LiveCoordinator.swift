@@ -978,6 +978,8 @@ public final class LiveCoordinator {
         parkedTerminals[id] = nil
         // Its Feed rows' open-tab record goes too: a Mac added again under this id starts from a whole tree.
         feedStore.forgetOpenTabs(macID: id)
+        // So does what the phone learned of its daemon's paging: a Mac added again is asked afresh.
+        WorkspaceSync.forgetPages(macID: id)
         // Its banner, pairing prompt and Chief go with it (retarget may focus another Mac).
         if focusedMacID == id { setFocus(nil) }
         lastShown[id] = nil

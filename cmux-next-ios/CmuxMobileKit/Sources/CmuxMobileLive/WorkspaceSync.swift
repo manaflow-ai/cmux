@@ -1194,6 +1194,12 @@ public final class WorkspaceSync {
     nonisolated static let unpagedMacsKey = "cmuxMobile.workspaces.unpagedMacs"
     nonisolated static let pagedMacsLimit = 64
 
+    /// Forgets every Mac's paging record (sign-out: the next account's Macs are asked afresh).
+    nonisolated static func forgetAllPages() {
+        UserDefaults.standard.removeObject(forKey: pagedMacsKey)
+        UserDefaults.standard.removeObject(forKey: unpagedMacsKey)
+    }
+
     /// Whether the next setup with `macID` asks for the list's first page: unless its daemon did
     /// not page at the last setup. The developer switch `workspaces.firstList` set to `whole` keeps
     /// the one-reply list, to compare the two.
@@ -1231,7 +1237,7 @@ public final class WorkspaceSync {
         defaults.set(macs, forKey: key)
     }
 
-    /// Forgets what the phone learned about `macID`'s paging (tests).
+    /// Forgets what the phone learned about `macID`'s paging (a removed Mac, tests).
     nonisolated static func forgetPages(macID: String) {
         note(macID, in: pagedMacsKey, false)
         note(macID, in: unpagedMacsKey, false)
