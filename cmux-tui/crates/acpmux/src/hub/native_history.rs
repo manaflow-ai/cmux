@@ -196,8 +196,32 @@ pub(super) fn turn_records(
             ));
         }
     };
+    let total_tools = turn.tools.len();
+    let emit_texts = |out: &mut Vec<TurnRecord>, from: usize, to: usize| {
+        for seg in turn.texts.iter().filter(|s| (from..to).contains(&s.after_tools)) {
+            if seg.text.is_empty() {
+                continue;
+            }
+            // Any text emitted before later tool calls or explicitly tagged as commentary is
+            // intermediate narration; only terminal non-commentary text after all tools is the
+            // final assistant answer.
+            let phase =
+                if seg.commentary || seg.after_tools < total_tools { "commentary" } else { "final_answer" };
+            out.push(record(
+                "in",
+                "agent_message_chunk",
+                update(json!({
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": seg.text},
+                    "_meta": {"codex": {"phase": phase}}
+                })),
+                seg.at.or(answered),
+            ));
+        }
+    };
     for (i, tool) in turn.tools.iter().enumerate() {
         harness(&mut out, i, i + 1);
+        emit_texts(&mut out, i, i + 1);
         let start = tool.started_at.or(tool.ended_at).or(started);
         let mut call = tool.call.clone();
         call.set("sessionUpdate", json!("tool_call"));
@@ -209,8 +233,10 @@ pub(super) fn turn_records(
         done.set("toolCallId", json!(tool.id));
         out.push(record("in", "tool_call_update", update(done), tool.ended_at.or(start)));
     }
-    harness(&mut out, turn.tools.len(), usize::MAX);
-    if !turn.answer.is_empty() {
+    harness(&mut out, total_tools, usize::MAX);
+    if !turn.texts.is_empty() {
+        emit_texts(&mut out, total_tools, usize::MAX);
+    } else if !turn.answer.is_empty() {
         out.push(record(
             "in",
             "agent_message_chunk",

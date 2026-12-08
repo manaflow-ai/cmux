@@ -698,7 +698,11 @@ impl Hub {
                             }
                             turn.answered = true;
                         }
-                        let update = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": agent_sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}});
+                        let update = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": agent_sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}, "_meta": {"codex": {"phase": "final_answer"}}}}});
+                        self.append_at(session, "in", "agent_message_chunk", update, None, at);
+                    }
+                    Step::Commentary(text) => {
+                        let update = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": agent_sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}, "_meta": {"codex": {"phase": "commentary"}}}}});
                         self.append_at(session, "in", "agent_message_chunk", update, None, at);
                     }
                     // A line Claude Code wrote into the open turn (a task notification, a peer's

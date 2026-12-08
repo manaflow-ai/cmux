@@ -18,6 +18,61 @@ pub(super) const PROMPT_INDEX_REPLY_CHARS: usize = 600;
 /// reads that turn's preview when its card opens (RFD 0199 §1, step 3b).
 pub(super) const PROMPT_INDEX_REPLY_SCAN_BYTES: usize = 4 << 20;
 
+/// Provenance kinds that are internal acpmux bookkeeping continuations (matching
+/// `acpmux-book/src/translate/user.rs` `BOOKKEEPING_KINDS` and `direct.ts` `isRetryContinuation` /
+/// `isCacheCompaction`). They render as `incoming: { kind: "hidden" }` (no transcript bubble) and
+/// must never produce rail ticks.
+const HIDDEN_PROVENANCE_KINDS: &[&str] =
+    &["auto_resume", "cache_compact", "subagent_retry", "subagent_resume"];
+
+/// Whether `pid` is an auto-resume retry id (`<root>~resume-<n>`).
+pub(crate) fn is_auto_resume_prompt_id(pid: &str) -> bool {
+    let Some((_, tail)) = pid.rsplit_once("~resume-") else {
+        return false;
+    };
+    !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether `text` is an internal acpmux auto-resume instruction written into native transcripts.
+pub(crate) fn is_auto_resume_prompt_text(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed.starts_with("Your previous turn was cut off by ")
+        && trimmed.contains("Check what already")
+}
+
+/// Whether a `user_message` record is hidden bookkeeping that renders no bubble in the transcript
+/// and must be excluded from the prompt index / timeline rail.
+pub(crate) fn is_hidden_prompt_record(msg: &Value) -> bool {
+    let prov = msg.pointer("/_meta/provenance");
+    let kind = prov.and_then(|p| p.get("kind")).and_then(Value::as_str);
+    if kind.is_some_and(|k| HIDDEN_PROVENANCE_KINDS.contains(&k)) {
+        return true;
+    }
+    let pid = msg.get("promptId").and_then(Value::as_str).unwrap_or("");
+    if is_auto_resume_prompt_id(pid) {
+        return true;
+    }
+    if pid.starts_with("bg-done-")
+        && (kind == Some("notice")
+            || prov.and_then(|p| p.get("bgTaskId")).and_then(Value::as_str).is_some())
+    {
+        return true;
+    }
+    if kind == Some("offer_result") {
+        return false;
+    }
+    let text = msg.get("text").and_then(Value::as_str).unwrap_or("");
+    if is_auto_resume_prompt_text(text) {
+        return true;
+    }
+    let has_images = msg.get("images").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let has_non_text_parts = msg
+        .get("parts")
+        .and_then(Value::as_array)
+        .is_some_and(|parts| parts.iter().any(|p| p.get("kind").and_then(Value::as_str) != Some("text")));
+    text.trim().is_empty() && !has_images && !has_non_text_parts
+}
+
 /// A prompt's record as the prompt index carries it: its id, whether it was a steer or went on
 /// with a turn, the start of its text, and `others` when the person did not type it
 /// (`prompt_provenance::persons_prompt_record`): the scroll rail ticks only the person's prompts.
@@ -30,7 +85,9 @@ pub(super) fn prompt_index_msg(msg: &Value) -> Value {
         }
     }
     if let Some(text) = msg.get("text").and_then(Value::as_str) {
-        let cut: String = text.chars().take(PROMPT_INDEX_TEXT_CHARS).collect();
+        // Trim before slicing so native scanner previews (which trim before taking 240 chars)
+        // match events-index previews identically during Codex cutoff deduplication.
+        let cut: String = text.trim().chars().take(PROMPT_INDEX_TEXT_CHARS).collect();
         out.insert("text".to_owned(), Value::String(cut));
     }
     if !crate::prompt_provenance::persons_prompt_record(msg) {
@@ -143,6 +200,9 @@ impl Hub {
                     return true;
                 }
                 if steer_prompt_id(&rec.msg).is_some_and(|pid| withdrawn.contains(pid)) {
+                    return true;
+                }
+                if is_hidden_prompt_record(&rec.msg) {
                     return true;
                 }
                 rec.msg = prompt_index_msg(&rec.msg);

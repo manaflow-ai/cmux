@@ -758,6 +758,43 @@ export function turnViewFrom(
     // the reply and turn to copy that `shapeTurn` gives once the prompt pages in, so paging the prompt in
     // moves nothing (Leo, 2026-11-14: "it happens often when scrolling up and stuff loads").
     out = foldBackgroundRuns(foldBackgroundTurns(withTailAnswers(out, NO_ENDED_BACKGROUND), expanded), expanded);
+    // A mid-turn tail page (for example, a huge turn split across pages whose leading prompt is on an
+    // older page) still collapses its ended work under a closed "Worked for" instead of dumping raw
+    // tool calls and commentary into the transcript.
+    if (
+      out.length > 0 &&
+      turnFoldStyle(agentFamily).conclusion &&
+      (!working || index < rows.length || out.some((row) => row.kind === "turnSummary")) &&
+      out.some(
+        (row) =>
+          (row.kind === "activity" && (row.items ?? []).some((item) => item.tool || item.kind === "thought")) ||
+          row.assistantPhase === "commentary" ||
+          row.kind === SUBAGENT_STARTED ||
+          row.kind === SUBAGENT_DONE,
+      )
+    ) {
+      const leadAnchor: AcpmuxRow = {
+        id: `lead-${out[0]!.id}`,
+        version: 1,
+        at: out[0]!.at,
+        kind: "system",
+        text: "",
+      };
+      out = shapeTurn(
+        leadAnchor,
+        out,
+        expanded,
+        false,
+        false,
+        index >= rows.length,
+        false,
+        false,
+        clockOffset,
+        agentFamily,
+        0,
+        NO_ENDED_BACKGROUND,
+      );
+    }
     lead = index;
     starts = [];
     times = [];
@@ -2443,24 +2480,63 @@ function shapeTurn(
       return live ? notedLiveShape(user, turn, concluding, drawnTurn(expanded, live)) : concluding(turn);
     }
   }
-  // A running turn shows work live under its status; a non-running one without a summary draws as it came.
-  if (end < 0)
-    return live
-      ? shapedLiveTurn(
-          user,
-          turn,
-          [
-            clockOffset,
-            trayAgents,
-            turnStartedAtMs,
-            turnFoldStyle(agentFamily).conclusion && isAgentPrompt(user),
-            expanded.has(`${WORKED}-${user.id}`),
-          ],
-          drawnTurn(expanded, live),
-        )
-      : last
-        ? turn.flatMap(withoutDrafts)
-        : settledWithoutSummary(turn);
+  // A running turn shows work live under its status; a non-running one without a summary folds its
+  // work under a closed "Worked for" whenever it has tools, thinking, or commentary, so opening any
+  // trajectory collapses everything between the prompt and final answer even without a `turnSummary`.
+  if (end < 0) {
+    if (live)
+      return shapedLiveTurn(
+        user,
+        turn,
+        [
+          clockOffset,
+          trayAgents,
+          turnStartedAtMs,
+          turnFoldStyle(agentFamily).conclusion && isAgentPrompt(user),
+          expanded.has(`${WORKED}-${user.id}`),
+        ],
+        drawnTurn(expanded, live),
+      );
+    if (
+      !concluding &&
+      turnFoldStyle(agentFamily).conclusion &&
+      turn.some(
+        (row) =>
+          (row.kind === "activity" && (row.items ?? []).some((item) => item.tool || item.kind === "thought")) ||
+          row.assistantPhase === "commentary" ||
+          row.kind === SUBAGENT_STARTED ||
+          row.kind === SUBAGENT_DONE,
+      )
+    ) {
+      const lastAt = turn.at(-1)?.at ?? user.at;
+      const provisional: AcpmuxRow = {
+        id: `settled-${user.id}`,
+        version: 1,
+        at: lastAt,
+        kind: "turnSummary",
+        status: "completed",
+        durationMs: Math.max(0, lastAt - user.at),
+      };
+      return shapeTurn(
+        user,
+        [...turn, provisional],
+        expanded,
+        foldOpen,
+        false,
+        last,
+        retryable,
+        retryTarget,
+        clockOffset,
+        agentFamily,
+        trayAgents,
+        endedBackground,
+        turnStartedAtMs,
+        true,
+        noted,
+      ).filter((row) => row.id !== provisional.id);
+    }
+    return last ? turn.flatMap(withoutDrafts) : settledWithoutSummary(turn);
+  }
   // A live pass of an ended turn draws the agent's own tail (`liveTurn` below), and the pane's bypass
   // compares its drawing with this shape. Without noting it, the shape was the running prompt's ("Working
   // for" vs drawn "Worked for"), so each later call redrew the pane: 109 of 2161 records in a replay
@@ -2578,25 +2654,16 @@ function shapeTurn(
   const edits: AcpmuxRow[] = [];
   const replies = repliesIn(body);
   // How the closed fold treats earlier replies (turnFoldReplies.experiment.ts). Default `answer` arm:
-  // only the final answer stays beside the closed fold; earlier messages fold with the work and read
-  // in order once opened, `replies` marking each so it keeps its action row (Lawrence, 2026-11-19:
-  // "in collapsed, literally everything but final assistant message should be collapsed"). A reply
-  // whose question another agent's message cut off stays out (`cutOff`). A turn with no answer (a
-  // Codex turn failed before `final_answer`) keeps its last reply out so the fold never hides everything.
+  // only the final answer stays beside the closed fold; all earlier messages, commentary, and work
+  // collapse by default across every harness and trajectory type (Lawrence, 2026-12-08). A reply
+  // whose question another agent's message cut off stays out (`cutOff`), as does a non-commentary
+  // answer immediately followed only by `SendMessage` before its receipt (`sendReceiptProse`).
   const repliesArm = experimentArm(turnFoldReplies);
-  const lastWords = answer
-    ? undefined
-    : [...body].reverse().find((row) => replies.has(row.id) && row.inBackground === undefined);
-  // Under every arm, the fold never hides a reply the person is meant to read (`answerProse`): Lawrence's
-  // "everything but final assistant message" is the narration and work around it, not an answer written
-  // before a call (Leo: "bro the text getting overly hidden bug is here again", over a closed "Worked for
-  // 16s" that hid a bulleted answer sent on by SendMessage, only its one-line receipt beside it).
   const keptByArm: ReadonlySet<string> =
     repliesArm === "answer"
       ? new Set([
           ...(cutOff ? [cutOff.reply.id] : []),
-          ...(lastWords ? [lastWords.id] : []),
-          ...answerProse(body, answer),
+          ...sendReceiptProse(body, answer),
         ])
       : replies;
   const allSteerDialogue = steerDialogueIn(body);
@@ -2647,10 +2714,9 @@ function shapeTurn(
       !style.conclusion ||
       foldOpen ||
       expanded.has(id) ||
-      // A fold over another agent's message alone stays open (`promptOnly`); one over a harness row
-      // closes like a call's.
-      ((isStopped(summary) || (promptOnly && isAgentPrompt(user) && !isToolingPrompt(user))) &&
-        !expanded.has(closedTurnFoldKey(id))) ||
+      // A fold over another agent's message alone stays open (`promptOnly`); stopped, failed, and
+      // completed turns all collapse by default until the user expands them.
+      (promptOnly && isAgentPrompt(user) && !isToolingPrompt(user) && !expanded.has(closedTurnFoldKey(id))) ||
       (inOrder &&
         [...before, ...after].some(
           (row) =>
@@ -2992,7 +3058,10 @@ function shapeTurn(
   // failed too says so on its card (cmux#34369).
   // A chat.rows turn end carries it from the daemon (rows/adapter.ts `turnSummary`); only a turn end
   // folded from v1 records on the page is still worked out here.
-  const failedAgain = summary.failedAgain === true || (isFailed(summary) && /~resume-\d+$/.test(user.promptId ?? ""));
+  const failedAgain =
+    summary.failedAgain === true ||
+    (isFailed(summary) &&
+      (/~resume-\d+$/.test(user.promptId ?? "") || /~resume-\d+$/.test(summary.promptId ?? "")));
   const continuable =
     offers && lastSummary < 0 && isFailed(summary) && (noticeStarted || body.some((row) => row.kind !== "user"));
   // The hint renders only for a settled retry target; skip scanning the body per live token.
@@ -5180,7 +5249,8 @@ export function isTakeaway(row: AcpmuxRow): boolean {
 /// note still folds with the work under the `answer` arm (Lawrence, 2026-11-19), but an answer written
 /// before a call never does, whatever phase the harness gave it (#42279; regressed by #47642).
 export function isSubstantiveReply(row: AcpmuxRow): boolean {
-  if (!isReply(row) || row.incoming || row.inBackground !== undefined) return false;
+  if (!isReply(row) || row.incoming || row.inBackground !== undefined || row.assistantPhase === "commentary")
+    return false;
   const text = (row.text ?? "").trim();
   if (isWorkNarration(text)) return false;
   return (
@@ -5198,12 +5268,11 @@ function onlySends(row: AcpmuxRow): boolean {
   return calls > 0 && sentMessages(row.items) >= calls;
 }
 
-/// The replies in a finished turn's body that stay beside its closed fold besides its answer: each
-/// substantive one (`isSubstantiveReply`), and a reply followed only by message sends before the
-/// turn's last reply, which is the answer those sends carry (the last reply being their receipt).
-function answerProse(body: readonly AcpmuxRow[], answer: AcpmuxRow | undefined): string[] {
+/// A non-commentary reply followed only by `SendMessage` calls before the turn's last receipt reply
+/// stays beside the closed fold so the message those sends carried is not hidden behind its receipt.
+/// All other intermediate narration, commentary, and mid-turn updates collapse inside the fold.
+function sendReceiptProse(body: readonly AcpmuxRow[], answer: AcpmuxRow | undefined): string[] {
   const kept: string[] = [];
-  for (const row of body) if (row !== answer && isSubstantiveReply(row)) kept.push(row.id);
   let last = body.length - 1;
   while (last >= 0 && !(isReply(body[last]!) && body[last]!.inBackground === undefined)) last -= 1;
   let at = last - 1;
@@ -5219,6 +5288,7 @@ function answerProse(body: readonly AcpmuxRow[], answer: AcpmuxRow | undefined):
     sends > 0 &&
     before &&
     before !== answer &&
+    before.assistantPhase !== "commentary" &&
     isReply(before) &&
     !before.incoming &&
     before.inBackground === undefined
@@ -5616,16 +5686,19 @@ export function toggleTurnFold(
 
 const closedTurnFoldKey = (id: string) => `${CLOSED_TURN_FOLD}${id}`;
 
-/// A continued stop is bookkeeping, not the summary deciding the fold's resting state.
+/// A continued stop or an intermediate summary before a hidden retry/cache-compaction continuation
+/// is bookkeeping, not the summary deciding the turn's final fold state.
 function hidesContinuedSummary(rows: readonly AcpmuxRow[], at: number, last: boolean): boolean {
   const row = rows[at]!;
-  if (row.kind !== "turnSummary" || !row.continued) return false;
+  if (row.kind !== "turnSummary") return false;
   const tail = rows.slice(at + 1);
-  return tail.some(continuesTurn) || (last && !tail.some((later) => later.kind === "turnSummary"));
+  if (row.continued)
+    return tail.some(continuesTurn) || (last && !tail.some((later) => later.kind === "turnSummary"));
+  return tail.some((later) => later.kind === "user" && continuesTurn(later) && later.incoming?.kind === "hidden");
 }
 
-/// A turn's fold that draws open until a click closes it: a stopped turn's, and one over an agent's
-/// message the turn only replied to (shapeTurn `promptOnly`).
+/// A turn's fold that draws open until a click closes it: one over an agent's message the turn only
+/// replied to (shapeTurn `promptOnly`). Stopped/cancelled turns collapse by default.
 function turnFoldOpensOpen(rows: readonly AcpmuxRow[], id: string): boolean {
   if (!id.startsWith(`${WORKED}-`)) return false;
   const start = rows.findIndex((row) => `${WORKED}-${row.id}` === id);
@@ -5639,10 +5712,9 @@ function turnFoldOpensOpen(rows: readonly AcpmuxRow[], id: string): boolean {
   );
   if (summary === undefined) return false;
   return (
-    isStopped(summary) ||
-    (isAgentPrompt(rows[start]!) &&
-      !isToolingPrompt(rows[start]!) &&
-      repliesOnly(turn.filter((row) => row.kind !== "turnSummary")))
+    isAgentPrompt(rows[start]!) &&
+    !isToolingPrompt(rows[start]!) &&
+    repliesOnly(turn.filter((row) => row.kind !== "turnSummary"))
   );
 }
 

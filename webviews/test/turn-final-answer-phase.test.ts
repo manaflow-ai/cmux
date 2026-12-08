@@ -99,19 +99,20 @@ test("an empty final phase waits for visible content and unphased turns retain t
 });
 
 for (const status of ["cancelled", "interrupted"])
-  test(`${status} turns retain their work until explicitly folded, including after a final started`, () => {
+  test(`${status} turns collapse by default and open on click, including after a final started`, () => {
     const source = [...work, answer, { ...summary, status }];
-    const open = turnViewFrom(source, new Set(), { ...options, working: false });
-    expect(open.rows.find((row) => row.id === foldId)?.foldOpen).toBe(true);
-    const closedChoice = toggleTurnFold(source, new Set(), foldId);
-    const closed = turnViewFrom(source, closedChoice, { ...options, working: false }, open);
+    const closed = turnViewFrom(source, new Set(), { ...options, working: false });
     expect(closed.rows.find((row) => row.id === foldId)?.foldOpen).toBe(false);
     expect(closed.rows.some((row) => row.id === commentary.id)).toBe(false);
-    const openedChoice = toggleTurnFold(source, closedChoice, foldId);
+    const openedChoice = toggleTurnFold(source, new Set(), foldId);
+    const opened = turnViewFrom(source, openedChoice, { ...options, working: false }, closed);
+    expect(opened.rows.find((row) => row.id === foldId)?.foldOpen).toBe(true);
+    expect(opened.rows.some((row) => row.id === commentary.id)).toBe(true);
+    const reclosedChoice = toggleTurnFold(source, openedChoice, foldId);
     expect(
-      turnViewFrom(source, openedChoice, { ...options, working: false }).rows.find((row) => row.id === foldId)
+      turnViewFrom(source, reclosedChoice, { ...options, working: false }).rows.find((row) => row.id === foldId)
         ?.foldOpen,
-    ).toBe(true);
+    ).toBe(false);
     const thinkingClosed = viewFolds("thinking", new Set(), new Set([foldId]));
     expect(
       turnViewFrom(source, thinkingClosed, { ...options, working: false }).rows.find((row) => row.id === foldId)
@@ -158,7 +159,7 @@ test("Working for holds at the first final answer; the ended Worked for reads th
 });
 
 for (const status of ["cancelled", "interrupted"])
-  test(`${status} phased work around a personal steer closes each segment independently`, () => {
+  test(`${status} phased work around a personal steer collapses by default and opens each segment independently`, () => {
     const steer = row("steer", "user", { at: 2_000, text: "Check the second caller too.", steer: "landed" });
     const secondCall = {
       ...call,
@@ -171,25 +172,22 @@ for (const status of ["cancelled", "interrupted"])
     const first = turnViewFrom(source, new Set(), settled);
     const folds = first.rows.filter((row) => row.kind === WORKED);
     expect(folds.map((row) => row.id)).toEqual([foldId, "worked-steer"]);
-    expect(folds.map((row) => row.foldOpen)).toEqual([true, true]);
+    expect(folds.map((row) => row.foldOpen)).toEqual([false, false]);
     expect(folds.map((row) => row.durationMs)).toEqual([1_000, 3_000]);
     const choice = toggleTurnFold(source, new Set(), foldId);
-    const closed = turnViewFrom(source, choice, settled, first);
-    expect(closed.rows.find((row) => row.id === foldId)?.foldOpen).toBe(false);
-    expect(closed.rows.find((row) => row.id === "worked-steer")?.foldOpen).toBe(true);
-    expect(closed.rows.some((row) => row.id === call.id)).toBe(false);
-    expect(closed.rows.some((row) => row.id === secondCall.id)).toBe(true);
-    expect(closed.rows.filter((row) => row.id === answer.id)).toHaveLength(1);
-    const reopened = turnViewFrom(source, toggleTurnFold(source, choice, foldId), settled, closed);
-    expect(reopened.rows.find((row) => row.id === foldId)?.foldOpen).toBe(true);
-    expect(reopened.rows.some((row) => row.id === call.id)).toBe(true);
-    expect(reopened.rows.indexOf(reopened.rows.find((row) => row.id === "steer")!)).toBeLessThan(
-      reopened.rows.indexOf(reopened.rows.find((row) => row.id === secondCall.id)!),
-    );
+    const opened = turnViewFrom(source, choice, settled, first);
+    expect(opened.rows.find((row) => row.id === foldId)?.foldOpen).toBe(true);
+    expect(opened.rows.find((row) => row.id === "worked-steer")?.foldOpen).toBe(false);
+    expect(opened.rows.some((row) => row.id === call.id)).toBe(true);
+    expect(opened.rows.some((row) => row.id === secondCall.id)).toBe(false);
+    expect(opened.rows.filter((row) => row.id === answer.id)).toHaveLength(1);
+    const reclosed = turnViewFrom(source, toggleTurnFold(source, choice, foldId), settled, opened);
+    expect(reclosed.rows.find((row) => row.id === foldId)?.foldOpen).toBe(false);
+    expect(reclosed.rows.some((row) => row.id === call.id)).toBe(false);
   });
 
 for (const status of ["cancelled", "interrupted"])
-  test(`${status} work after a continued summary closes on the first click`, () => {
+  test(`${status} work after a continued summary collapses by default and opens on the first click`, () => {
     const continued = { ...summary, id: "continued", at: 2_000, status: "interrupted", continued: true };
     const steer = row("continuing-steer", "user", { at: 3_000, text: "Finish the check.", steer: "landed" });
     const source = [
@@ -202,19 +200,14 @@ for (const status of ["cancelled", "interrupted"])
     ];
     const settled = { ...options, working: false };
     const before = turnViewFrom(source, new Set(), settled);
-    expect(before.rows.find((row) => row.id === foldId)?.foldOpen).toBe(true);
+    expect(before.rows.find((row) => row.id === foldId)?.foldOpen).toBe(false);
     const choice = toggleTurnFold(source, new Set(), foldId);
-    const closed = turnViewFrom(source, choice, settled, before);
-    expect(closed.rows.find((row) => row.id === foldId)?.foldOpen).toBe(false);
-    expect(closed.rows.some((row) => row.id === call.id)).toBe(false);
+    const opened = turnViewFrom(source, choice, settled, before);
+    expect(opened.rows.find((row) => row.id === foldId)?.foldOpen).toBe(true);
+    expect(opened.rows.some((row) => row.id === call.id)).toBe(true);
   });
 
-test("short commentary folds beside an explicit final receipt; a substantive finding stays in sight", () => {
-  // 2026-11-14: a marked final answer is the answer, however short; short commentary before it
-  // folds with the work, as the Codex app draws it (Lucas: "shouldnt that stuff have been in the
-  // Worked for"). A finding with a table is an answer a person reads, whatever its phase: it stays
-  // beside the closed fold (Leo, 2026-11-13, and again: "bro the text getting overly hidden bug is
-  // here again").
+test("all commentary folds beside an explicit final receipt until opened", () => {
   const finding = {
     ...commentary,
     id: "finding",
@@ -230,7 +223,7 @@ test("short commentary folds beside an explicit final receipt; a substantive fin
   const reloaded = turnViewFrom(completed, new Set(), settled);
   for (const view of [done, reloaded]) {
     expect(view.rows.filter((row) => row.id === receipt.id)).toHaveLength(1);
-    expect(view.rows.filter((row) => row.id === finding.id)).toHaveLength(1);
+    expect(view.rows.some((row) => row.id === finding.id)).toBe(false);
     expect(view.rows.some((row) => row.id === commentary.id)).toBe(false);
     expect(view.rows.some((row) => row.id === call.id)).toBe(false);
   }
@@ -239,9 +232,9 @@ test("short commentary folds beside an explicit final receipt; a substantive fin
   expect(opened.rows.filter((row) => row.id === commentary.id)).toHaveLength(1);
 });
 
-// A Codex turn that failed before its final answer has no answer to keep in sight. Its last reply
-// stays beside the closed fold, so the fold never hides everything the agent said.
-test("a phased turn with no final answer keeps its last reply beside the closed fold", () => {
+// A Codex turn that failed before its final answer collapses all commentary inside its closed fold
+// by default, revealing it when expanded.
+test("a phased turn with no final answer collapses commentary inside its closed fold", () => {
   const finding = row("finding", "assistant", {
     at: 3_000,
     text: "The caller passes a stale token, which is why every retry fails.\n\nI'm checking where it is cached.",
@@ -251,7 +244,12 @@ test("a phased turn with no final answer keeps its last reply beside the closed 
   const rows = [prompt, commentary, call, finding, { ...call, id: "call-2" }, failed];
   const closed = turnViewFrom(rows, new Set(), { ...options, working: false });
   expect(closed.rows.find((row) => row.kind === WORKED)?.foldOpen).toBe(false);
-  expect(closed.rows.filter((row) => row.kind === "assistant").map((row) => row.id)).toEqual(["finding"]);
+  expect(closed.rows.filter((row) => row.kind === "assistant")).toEqual([]);
+  const opened = turnViewFrom(rows, toggleTurnFold(rows, new Set(), foldId), { ...options, working: false });
+  expect(opened.rows.filter((row) => row.kind === "assistant").map((row) => row.id)).toEqual([
+    commentary.id,
+    "finding",
+  ]);
 });
 
 // A turn that only replied to another agent's message draws its replies as they ran: an earlier

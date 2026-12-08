@@ -118,7 +118,9 @@ test("a received prompt without a continuation relation stays a separate turn", 
   const unrelated = rows.map((entry) => (entry.id === "report" ? { ...entry, steer: undefined } : entry));
   const folded = turnView(unrelated, new Set());
   expect(folded).toContainEqual(expect.objectContaining({ id: "report" }));
-  expect(folded).toContainEqual(expect.objectContaining({ id: "progress" }));
+  expect(folded).toContainEqual(expect.objectContaining({ id: `${WORKED}-prompt`, foldOpen: false }));
+  const opened = turnView(unrelated, new Set([`${WORKED}-prompt`]));
+  expect(opened).toContainEqual(expect.objectContaining({ id: "progress" }));
 });
 
 test("the completed disclosure state is keyed by the turn prompt, so a later snapshot reopens it", () => {

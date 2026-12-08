@@ -85,21 +85,13 @@
    the room to the pane's foot over the composer, and a click elsewhere hides it. */
 @media (prefers-reduced-motion: no-preference) {
   .acpmux-session-info[data-placement="overlay"][data-over-chat][data-foot-moves] {
-    transition-property: opacity, translate, scale, max-height;
-    transition-duration:
-      var(--ui-enter-opacity-duration),
-      var(--ui-enter-duration),
-      var(--ui-enter-duration),
-      var(--ui-enter-duration);
-    transition-timing-function: var(--ui-enter-ease), var(--ui-enter-ease), var(--ui-enter-ease), var(--ui-enter-ease);
+    transition-property: opacity, translate, max-height;
+    transition-duration: var(--ui-enter-opacity-duration), var(--ui-enter-duration), var(--ui-enter-duration);
+    transition-timing-function: var(--ui-enter-ease), var(--ui-enter-ease), var(--ui-enter-ease);
   }
   .acpmux-session-info[data-placement="overlay"][data-over-chat][data-foot-moves][data-presence="leaving"] {
-    transition-duration:
-      var(--ui-exit-opacity-duration),
-      var(--ui-exit-duration),
-      var(--ui-exit-duration),
-      var(--ui-exit-duration);
-    transition-timing-function: var(--ui-exit-ease), var(--ui-exit-ease), var(--ui-exit-ease), var(--ui-exit-ease);
+    transition-duration: var(--ui-exit-opacity-duration), var(--ui-exit-duration), var(--ui-exit-duration);
+    transition-timing-function: var(--ui-exit-ease), var(--ui-exit-ease), var(--ui-exit-ease);
   }
 }
 /* Pushing: the card floats at the pane's right, under the header, and the chat keeps the pane's whole
@@ -258,20 +250,19 @@
    Motion keeps the fade alone, with the chat laid out once. Its width
    (--acpmux-session-info-width, SessionInfo.tsx) is capped as max-width caps it. */
 /* Session Info enter and exit motion across every placement and screen size:
-   - GPU-composited properties only (opacity, translate, scale) via interruptible CSS transitions
-     so rapid toggles reverse cleanly from the live interpolated frame.
+   - Pure GPU-composited fade + slide (`opacity`, `translate`, never `scale`) via interruptible CSS
+     transitions so rapid toggles reverse cleanly from the live interpolated frame.
    - Asymmetric timing on the shared motion scale: strong ease-out quint (0.23, 1, 0.32, 1) on
-     entry (standard 180ms travel/scale, micro 120ms opacity so content becomes legible right away)
-     and a faster, quieter exit (micro 120ms travel/scale, quick 80ms opacity) on the drawer curve
+     entry (standard 180ms slide, micro 120ms opacity so content becomes legible right away) and a
+     faster, quieter exit (micro 120ms slide, quick 80ms opacity) on the drawer curve
      (0.32, 0.72, 0, 1).
-   - Origin-aware by screen size:
+   - Placement-aware slide distance:
      * push (medium): slides in from past the right edge in lockstep with --acpmux-session-info-shift.
-     * float (wide right gutter): glides in horizontally from the right edge (16px in, 12px out).
-     * over-chat overlay & narrow/short popover: springs from its top-right toggle anchor
-       (transform-origin: top right, -6px Y, scale 0.96 -> 1 on enter; -4px Y, scale 0.97 on exit).
-     * inline (band atop transcript): settles down from under the header (below).
-   - Every settled `shown` state rests at opacity 1, translate none, scale none, so resizing across
-     breakpoints or switching placement while open starts zero transitions. */
+     * overlay (wide right gutter, over-chat overlay, narrow/short popover): slides in cleanly from
+       the right edge (16px in, 12px out).
+     * inline (band atop transcript): slides down from under the header (-8px in, -6px out).
+   - Every settled `shown` state rests at opacity 1, translate none, so resizing across breakpoints
+     or switching placement while open starts zero transitions. */
 .acpmux-session-info[data-presence] {
   --ui-enter-duration: var(--agent-motion-move, 180ms);
   --ui-exit-duration: var(--agent-motion-in, 120ms);
@@ -279,24 +270,16 @@
   --ui-exit-opacity-duration: var(--agent-motion-out, 80ms);
   --ui-enter-ease: cubic-bezier(0.23, 1, 0.32, 1);
   --ui-exit-ease: cubic-bezier(0.32, 0.72, 0, 1);
-  --acpmux-session-info-enter-scale: none;
-  --acpmux-session-info-exit-scale: none;
-  transition-property: opacity, translate, scale;
-  transition-duration: var(--ui-enter-opacity-duration), var(--ui-enter-duration), var(--ui-enter-duration);
-  transition-timing-function: var(--ui-enter-ease), var(--ui-enter-ease), var(--ui-enter-ease);
+  transition-property: opacity, translate;
+  transition-duration: var(--ui-enter-opacity-duration), var(--ui-enter-duration);
+  transition-timing-function: var(--ui-enter-ease), var(--ui-enter-ease);
 }
 .acpmux-session-info[data-presence="leaving"] {
-  transition-duration: var(--ui-exit-opacity-duration), var(--ui-exit-duration), var(--ui-exit-duration);
-  transition-timing-function: var(--ui-exit-ease), var(--ui-exit-ease), var(--ui-exit-ease);
+  transition-duration: var(--ui-exit-opacity-duration), var(--ui-exit-duration);
+  transition-timing-function: var(--ui-exit-ease), var(--ui-exit-ease);
 }
 .acpmux-session-info:is([data-presence="from"], [data-presence="leaving"]) {
   will-change: transform, opacity;
-}
-.acpmux-session-info[data-presence="from"] {
-  scale: var(--acpmux-session-info-enter-scale);
-}
-.acpmux-session-info[data-presence="leaving"] {
-  scale: var(--acpmux-session-info-exit-scale);
 }
 .acpmux-session-info[data-placement="push"] {
   /* It slides in from past the pane's right edge, its own width and inset, and back out,
@@ -304,31 +287,16 @@
   --ui-enter-distance: calc(100% + var(--acpmux-session-info-inset));
 }
 .acpmux-session-info[data-placement="overlay"] {
-  transform-origin: top right;
   --ui-enter-distance: 16px;
 }
 .acpmux-session-info[data-placement="overlay"][data-presence="leaving"] {
   --ui-enter-distance: 12px;
-}
-/* Over the chat (narrow/medium overlay above the composer or short/narrow popover): anchored to
-   the top-right header toggle so it opens out of its trigger with subtle scale and Y travel. */
-.acpmux-session-info[data-placement="overlay"]:is([data-over-chat], [data-popover]) {
-  transform-origin: top right;
-  --ui-enter-x: 0;
-  --ui-enter-y: -6px;
-  --acpmux-session-info-enter-scale: 0.96;
-  --acpmux-session-info-exit-scale: 0.97;
-}
-.acpmux-session-info[data-placement="overlay"]:is([data-over-chat], [data-popover])[data-presence="leaving"] {
-  --ui-enter-y: -4px;
 }
 @media (prefers-reduced-motion: reduce) {
   .acpmux-session-info[data-placement][data-presence] {
     --ui-enter-distance: 0px;
     --ui-enter-x: 0;
     --ui-enter-y: 0;
-    --acpmux-session-info-enter-scale: none;
-    --acpmux-session-info-exit-scale: none;
   }
 }
 :root:is([data-cmux-motion="reduced"], [data-agent-motion="reduced"], [data-agent-move="instant"])
@@ -336,8 +304,6 @@
   --ui-enter-distance: 0px;
   --ui-enter-x: 0;
   --ui-enter-y: 0;
-  --acpmux-session-info-enter-scale: none;
-  --acpmux-session-info-exit-scale: none;
 }
 .acpmux-session-info[data-resizing] {
   user-select: none;
@@ -1937,14 +1903,11 @@ ul > li.acpmux-session-info-rows-rest {
   max-width: none;
   max-height: min(40%, 320px);
   margin: var(--grid-gap, 8px) var(--cv-inset-end, var(--cv-inset)) 0 var(--cv-inset);
-  transform-origin: top center;
   --ui-enter-x: 0;
-  --ui-enter-y: -6px;
-  --acpmux-session-info-enter-scale: 0.985;
-  --acpmux-session-info-exit-scale: 0.99;
+  --ui-enter-y: -8px;
 }
 .acpmux-session-info[data-placement="inline"][data-presence="leaving"] {
-  --ui-enter-y: -4px;
+  --ui-enter-y: -6px;
 }
 .acpmux-session-info[data-placement="inline"] .acpmux-session-info__resize {
   display: none;

@@ -396,6 +396,14 @@ fn read_seek_window_reader<R: Read>(
                     if let Some(last) = turns.last_mut()
                         && !text.is_empty()
                     {
+                        let stop = msg.get("stopReason").and_then(Value::as_str);
+                        let commentary = stop == Some("toolUse");
+                        last.turn.texts.push(crate::adopt_replay::PastText {
+                            text: text.clone(),
+                            at,
+                            after_tools: last.turn.tools.len(),
+                            commentary,
+                        });
                         if !last.turn.answer.is_empty() {
                             last.turn.answer.push('\n');
                         }

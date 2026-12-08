@@ -287,19 +287,18 @@ test("closing sets data-ending-style so host glass withdraws immediately, and re
   expect(panel()?.hasAttribute("data-ending-style")).toBe(false);
 });
 
-test("every screen-size placement animates entry with GPU-only properties and respects reduced motion", () => {
+test("every screen-size placement animates entry with fade and slide only (no scale) and respects reduced motion", () => {
   const css = readFileSync(
     path.resolve(import.meta.dir, "../src/agent-session/acpmux/session-info/sessionInfo.css"),
     "utf8",
   );
   // None of the placements may suppress entry with `transition-property: none`.
   expect(css).not.toMatch(/data-placement="(overlay|inline)"\]:is\(\[data-presence="from"/);
-  expect(css).toContain("transition-property: opacity, translate, scale;");
-  expect(css).toContain(".acpmux-session-info[data-placement=\"overlay\"]:is([data-over-chat], [data-popover])");
-  expect(css).toContain("--acpmux-session-info-enter-scale: 0.96;");
-  expect(css).toContain("--acpmux-session-info-exit-scale: 0.97;");
-  expect(css).toContain("transform-origin: top right;");
-  expect(css).toContain("transform-origin: top center;");
+  expect(css).toContain("transition-property: opacity, translate;");
+  expect(css).not.toContain("--acpmux-session-info-enter-scale");
+  expect(css).not.toContain("--acpmux-session-info-exit-scale");
+  expect(css).toContain("--ui-enter-distance: 16px;");
+  expect(css).toContain("--ui-enter-y: -8px;");
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");
 });
 

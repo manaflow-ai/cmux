@@ -54,8 +54,8 @@ use sources::{NativeSourceSpec, resolve_native_sources};
 /// The `initialize` feature advertised by daemons that serve `_acpmux/prompt_index`.
 pub const FEATURE: &str = "promptIndexEndpoint";
 
-/// Cache schema version; bumped to 3 for multi-file Codex chains + `.jsonl.zst` + Pi support.
-const CACHE_SCHEMA: u32 = 3;
+/// Cache schema version; bumped to 4 for Codex dual-emission dedup + auto-resume filtering.
+const CACHE_SCHEMA: u32 = 4;
 const CACHE_FILENAME: &str = "native-prompt-index.v1.json";
 
 /// Cap concurrent full-index builds daemon-wide.
@@ -428,6 +428,33 @@ pub(super) fn find_native_seed_before(hub: &Hub, session_id: &str) -> Option<u64
     found
 }
 
+/// Strips acpmux's agent-attribution wrapper (`From another agent (...), not the person:\n`) so
+/// native Codex rollout text matches `events-index` prompt text even when wrapped.
+fn strip_agent_wrapper(text: &str) -> &str {
+    let trimmed = text.trim();
+    if let Some(rest) = trimmed.strip_prefix("From another agent (")
+        && let Some(colon) = rest.find(":\n").or_else(|| rest.find(": "))
+        && rest[..colon].contains("not the ")
+    {
+        return rest[colon + 2..].trim();
+    }
+    trimmed
+}
+
+fn codex_text_matches(native_text: &str, event_text: &str) -> bool {
+    let a = strip_agent_wrapper(native_text);
+    let b = strip_agent_wrapper(event_text);
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    // Wrapped native text may be truncated earlier at 240 chars than unwrapped event text.
+    let min_len = a.len().min(b.len());
+    min_len >= 48 && (a.starts_with(b) || b.starts_with(a))
+}
+
 /// Finds how many leading Codex native rollout entries are strictly older than the oldest prompt
 /// already persisted in `events-index`, preventing duplicates while preserving turns past the
 /// 200-turn / 64 MiB adoption cap.
@@ -436,7 +463,7 @@ fn codex_native_cutoff(
     first_event_at: u64,
     first_event_text: &str,
 ) -> usize {
-    let want = first_event_text.trim();
+    let want = strip_agent_wrapper(first_event_text);
     let first_sec = first_event_at / 1000;
     // 1. Exact text + close timestamp match (search newest -> oldest to land on the replay boundary).
     if !want.is_empty() {
@@ -444,7 +471,7 @@ fn codex_native_cutoff(
             for (idx, entry) in native.iter().enumerate().rev() {
                 if entry.at > 0
                     && (entry.at / 1000).abs_diff(first_sec) <= 5
-                    && entry.text.trim() == want
+                    && codex_text_matches(&entry.text, want)
                 {
                     return idx;
                 }
@@ -452,7 +479,7 @@ fn codex_native_cutoff(
         }
         // 2. Exact text match regardless of timestamp (handles missing/clock-skewed timestamps).
         for (idx, entry) in native.iter().enumerate().rev() {
-            if entry.text.trim() == want {
+            if codex_text_matches(&entry.text, want) {
                 return idx;
             }
         }
@@ -549,8 +576,11 @@ fn build_prompt_index(
             cache_dirty = true;
         }
 
-        let slice_len = match (outcome.family, outcome.depth, first_event) {
-            (TranscriptFamily::Codex, 0, Some((ev_at, ev_text))) => {
+        // Apply Codex cutoff deduplication across EVERY depth in the rollout chain (not just
+        // depth 0): ancestor/compaction rollouts (`depth >= 1`) can also overlap adopted
+        // `events-index` records and must never re-emit prompts already present in `events-index`.
+        let slice_len = match (outcome.family, first_event) {
+            (TranscriptFamily::Codex, Some((ev_at, ev_text))) => {
                 codex_native_cutoff(&outcome.entries, ev_at, ev_text)
             }
             _ => outcome.entries.len(),

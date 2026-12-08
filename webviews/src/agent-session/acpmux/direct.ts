@@ -10990,8 +10990,14 @@ export class AcpmuxDirectClient {
         // A prompt that ended the turn it went into continues that turn. Another prompt opening a turn
         // first means it never ran.
         const steer = msg.steer === true ? "waiting" : undefined;
-        const continues = promptId !== undefined && this.continuations.has(promptId);
-        if (continues) this.continueTurn(promptId!);
+        const continuesSteer = promptId !== undefined && this.continuations.has(promptId);
+        // Automatic retry continuations (`P~resume-n` / `auto_resume`) and cache-compaction prompts
+        // belong to the same logical user turn so retries fold under one collapse rather than
+        // splitting one user prompt into multiple turns and stacked edit cards.
+        const continuesBookkeeping =
+          !received && msg.steer !== true && (isRetryContinuation(msg) || isCacheCompaction(msg));
+        const continues = continuesSteer || continuesBookkeeping;
+        if (continuesSteer) this.continueTurn(promptId!);
         else if (this.awaiting !== undefined && msg.steer !== true) this.dropContinuation(this.awaiting);
         const durableRowId =
           keptSteer !== undefined
@@ -11305,6 +11311,7 @@ export class AcpmuxDirectClient {
             // through it (acpmux forks only through a logged record, `fork_through.rs`).
             ...(event.seq >= 1 ? { seq: event.seq } : {}),
             ...(turnId ? { turnId } : {}),
+            ...(typeof msg.promptId === "string" && msg.promptId ? { promptId: msg.promptId } : {}),
             ...this.turnTotals(event.at, endedTurnStartedAt),
             ...(event.kind === "turn_result" && resultTokens ? { tokens: resultTokens } : {}),
             status,
@@ -18247,6 +18254,12 @@ export class AcpmuxDirectClient {
             // Skip harness/non-person steers; keep all turn-opening prompts and person steers.
             if (item?.steer === true && item?.others === true) continue;
             const promptId = typeof item?.promptId === "string" && item.promptId ? item.promptId : undefined;
+            const rawText = String(item?.text ?? "");
+            // Defensively drop hidden bookkeeping prompts (auto_resume retries, bg-done notices)
+            // even when talking to an older daemon that didn't filter them server-side.
+            if (promptId && (/~resume-\d+$/.test(promptId) || promptId.startsWith("bg-done-"))) continue;
+            if (rawText.trimStart().startsWith("Your previous turn was cut off by ") && rawText.includes("Check what already"))
+              continue;
             const rawNative = item?.native;
             const nativeFamily =
               rawNative?.family === "claude" || rawNative?.family === "codex" || rawNative?.family === "pi"

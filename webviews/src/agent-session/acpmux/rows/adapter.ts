@@ -109,7 +109,10 @@ export function adaptRow(
           ...userPrompt(body as UserBody, context.incoming),
           // A steer waits while its row is open (the translate contract keeps it open until read).
           ...(body.steer ? { steer: row.open ? ("waiting" as const) : ("landed" as const) } : {}),
-          ...(body.continues ? { continues: true } : {}),
+          ...(body.continues ||
+          (body.incoming?.kind === "hidden" && typeof body.promptId === "string" && /~resume-\d+$/.test(body.promptId))
+            ? { continues: true }
+            : {}),
           ...(body.steerPromptId ? { steerPromptId: body.steerPromptId } : {}),
           ...(body.promptId ? { promptId: body.promptId } : {}),
           ...(body.inlineParts?.length ? { inlineParts: body.inlineParts } : {}),

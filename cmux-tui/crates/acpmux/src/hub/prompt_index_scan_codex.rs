@@ -114,8 +114,19 @@ fn merge_codex_chunks(
         };
     }
 
-    let mut turns = Vec::new();
-    let mut items_before = Vec::new();
+    let mut turns: Vec<NativePromptEntry> = Vec::new();
+    let mut items_before: Vec<NativePromptEntry> = Vec::new();
+    let push_dedup = |dst: &mut Vec<NativePromptEntry>, entry: NativePromptEntry| {
+        // Codex versions that write both `event_msg/user_message` and an annotated
+        // `response_item` for the same turn would otherwise emit duplicate consecutive entries.
+        if let Some(prev) = dst.last()
+            && prev.text.trim() == entry.text.trim()
+            && (prev.at == 0 || entry.at == 0 || (prev.at / 1000).abs_diff(entry.at / 1000) <= 5)
+        {
+            return;
+        }
+        dst.push(entry);
+    };
     for chunk in chunks {
         let mut ev = chunk.events.into_iter().peekable();
         let mut it = chunk.items.into_iter().peekable();
@@ -130,14 +141,14 @@ fn merge_codex_chunks(
                             }
                         } else if e.offset <= i.offset {
                             if let Some(entry) = ev.next() {
-                                turns.push(entry);
+                                push_dedup(&mut turns, entry);
                             }
                         } else if let Some(entry) = it.next() {
-                            turns.push(entry);
+                            push_dedup(&mut turns, entry);
                         }
                     } else {
                         if let Some(entry) = ev.next() {
-                            turns.push(entry);
+                            push_dedup(&mut turns, entry);
                         }
                         if let Some(entry) = it.next() {
                             items_before.push(entry);
@@ -146,13 +157,13 @@ fn merge_codex_chunks(
                 }
                 (Some(_), None) => {
                     if let Some(entry) = ev.next() {
-                        turns.push(entry);
+                        push_dedup(&mut turns, entry);
                     }
                 }
                 (None, Some(_)) => {
                     if let Some(entry) = it.next() {
                         if first_annotated_offset.is_some_and(|cut| entry.offset >= cut) {
-                            turns.push(entry);
+                            push_dedup(&mut turns, entry);
                         } else {
                             items_before.push(entry);
                         }
@@ -415,7 +426,9 @@ fn process_codex_line(
                 None if content.has_image => "[image]".to_owned(),
                 None => return,
             };
-            if !CODEX_CONTEXT.iter().any(|prefix| text.starts_with(prefix)) {
+            if !CODEX_CONTEXT.iter().any(|prefix| text.starts_with(prefix))
+                && !crate::hub::paging::is_auto_resume_prompt_text(&text)
+            {
                 out.items.push(NativePromptEntry {
                     offset: line_start,
                     end: line_end,
@@ -436,7 +449,9 @@ fn process_codex_line(
                 .filter(|s| !s.is_empty())
                 .map(|s| s.chars().take(PROMPT_INDEX_TEXT_CHARS).collect::<String>())
                 .or_else(|| payload.images.0.then(|| "[image]".to_owned()));
-            if let Some(text) = text {
+            if let Some(text) = text
+                && !crate::hub::paging::is_auto_resume_prompt_text(&text)
+            {
                 out.events.push(NativePromptEntry {
                     offset: line_start,
                     end: line_end,
@@ -470,7 +485,7 @@ fn process_codex_line(
                 Some(kinds) => is_typed_codex_user(kinds),
                 None => !CODEX_CONTEXT.iter().any(|prefix| text.starts_with(prefix)),
             };
-            if accepted {
+            if accepted && !crate::hub::paging::is_auto_resume_prompt_text(&text) {
                 out.items.push(NativePromptEntry {
                     offset: line_start,
                     end: line_end,

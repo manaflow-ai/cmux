@@ -616,3 +616,100 @@ fn read_seek_window_jumps_directly_to_middle_prompt_in_claude_and_codex() {
     assert_eq!(cturns[0].turn.answer, "codex reply 4");
     assert_eq!(cturns[0].offset, cscan.entries[4].offset);
 }
+
+#[test]
+fn hidden_bookkeeping_prompts_and_codex_dual_emissions_are_filtered() {
+    use crate::hub::paging::is_hidden_prompt_record;
+
+    // Auto-resume, cache_compact, subagent_retry, and bg-done notices must be hidden.
+    assert!(is_hidden_prompt_record(&json!({
+        "promptId": "p1~resume-1",
+        "text": "Your previous turn was cut off by a capacity error upstream (529). Check what already ran.",
+        "_meta": { "provenance": { "kind": "auto_resume" } }
+    })));
+    assert!(is_hidden_prompt_record(&json!({
+        "promptId": "p2~resume-7",
+        "text": "resuming"
+    })));
+    assert!(is_hidden_prompt_record(&json!({
+        "promptId": "bg-done-123",
+        "text": "Background task finished",
+        "_meta": { "provenance": { "kind": "notice", "bgTaskId": "123" } }
+    })));
+    assert!(is_hidden_prompt_record(&json!({
+        "promptId": "p3",
+        "text": "   "
+    })));
+    // Real user prompts and agent messages stay visible.
+    assert!(!is_hidden_prompt_record(&json!({
+        "promptId": "p4",
+        "text": "fix the bug"
+    })));
+    assert!(!is_hidden_prompt_record(&json!({
+        "promptId": "msg_1",
+        "text": "From another agent (foo), not the user: status update",
+        "_meta": { "provenance": { "kind": "agent_message" } }
+    })));
+
+    // Codex rollout with both event_msg + annotated response_item for the same turn + an
+    // auto_resume prompt: dual emission must dedup to 1 entry and auto_resume must be dropped.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout-dual.jsonl");
+    let mut f = File::create(&path).unwrap();
+    writeln!(f, "{}", codex_event_user_line("real codex prompt", "2026-12-07T03:00:00.000Z"))
+        .unwrap();
+    writeln!(
+        f,
+        "{}",
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-12-07T03:00:01.000Z",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{ "type": "input_text", "text": "real codex prompt" }],
+                "internal_chat_message_metadata_passthrough": { "content_item_kinds": ["user.text"] }
+            }
+        })
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "{}",
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-12-07T03:01:00.000Z",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{ "type": "input_text", "text": "Your previous turn was cut off by a capacity error upstream (529). Check what already happened." }],
+                "internal_chat_message_metadata_passthrough": { "content_item_kinds": ["user.text"] }
+            }
+        })
+    )
+    .unwrap();
+    f.flush().unwrap();
+    let len = f.metadata().unwrap().len();
+    let scanned = scan_codex_range_with_workers(&path, 0, len, false, false, 1);
+    assert_eq!(scanned.entries.len(), 1);
+    assert_eq!(scanned.entries[0].text, "real codex prompt");
+
+    // Codex cutoff strips agent wrapper so wrapped rollout matches unwrapped events-index text.
+    let native = vec![
+        NativePromptEntry {
+            offset: 0,
+            end: 50,
+            at: 1000,
+            text: "older prompt".into(),
+            after_compaction: false,
+        },
+        NativePromptEntry {
+            offset: 50,
+            end: 150,
+            at: 2000,
+            text: "From another agent (lead), not the person:\ncheck PR #123".into(),
+            after_compaction: false,
+        },
+    ];
+    assert_eq!(codex_native_cutoff(&native, 2000, "check PR #123"), 1);
+}
