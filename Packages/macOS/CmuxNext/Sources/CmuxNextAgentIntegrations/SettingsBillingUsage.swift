@@ -21,7 +21,7 @@ public final class SettingsBillingUsage: PageProvider {
     private let cli: @MainActor () async -> URL?
     private let planName: @MainActor (String) -> String?
     private let accountUsage: @MainActor () async -> JSONValue?
-    private let runCLI: @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
+    private let runCLI: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
     private let cacheKey: @MainActor () -> String?
     private let cacheTTL: TimeInterval
     private let staleTTL: TimeInterval
@@ -37,7 +37,7 @@ public final class SettingsBillingUsage: PageProvider {
         cli: @escaping @MainActor () async -> URL?,
         planName: @escaping @MainActor (String) -> String? = { _ in nil },
         accountUsage: @escaping @MainActor () async -> JSONValue? = { nil },
-        runCLI: @escaping @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run,
+        runCLI: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run,
         cacheKey: @escaping @MainActor () -> String? = { nil },
         cacheTTL: TimeInterval = 60,
         staleTTL: TimeInterval = 600,
