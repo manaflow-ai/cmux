@@ -43,6 +43,10 @@ import Foundation
 ///   (it arranges and compares each), the nodes a list splice compared (`spliceInsertion`, `spliceRemoval`) and the
 ///   rows the scroll rule read (`viewport_rows`). One closed or new row must walk the rows that changed, at 60
 ///   workspaces as at 826 (WORKSPACE LIST 800).
+/// - `row_paints_ahead`: rows that painted in the window's layout pass (`SidebarRowView.layout`), ahead of Core
+///   Animation's display of the layers: every row a scroll or a change gave new content. A row that painted only in
+///   `updateLayer()` invalidated its part views after the window's display pass, and AppKit then displayed the window
+///   again and walked every layer of the app.
 /// - `viewport_rows`: rows the list's scroll rule read to keep what the user sees (`ListViewportChange` over the shown
 ///   and the new `SidebarLayout`): the rows in view and the rows that left or came beside them, never every listed
 ///   row (SIDEBAR ROW CHANGE stage 1). Counted in `rows_walked` too.
@@ -96,6 +100,8 @@ nonisolated enum SidebarPerfCounters {
         case stuckHeaderUpdates = "stuck_header_updates"
         /// Listed rows a structural stage read (model set, list splice compare, list viewport) to show a change.
         case rowsWalked = "rows_walked"
+        /// Rows painted in the window's layout pass, ahead of the layers' display (`SidebarRowView.layout`).
+        case rowPaintsAhead = "row_paints_ahead"
         /// Rows the list's scroll rule read (the anchor, the settle): the rows in view, at any list length.
         case viewportRows = "viewport_rows"
         /// Rows mapped from their stores, with or without a feed (`SidebarRowFeed.Make.rows`).
