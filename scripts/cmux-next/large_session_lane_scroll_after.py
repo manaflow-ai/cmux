@@ -20,11 +20,25 @@ Each flick is the lane's `measured` row (frames, dropped refreshes, main ms per 
 every counter of the sidebar that is not zero, the event times' medians by eighth of the travel, and the rows that are
 not workspace rows. The samples are `<arm out>/scroll-after/sample-<step>.txt`. The whole result is
 `<arm out>/scroll-after.json`.
+
+Does a scroll tick lay out more than the list? Every row, the stressed ones included, also says what was laid out in
+its window: `-[NSView layout]` calls and window layout passes (`debug.frames`: `view_layouts`, `window_layouts`, the
+passes by window role), the calls per scroll event and per pass, the calls by view class (`debug.layers`'
+`top_classes`, cleared before the row and read after it), and each frame as [interval ms, main ms, layout calls,
+window passes]. Three more scenarios run under the load once it is mature, after `stress_still`:
+
+  stress_events_no_move    one round of the flick's events sent at the list's top, upward: the same events through the
+                           same path, the list never moves. What the events cost when no row is realized.
+  stress_flick_sampled     one round of the flick with a `sample` of the app over it
+  stress_still_sampled     the load alone, no scroll event, with a `sample` of the app over it
+
+A view class laid out as often per second with no scroll event as under the flick is laid out by the load, not by the
+tick. A sampled row's times are not for comparison: `sample` stops the app once a millisecond.
 """
 
 from __future__ import annotations
 
-import importlib.util, json, os, subprocess, time
+import importlib.util, json, os, signal, subprocess, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -48,8 +62,54 @@ def brief(row: dict) -> dict:
                                           "frame_p95_ms", "main_ms_per_frame", "main_p95_ms", "stalls", "stall_ms", "error")}
 
 
+class Tap:
+    """`arm` as the scroll-frames lane's `measured` sees it, with the `debug.frames` stop reply kept: the reply holds
+    the layout counts of the window, which `measured`'s row drops. No call is added: the measured window is the lane's."""
+
+    def __init__(self, arm):
+        self.arm, self.frames = arm, {}
+
+    def __getattr__(self, name):
+        return getattr(self.arm, name)
+
+    def call(self, method, params=None, **more):
+        reply = self.arm.call(method, params, **more)
+        if method == "debug.frames" and (params or {}).get("action") == "stop":
+            self.frames = reply if isinstance(reply, dict) else {}
+        return reply
+
+
+def laid_out(row: dict, stats: dict, classes, pct) -> None:
+    """What was laid out in a measured row's window, from its `debug.frames` stop reply and the layout calls by view
+    class (pure). A count the app did not give stays None: never a zero."""
+    for key in ("view_layouts", "view_layouts_max", "window_layouts", "window_passes", "window_passes_no_slot"):
+        row[key] = stats.get(key)
+    views = [v for v in stats.get("view_layouts_per_frame") or [] if isinstance(v, (int, float))]
+    passes = [v for v in stats.get("window_layouts_per_frame") or [] if isinstance(v, (int, float))]
+    total, windows, events = stats.get("view_layouts"), stats.get("window_layouts"), row.get("events") or 0
+    seconds = (row.get("duration_ms") or 0) / 1000
+    if isinstance(total, (int, float)):
+        row["view_layouts_per_event"] = round(total / events, 2) if events else None
+        row["view_layouts_per_window_pass"] = round(total / windows, 2) if windows else None
+        row["view_layouts_per_s"] = round(total / seconds, 1) if seconds else None
+    if views:
+        row["view_layouts_per_frame_p50"], row["view_layouts_per_frame_p95"] = pct(views, .5), pct(views, .95)
+        row["frames_with_no_layout"] = sum(1 for v in views if not v)
+    if isinstance(classes, dict):
+        # Counted from just before the row to just after it: a little more than the frame probe's window (its own
+        # start and stop calls and the stall journal's read are inside), so the sum can pass `view_layouts`.
+        row["layout_classes"] = classes
+        row["layout_classes_per_s"] = {name: round(count / seconds, 1) for name, count in classes.items()} if seconds else None
+    else:
+        row["layout_classes"] = str(classes)[:200]
+    frames = row.get("per_frame") or []
+    row["frames_detail"] = [[f[0], f[1], views[i] if i < len(views) else None, passes[i] if i < len(passes) else None]
+                            for i, f in enumerate(frames)]
+
+
 def run(arm) -> dict:
     lane, pins = sibling("scroll_frames"), sibling("scroll_pins")
+    tap = Tap(arm)
     out: dict = {"steps": {}, "order": []}
     folder = os.path.join(arm.out, "scroll-after")
     os.makedirs(folder, exist_ok=True)
@@ -61,39 +121,60 @@ def run(arm) -> dict:
         out["order"].append(name)
         arm.say(f"scroll_after {name}: {json.dumps(brief(row))} by eighth {row.get('event_ms_p50_by_eighth')} "
                 f"counts {json.dumps(row.get('all_counts'))[:300]}")
+        arm.say(f"scroll_after {name}: laid out {row.get('view_layouts')} views in {row.get('window_layouts')} window passes "
+                f"({row.get('view_layouts_per_event')} an event, {row.get('view_layouts_per_s')} a second, most in a frame "
+                f"{row.get('view_layouts_max')}), by class {json.dumps(row.get('layout_classes'))[:400]}")
         with open(os.path.join(arm.out, "scroll-after.json"), "w") as handle:  # each step as it ends: a run cut short keeps them
             json.dump(out, handle, indent=1)
         return row
 
-    def flick_step(name, sample=False):
-        lane.to_top(arm)
-        before = pins.others(arm)
-        sampler = None
+    def measure(name, body, points=None, sample=False):
+        """One row of the lane's `measured` over `body(times, delivered)`, with what was laid out in its window.
+        `sample`: a `sample` of the app over the body alone (it is interrupted as the body ends, and writes its report
+        then). Returns the row and the body's event times."""
+        sampler, path = None, os.path.join(folder, f"sample-{name}.txt")
         if sample and pid:
-            path = os.path.join(folder, f"sample-{name}.txt")
-            sampler = subprocess.Popen(["/usr/bin/sample", str(pid), "22", "1", "-mayDie", "-file", path],
+            sampler = subprocess.Popen(["/usr/bin/sample", str(pid), "120", "1", "-mayDie", "-file", path],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(1.0)  # sample attaches
         kept: list = []
 
-        def body(times, delivered):
+        def wrapped(times, delivered):
             try:
-                lane.flick(times, delivered, arm, rounds=1)
+                body(times, delivered)
             finally:
                 kept.extend(times)
-        row = lane.measured(arm, name, body, 2 * lane.FLICK[0] * lane.FLICK[1])
+                if sampler is not None and sampler.poll() is None:
+                    sampler.send_signal(signal.SIGINT)  # the sampler this lane started: the body's end is the sample's
+        tap.frames = {}
+        cleared = arm.call("debug.layers", {"reset_layout_passes": True})
+        row = lane.measured(tap, name, wrapped, points)
+        if cleared.get("error"):
+            classes = cleared["error"]
+        else:
+            passes = (arm.call("debug.layers") or {}).get("layout_passes") or {}
+            classes = {str(c.get("view_class")): int(lane.number(c.get("passes")) or 0)
+                       for c in passes.get("top_classes") or [] if isinstance(c, dict)}
+        laid_out(row, tap.frames, classes, lane.pct)
+        if sampler is not None:
+            try:
+                sampler.wait(timeout=180)  # it writes its report: nothing else is measured meanwhile
+            except subprocess.TimeoutExpired:
+                sampler.terminate()  # the sampler this lane started
+            row["sample"] = f"scroll-after/sample-{name}.txt" if os.path.exists(path) else "no file"
+        return row, kept
+
+    def flick_step(name, sample=False):
+        lane.to_top(arm)
+        before = pins.others(arm)
+        row, kept = measure(name, lambda times, delivered: lane.flick(times, delivered, arm, rounds=1),
+                            2 * lane.FLICK[0] * lane.FLICK[1], sample)
         everything = arm.call("debug.sidebar_perf", {"reset": False}) or {}
         row["all_counts"] = {k: v for k, v in everything.items() if isinstance(v, (int, float)) and not isinstance(v, bool) and v}
         half = len(kept) // 2
         row["event_ms_p50_by_eighth"] = by_eighth(kept, lane.pct)
         row["down_event_ms_p50"], row["up_event_ms_p50"] = lane.pct(kept[:half], .5), lane.pct(kept[half:], .5)
         row["list_before"] = before
-        if sampler is not None:
-            try:
-                sampler.wait(timeout=120)
-            except subprocess.TimeoutExpired:
-                sampler.terminate()  # the sampler this lane started
-            row["sample"] = f"scroll-after/sample-{name}.txt" if os.path.exists(os.path.join(folder, f"sample-{name}.txt")) else "no file"
         return keep(name, row)
 
     def pin(refs) -> list:
@@ -116,16 +197,30 @@ def run(arm) -> dict:
     flick_step("fresh")
 
     if arm.report["agents"].get("chats"):
-        load = lane.Load(arm, 300)
+        # The lane's load runs 300 s; this one has three more scenarios in it. Each row says whether the turns still ran.
+        load = lane.Load(arm, 480)
         try:
             time.sleep(4)  # the first turns have started
+
+            def stressed(name, body, sample=False):
+                lane.to_top(arm)
+                row, _ = measure(name, body, sample=sample)
+                row["turns_still_running"] = load.driver.poll() is None if load.driver else None
+                return keep(name, row)
+
+            def no_move(times, delivered):  # at the top, upward: the scroll view clamps, the list stays
+                lane.gesture(arm, 2 * lane.FLICK[0], lane.FLICK[1], times, delivered)
+
             for name, body in (("stress_wheel_fling", lane.wheel_fling), ("stress_wheel_fling_pointer", lane.wheel_fling_pointer),
                                ("stress_flick", lane.flick), ("stress_slow", lane.slow), ("stress_burst", lane.burst),
                                ("stress_still", lane.still)):
-                lane.to_top(arm)
-                row = lane.measured(arm, name, lambda times, delivered, body=body: body(times, delivered, arm))
-                row["turns_still_running"] = load.driver.poll() is None if load.driver else None
-                keep(name, row)
+                stressed(name, lambda times, delivered, body=body: body(times, delivered, arm))
+            still = [stressed("stress_events_no_move", no_move)]
+            stressed("stress_flick_sampled", lambda times, delivered: lane.flick(times, delivered, arm, rounds=1), sample=True)
+            still.append(stressed("stress_still_sampled", lambda times, delivered: lane.still(times, delivered, arm), sample=True))
+            for row in still:  # the list staying still is what these two are for, not a failure of them
+                if str(row.get("error") or "").startswith("the list's clip view never moved"):
+                    row["note"] = row.pop("error")
 
             def again():
                 lane.to_top(arm)
@@ -147,7 +242,7 @@ def run(arm) -> dict:
     else:
         time.sleep(1)
         lane.to_top(arm)
-        keep("collapsed_flick", lane.measured(arm, "collapsed_flick", lambda times, delivered: lane.flick(times, delivered, arm, rounds=1)))
+        keep("collapsed_flick", measure("collapsed_flick", lambda times, delivered: lane.flick(times, delivered, arm, rounds=1))[0])
         arm.act("workspaceGroup.expandAll", focus=True)
         time.sleep(1)
     flick_step("after_fold")
