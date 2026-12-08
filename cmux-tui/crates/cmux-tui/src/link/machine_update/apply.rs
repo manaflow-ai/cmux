@@ -966,8 +966,7 @@ fn socket() -> Option<PathBuf> {
 }
 
 fn alive(pid: i32) -> bool {
-    // SAFETY: signal 0 only checks that the process exists.
-    unsafe { libc::kill(pid, 0) == 0 }
+    cmux_process::pid::running(pid)
 }
 
 fn wait(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
