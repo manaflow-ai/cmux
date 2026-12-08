@@ -241,6 +241,13 @@ public struct WindowRegistry: Equatable, Sendable {
         recency.insert(id, at: 0)
     }
 
+    /// The windows `shown` (front first, as the window server stacks them) take the front places in that order; the
+    /// others (in the Dock, closed) keep their order behind them.
+    public mutating func restack(_ shown: [String]) {
+        let known = shown.filter { window($0) != nil }
+        recency = known + recency.filter { !known.contains($0) }
+    }
+
     /// Window `id` was ordered in behind the app's other windows.
     public mutating func moveToBack(_ id: String) { if window(id) != nil { recency.removeAll { $0 == id }; recency.append(id) } }
 
