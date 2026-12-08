@@ -31,7 +31,7 @@
         },
         {
           "type": "reply_matches",
-          "re": "(?i)background|first frame|makeKeyAndOrderFront|RestartFlashTests"
+          "re": "(?i)background|first[- ]frame|makeKeyAndOrderFront|RestartFlashTests"
         },
         {
           "type": "max_words",

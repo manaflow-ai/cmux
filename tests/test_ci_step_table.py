@@ -832,6 +832,15 @@ PIPELINE_LABEL_GUARD = '!(github.event_name == \'pull_request\' && github.event.
 # cmux#72470: a pull request never builds the iPhone app. The ios job and its macOS leg
 # ios-macos lead with this, so a push or a dispatch alone reaches the rest of their condition.
 PIPELINE_NO_PULL_REQUEST = "github.event_name != 'pull_request'"
+# #76204: the overflow switch (vars.CI_OVERFLOW_LINUX) reaches the pipeline's Linux jobs. linux's environment holds
+# secrets on a push, so it overflows on a pull request only; web-browser's holds none, so it overflows on every event
+# (tests/test_ci_overflow_holds_no_secret.py). A fork pull request and a fork's own run stay on GitHub's runners.
+PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
+                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
+                          "'ubuntu-24.04' || ")
+PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
+                          + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+PIPELINE_WEB_BROWSER_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios", "ios-macos")
 # The linux job's heavy-at-land switch (CI_PR_LINUX_AT_LAND=1): a ready-to-land head runs it only on the event that
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
@@ -2356,8 +2365,6 @@ class PipelineTest(unittest.TestCase):
         on = wf.get("on", wf.get(True))
         self.assertEqual(on["workflow_call"]["inputs"]["jobs"]["default"], "")
         table_jobs = set(ci_steps.load().jobs) - {"advisory", "verdict"}
-        # The ios job takes a controller grant (IosJobTest), so the pipeline has no picker job of its own.
-        pickers: dict[str, str] = {}
         # A job that runs some of a table job's steps on a machine of its own (`--only`), beside that job: the kit's
         # macOS swift test beside the ios job's simulator leg (IosJobTest).
         splits = {"ios-macos": ("ios", ["ios-kit-macos"])}
@@ -2368,16 +2375,6 @@ class PipelineTest(unittest.TestCase):
                 continue  # MacFallbackTest: it runs on a linux step's request, not on the router's
             if name in ("ios-fast-runner", "ios-fast"):
                 continue  # tests/test_ci_ios_fast_verdict.py: the additive fast iOS verdict plans from the diff itself
-            if name in pickers:
-                with self.subTest(picker=name):
-                    routed = f"inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{pickers[name]}')"
-                    # The picker runs exactly when its job does: never on a pull request, the land tier otherwise.
-                    self.assertEqual(job["if"], f"${{{{ {PIPELINE_NO_PULL_REQUEST} && ({routed}) && "
-                                                f"{PIPELINE_HEAVY_LAND_TIER} && {PIPELINE_LABEL_GUARD} }}}}")
-                    self.assertEqual(job["if"], wf["jobs"][pickers[name]]["if"])
-                    self.assertFalse([s for s in job["steps"] if "ci/run" in s.get("run", "")])
-                    self.assertIn(name, wf["jobs"][pickers[name]]["needs"])
-                continue
             if name in splits:
                 table_job, only = splits[name]
                 with self.subTest(split=name):
@@ -2410,9 +2407,10 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(job["steps"][0]["with"]["fetch-depth"], 2)
                 self.assertIs(job["steps"][0]["with"]["persist-credentials"], False)
                 # The mac and ios jobs run on a Mac (MacJobTest and IosJobTest hold their labels); every other
-                # job on linux's.
+                # job on linux's, except web-browser's overflow (test_the_pipeline_job_runs_on_the_persistent_pool).
                 if name not in ("mac", "ios"):
-                    self.assertEqual(job["runs-on"], wf["jobs"]["linux"]["runs-on"])
+                    self.assertEqual(job["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON if name == "web-browser"
+                                     else PIPELINE_LINUX_RUNS_ON)
                 steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere]
                 shared = [s for s in steps if not s.alone]
                 need = (ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT
@@ -2862,11 +2860,8 @@ class PipelineTest(unittest.TestCase):
 
     def test_the_pipeline_job_runs_on_the_persistent_pool(self) -> None:
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
-        self.assertEqual(
-            wf["jobs"]["linux"]["runs-on"],
-            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
-            "'cmux-linux' }}")
+        self.assertEqual(wf["jobs"]["linux"]["runs-on"], PIPELINE_LINUX_RUNS_ON)
+        self.assertEqual(wf["jobs"]["web-browser"]["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON)
 
     def test_the_shim_step_runs_every_cpp_script(self) -> None:
         run = ci_steps.load().steps["shim-cpp"].run
@@ -3042,7 +3037,7 @@ class MacJobTest(unittest.TestCase):
 
     def test_cmux_next_keeps_them_only_off_the_pull_request(self) -> None:
         jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
-        for name in ("fast-tier", "fast-tier-fleet", "fast-tier-rerun-placement"):
+        for name in ("fast-tier", "fast-tier-fleet"):
             with self.subTest(job=name):
                 self.assertNotIn("github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next'",
                                  jobs[name]["if"])
@@ -3519,14 +3514,13 @@ class IosJobTest(unittest.TestCase):
             "fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"cmux-size-6c\",\"cmux-mem-16g\"]', github.run_id, github.run_attempt)) }}")
         # The fast verdict still has its picker (tests/test_ci_ios_fast_verdict.py).
         self.assertIn("needs.ios-fast-runner.outputs.runs_on", jobs["ios-fast"]["runs-on"])
-        for picker in ("ios-fast-runner",):
-            steps = jobs[picker]["steps"]
-            pick = next(s for s in steps if s.get("id") == "pool")
-            self.assertIn('--lane pipeline', pick["run"])
-            self.assertIn('--order "$POOL_ORDER"', pick["run"])
-            self.assertEqual(pick["env"]["POOL_ORDER"], "${{ vars.CI_PR_POOL_ORDER }}")
-            sparse = steps[0]["with"]["sparse-checkout"].splitlines()
-            self.assertTrue("scripts/ci/xcode-pins.txt" in sparse or "scripts/ci/" in sparse, picker)
+        steps = jobs["ios-fast-runner"]["steps"]
+        pick = next(s for s in steps if s.get("id") == "pool")
+        self.assertIn('--lane pipeline', pick["run"])
+        self.assertIn('--order "$POOL_ORDER"', pick["run"])
+        self.assertEqual(pick["env"]["POOL_ORDER"], "${{ vars.CI_PR_POOL_ORDER }}")
+        sparse = steps[0]["with"]["sparse-checkout"].splitlines()
+        self.assertTrue("scripts/ci/xcode-pins.txt" in sparse or "scripts/ci/" in sparse)
         names = [s.get("name") for s in jobs["ios"]["steps"]]
         # owned_pool_rescue.py reads "Select Xcode"; it comes before the steps that need Xcode.
         self.assertLess(names.index("Select Xcode"), names.index("Run the routed ios steps (ci/steps.toml)"))

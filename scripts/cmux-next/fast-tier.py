@@ -142,12 +142,12 @@ def cargo_scope(root, entries, changed):
 
 
 def script_scope(entries, changed):
-    """{name: why} for the script entries CHANGED reaches: the script's own folder or what it reads."""
-    import importlib  # noqa: PLC0415
-    reads_outside = importlib.import_module("fast_tier_cargo_route").SCRIPT_INPUTS
+    """{name: why} for the script entries CHANGED reaches, using the same inputs as CI's job router."""
+    import fast_tier_cargo_route  # noqa: PLC0415 - scripts/ci
+
     touched = {}
     for entry in entries:
-        reads = (entry["path"].rsplit("/", 1)[0] + "/", *reads_outside)
+        reads = fast_tier_cargo_route.script_inputs(entry["path"])
         hit = next((path for path in changed if any(_under(path, read) for read in reads)), None)
         if hit:
             touched[entry["name"]] = f"{hit} is read by {entry['path']}"

@@ -741,7 +741,12 @@ class WorkflowTest(unittest.TestCase):
                 self.assertRegex(step["if"], r"steps\.(pool\.outputs\.persistent|marker\.outputs\.path)")
         self.assertIn("--lane pipeline", pick["run"])
         self.assertIn("--device-family iphone", pick["run"])
-        self.assertEqual(runner["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}")
+        self.assertEqual(
+            runner["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
+            "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
+            "'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
+        )
 
     def test_the_fast_verdict_alone_can_name_its_hosted_mac(self) -> None:
         # vars.CI_IOS_FAST_RUNNER (unset: off) sends only the fast verdict to a larger hosted Mac; the fork and

@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 
 /// The omnibar, drawn by `OmnibarStyle`: a gray
@@ -24,6 +25,7 @@ public final class AddressBarView: NSView {
     /// The page-info button, for anchoring the bubble.
     public var pageInfoAnchor: NSView { chip }
 
+    var displayRegistration: CancellableTracking? // ``followDisplay()``'s armed tracking, cancelled by the next one
     public var suggestionEngine: OmniboxSuggestionEngine {
         didSet {
             controller.send(.searchEngineChanged)

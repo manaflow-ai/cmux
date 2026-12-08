@@ -39,6 +39,15 @@
 //! its own, about 340 pages of the write-ahead log for one put, and a stream
 //! that follows one tab got each put of the window ([`DocumentSubjects`]).
 //!
+//! # What a put refuses
+//!
+//! A record past [`MAX_RECORD_BYTES`] (1 MiB, about 23,000 workspaces in one
+//! window) is refused whole and nothing is written: `operation.failed` with
+//! `details.extra.reason_code` `record_too_large` and the record's `bytes`
+//! and the `limit`, and a line on the daemon's log. The refusal is not
+//! retryable: the app keeps the record it refused and does not put it again
+//! until it changes (`WindowRecordMirror`).
+//!
 //! Rows of an older daemon stay readable: a retry of a put it committed has
 //! the old fingerprint (the whole record) and a whole snapshot as its stored
 //! result, and gets that result ([`legacy_put_fingerprint`]).
@@ -182,10 +191,16 @@ impl Mux {
                 );
                 anyhow::ensure!(record.is_object(), "bad request: record must be an object");
                 let json = serde_json::to_string(record)?;
-                anyhow::ensure!(
-                    json.len() <= MAX_RECORD_BYTES,
-                    "bad request: record exceeds {MAX_RECORD_BYTES} bytes"
-                );
+                if json.len() > MAX_RECORD_BYTES {
+                    // Loud: the stored record stays as it was until the
+                    // window's record fits again.
+                    eprintln!(
+                        "cmux-tui: {operation} refused: the record of window {window_id} has {} \
+                         bytes; the limit is {MAX_RECORD_BYTES}",
+                        json.len()
+                    );
+                    return Err(anyhow::Error::new(store::record_too_large(operation, json.len())));
+                }
                 Some(json)
             }
             WindowRecordChange::Delete => None,

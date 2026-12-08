@@ -3,14 +3,13 @@
 
 Leo, 2026-11-29: "minimal wall time + minimal resource usage + maximum signal for ci". With `ready-to-land` on a PR
 into feat-cmux-next, every later push (update-branch, a base merge, a mid-lane fix) ran linux, web-browser,
-ios and mac again. CI_PR_LINUX_AT_LAND=1 already made linux run only on the `labeled` event that adds the
+ios-runner, ios and mac again. CI_PR_LINUX_AT_LAND=1 already made linux run only on the `labeled` event that adds the
 label; CI_PR_FULL_AT_LAND=1 does it for the whole heavy set. Unset, nothing changes. Land-judge pulses ready-to-land at
 the head it lands (leo-workspace tools/land_judge/gh_label.py pulse_label_command), so the land head still runs every
 heavy job; forks and other bases keep running on every push.
 
-The `ios` job (the iPhone app build and its kit tests) is not among them any more: since #72470 (2026-12-02) no pull
-request builds the iPhone app, at any event, label or base; a push of feat-cmux-next and a dispatch still do. Its Mac
-is granted by the CI controller (CI v2), so no picker job runs beside it.
+Since #72470 (2026-12-02), the `ios` job builds the iPhone app and runs its kit tests on a push of feat-cmux-next
+or a dispatch. Pull requests skip that job and the legacy `ios-runner` picker wherever it is still defined.
 """
 
 from __future__ import annotations
@@ -25,8 +24,6 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github/workflows/pr-pipeline.yml"
 HEAVY = ("linux", "web-browser", "mac")
-# Jobs that never run on a pull request (#72470: a pull request does not build the iPhone app, nor pick its Mac).
-NEVER_ON_A_PULL_REQUEST = ("ios",)
 REPO = "manaflow-ai/cmux"
 
 
@@ -119,7 +116,8 @@ class FullAtLandTest(unittest.TestCase):
     def test_no_pull_request_builds_the_iphone_app(self) -> None:
         events = (push(), push(labels=()), labeled(), labeled("full-ci", ("full-ci",)), push(draft=True),
                   push(head_repo="someone/cmux"), push(base="main"), push(labels=(), base="main"))
-        for job in NEVER_ON_A_PULL_REQUEST:
+        jobs = ("ios", "ios-runner") if "ios-runner" in self.jobs else ("ios",)
+        for job in jobs:
             for ev in events:
                 for value in ("", "1"):
                     with self.subTest(job=job, ev=ev, value=value):

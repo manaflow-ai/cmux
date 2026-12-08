@@ -54,7 +54,7 @@ on:
         default: false
         type: boolean
       runner:
-        description: "macOS runner (auto follows MACOS_RUNNER_IOS; owned takes an owned Mac with an iOS simulator runtime, capture-only)"
+        description: "Legacy input for dispatch compatibility. The fleet controller places screenshot jobs automatically."
         required: false
         default: "auto"
         type: choice
