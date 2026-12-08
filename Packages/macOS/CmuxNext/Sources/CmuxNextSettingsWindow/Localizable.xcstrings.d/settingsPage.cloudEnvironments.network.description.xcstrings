@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.cloudEnvironments.network.description" : {
+      "comment" : "Settings › Cloud › Environments › Network access: the card's help.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Control outbound internet access for Cloud machines in this environment."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحكّم في وصول أجهزة السحابة في هذه البيئة إلى الإنترنت."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upravljajte izlaznim pristupom internetu za Cloud mašine u ovom okruženju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Styr udgående internetadgang for Cloud-maskiner i dette miljø."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege den ausgehenden Internetzugriff der Cloud-Maschinen in dieser Umgebung fest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controla el acceso saliente a internet de las máquinas de Cloud en este entorno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contrôlez l’accès sortant à Internet des machines Cloud de cet environnement."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controlla l’accesso a internet in uscita delle macchine Cloud di questo ambiente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この環境の Cloud マシンからインターネットへのアクセスを管理します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "គ្រប់គ្រងការចូលប្រើអ៊ីនធឺណិតចេញពីម៉ាស៊ីន Cloud ក្នុងបរិស្ថាននេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 환경의 Cloud 머신이 인터넷에 접근하는 방식을 관리합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Styr utgående internettilgang for Cloud-maskiner i dette miljøet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontroluj wychodzący dostęp do internetu maszyn Cloud w tym środowisku."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controle o acesso de saída à internet das máquinas do Cloud neste ambiente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Управляйте исходящим доступом в интернет для машин Cloud в этом окружении."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ควบคุมการเข้าถึงอินเทอร์เน็ตขาออกของเครื่อง Cloud ในสภาพแวดล้อมนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu ortamdaki Cloud makinelerinin giden internet erişimini yönetin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Керуйте вихідним доступом до інтернету для машин Cloud у цьому середовищі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kiểm soát quyền truy cập internet đi ra của máy Cloud trong môi trường này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制此环境中 Cloud 机器的出站互联网访问。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制此環境中 Cloud 機器的對外網際網路存取。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -765,6 +765,7 @@ export function DotenvImport({
             spellCheck={false}
             autoFocus
             aria-label={t("settingsPage.vault.importDotenv")}
+            // l10n-exempt: sample .env lines, code
             placeholder={"NODE_ENV=production\nSTRIPE_SECRET_KEY=sk_live_..."}
             onChange={(event) => {
               setUnread(false);
