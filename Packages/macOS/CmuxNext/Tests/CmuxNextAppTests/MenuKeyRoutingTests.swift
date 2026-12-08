@@ -319,6 +319,8 @@ import CmuxNextTestSupport
             #expect(took)
         }
         try? await Task.sleep(for: .milliseconds(200))
+        // The general pasteboard is read only through the menu item (the probe) or Cmd-V, so an empty probe means
+        // it was never pasted; the test leaves the host's general pasteboard alone.
         #expect(probe.runs.isEmpty, "Edit > Paste and Match Style took Cmd-Shift-V with the selection pasteboard empty")
         #expect(harness.written == before, "an empty selection pasteboard pasted \(harness.written.debugDescription)")
     }

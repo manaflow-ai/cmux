@@ -56,8 +56,10 @@ public struct TerminalKeyEquivalent {
         // terminal, as in Ghostty and the shipping cmux: it pastes the selection pasteboard that
         // copy-on-select fills, and nothing when that is empty. Edit > Paste and Match Style keeps
         // the chord in text inputs; asked first here, it pasted the system clipboard instead.
-        // With the chord unbound in Ghostty, the menu below still takes it.
-        if Self.isPasteSelectionChord(event), Self.isBinding(event, surface: surface) {
+        // With the chord unbound in Ghostty, the menu below still takes it. Only in the key window:
+        // AppKit also offers the main window a key that a sheet or page window in front did not take.
+        if Self.isPasteSelectionChord(event), NSApp.keyWindow.map({ $0 === view.window }) ?? true,
+           Self.isBinding(event, surface: surface) {
             Self.trace?("terminal: Paste Selection to Ghostty")
             view.keyDown(with: event)
             return true
@@ -143,10 +145,13 @@ public struct TerminalKeyEquivalent {
     }
 
     /// Whether `event` is Cmd-Shift-V, the chord of both Ghostty's Paste Selection and Edit > Paste
-    /// and Match Style (`MainMenu`). Cmd-Option-Shift-V stays Paste and Match Style.
+    /// and Match Style (`MainMenu`): the V letter, else the V key's position where the layout types no
+    /// Latin letter there (as `ChromiumPasteAndMatchStyleRoute.isKey`). Cmd-Option-Shift-V stays Paste
+    /// and Match Style.
     static func isPasteSelectionChord(_ event: NSEvent) -> Bool {
-        event.modifierFlags.intersection([.shift, .control, .option, .command]) == [.command, .shift]
-            && event.charactersIgnoringModifiers?.lowercased() == "v"
+        guard event.modifierFlags.intersection([.shift, .control, .option, .command]) == [.command, .shift] else { return false }
+        let letter = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        return letter == "v" || (event.keyCode == 9 && !(letter.count == 1 && letter.allSatisfy { ("a"..."z").contains($0) }))
     }
 
     /// The program's name for a Command chord a TUI that reads the mouse owns, nil for any other
