@@ -29,7 +29,7 @@ import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import { writePersistedDraft } from "../composerDraft";
 import { Composer, type ComposerHandle, type ComposerRelay, type ComposerWake } from "../Composer";
 import type { BrowseRequest } from "../browseProject";
-import { restoreComposerDraft } from "../composerRestore";
+import { restoreComposerDraft, restoreComposerPrompts } from "../composerRestore";
 import { openPicker } from "../pickerOpeners";
 import { startRefusalRoute } from "../startRefusal";
 import { paneKnowsNewChat } from "../locationRow";
@@ -1697,6 +1697,39 @@ export function drawPaneComposer({
                 : await removeQueued(promptId);
               if (removed) restoreComposerDraft(composerHandle, heldBack, text, attachments);
               return removed;
+            }}
+            onQueuePullAll={async (items) => {
+              const pullSession = snapshot.sessionId;
+              const outcomes = await Promise.all(
+                items.map(async ({ id, text, attachments }) => {
+                  const own = trustHeld.get(id);
+                  if (own) {
+                    trustHeld.remove(id);
+                    return { removed: true as const, text: own.text, attachments: own.attachments };
+                  }
+                  if (startingSends.owns(id)) {
+                    const row = startingSends.rows.find((each) => each.id === id);
+                    return startingSends.remove(id)
+                      ? {
+                          removed: true as const,
+                          text: row?.text ?? text,
+                          attachments: row?.attachments ?? attachments,
+                        }
+                      : { removed: false as const };
+                  }
+                  try {
+                    const removed = await removeQueued(id);
+                    return removed ? { removed: true as const, text, attachments } : { removed: false as const };
+                  } catch {
+                    return { removed: false as const };
+                  }
+                }),
+              );
+              const pulled = outcomes.filter((outcome) => outcome.removed);
+              if (pulled.length > 0 && sessionIdRef.current === pullSession) {
+                restoreComposerPrompts(composerHandle, heldBack, pulled);
+              }
+              return outcomes.map((outcome) => outcome.removed);
             }}
             onQueueChange={(promptId, edit) => {
               // An edit adding `@computer-use` while Computer Use is not ready is refused like a send: the

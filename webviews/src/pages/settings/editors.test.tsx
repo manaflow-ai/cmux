@@ -525,7 +525,7 @@ describe("editors", () => {
 
   test("with no published domains, theme and font rows are text fields", async () => {
     page = await renderPage({ path: "/settings/appearance", mock: { domains: null } });
-    const theme = rowElement(page.container, "appearance.appTheme");
+    const theme = rowElement(page.container, "appearance.theme");
     expect(theme.querySelector("button.domain-button")).toBeNull();
     expect(theme.querySelector("input.text")).not.toBeNull();
   });
