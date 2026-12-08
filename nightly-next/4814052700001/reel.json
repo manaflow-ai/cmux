@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "build": "4814052700001",
+  "notes": "notes/4814052700001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": null,
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 77085,
+      "title": "base red: superseded paths name the Move to Cloud replacement that still exists",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77614,
+      "title": "mirror-checkout: keep-git with pattern sparse lines uses non-cone mode",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77580,
+      "title": "cloud-chat-proof: no Cloud v1 calls left (vm token create, cloud list-machines)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77597,
+      "title": "cloud journey: stop asking the retired v1 spare warm; skip naming no warm path",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77511,
+      "title": "ci: route old phone jobs through overflow linux",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77365,
+      "title": "fix(cmux-next): run the egress and space profile menu rows through actions",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77530,
+      "title": "fix(acpmux): refuse a phone's queued prompt once its Full access ended",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
