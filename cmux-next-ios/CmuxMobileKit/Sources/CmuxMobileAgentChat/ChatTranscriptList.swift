@@ -905,6 +905,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     weak var scrollDelegate: (any UIScrollViewDelegate)?
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        holdFlingAtRows()
         scrollDelegate?.scrollViewDidScroll?(scrollView)
         readAheadIfNear()
         steadyWarmNear()
@@ -1655,8 +1656,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if !missing.isEmpty { prepare(missing, urgent: false) }
         queueWarmUp(weighed)
         spillIfResting()
-        // A reader over the room, on their way to a far place: the pages behind them go to disk.
-        if length != nil, collectionView.indexPathsForVisibleItems.isEmpty { spillAroundReader(factor: 2) }
+        // A reader on their way to a far place (over the room, or held at the rows' end while page
+        // after page goes in): the pages behind them go to disk.
+        if length != nil, store.turns.count > 2 * AgentChatStore.windowTrigger { spillAroundReader(factor: 2) }
         // After the layout pass that places what this reload put in.
         if (source.pagesHistory && store.hasEarlierHistory && !store.isLoadingEarlier) || source.earlier?.canLoad() == true
             || (endsBeforeNewest && !store.isLoadingNewer) {

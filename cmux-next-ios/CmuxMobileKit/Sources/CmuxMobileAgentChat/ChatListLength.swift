@@ -171,5 +171,22 @@ extension ChatTranscriptList {
     }
 
     static var seekPageTurns: Int { ChatListLength.pageTurns }
+
+    /// A fling stops at the end of the rows held, as it does on a list as long as its turns: the
+    /// pages read ahead of it go in as it comes, and one it outran is waited for there, never in
+    /// empty room. Only a finger (on the indicator, or dragging the page) and a jump go into the room.
+    func holdFlingAtRows() {
+        guard length != nil, collectionView.isDecelerating, !collectionView.isTracking else { return }
+        let room = layout.room
+        guard room.before > 0 || room.after > 0 else { return }
+        let offset = collectionView.contentOffset.y
+        let top = room.before - collectionView.adjustedContentInset.top
+        let bottom = layout.contentHeight - room.after - collectionView.bounds.height + collectionView.adjustedContentInset.bottom
+        if room.before > 0, offset < top - 0.5 {
+            UIView.performWithoutAnimation { collectionView.contentOffset.y = top }
+        } else if room.after > 0, bottom > top, offset > bottom + 0.5 {
+            UIView.performWithoutAnimation { collectionView.contentOffset.y = bottom }
+        }
+    }
 }
 #endif
