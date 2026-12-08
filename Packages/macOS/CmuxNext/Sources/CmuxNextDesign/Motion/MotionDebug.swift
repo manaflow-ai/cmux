@@ -15,7 +15,7 @@ public import CmuxNextDesignTokens
 /// "newWorkspace") and `value` true or false sets `ui.paneAnimations` and `ui.animations.*`
 /// in memory the same way.
 /// The report lists the display links running (`display_links`: 0 once every spring rests, so
-/// the window idles). Spans carry `at_ms` (from `start`); `samples` lists per-frame values
+/// the window idles). Spans carry `at_ms` (from `start`, whose own time is `started_s`); `samples` lists per-frame values
 /// (`clock.dt_ms`, and `tabs.travel`, `layout.travel`, `sidebar.open`: the points an
 /// animator has left to move); `notes` lists what an animator decided. `trajectory` (answered
 /// by the app's wiring) returns the port's motion parity corpus (`MotionParityCorpus`), the
@@ -80,6 +80,9 @@ public struct MotionDebug {
         let policy = Motion.basePolicy
         return [
             "recording": MotionTrace.isEnabled,
+            // When `start` ran (`CACurrentMediaTime`): every `at_ms` and `t_ms` below is from it, so a reader places a
+            // span on another recording's clock (`debug.frames`' `first_frame_s`).
+            "started_s": MotionTrace.startedAt,
             "speed": policy.speed.rawValue,
             "reduce_motion": policy.reduceMotion,
             "enabled_kinds": policy.enabledKinds.map(\.rawValue).sorted(),

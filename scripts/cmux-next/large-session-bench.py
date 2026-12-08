@@ -1213,7 +1213,8 @@ class Arm:
         `arm.one_action`, `arm.start_turns` / `arm.end_turns` (the mock chats' turns), `arm.pages.url()` (a local page),
         `arm.out`, `arm.opts`, `arm.say`, `arm.bench_ws` and `arm.far_ws`. It starts and ends its own processes by
         their PIDs, takes no system-wide input, and returns numbers only. `chrome_next_frame` (bool) and
-        `content_ready` ([{"kind", "cmux_ms", "competitor_ms"}]) feed the report's `perfect` lines."""
+        `content_ready` ([{"kind", "cmux_ms", "competitor_ms"}]) feed the report's `perfect` lines. A lane whose module
+        says `DEFAULT = False` is opt-in: it runs only when `--lanes` or `--only-lanes` names it."""
         import glob
         out = self.report["competitors"] = {}
         for path in sorted(glob.glob(os.path.join(HERE, "large_session_lane_*.py"))):
@@ -1227,6 +1228,9 @@ class Arm:
                 spec = importlib.util.spec_from_file_location(f"large_session_lane_{name}", path)
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
+                # An opt-in lane (`DEFAULT = False` in its module) runs only when --lanes or --only-lanes names it.
+                if getattr(module, "DEFAULT", True) is False and name not in f"{self.opts.lanes},{self.opts.only_lanes}".split(","):
+                    continue
                 self.lane_modules[name] = module
                 result = module.run(self)
                 out[name] = result if isinstance(result, dict) else {"error": f"the lane returned {type(result).__name__}, not a dict"}
