@@ -21,7 +21,9 @@ extension SettingsHarnesses: AgentSignInSource {
     var signInRows: [OnboardingAgent] {
         let ids = Set(rows.filter { $0.kind != "terminal" }.map { $0.id.lowercased() })
         let listed: [OnboardingAgent] = rows.compactMap { row in
-            guard row.kind != "terminal", row.problem == nil, OnboardingAgent.listsAsAgent(row.id, among: ids) else { return nil }
+            // A row with a problem (a failed `--version` probe, a launcher error) stays: it is installed, its
+            // status is the problem, and its Sign In stays (it never vanishes from onboarding).
+            guard row.kind != "terminal", OnboardingAgent.listsAsAgent(row.id, among: ids) else { return nil }
             let health = health[row.id]
             // Missing only by a current answer: rows and health kept from before a failed read prove nothing now.
             let missing = listAnswered && healthAnswered && health?["path"]?.stringValue == nil && health?["version"]?.stringValue == nil
@@ -30,7 +32,7 @@ extension SettingsHarnesses: AgentSignInSource {
             return OnboardingAgent(id: row.id, name: row.name ?? known?.name ?? row.id,
                                    brand: AgentBrandCatalog.brand(for: row.id)?.rawValue,
                                    auth: health?["auth"]?.stringValue.flatMap(OnboardingAgent.Auth.init(rawValue:)) ?? .unknown,
-                                   installed: !missing)
+                                   installed: !missing, problem: missing ? nil : Self.problem(row, health))
         }
         // acpmux lists Claude Code or Codex only once it finds them: one its answer has no row for is not
         // here, and the step offers to install it. With no answer, nothing is known to be missing.
@@ -42,6 +44,12 @@ extension SettingsHarnesses: AgentSignInSource {
         let front = OnboardingAgent.installPages.keys.sorted()
         let all = listed + absent
         return front.flatMap { id in all.filter { $0.id == id } } + all.filter { !front.contains($0.id) }
+    }
+
+    /// What is wrong with `row`, as the list or its health check says (nil for nothing): the one text Settings and
+    /// onboarding both show for it.
+    nonisolated static func problem(_ row: AcpmuxHarnessRow, _ health: JSONValue?) -> String? {
+        row.problem ?? health?["problem"]?.stringValue
     }
 
     /// Reads the harnesses and their health again (`recheck`: the daemon checks again instead of

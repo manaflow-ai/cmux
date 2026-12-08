@@ -51,7 +51,7 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
   const { strings, store } = useOnboarding();
   const trailing = trailingFor(row);
   const install = row.install;
-  const failed = install?.state === "failed";
+  const failed = install?.state === "failed" || Boolean(row.problem);
   const vendorURL = install != null && install.state !== "installed" ? (install.vendorURL ?? null) : null;
   const signInLabel = strings.t("onboarding.agents.signIn");
   const labels = [signInLabel, strings.t("onboarding.agents.install"), strings.t("onboarding.agents.installAgain")];
@@ -83,7 +83,7 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
       detail={agentDetail(strings, row)}
       failed={failed}
       // tooltip-allow: a failed install's reason shows nowhere else.
-      failedTitle={failed ? (install?.message ?? undefined) : undefined}
+      failedTitle={install?.state === "failed" ? (install.message ?? undefined) : (row.problem ?? undefined)}
       done={trailing === "none" && row.auth === "signedIn"}
       vendorURL={vendorURL && (failed || trailing === "install") ? vendorURL : null}
       button={
@@ -276,7 +276,8 @@ export function AgentsStep({
       <div className="onb-scroll">
         <ul className="onb-agent-list" data-look={look} hidden={rows.length + extra.length === 0}>
           {rows.map((row) => {
-            const ready = readiness ? readyFor(agentFamily(row.id)) : undefined;
+            // A row acpmux could not check shows its problem and its own Sign In, not the provider's state.
+            const ready = readiness && !row.problem ? readyFor(agentFamily(row.id)) : undefined;
             return ready && readiness ? (
               <ReadinessListRow
                 key={row.id}

@@ -120,7 +120,7 @@ public final class SettingsHarnesses {
                 }
                 return [
                     "id": .string(row.id), "name": row.name.map(JSONValue.string) ?? .null, "kind": .string(row.kind),
-                    "source": .string(row.source), "problem": row.problem.map(JSONValue.string) ?? .null,
+                    "source": .string(row.source), "problem": Self.problem(row, health).map(JSONValue.string) ?? .null,
                     "version": health?["version"]?.stringValue.map(JSONValue.string) ?? .null,
                     "latest": health?["latest"]?.stringValue.map(JSONValue.string) ?? .null,
                     // Which install it is: two profiles of one binary get one update card.

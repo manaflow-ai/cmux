@@ -41,7 +41,7 @@ const agents: AgentsState = {
   signInFailed: false,
 };
 
-async function mount() {
+async function mount(state: AgentsState = agents) {
   const calls: { op: string; params: unknown }[] = [];
   const client = {
     call: async (op: string, params: unknown) => {
@@ -51,7 +51,7 @@ async function mount() {
     subscribe: async () => () => {},
     handle: () => () => {},
   };
-  const payload: ImmersivePayload = { ...basePayload(null), stage: "Agents", stageIndex: 2, agents };
+  const payload: ImmersivePayload = { ...basePayload(null), stage: "Agents", stageIndex: 2, agents: state };
   const el = document.createElement("div");
   document.body.append(el);
   const reactRoot = createRoot(el);
@@ -92,4 +92,17 @@ test("a vendor's setup guide goes to the host", async () => {
     op: "cmux.onboarding.agents.openPage",
     params: { url: "https://developers.openai.com/codex/cli" },
   });
+});
+
+test("an installed agent whose version check failed stays, with the failure as its status and its Sign In", async () => {
+  const problem = "`claude-wrapper --version` failed: exec: --: invalid option";
+  const { root, calls } = await mount({
+    ...agents,
+    rows: [{ id: "claude", name: "Claude Code", auth: "signedIn", offersSignIn: true, problem, icon: null }],
+  });
+  const row = root.querySelector<HTMLElement>('.onb-agent[data-agent="claude"]');
+  expect(row?.dataset.trailing).toBe("signIn");
+  expect(row?.querySelector(".onb-agent-detail")?.textContent).toBe(problem);
+  await act(async () => row!.querySelector<HTMLButtonElement>(".onb-slot button")!.click());
+  expect(calls).toContainEqual({ op: "cmux.onboarding.agents.signIn", params: { id: "claude" } });
 });

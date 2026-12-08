@@ -15,17 +15,22 @@ public struct OnboardingAgent: Sendable, Equatable {
     /// Its CLI is on this Mac. A missing one is listed only when cmux can install it
     /// (``installPage`` is set), with an Install instead of a Sign In.
     public let installed: Bool
+    /// Why acpmux could not check or start it (a `--version` probe that failed, a launcher error), shown as
+    /// its status; nil when nothing is wrong. An installed agent with a problem is still listed, never hidden.
+    public let problem: String?
 
-    public init(id: String, name: String, brand: String?, auth: Auth, installed: Bool = true) {
+    public init(id: String, name: String, brand: String?, auth: Auth, installed: Bool = true, problem: String? = nil) {
         self.id = id
         self.name = name
         self.brand = brand
         self.auth = auth
         self.installed = installed
+        self.problem = problem
     }
 
-    /// Sign In shows for every installed agent not known to be signed in (Claude Code reports unknown).
-    public var offersSignIn: Bool { installed && auth != .signedIn }
+    /// Sign In shows for every installed agent not known to be signed in (Claude Code reports unknown), and for
+    /// one with a problem, whose sign-in the failed check cannot vouch for.
+    public var offersSignIn: Bool { installed && (auth != .signedIn || problem != nil) }
 
     /// The vendor's own install page for an agent cmux can install (`acpmux harness install`),
     /// shown beside Install for a person who would rather install it by hand; nil for any other.

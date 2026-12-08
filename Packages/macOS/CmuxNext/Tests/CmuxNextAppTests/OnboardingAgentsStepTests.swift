@@ -103,8 +103,33 @@ import Testing
     @Test func aDaemonWithoutHealthListsEveryHarnessAsUnknown() async {
         let (harnesses, _) = await make(health: nil)
         let rows = await harnesses.agentSignIns(recheck: false)
-        #expect(rows.map(\.id) == ["claude", "codex", "gemini", "mine"])
+        #expect(rows.map(\.id) == ["claude", "codex", "gemini", "broken", "mine"])
         #expect(rows.allSatisfy { $0.auth == .unknown })
+        #expect(rows.first { $0.id == "broken" }?.problem == "launcher failed", "a harness that cannot start is listed with why")
+    }
+
+    /// An installed agent whose `--version` probe fails (a wrapper script that does not take the flag) is not
+    /// hidden: it is listed as installed, its status is the probe's error, and its Sign In stays. Settings shows
+    /// the same text on its row.
+    @Test func anInstalledAgentWhoseProbeFailsStaysListedWithItsProblemAndSignIn() async {
+        let (harnesses, _) = await make(health: """
+        {"harnesses":[
+          {"id":"claude","path":"/Users/me/.local/bin/claude-wrapper","version":null,"auth":"signedIn",
+           "problem":"`claude-wrapper --version` failed: exec: --: invalid option"},
+          {"id":"codex","path":"/opt/homebrew/bin/codex","version":"0.50.0","auth":"signedIn"},
+          {"id":"broken","path":"/usr/local/bin/broken","auth":"unknown"}
+        ]}
+        """)
+        let rows = await harnesses.agentSignIns(recheck: false)
+        let claude = rows.first { $0.id == "claude" }
+        #expect(claude?.installed == true)
+        #expect(claude?.problem == "`claude-wrapper --version` failed: exec: --: invalid option")
+        #expect(claude?.offersSignIn == true, "the failed probe cannot vouch for its sign-in")
+        #expect(rows.first { $0.id == "codex" }?.problem == nil)
+        #expect(rows.first { $0.id == "codex" }?.offersSignIn == false)
+        #expect(rows.first { $0.id == "broken" }?.problem == "launcher failed")
+        let settingsRow = harnesses.state["harnesses"]?.arrayValue?.first { $0["id"]?.stringValue == "claude" }
+        #expect(settingsRow?["problem"]?.stringValue == "`claude-wrapper --version` failed: exec: --: invalid option")
     }
 
     /// A check that answered with no row for a harness did not find it: an answer, even an empty
