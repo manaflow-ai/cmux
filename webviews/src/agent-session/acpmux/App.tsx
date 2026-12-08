@@ -155,6 +155,8 @@ import {
   useCloudInferenceKnown,
 } from "./cloudV2Inference";
 import { InferenceConsentHost } from "./InferenceConsentHost";
+import { CloudWelcomeDialog } from "./CloudWelcomeDialog";
+import { useCloudWelcome } from "./cloudWelcome";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
 import {
   CLOUD_V2_PREWARM_KEEP_MS,
@@ -4999,6 +5001,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// The one-time Cloud hint over a new chat's composer (cloudChatHintModel.ts): its record is the app's.
   /// Any pick of Cloud (hint, Where menu, New Cloud Chat) is its use. Each adoption rereads the record: a hint one tab showed is done before the next tab takes this page.
   const cloudHint = useCloudChatHint(paneTipHost, newTabAdoptions);
+  /// First-time Cloud welcome dialog (cloudWelcome.ts): shown strictly once on first Cloud pick when GitHub is not yet set up.
+  const cloudWelcome = useCloudWelcome({ host: paneTipHost, adoption: newTabAdoptions });
   const featureTipsOn = useFeatureTipsOn();
   /// New Cloud Chat (the handshake's `pickCloud`), counted: the New Tab page or this composer picks Cloud once offered.
   const [cloudPickRequest, setCloudPickRequest] = useState(0);
@@ -5020,7 +5024,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const hostDefaultCloudSize = useDefaultCloudSize();
   /// Run mode set for this new chat by the person (`sandboxModeRows.onMode`) or an automation.
   const applyRunMode = (mode: RunMode) => {
-    if (mode === "cloud") cloudHint.used();
+    if (mode === "cloud") {
+      cloudHint.used();
+      cloudWelcome.onCloudSelected();
+    }
     // Run mode is a new destination (even a brand-new Cloud machine); an account-machine picker target must not survive it and wake the old machine on the next edit.
     cloudDraftMachineID.current = null;
     cloudDraftPeer.current = undefined;
@@ -13014,6 +13021,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                     </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
                     <InferenceConsentHost />
+                    {/* One-time Welcome to cmux NEXT Cloud modal on first Cloud selection when GitHub is not set up. */}
+                    {cloudWelcome.open && (
+                      <CloudWelcomeDialog onDismiss={cloudWelcome.dismiss} onOpenSettings={cloudWelcome.openSettings} />
+                    )}
                   </TranscriptRowsContext.Provider>
                 </ClaudeConnectContext.Provider>
               </OpenBackgroundTasks.Provider>

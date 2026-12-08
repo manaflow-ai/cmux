@@ -1,0 +1,132 @@
+/* First-time "Welcome to cmux NEXT Cloud" glass dialog (CloudWelcomeDialog.tsx), on the sheet role's
+   glass (ui/popupSurface.css) with the shared buttons (ui/controls.css), centered in the pane like
+   InferenceConsentDialog (inferenceConsent.css). */
+.acpmux-cloud-welcome.ui-dialog {
+  --ui-dialog-padding: var(--ds-space-4);
+}
+
+.acpmux-cloud-welcome {
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  width: min(440px, calc(100vw - 32px));
+  padding: var(--ui-dialog-padding, var(--ds-space-4));
+  color: var(--agent-text, var(--ds-color-fg));
+}
+
+.acpmux-cloud-welcome-header {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-fixed-2);
+}
+
+.acpmux-cloud-welcome-title-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--agent-muted, var(--ds-color-muted));
+}
+
+.acpmux-cloud-welcome h2 {
+  margin: 0;
+  color: inherit;
+  font-size: var(--text-control);
+  font-weight: var(--weight-emphasis);
+}
+
+.acpmux-cloud-welcome > p {
+  margin: var(--ds-space-fixed-2) 0 0;
+  color: var(--agent-muted, var(--ds-color-muted));
+  font-size: var(--text-detail);
+  line-height: 1.45;
+}
+
+.acpmux-cloud-welcome-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-fixed-2);
+  margin-block-start: var(--ds-space-fixed-3);
+}
+
+.acpmux-cloud-welcome-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-fixed-3);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--ds-space-fixed-3);
+  border: 1px solid var(--ds-color-separator);
+  border-radius: var(--ds-radius-control);
+  background: var(--ds-surface-inset);
+  color: var(--agent-text, var(--ds-color-fg));
+  font: inherit;
+  text-align: start;
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    border-color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+.acpmux-cloud-welcome-row:hover {
+  background: var(--ds-surface-hover);
+}
+
+.acpmux-cloud-welcome-row:focus-visible {
+  outline: 2px solid var(--agent-accent, var(--ds-color-accent));
+  outline-offset: 1px;
+}
+
+.acpmux-cloud-welcome-row-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--ds-control-row);
+  height: var(--ds-control-row);
+  border-radius: var(--ds-radius-control);
+  background: color-mix(in srgb, var(--agent-text, var(--ds-color-fg)) 7%, transparent);
+  color: var(--agent-text, var(--ds-color-fg));
+}
+
+.acpmux-cloud-welcome-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-fixed-1);
+}
+
+.acpmux-cloud-welcome-row-title {
+  font-size: var(--text-body);
+  font-weight: var(--weight-emphasis);
+  line-height: var(--text-body--line-height);
+  color: var(--agent-text, var(--ds-color-fg));
+}
+
+.acpmux-cloud-welcome-row-body {
+  font-size: var(--text-detail);
+  line-height: 1.4;
+  color: var(--agent-muted, var(--ds-color-muted));
+}
+
+.acpmux-cloud-welcome-row-chevron {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  color: var(--agent-muted, var(--ds-color-muted));
+  transition: color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+.acpmux-cloud-welcome-row:hover .acpmux-cloud-welcome-row-chevron {
+  color: var(--agent-text, var(--ds-color-fg));
+}
+
+.acpmux-cloud-welcome-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ds-space-fixed-2);
+  margin-block-start: var(--ds-space-fixed-4);
+}
