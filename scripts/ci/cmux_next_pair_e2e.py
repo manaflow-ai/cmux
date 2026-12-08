@@ -1928,8 +1928,15 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
     # `paneController(key:)`): with the public id every call answered "pane ... shows no agent tab" (steps 919862ac,
     # bc63187f, 3e7dc5b1). Untargeted, it takes the focused pane's agent tab, which the new chat is now (New Agent Chat
     # took focus), and answers that pane's key once its page is up; every later call names it.
-    keyed = wait_for(lambda: (lambda r: r.get("pane") if isinstance(r, dict) and not r.get("error") else None)(
-        pane("chat_state")), 60, every=1)
+    # Shown first: New Agent Chat aimed at a workspace may make the chat without showing that workspace, and the lookup
+    # finds only panes on screen ("no pane shows an agent tab", step 4a0e1944).
+    def shown_key():
+        rpc("action.run", {"action": "tab.focus", "origin": "script", "focus": True, "target": f"tab:{tab.get('id')}",
+                           "args": {}}, timeout=60)
+        r = pane("chat_state")
+        return r.get("pane") if isinstance(r, dict) and not r.get("error") else None
+
+    keyed = wait_for(shown_key, 60, every=1)
     if not keyed:
         note(f"- read-on-phone: the new chat's pane answered no layout key in 60 s "
              f"({redact(json.dumps(pane('chat_state')))[:200]}) -> FAIL")

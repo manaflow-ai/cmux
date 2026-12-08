@@ -441,7 +441,10 @@ class ReadOnPhoneTestAgent(unittest.TestCase):
         # The topology's public pane id is not the key debug.agent_pane looks up (step 3e7dc5b1).
         self.assertNotIn('pane_id = chat_pane.get("id")', source)
         self.assertIn("pane_id = keyed", source)
-        self.assertIn('pane("chat_state")), 60, every=1)', source)
+        self.assertIn("keyed = wait_for(shown_key, 60, every=1)", source)
+        # The chat's tab is shown before the untargeted lookup, which finds only panes on screen (step 4a0e1944).
+        shown = inspect.getsource(PAIR.read_on_phone_leg).split("def shown_key", 1)[1].split("keyed = ", 1)[0]
+        self.assertLess(shown.index('"tab.focus"'), shown.index('pane("chat_state")'))
         self.assertIn('if t.get("id") not in before and _tab_link_id(t):', source)
 
 
