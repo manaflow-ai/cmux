@@ -753,8 +753,9 @@ jobs:
         continue-on-error: true
         timeout-minutes: 4
         env:
-          GH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
+          GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
+          DISPATCH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
           NEXT_POST_MERGE_WINDOW_MINUTES: ${{ vars.NEXT_POST_MERGE_WINDOW_MINUTES }}
           NEXT_POST_MERGE_EVERY_MERGES: ${{ vars.NEXT_POST_MERGE_EVERY_MERGES }}
         working-directory: ${{ runner.temp }}/judge-root
