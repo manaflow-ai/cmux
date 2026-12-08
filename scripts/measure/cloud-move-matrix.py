@@ -582,10 +582,10 @@ def new_machine(cli: Cli, out: Path) -> str:
     return made
 
 
-def codex_stub_remote(cli: Cli, machine: str) -> str:
+def codex_stub_remote(cli: Cli, machine: str, which: str = "remote") -> str:
     """cloud-journey's --model stub setup on the made machine, before the first move: the moved chat's Codex starts
     there on /home/cmux/.codex, so its config.toml already points at a model stub on that machine (no real login)."""
-    prog = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("codex-stub-home.py")), "remote"],
+    prog = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("codex-stub-home.py")), which],
                           capture_output=True, text=True)
     if prog.returncode != 0:
         return f"failed: codex-stub-home.py: {prog.stderr[-200:]}"
@@ -661,6 +661,8 @@ def main() -> int:
                     help="a harness whose preflight prompt failed: its rows are reported not started, with WHY")
     ap.add_argument("--codex-stub", action="store_true",
                     help="the codex rows answer from the model stub on the Mac and on the made machine (no real login)")
+    ap.add_argument("--claude-stub", action="store_true",
+                    help="the claude rows answer from the model stub on the made or named machine too (no real model)")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
     if args.list:
@@ -706,11 +708,14 @@ def main() -> int:
             machine = made = new_machine(cli, out)
             receipt["new_machine_ms"] = round((time.monotonic() - t0) * 1000)
             print(f"CMM machine {made} made in {receipt['new_machine_ms']} ms", flush=True)
+        # On a named machine too (a dedicated test machine): the setup is repeatable, an earlier stub is replaced.
         if args.codex_stub and "codex" in args.harness.split(","):
             CODEX_STUBBED = True
-            receipt["codex_stub"] = codex_stub_remote(cli, machine) if made else \
-                "not set up: --machine names a machine the rig did not make"
+            receipt["codex_stub"] = codex_stub_remote(cli, machine)
             print(f"CMM codex stub on {machine}: {receipt['codex_stub']}", flush=True)
+        if args.claude_stub and "claude" in args.harness.split(","):
+            receipt["claude_stub"] = codex_stub_remote(cli, machine, "claude-remote")
+            print(f"CMM claude stub on {machine}: {receipt['claude_stub']}", flush=True)
         global CLAUDE_PROFILE
         CLAUDE_PROFILE = args.claude_profile
         signed_out: dict[str, str] = {}  # harness -> why its later rows are not started

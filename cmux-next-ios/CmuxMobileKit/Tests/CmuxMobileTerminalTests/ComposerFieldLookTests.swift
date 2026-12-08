@@ -1,10 +1,12 @@
 #if os(iOS)
+import CmuxMobileSupport
 @testable import CmuxMobileTerminal
 import SwiftUI
 import Testing
 import UIKit
 
-/// The terminal composer field's drawn look (`ComposerFieldLook`) gives the one-line Liquid Glass
+/// The composer field's drawn look (`ComposerFieldLook`, CmuxMobileSupport: the terminal's field and
+/// Chief's and New Message's draw it) gives the one-line Liquid Glass
 /// field's pixels over the dock's backing (iOS 26.5, 17 Pro Max, a lab screen of real glass fields):
 /// fill 19 and rim 47, 39, 32 over black, and the measured reading over every dark theme.
 @MainActor
