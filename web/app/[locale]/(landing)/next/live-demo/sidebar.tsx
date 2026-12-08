@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Pin, Plus, Search } from "./icons";
-import { SIDEBAR_ORDER, type State } from "./model";
+import { SPACES, type State } from "./model";
 
 /** SF Symbols "sidebar.left", drawn to the capture's 15x12 box. */
 function SidebarGlyph() {
@@ -45,7 +45,7 @@ const GROUPS = {
   product: { pill: "#58447d", bar: "#a891d4", text: "#f3e8ff" },
 } as const;
 
-/** The left column: traffic lights and toolbar, Chief, two groups, the footer. */
+/** The left column: traffic lights and toolbar, Chief, the shown space's workspaces, the footer and its spaces strip. */
 export function Sidebar({ s, width }: { s: State; width: number }) {
   let i = 0;
   const delay = () => ({ animationDelay: `${180 + 40 * i++}ms` });
@@ -77,38 +77,59 @@ export function Sidebar({ s, width }: { s: State; width: number }) {
             {r.dot && <span className="row-dot" />}
           </div>
         ))}
-        {!s.listRows &&
-          SIDEBAR_ORDER.map((r) => {
-            if (r.header) {
-              const g = GROUPS[r.id as keyof typeof GROUPS];
-              return (
-                <div
-                  key={r.id}
-                  className="group-pill row-in"
-                  style={{ background: g.pill, color: g.text, ...delay() }}
-                >
-                  <span>{r.header}</span>
-                  <ChevronDown className="group-chev" size={18} strokeWidth={2.2} />
+        {!s.listRows && (
+          // The spaces are pages side by side; a switch slides them (SidebarSpacePaging). Chief stays still.
+          <div className="space-pages">
+            <div className="space-track" style={{ transform: `translateX(${-100 * s.space}%)` }}>
+              {SPACES.map((space) => (
+                <div key={space.id} className="space-page">
+                  {space.rows.map((r) => {
+                    if (r.header) {
+                      const g = GROUPS[r.id as keyof typeof GROUPS];
+                      return (
+                        <div
+                          key={r.id}
+                          className="group-pill row-in"
+                          style={{ background: g.pill, color: g.text, ...delay() }}
+                        >
+                          <span>{r.header}</span>
+                          <ChevronDown className="group-chev" size={18} strokeWidth={2.2} />
+                        </div>
+                      );
+                    }
+                    const w = s.workspaces[r.id];
+                    const g = r.group ? GROUPS[r.group] : null;
+                    const sel = s.ws === r.id;
+                    return (
+                      <div key={r.id} className="row ws-row row-in" data-t={`ws-${r.id}`} style={delay()}>
+                        {g && <span className="group-bar" style={{ background: g.bar }} />}
+                        <span className={`sel${sel ? " on" : ""}`} />
+                        <span className="ws-label">{w.name}</span>
+                        {w.ring && <span className="ring-dot" />}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            }
-            const w = s.workspaces[r.id];
-            const g = GROUPS[r.group!];
-            const sel = s.ws === r.id;
-            return (
-              <div key={r.id} className="row ws-row row-in" data-t={`ws-${r.id}`} style={delay()}>
-                <span className="group-bar" style={{ background: g.bar }} />
-                <span className={`sel${sel ? " on" : ""}`} />
-                <span className="ws-label">{w.name}</span>
-                {w.ring && <span className="ring-dot" />}
-              </div>
-            );
-          })}
+              ))}
+            </div>
+          </div>
+        )}
       </div>
       <div className="sb-footer">
         <span className="avatar" data-t="avatar">
           D
         </span>
+        {/* The spaces strip: a dot per space, the chip on the shown one, then "+" (ProfileBarView). */}
+        <span className="space-chip" style={{ transform: `translateX(${28 * s.space}px)` }} />
+        {SPACES.map((space, p) => (
+          <span
+            key={space.id}
+            className="space-dot"
+            data-t={`space-${space.id}`}
+            style={{ left: 95 + 28 * p, background: space.color }}
+          />
+        ))}
+        <Plus className="space-plus" size={19} strokeWidth={1.65} />
         <Search className="sb-search" style={{ left: width - 27 }} size={15} strokeWidth={1.8} />
       </div>
     </aside>

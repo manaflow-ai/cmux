@@ -1,10 +1,10 @@
 import { useState } from "react";
+import { CommandPalette, KeyHud } from "./command-palette";
 import { type State, DIVIDER, SIDEBAR_W, STAGE_H, STAGE_W, WALLPAPERS } from "./model";
 import { PaneView } from "./pane-view";
-import { ProfileMenu } from "./profile-menu";
 import { Sidebar } from "./sidebar";
 
-/** The cmux window: wallpaper, sidebar, the workspace's column strip, menus. */
+/** The cmux window: wallpaper, sidebar, the workspace's column strip, the command palette. */
 export function AppWindow({ s }: { s: State }) {
   const ws = s.workspaces[s.ws];
   const f = s.frame ?? { w: STAGE_W, h: STAGE_H, sidebarW: SIDEBAR_W };
@@ -54,7 +54,8 @@ export function AppWindow({ s }: { s: State }) {
           </div>
         </div>
       </main>
-      <ProfileMenu s={s} />
+      <CommandPalette s={s} />
+      <KeyHud keys={s.keys} />
     </div>
   );
 }

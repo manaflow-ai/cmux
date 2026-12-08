@@ -1,5 +1,6 @@
 import { Globe, Plus, SquarePlus } from "./icons";
 import { BrowserView } from "./browser-view";
+import { AgentMark, ChatFrame } from "./chat-frame";
 import { NewTabView } from "./new-tab-view";
 import type { Pane } from "./model";
 import { TerminalView } from "./terminal-view";
@@ -55,6 +56,8 @@ export function PaneView({
               <TermGlyph />
             ) : t.kind === "newtab" ? (
               <SquarePlus className="tab-ic" size={15} strokeWidth={1.7} />
+            ) : t.kind === "agent" ? (
+              <AgentMark />
             ) : (
               <Favicon page={t.page} />
             )}
@@ -78,8 +81,13 @@ export function PaneView({
           <TerminalView tab={tab} focused={focused} />
         ) : tab.kind === "newtab" ? (
           <NewTabView tab={tab} />
-        ) : (
+        ) : tab.kind === "browser" ? (
           <BrowserView tab={tab} />
+        ) : null}
+        {/* One frame from the New Tab a question is typed into to the chat it starts, so the chat is
+            loaded by the time Enter is pressed. */}
+        {(tab.kind === "agent" || (tab.kind === "newtab" && tab.chat)) && (
+          <ChatFrame shown={tab.kind === "agent"} />
         )}
       </div>
     </section>
