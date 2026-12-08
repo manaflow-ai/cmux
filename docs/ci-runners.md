@@ -1184,8 +1184,8 @@ control jobs: a nightly's Linux cross-builds still wait for Blacksmith Linux
   read. That is the lever pulled by hand on 2026-09-29. A variable a signing
   job's `runs-on` reads is read from the workflows of `main` and
   `feat-cmux-next` (`scripts/ci/signing_runner_variables.py`; today
-  `LINUX_RUNNER` and `MACOS_RUNNER_26`; every job with a secret on `main` takes a fixed label, so `MACOS_RUNNER_15` is not one), and the switch
-  never writes a label other than `blacksmith-*` or `ubuntu-*` to one: such a
+  `CI_OVERFLOW_LINUX` on `main`, with `LINUX_RUNNER` and `MACOS_RUNNER_26` from `feat-cmux-next`; every job with a secret on `main` takes a fixed label, so `MACOS_RUNNER_15` is not one), and the switch
+  never writes a label other than `blacksmith-*`, `nscloud-ubuntu-*` or `ubuntu-*` to one: such a
   variable has no owned failover, an override naming a reused machine for one
   is refused, and a stalled probe never re-applies an older record's owned value
   to one (on 2026-10-28 that turned `signing-runner-variables` red on every

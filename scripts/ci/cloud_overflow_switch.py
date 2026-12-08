@@ -331,7 +331,7 @@ def failover_values(xcode_app_pr: str | None, overrides: str | None) -> tuple[di
                                     "ignored")
                 elif not signing_safe(name, value):
                     problems.append(f"{OVERRIDES_VARIABLE} points {name} at {value.strip()}; signing jobs run on "
-                                    f"{name}, so it may only name blacksmith-* or ubuntu-*; ignored")
+                                    f"{name}, so it may only name blacksmith-*, nscloud-ubuntu-*, or ubuntu-*; ignored")
                 else:
                     values[name] = value.strip()
     for name in [name for name, value in values.items() if not signing_safe(name, value)]:
@@ -352,7 +352,7 @@ def plan_off(current: Mapping[str, str | None], failover: Mapping[str, str]) -> 
     CI_PAID_MACOS_OVERFLOW changes when it is not already 1. A variable
     already at its failover is not recorded, so turning overflow back on
     never "restores" a value this switch did not set. A variable signing jobs
-    read never gets a label other than blacksmith-* or ubuntu-*.
+    read never gets a label other than blacksmith-*, nscloud-ubuntu-*, or ubuntu-*.
     """
     changed: dict[str, dict[str, str | None]] = {}
     for name, after in failover.items():
