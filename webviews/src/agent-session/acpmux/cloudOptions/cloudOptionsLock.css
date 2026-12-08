@@ -90,3 +90,24 @@
   font-size: var(--text-caption);
   line-height: 1.3;
 }
+
+.acpmux-cloud-options-network-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.acpmux-cloud-options-network-item {
+  flex: 1 1 auto;
+  padding-inline-end: 44px;
+}
+
+.acpmux-cloud-options-network-toggle {
+  position: absolute;
+  inset-inline-end: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  z-index: 1;
+}

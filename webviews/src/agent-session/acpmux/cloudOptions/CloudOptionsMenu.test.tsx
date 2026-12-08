@@ -289,14 +289,14 @@ const ENVIRONMENTS = [
   },
 ];
 
-test("Environment variables opens Settings > Projects & Setup directly on the start's environment with no extra popover", async () => {
+test("Environment variables opens Settings > Environments directly on the chat's environment variables section", async () => {
   const { calls } = await openMenu();
   const envRow = document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!;
   expect(envRow).not.toBeNull();
   expect(document.querySelector("[data-cloud-options-section='envQuick']")).toBeNull();
   const clicked = await clickCapturingLinks(() => envRow);
   expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
-    { id: "openSettings", section: "projects", environment: "env_default" },
+    { id: "openSettings", section: "projects", environment: "env_default-variables" },
   ]);
   expect(clicked).toEqual([]);
 });
@@ -306,7 +306,7 @@ for (const [valueAttr, suffix] of [
   ["cloudOptions.secrets", "secrets"],
   ["cloudOptions.network", "network"],
 ] as const) {
-  test(`${suffix} jumps directly to its Projects & Setup section`, async () => {
+  test(`${suffix} jumps directly to its Environments subpage section`, async () => {
     const { calls } = await openMenu();
     await clickCapturingLinks(() => document.querySelector<HTMLElement>(`[data-value='${valueAttr}']`)!);
     expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
@@ -314,6 +314,36 @@ for (const [valueAttr, suffix] of [
     ]);
   });
 }
+
+test("Network access switch toggles full vs limited internet inline without navigating away", async () => {
+  const { calls } = await openMenu();
+  const toggle = () => document.querySelector<HTMLButtonElement>("[data-cloud-options-network-toggle]")!;
+  expect(toggle()).not.toBeNull();
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  await act(async () => toggle().click());
+  await settle();
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  expect(calls).toContainEqual({
+    method: "cloud.environment.update",
+    params: {
+      id: "env_default",
+      patch: { network: { mode: "limited", package_managers: true, domains: [] } },
+    },
+  });
+  expect(calls.filter((c) => c.method === "action.run")).toEqual([]);
+  // Menu stays open so the user can toggle back or jump into Settings.
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  await act(async () => toggle().click());
+  await settle();
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  expect(calls.at(-1)).toEqual({
+    method: "cloud.environment.update",
+    params: {
+      id: "env_default",
+      patch: { network: { mode: "full", package_managers: true, domains: [] } },
+    },
+  });
+});
 
 test("with no app, Environment variables falls back to a Settings link in the build's own scheme", async () => {
   // A dev build answers only cmux-dev-<tag>://; a cmux:// link opened another installed cmux, or nothing.
@@ -323,7 +353,7 @@ test("with no app, Environment variables falls back to a Settings link in the bu
     const clicked = await clickCapturingLinks(() =>
       document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!,
     );
-    expect(clicked).toEqual(["cmux-dev-envmaster://settings/projects/env_default"]);
+    expect(clicked).toEqual(["cmux-dev-envmaster://settings/projects/env_default-variables"]);
   } finally {
     setLinkScheme(undefined);
   }

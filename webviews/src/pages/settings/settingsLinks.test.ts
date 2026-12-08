@@ -127,38 +127,28 @@ test("duress: every id resolves, 20 passes, in bounded time", () => {
   expect(ms).toBeLessThan(5_000);
 });
 
-test("Open Projects & Setup's link opens Settings > Cloud on the chat's Cloud environment, and says nothing is missing", () => {
-  // CloudOptionsMenu's fallback opens `<scheme>://settings/projects/<environment id>`; the app's own route is
-  // `#/settings/projects?focus=<id>` (AgentPaneModel `settingsRoute`). Projects & Setup is consolidated under
-  // Cloud (cloudEnvironments card at the bottom), so both land on Cloud with that focus intact.
-  const { section, focus } = splitSettingsPath("projects/env_01JABC");
+test("Environments deep links open Settings > Environments on the chat's project subpage and section", () => {
+  const { section, focus } = splitSettingsPath("projects/env_01JABC-network");
   expect(resolveSettingsLink(section, focus)).toMatchObject({
-    section: "cloud",
-    focus: "env_01JABC",
-    card: "cloudEnvironments",
-    target: '[data-card-slot="cloudEnvironments"]',
+    section: "projects",
+    focus: "env_01JABC-network",
     missing: null,
   });
   expect(resolveSettingsLink("projects", "env_01JABC")).toMatchObject({
-    section: "cloud",
+    section: "projects",
     focus: "env_01JABC",
-    card: "cloudEnvironments",
-    target: '[data-card-slot="cloudEnvironments"]',
     missing: null,
   });
 });
 
-test("the composer's Environment variables link opens Settings > Cloud on Cloud environments", () => {
-  // CloudOptionsMenu opens `<scheme>://settings/projects`; Projects & Setup now lives inside Cloud.
+test("the Environments category and card links resolve directly to projects", () => {
   expect(resolveSettingsLink("projects", undefined)).toMatchObject({
-    section: "cloud",
-    card: "cloudEnvironments",
-    target: '[data-card-slot="cloudEnvironments"]',
+    section: "projects",
     missing: null,
   });
-  const { section, focus } = splitSettingsPath("cloud/cloudEnvironments");
+  const { section, focus } = splitSettingsPath("projects/cloudEnvironments");
   expect(resolveSettingsLink(section, focus)).toMatchObject({
-    section: "cloud",
+    section: "projects",
     card: "cloudEnvironments",
     target: '[data-card-slot="cloudEnvironments"]',
     missing: null,

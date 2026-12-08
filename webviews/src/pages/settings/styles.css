@@ -3263,7 +3263,7 @@ button.menu-disclosure {
 }
 
 /* The per-project Cloud setup cards (components/EnvironmentsSetup.tsx), using Settings' native `.group`,
-   `GroupHeader`, `.rows`, `.row`, `editors/Select`, and `editors/ToggleEditor` Switch chrome. */
+   `GroupHeader`, `.rows`, `.row`, and `editors/ToggleEditor` Switch chrome. */
 .project-setup-save-status {
   color: var(--cmux-text-secondary, var(--muted));
   font-size: var(--text-caption);
@@ -3272,6 +3272,118 @@ button.menu-disclosure {
 
 .project-setup-new-name {
   flex: 1;
+}
+
+.project-setup-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--ds-space-3);
+}
+
+.project-setup-search-icon {
+  position: absolute;
+  inset-inline-start: var(--ds-space-2);
+  width: 14px;
+  height: 14px;
+  color: var(--cmux-text-secondary, var(--muted));
+  pointer-events: none;
+}
+
+.project-setup-search-input {
+  inline-size: 100%;
+  padding-inline-start: calc(var(--ds-space-2) + 20px);
+}
+
+.project-setup-list-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--page-size-10);
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: default;
+}
+
+.project-setup-list-row:hover {
+  background: var(--input-bg);
+}
+
+.project-setup-list-row .row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.project-setup-list-row .row-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.project-setup-list-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+.project-setup-list-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--page-size-28);
+  height: var(--page-size-28);
+  border-radius: var(--ds-radius-md);
+  background: var(--input-bg);
+  color: var(--cmux-text-secondary, var(--muted));
+}
+
+.project-setup-list-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--cmux-text-secondary, var(--muted));
+  opacity: 0.7;
+}
+
+.project-setup-projects-group {
+  margin-top: var(--ds-space-5);
+}
+
+.project-setup-subpage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  margin-bottom: var(--ds-space-2);
+}
+
+.project-setup-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  margin-inline-start: calc(var(--ds-space-2) * -1);
+}
+
+.project-setup-subpage-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  margin-bottom: var(--ds-space-3);
+}
+
+.project-setup-subpage-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+
+.project-setup-subpage-title-row .group-title {
+  margin: 0;
 }
 
 .project-setup-editor {

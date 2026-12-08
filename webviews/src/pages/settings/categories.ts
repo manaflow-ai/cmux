@@ -150,10 +150,8 @@ export function shownSidebarSections(devBuild: boolean): Array<{ section: Sideba
   });
 }
 
-/** Categories hidden from the Settings UI (Phase 1 overhaul, Lucas 2026-11-30; Projects consolidated into Cloud). */
-const HIDDEN_CATEGORIES: ReadonlySet<string> = new Set(["customize", "mcpServers", "projects"]);
-/** Hidden categories that moved into another page instead of falling back to General. */
-const HIDDEN_CATEGORY_REDIRECTS: Readonly<Record<string, string>> = { projects: "cloud" };
+/** Categories hidden from the Settings UI (Phase 1 overhaul, Lucas 2026-11-30). */
+const HIDDEN_CATEGORIES: ReadonlySet<string> = new Set(["customize", "mcpServers"]);
 
 /** The categories this build shows: DEV-only ones (Development) only when `devBuild`, never hidden ones. */
 export function shownCategories(devBuild: boolean): readonly Category[] {
@@ -161,10 +159,10 @@ export function shownCategories(devBuild: boolean): readonly Category[] {
 }
 
 /** The category a route shows in this build: a DEV-only or hidden one (a deep link, `app settings
- * --section development`, a focused key) opens its target category or the default category. */
+ * --section development`, a focused key) opens the default category instead of an empty page. */
 export function shownSection(section: string, devBuild: boolean): string {
   const category = categoryById(section);
-  if (HIDDEN_CATEGORIES.has(category.id)) return HIDDEN_CATEGORY_REDIRECTS[category.id] ?? defaultCategory;
+  if (HIDDEN_CATEGORIES.has(category.id)) return defaultCategory;
   return category.devOnly && !devBuild ? defaultCategory : section;
 }
 

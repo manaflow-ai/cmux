@@ -68,16 +68,9 @@ function ownsBareFocus(category: string): boolean {
   return [...lead, ...trail].some((card) => BARE_FOCUS_CARDS.includes(card));
 }
 
-/** Cards whose Phase 1 home moved to another category (Projects & Setup consolidated into Cloud). */
-const CARD_HOME_OVERRIDES: Readonly<Partial<Record<CategoryCard, string>>> = {
-  cloudEnvironments: "cloud",
-};
-
 /** The category a placed card is drawn in, preferring `category` when it draws it too. */
 export function cardHome(card: string, category?: string | null): string | null {
   if (!isCard(card)) return null;
-  const override = CARD_HOME_OVERRIDES[card];
-  if (override) return override;
   const draws = (id: string) => {
     const { lead, trail } = categoryById(id);
     return lead.includes(card) || trail.includes(card);
@@ -184,31 +177,6 @@ export function resolveSettingsLink(section: string | undefined, rawFocus: strin
     const card = legacy.focus?.startsWith("card.") ? (legacy.focus.slice(5) as CategoryCard) : null;
     return { section: legacy.section, focus: legacy.focus, card, target: null, targetRequired: false, missing: null };
   }
-  // Projects & Setup consolidated into Settings > Cloud (below Cloud models and Cloud Workspaces).
-  // Keep `projects` and `projects/<envId>[-section]` links landing on Cloud's `cloudEnvironments` card.
-  if (section === "projects") {
-    const focus = rawFocus ?? null;
-    if (!focus || focus === "cloudEnvironments" || focus === "card.cloudEnvironments") {
-      return {
-        section: "cloud",
-        focus: "card.cloudEnvironments",
-        card: "cloudEnvironments",
-        target: cardTarget("cloudEnvironments"),
-        targetRequired: false,
-        missing: null,
-      };
-    }
-    if (!focus.includes(".")) {
-      return {
-        section: "cloud",
-        focus,
-        card: "cloudEnvironments",
-        target: cardTarget("cloudEnvironments"),
-        targetRequired: false,
-        missing: null,
-      };
-    }
-  }
   let category: string | null = null;
   let focus = rawFocus ?? null;
   let missing: string | null = null;
@@ -255,17 +223,10 @@ export function settingsLinkIds(): SettingsLinkId[] {
     out.push(entry);
   };
   for (const category of categories) {
-    if (category.id === "projects") {
-      push({ id: category.id, section: "cloud", target: cardTarget("cloudEnvironments") });
-    } else {
-      push({ id: category.id, section: category.id, target: null });
-    }
+    push({ id: category.id, section: category.id, target: null });
     for (const card of [...category.lead, ...category.trail]) {
       const home = cardHome(card) ?? category.id;
       push({ id: `${category.id}/${card}`, section: home, target: cardTarget(card) });
-      if (home !== category.id) {
-        push({ id: `${home}/${card}`, section: home, target: cardTarget(card) });
-      }
       if (!categoryNamed(card)) {
         push({ id: card, section: home, target: cardTarget(card) });
       }

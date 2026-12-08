@@ -1,6 +1,7 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
+import { Switch } from "../../../ui/Switch";
 import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { AUTO_ENVIRONMENT, environmentForStart } from "../cloudEnvironmentChoice";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
@@ -44,7 +45,6 @@ function SubmenuRowLabel({ icon, label, value }: { icon: string; label: string; 
 type ProjectSetupPart = "variables" | "script" | "secrets" | "network";
 
 function projectFocusToken(environment: string | undefined, part: ProjectSetupPart): string {
-  if (part === "variables") return environment ?? "variables";
   return environment ? `${environment}-${part}` : part;
 }
 
@@ -85,10 +85,28 @@ export function CloudOptionsMenu({
   const defaultSize = useDefaultCloudSize();
   const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
 
+  const [activeEnv, setActiveEnv] = useState<CloudEnvironment | null>(null);
+  const [networkSaving, setNetworkSaving] = useState(false);
+  const envReadSeq = useRef(0);
+
+  useEffect(() => {
+    if (!open || locked) return;
+    const mine = ++envReadSeq.current;
+    void call("cloud.environment.list", {})
+      .then((list) => {
+        if (mine !== envReadSeq.current) return;
+        const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
+        setActiveEnv(quickEnvironment(environments, value.environment, cwd, repo) ?? null);
+      })
+      .catch(() => {
+        if (mine === envReadSeq.current) setActiveEnv(null);
+      });
+  }, [call, cwd, locked, open, repo, value.environment]);
+
   // The app's own Open Settings on the named page (`action.run` openSettings, on the person's click in the pane: a
   // pick in the popup panel counts too, AgentPaneView+Popup). A script-made `<scheme>://settings/…` link is only the
   // fallback for a page with no app (the gallery, the mock).
-  // `environment`: Projects & Setup opens on that Cloud environment (and optional section token, `?focus=<token>`).
+  // `environment`: Settings > Environments opens directly on that project's subpage and exact section (`?focus=<token>`).
   const openSettings = (section: SettingsSection, environment?: string) => {
     setOpen(false);
     call("action.run", { id: "openSettings", section, ...(environment ? { environment } : {}) }).catch(() =>
@@ -96,11 +114,15 @@ export function CloudOptionsMenu({
     );
   };
 
-  // Opens Settings > Projects & Setup focused on the chat's environment and requested section.
+  // Opens Settings > Environments directly on the chat's environment subpage and requested section.
   const openEnvironmentSetup = (part: ProjectSetupPart) => {
     setOpen(false);
     if (value.environment && value.environment !== AUTO_ENVIRONMENT) {
       openSettings("projects", projectFocusToken(value.environment, part));
+      return;
+    }
+    if (activeEnv) {
+      openSettings("projects", projectFocusToken(activeEnv.id, part));
       return;
     }
     void call("cloud.environment.list", {})
@@ -111,6 +133,29 @@ export function CloudOptionsMenu({
         openSettings("projects", projectFocusToken(target, part));
       })
       .catch(() => openSettings("projects", projectFocusToken(environmentForStart(value.environment), part)));
+  };
+
+  const toggleNetworkAccess = (fullAccess: boolean) => {
+    if (!activeEnv || disabled || networkSaving) return;
+    const previous = activeEnv;
+    const nextNetwork = { ...previous.network, mode: fullAccess ? ("full" as const) : ("limited" as const) };
+    setActiveEnv({ ...previous, network: nextNetwork });
+    setNetworkSaving(true);
+    void call("cloud.environment.update", {
+      id: previous.id,
+      patch: { network: nextNetwork },
+    })
+      .then((updated) => {
+        if (updated && typeof updated === "object" && "id" in updated && "network" in updated) {
+          setActiveEnv(updated as CloudEnvironment);
+        }
+      })
+      .catch(() => {
+        setActiveEnv(previous);
+      })
+      .finally(() => {
+        setNetworkSaving(false);
+      });
   };
 
   const upgrade = (planId: CloudPlanId) => {
@@ -215,13 +260,28 @@ export function CloudOptionsMenu({
           >
             <SubmenuRowLabel icon="security.lock" label={t("cloudOptions.secrets")} />
           </MenuItem>
-          <MenuItem
-            data-value="cloudOptions.network"
-            className="acpmux-cloud-options-sub"
-            onSelect={() => openEnvironmentSetup("network")}
-          >
-            <SubmenuRowLabel icon="network" label={t("cloudOptions.network")} />
-          </MenuItem>
+          <div className="acpmux-cloud-options-network-row">
+            <MenuItem
+              data-value="cloudOptions.network"
+              className="acpmux-cloud-options-sub acpmux-cloud-options-network-item"
+              onSelect={() => openEnvironmentSetup("network")}
+            >
+              <SubmenuRowLabel icon="network" label={t("cloudOptions.network")} />
+            </MenuItem>
+            <span className="acpmux-cloud-options-network-toggle">
+              <Switch
+                size="sm"
+                checked={activeEnv ? activeEnv.network.mode === "full" : true}
+                disabled={disabled || locked || !activeEnv || networkSaving}
+                aria-label={t("cloudOptions.network")}
+                data-cloud-options-network-toggle=""
+                onPointerDown={(event) => event.stopPropagation()}
+                onPointerUp={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+                onCheckedChange={toggleNetworkAccess}
+              />
+            </span>
+          </div>
         </MenuPopup>
       </Menu>
     </span>

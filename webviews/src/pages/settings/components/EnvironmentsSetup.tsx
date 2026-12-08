@@ -39,10 +39,9 @@ import type { Strings } from "../../shared/i18n";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useSettingsSelector, useStore } from "../context";
-import { Select } from "../editors/Select";
 import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
-import type { SettingsState, SettingsStore } from "../store";
+import type { SettingsState, SettingsStore, WorktreeProject } from "../store";
 import { locale, t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
 import { orderedEnvironments, projectSetupAccess, selectedEnvironment } from "./projectSetup";
@@ -80,16 +79,51 @@ const accountsOf = (state: SettingsState) => state.accounts;
 
 type ProjectPart = "variables" | "script" | "secrets" | "network";
 const PROJECT_PARTS = new Set<ProjectPart>(["variables", "script", "secrets", "network"]);
+const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-function parseProjectFocus(focus: string | null): { envId: string | null; section: ProjectPart | null } {
-  if (!focus || focus.includes(".")) return { envId: null, section: null };
-  if (PROJECT_PARTS.has(focus as ProjectPart)) return { envId: null, section: focus as ProjectPart };
+function parseProjectFocus(focus: string | null): {
+  openSubpage: boolean;
+  envId: string | null;
+  section: ProjectPart | null;
+} {
+  if (!focus || focus.includes(".") || focus === "cloudEnvironments") {
+    return { openSubpage: false, envId: null, section: null };
+  }
+  if (PROJECT_PARTS.has(focus as ProjectPart)) {
+    return { openSubpage: true, envId: null, section: focus as ProjectPart };
+  }
   const dash = focus.lastIndexOf("-");
   if (dash > 0) {
     const suffix = focus.slice(dash + 1) as ProjectPart;
-    if (PROJECT_PARTS.has(suffix)) return { envId: focus.slice(0, dash), section: suffix };
+    if (PROJECT_PARTS.has(suffix)) return { openSubpage: true, envId: focus.slice(0, dash), section: suffix };
   }
-  return { envId: focus, section: null };
+  return { openSubpage: true, envId: focus, section: null };
+}
+
+function shortFolderPath(folderPath: string): string {
+  return folderPath.replace(/^\/Users\/[^/]+(?=\/|$)/, "~").replace(/^\/home\/[^/]+(?=\/|$)/, "~");
+}
+
+function environmentSummary(row: CloudEnvironment): string {
+  const parts: string[] = [];
+  if (row.repo) parts.push(row.repo);
+  const nestedCount = nestedEnvDirectoriesFromFiles(row.files).length;
+  const varCount = row.env_vars.length;
+  if (varCount > 0) parts.push(`${varCount} ${t("settingsPage.cloudEnvironments.variables").toLowerCase()}`);
+  if (nestedCount > 0) parts.push(`${nestedCount} .env`);
+  if (row.network.mode === "limited") parts.push(t(L.envLimited));
+  else if (parts.length === 0) parts.push(t(L.envFull));
+  return parts.join(" · ");
+}
+
+function projectMatchesEnvironment(project: WorktreeProject, environments: readonly CloudEnvironment[]): boolean {
+  const name = project.name.trim().toLowerCase();
+  if (!name) return false;
+  return environments.some((env) => {
+    if (env.name.trim().toLowerCase() === name) return true;
+    const repoLeaf = env.repo?.split("/").at(-1)?.trim().toLowerCase();
+    return repoLeaf === name;
+  });
 }
 
 /** `title`: the heading over the list; the host names it for where it is mounted. */
@@ -162,19 +196,22 @@ function SignInPrompt() {
 
 function Environments({ title, focus }: { title: string; focus: string | null }) {
   const store = useStore();
-  const pickerLabelId = useId();
   const [client] = useState(() => settingsEnvironmentClient(store));
   const [editor] = useState(() => new EnvironmentStore(client));
   const [listing, setListing] = useState<Listing>({ kind: "loading" });
+  const [projects, setProjects] = useState<WorktreeProject[]>([]);
+  const [query, setQuery] = useState("");
   const initialFocus = parseProjectFocus(focus);
+  const [subpageOpen, setSubpageOpen] = useState<boolean>(initialFocus.openSubpage);
   const [picked, setPicked] = useState<string | null>(initialFocus.envId);
   const [targetSection, setTargetSection] = useState<ProjectPart | null>(initialFocus.section);
-  // A link that names another environment or section while the page is open.
+  // A link that names another environment or section (or clears focus back to the list) while the page is open.
   const [linked, setLinked] = useState(focus);
   if (focus !== linked) {
     setLinked(focus);
     const parsed = parseProjectFocus(focus);
-    if (parsed.envId) setPicked(parsed.envId);
+    setSubpageOpen(parsed.openSubpage);
+    setPicked(parsed.envId);
     setTargetSection(parsed.section);
   }
   const [busy, setBusy] = useState(false);
@@ -185,6 +222,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const generation = useRef(0);
   const refresh = useCallback(async () => {
     const mine = ++generation.current;
+    const projectsPromise = store.worktreeProjects().catch(() => ({ projects: [], error: null, unavailable: true }));
     let next: Listing;
     try {
       next = { kind: "listed", environments: orderedEnvironments(await client.list()) };
@@ -192,8 +230,12 @@ function Environments({ title, focus }: { title: string; focus: string | null })
       // Cloud is off by policy, or the app refused (signed out elsewhere): one line instead of the list.
       next = failureCode(failure) === "cloud_disabled" ? { kind: "unavailable" } : { kind: "failed" };
     }
-    if (mine === generation.current) setListing(next);
-  }, [client]);
+    const worktreeResult = await projectsPromise;
+    if (mine === generation.current) {
+      setListing(next);
+      setProjects(worktreeResult.projects);
+    }
+  }, [client, store]);
   useEffect(() => {
     void refresh();
     const reads = generation;
@@ -205,27 +247,34 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     };
   }, [editor, refresh]);
   const environments = listing.kind === "listed" ? listing.environments : [];
-  const shown = selectedEnvironment(environments, picked);
+  const shown = subpageOpen ? selectedEnvironment(environments, picked) : undefined;
   const shownId = shown?.id;
   const openId = useRef<string | undefined>(undefined);
   const editorState = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
   useEffect(() => {
+    if (!subpageOpen) {
+      if (openId.current !== undefined || editorState.open) {
+        openId.current = undefined;
+        editor.close();
+      }
+      return;
+    }
     if (!shownId || editorState.saving) return;
     if (openId.current === shownId && editorState.open) return;
     openId.current = shownId;
     setJustSaved(false);
     void editor.open({ environmentId: shownId });
-  }, [editor, editorState.open, editorState.saving, shownId]);
+  }, [editor, editorState.open, editorState.saving, shownId, subpageOpen]);
 
   const { draft, original } = editorState;
   const patchKeys = draft && original ? Object.keys(environmentPatch(original, draft)) : [];
   const changed = patchKeys.length > 0;
-  const renamedPending = patchKeys.includes("name");
+  const metadataPending = patchKeys.includes("name") || patchKeys.includes("repo");
 
-  // Scroll to a targeted section (e.g. Cloud options > Setup script / Network secrets / Network access) once loaded.
+  // Scroll to a targeted section (e.g. Cloud options > Environment variables / Setup script / Network secrets / Network access) once loaded.
   const sectionRootRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (!targetSection || !draft || !original) return;
+    if (!subpageOpen || !targetSection || !draft || !original) return;
     const node = sectionRootRef.current?.querySelector<HTMLElement>(`[data-project-setup-part="${targetSection}"]`);
     if (node) {
       node.scrollIntoView?.({
@@ -234,20 +283,20 @@ function Environments({ title, focus }: { title: string; focus: string | null })
       });
       setTargetSection(null);
     }
-  }, [draft, original, targetSection]);
+  }, [draft, original, subpageOpen, targetSection]);
 
   // Save directly inside the user's gesture (blur, Enter, paste, button click, toggle). Never on a background timer:
   // `cmux.settings.cloud_environment` writes require an active user gesture (`cmux.settings.user_only`).
   const commitSave = useCallback(
     async ({ silentInvalid = false, silentGesture = false } = {}) => {
-      const hadRename = renamedPending;
+      const hadMetadataChange = metadataPending;
       const saved = await editor.save({ stayOpen: true, silentInvalid, silentGesture });
       if (saved) {
         setJustSaved(true);
-        if (hadRename) void refresh();
+        if (hadMetadataChange) void refresh();
       }
     },
-    [editor, refresh, renamedPending],
+    [editor, metadataPending, refresh],
   );
 
   const run = async (gesture: () => Promise<void>) => {
@@ -258,13 +307,21 @@ function Environments({ title, focus }: { title: string; focus: string | null })
       setBusy(false);
     }
   };
-  const create = (name: string) =>
+  const create = (rawInput: string) =>
     run(async () => {
       setCreateFailed(false);
+      const trimmed = rawInput.trim();
+      const isRepo = REPO_PATTERN.test(trimmed);
+      const envName = isRepo ? (trimmed.split("/").at(-1) ?? trimmed) : trimmed;
       try {
-        // Made once, by this click; then listed and opened like any other.
-        const created = await client.create!({ name, setup_script: null });
+        // Made once, by this click; then listed and opened in its subpage like any other.
+        const created = await client.create!({ name: envName, setup_script: null });
+        if (isRepo) {
+          await client.update(created.id, { repo: trimmed }).catch(() => undefined);
+        }
+        openId.current = undefined;
         setPicked(created.id);
+        setSubpageOpen(true);
         await refresh();
       } catch {
         setCreateFailed(true);
@@ -281,38 +338,181 @@ function Environments({ title, focus }: { title: string; focus: string | null })
       // The name stays in the field; the row below reports the create failure.
     }
   };
-  const refreshLabel = t("settingsPage.cloudEnvironments.refresh");
-  const optionLabel = (row: CloudEnvironment) => {
-    if (row.scope === "team") {
-      const team = row.team_name || t("settingsPage.cloudEnvironments.scopeTeam");
-      return `${row.name} · ${team}`;
-    }
-    return row.name;
+  const openEnvironmentSubpage = (id: string) => {
+    openId.current = undefined;
+    setTargetSection(null);
+    setPicked(id);
+    setSubpageOpen(true);
   };
-  return (
-    <section ref={sectionRootRef}>
-      <GroupHeader title={title}>
-        {editorState.saving && (
-          <output className="project-setup-save-status" data-environments="saving">
-            {t(L.envSaving)}
-          </output>
-        )}
-        {!editorState.saving && justSaved && !changed && !editorState.error && (
-          <output className="project-setup-save-status" data-environments="saved">
-            {t("settingsPage.cloudEnvironments.status.ready")}
-          </output>
-        )}
-        {changed && !editorState.saving && (
+  const goBackToList = () => {
+    if (changed) void commitSave({ silentInvalid: true, silentGesture: true });
+    openId.current = undefined;
+    setTargetSection(null);
+    setSubpageOpen(false);
+    setPicked(null);
+    void refresh();
+  };
+
+  const refreshLabel = t("settingsPage.cloudEnvironments.refresh");
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredEnvironments = normalizedQuery
+    ? environments.filter(
+        (row) =>
+          row.name.toLowerCase().includes(normalizedQuery) ||
+          (row.repo?.toLowerCase().includes(normalizedQuery) ?? false) ||
+          (row.team_name?.toLowerCase().includes(normalizedQuery) ?? false),
+      )
+    : environments;
+  const unconfiguredProjects = projects.filter((project) => !projectMatchesEnvironment(project, environments));
+  const filteredProjects = normalizedQuery
+    ? unconfiguredProjects.filter(
+        (project) =>
+          project.name.toLowerCase().includes(normalizedQuery) || project.path.toLowerCase().includes(normalizedQuery),
+      )
+    : unconfiguredProjects;
+  const canQuickCreate =
+    listing.kind === "listed" &&
+    normalizedQuery.length > 0 &&
+    !environments.some(
+      (row) =>
+        row.name.trim().toLowerCase() === normalizedQuery || (row.repo?.trim().toLowerCase() ?? "") === normalizedQuery,
+    );
+
+  // Subpage view: editing one selected environment / project (entered by clicking a row or via any deep link).
+  if (subpageOpen && listing.kind === "listed" && shown) {
+    const teamLabel = shown.scope === "team" ? shown.team_name || t("settingsPage.cloudEnvironments.scopeTeam") : null;
+    return (
+      <section ref={sectionRootRef} data-environments-view="detail" data-environment-active={shown.id}>
+        <div className="project-setup-subpage-bar">
           <Button
             type="button"
-            variant="solid"
-            className="button"
-            data-environments="save"
-            onClick={() => void commitSave({ silentInvalid: false, silentGesture: false })}
+            variant="ghost"
+            className="button project-setup-back"
+            data-environments="back"
+            onClick={goBackToList}
           >
-            {t(L.envSave)}
+            <Icon name="chevron.backward" />
+            <span>{t("settings.category.projects")}</span>
           </Button>
+          <div className="group-actions">
+            {editorState.saving && (
+              <output className="project-setup-save-status" data-environments="saving">
+                {t(L.envSaving)}
+              </output>
+            )}
+            {!editorState.saving && justSaved && !changed && !editorState.error && (
+              <output className="project-setup-save-status" data-environments="saved">
+                {t("settingsPage.cloudEnvironments.status.ready")}
+              </output>
+            )}
+            {changed && !editorState.saving && (
+              <Button
+                type="button"
+                variant="solid"
+                className="button"
+                data-environments="save"
+                onClick={() => void commitSave({ silentInvalid: false, silentGesture: false })}
+              >
+                {t(L.envSave)}
+              </Button>
+            )}
+            <Button
+              icon
+              variant="ghost"
+              data-environments="refresh"
+              disabled={busy}
+              onClick={() => {
+                openId.current = undefined;
+                void run(refresh);
+              }}
+              aria-label={refreshLabel}
+            >
+              <Icon name="reset" />
+            </Button>
+          </div>
+        </div>
+        <div className="project-setup-subpage-head">
+          <div className="project-setup-subpage-title-row">
+            <h3 className="group-title">{draft?.name || shown.name}</h3>
+            {teamLabel && <span className="badge">{teamLabel}</span>}
+          </div>
+          {(draft?.repo || shown.repo) && (
+            <div className="row-help font-mono">{draft?.repo || shown.repo}</div>
+          )}
+        </div>
+        {draft && original && (
+          <div className="rows" data-project-setup-part="overview">
+            <div className="row">
+              <div className="row-main">
+                <div className="row-label">
+                  <div className="row-title">{t(L.envName)}</div>
+                  {original.is_default && <div className="row-help">{t(L.envDefaultLocked)}</div>}
+                </div>
+                <div className="row-control">
+                  <Input
+                    className="field"
+                    aria-label={t(L.envName)}
+                    value={draft.name}
+                    readOnly={original.is_default}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        if (changed) void commitSave({ silentInvalid: false, silentGesture: false });
+                      }
+                    }}
+                    onBlur={() => {
+                      if (changed) void commitSave({ silentInvalid: true, silentGesture: true });
+                    }}
+                    onChange={(event) => editor.edit({ name: event.target.value })}
+                  />
+                </div>
+              </div>
+            </div>
+            {!original.is_default && (
+              <div className="row" data-project-setup-repo="">
+                <div className="row-main">
+                  <div className="row-label">
+                    <div className="row-title">{t("settingsPage.cloudEnvironments.repo")}</div>
+                  </div>
+                  <div className="row-control">
+                    <Input
+                      className="field font-mono"
+                      aria-label={t("settingsPage.cloudEnvironments.repo")}
+                      placeholder={t("settingsWindow.tokens.github.repositoryPlaceholder")}
+                      value={draft.repo ?? ""}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          if (changed) void commitSave({ silentInvalid: false, silentGesture: false });
+                        }
+                      }}
+                      onBlur={() => {
+                        if (changed) void commitSave({ silentInvalid: true, silentGesture: true });
+                      }}
+                      onChange={(event) =>
+                        editor.edit({ repo: event.target.value.trim() ? event.target.value : null })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         )}
+        <EnvironmentEditor
+          key={shown.id}
+          editor={editor}
+          onCommit={() => void commitSave({ silentInvalid: false, silentGesture: false })}
+          onBlurCommit={() => void commitSave({ silentInvalid: true, silentGesture: true })}
+        />
+      </section>
+    );
+  }
+
+  // List view: select an existing Cloud environment, a local project folder, or add a repository/environment.
+  return (
+    <section ref={sectionRootRef} data-environments-view="list">
+      <GroupHeader title={title} help={t("settingsPage.cloudEnvironments.intro")}>
         {listing.kind !== "unavailable" && addingName === null && (
           <Button
             type="button"
@@ -336,6 +536,20 @@ function Environments({ title, focus }: { title: string; focus: string | null })
           <Icon name="reset" />
         </Button>
       </GroupHeader>
+      {listing.kind === "listed" && (environments.length + unconfiguredProjects.length > 1 || query.length > 0) && (
+        <div className="project-setup-search">
+          <Icon name="search" className="project-setup-search-icon" />
+          <Input
+            type="search"
+            className="field project-setup-search-input"
+            data-environments="search"
+            aria-label={t("settingsPage.search")}
+            placeholder={t("settingsPage.search")}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+      )}
       <div className="rows">
         {listing.kind === "loading" && (
           <output className="row row-help">{t("settingsPage.cloudEnvironments.loading")}</output>
@@ -370,8 +584,8 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                 className="field project-setup-new-name"
                 data-environment-field="name"
                 aria-label={t("settingsPage.cloudEnvironments.name")}
-                placeholder={t("settingsPage.cloudEnvironments.name")}
-                maxLength={80}
+                placeholder={`${t("settingsPage.cloudEnvironments.name")} / ${t("settingsWindow.tokens.github.repositoryPlaceholder")}`}
+                maxLength={120}
                 value={addingName}
                 onChange={(e) => setAddingName(e.target.value)}
               />
@@ -403,72 +617,91 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             {t("settingsPage.cloudEnvironments.saveFailed")}
           </div>
         )}
-        {listing.kind === "listed" && environments.length > 0 && (
-          <div className="row">
-            <div className="row-main">
-              <div className="row-label">
-                <div className="row-title" id={pickerLabelId}>
-                  {t("settingsPage.worktreeSetup.project")}
-                </div>
-              </div>
-              <div className="row-control">
-                <Select
-                  value={shownId ?? ""}
-                  disabled={busy}
-                  labelId={pickerLabelId}
-                  onChange={(nextId) => {
-                    if (nextId === shownId) return;
-                    if (changed) void commitSave({ silentInvalid: true, silentGesture: true });
-                    openId.current = undefined;
-                    setPicked(nextId);
-                  }}
-                >
-                  {environments.map((row) => (
-                    <option key={row.id} value={row.id}>
-                      {optionLabel(row)}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            </div>
-          </div>
-        )}
-        {draft && original && (
-          <div className="row" data-project-setup-part="overview">
-            <div className="row-main">
-              <div className="row-label">
-                <div className="row-title">{t(L.envName)}</div>
-                {original.is_default && <div className="row-help">{t(L.envDefaultLocked)}</div>}
-              </div>
-              <div className="row-control">
-                <Input
-                  className="field"
-                  aria-label={t(L.envName)}
-                  value={draft.name}
-                  readOnly={original.is_default}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      if (changed) void commitSave({ silentInvalid: false, silentGesture: false });
-                    }
-                  }}
-                  onBlur={() => {
-                    if (changed) void commitSave({ silentInvalid: true, silentGesture: true });
-                  }}
-                  onChange={(event) => editor.edit({ name: event.target.value })}
-                />
-              </div>
-            </div>
-          </div>
+        {listing.kind === "listed" &&
+          filteredEnvironments.map((row) => {
+            const teamLabel =
+              row.scope === "team" ? row.team_name || t("settingsPage.cloudEnvironments.scopeTeam") : null;
+            return (
+              <button
+                key={row.id}
+                type="button"
+                className="row project-setup-list-row"
+                data-environment-row={row.id}
+                disabled={busy}
+                onClick={() => openEnvironmentSubpage(row.id)}
+              >
+                <span className="project-setup-list-icon" aria-hidden="true">
+                  <Icon name={row.is_default ? "cloud" : row.repo ? "link" : "folder"} />
+                </span>
+                <span className="row-main">
+                  <span className="row-label">
+                    <span className="project-setup-list-title-row">
+                      <span className="row-title">{row.name}</span>
+                      {teamLabel && <span className="badge">{teamLabel}</span>}
+                    </span>
+                    <span className="row-help">{environmentSummary(row)}</span>
+                  </span>
+                </span>
+                <Icon name="chevron.forward" className="project-setup-list-chevron" />
+              </button>
+            );
+          })}
+        {canQuickCreate && (
+          <button
+            type="button"
+            className="row project-setup-list-row"
+            data-environments="quick-create"
+            disabled={busy}
+            onClick={() => {
+              const value = query.trim();
+              setQuery("");
+              void create(value).catch(() => undefined);
+            }}
+          >
+            <span className="project-setup-list-icon" aria-hidden="true">
+              <Icon name="plus" />
+            </span>
+            <span className="row-main">
+              <span className="row-label">
+                <span className="row-title">
+                  {t("settingsPage.cloudEnvironments.create")} “{query.trim()}”
+                </span>
+                {REPO_PATTERN.test(query.trim()) && (
+                  <span className="row-help">{t("settingsPage.cloudEnvironments.repo")}</span>
+                )}
+              </span>
+            </span>
+            <Icon name="chevron.forward" className="project-setup-list-chevron" />
+          </button>
         )}
       </div>
-      {shown && (
-        <EnvironmentEditor
-          key={shown.id}
-          editor={editor}
-          onCommit={() => void commitSave({ silentInvalid: false, silentGesture: false })}
-          onBlurCommit={() => void commitSave({ silentInvalid: true, silentGesture: true })}
-        />
+      {listing.kind === "listed" && filteredProjects.length > 0 && (
+        <div className="group project-setup-projects-group" data-environments-projects="">
+          <GroupHeader title={t("settingsPage.worktreeSetup.project")} />
+          <div className="rows">
+            {filteredProjects.map((project) => (
+              <button
+                key={project.path}
+                type="button"
+                className="row project-setup-list-row"
+                data-project-folder-row={project.path}
+                disabled={busy}
+                onClick={() => void create(project.name).catch(() => undefined)}
+              >
+                <span className="project-setup-list-icon" aria-hidden="true">
+                  <Icon name="folder" />
+                </span>
+                <span className="row-main">
+                  <span className="row-label">
+                    <span className="row-title">{project.name}</span>
+                    <span className="row-help font-mono">{shortFolderPath(project.path)}</span>
+                  </span>
+                </span>
+                <Icon name="chevron.forward" className="project-setup-list-chevron" />
+              </button>
+            ))}
+          </div>
+        </div>
       )}
     </section>
   );
