@@ -58,7 +58,7 @@ enum HandoffWindowMover {
         let bound = reason == .agentSignIn ? timeoutMs * 8 : timeoutMs
         var waited = 0
         while waited <= bound, !Task.isCancelled {
-            if let match = await window(for: reason) { return place(match, on: screen) }
+            if let match = await window(for: reason) { return await place(match, on: screen) }
             await OnboardingClock.pause(milliseconds: 100, reason: "handoff-window")
             waited += 100
         }
@@ -74,11 +74,29 @@ enum HandoffWindowMover {
         if reason.opensSystemSettings { return await SystemSettingsWindow.frontWindow() }
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
-        return frontWindow(of: front.processIdentifier)
+        return await HandoffWindowAX.frontWindow(of: front.processIdentifier)
     }
 
+    private static func place(_ match: SettingsWindowMatch, on screen: NSScreen) async -> Outcome {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let rect = { HandoffPlacementMath.windowListRect($0, primaryHeight: primaryHeight) }
+        guard let target = HandoffPlacementMath.destination(for: match.bounds, screen: rect(screen.frame), visible: rect(screen.visibleFrame)) else {
+            return .placed(.sameDisplay)
+        }
+        if match.pid > 0, AXIsProcessTrusted(), await HandoffWindowAX.move(pid: match.pid, from: match.bounds, to: target) { return .placed(.moved) }
+        let screens = NSScreen.screens
+        guard let index = HandoffPlacementMath.screenIndex(of: match.bounds, in: screens.map { rect($0.frame) }) else {
+            return .placed(.otherDisplay)
+        }
+        return .other(screens[index])
+    }
+}
+
+/// The window-server and Accessibility reads and the AX move, off the main actor (an app that does
+/// not answer AX holds its caller up to the messaging timeout).
+nonisolated enum HandoffWindowAX {
     /// `pid`'s frontmost normal-level on-screen window.
-    private static func frontWindow(of pid: pid_t) -> SettingsWindowMatch? {
+    @concurrent static func frontWindow(of pid: pid_t) async -> SettingsWindowMatch? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         for info in list where (info[kCGWindowOwnerPID as String] as? pid_t) == pid && (info[kCGWindowLayer as String] as? Int) == 0 {
             guard let number = info[kCGWindowNumber as String] as? CGWindowID,
@@ -90,22 +108,8 @@ enum HandoffWindowMover {
         return nil
     }
 
-    private static func place(_ match: SettingsWindowMatch, on screen: NSScreen) -> Outcome {
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
-        let rect = { HandoffPlacementMath.windowListRect($0, primaryHeight: primaryHeight) }
-        guard let target = HandoffPlacementMath.destination(for: match.bounds, screen: rect(screen.frame), visible: rect(screen.visibleFrame)) else {
-            return .placed(.sameDisplay)
-        }
-        if match.pid > 0, AXIsProcessTrusted(), move(pid: match.pid, from: match.bounds, to: target) { return .placed(.moved) }
-        let screens = NSScreen.screens
-        guard let index = HandoffPlacementMath.screenIndex(of: match.bounds, in: screens.map { rect($0.frame) }) else {
-            return .placed(.otherDisplay)
-        }
-        return .other(screens[index])
-    }
-
     /// Sets the AX position of `pid`'s window at `bounds` (its first window when none matches).
-    private static func move(pid: pid_t, from bounds: CGRect, to target: CGPoint) -> Bool {
+    @concurrent static func move(pid: pid_t, from bounds: CGRect, to target: CGPoint) async -> Bool {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.5)
         var value: CFTypeRef?
