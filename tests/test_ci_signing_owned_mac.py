@@ -439,8 +439,12 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
                                              re.escape(read), runs_on) for clause in clauses)
                     route_shape = f"{' or '.join(clauses)} && {read}"
                 else:
-                    route_ok = any(re.search(re.escape(clause).replace(r"\ ", r"\s*") + r"\s*&&\s*" + re.escape(read)
-                                             + r"\s*&&\s*fromJSON\(\s*" + re.escape(read) + r"\s*\)", runs_on)
+                    # The pick is read present (`&& <read> &&`) or, narrower, held to the signer's own pin
+                    # (`&& startsWith(<read>, '["glaeda-trusted-next-signing",') &&`, nightly-next-one since #76932).
+                    present = (re.escape(read) + "|" + r"startsWith\(\s*" + re.escape(read) + r"\s*,\s*'\[\""
+                               + re.escape(signing_runner.SIGNER_LABEL) + r"\",'\s*\)")
+                    route_ok = any(re.search(re.escape(clause).replace(r"\ ", r"\s*") + r"\s*&&\s*(?:" + present
+                                             + r")\s*&&\s*fromJSON\(\s*" + re.escape(read) + r"\s*\)", runs_on)
                                    for clause in clauses)
                     route_shape = f"{' or '.join(clauses)} && {read} && fromJSON({read})"
                 if not route_ok:
@@ -541,9 +545,16 @@ def key_handoff_failures(document: dict, job: dict) -> list[str]:
     """Why this job is not the safe one-shot handoff shape KEY_HANDOFF_JOBS admits, or []."""
     failures = []
     on = document.get("on", document.get(True))
-    if not (on == "workflow_dispatch" or (isinstance(on, dict) and set(on) == {"workflow_dispatch"})):
-        failures.append("a key handoff runs on workflow_dispatch only")
+    # workflow_dispatch, and since #75381 a push of nightly-next only (a promotion carrying .github/signer-handoff/go)
+    push = on.get("push") if isinstance(on, dict) else None
+    nightly_next_push = isinstance(push, dict) and push.get("branches") == ["nightly-next"] and set(push) <= {
+        "branches", "paths"}
+    if not (on == "workflow_dispatch" or (isinstance(on, dict) and (set(on) == {"workflow_dispatch"} or (
+            set(on) == {"workflow_dispatch", "push"} and nightly_next_push)))):
+        failures.append("a key handoff runs on workflow_dispatch only (or a push of nightly-next)")
     condition = re.sub(r"\s+", " ", str(job.get("if", "")))
+    # the one `||` allowed: the event clause naming exactly those two events
+    condition = condition.replace("(github.event_name == 'workflow_dispatch' || github.event_name == 'push')", "EVENT")
     if "github.ref == 'refs/heads/nightly-next'" not in condition or "&&" not in condition or "||" in condition:
         failures.append("a key handoff's if: pins github.ref == 'refs/heads/nightly-next' with && and no ||")
     environment = job.get("environment")
@@ -1366,6 +1377,7 @@ class ClassificationTests(unittest.TestCase):
         job = dict(handoff["jobs"]["handoff"])
         cases = {
             "workflow_dispatch only": ({**handoff, "on": {"push": None}}, job),
+            "workflow_dispatch only (": ({**handoff, "on": {"workflow_dispatch": None, "push": {"branches": ["main"]}}}, job),
             "pins github.ref": (handoff, {**job, "if": "github.ref == 'refs/heads/nightly-next' || always()"}),
             "release-next only": (handoff, {**job, "environment": "release"}),
             "one runner label": (handoff, {**job, "runs-on": "${{ vars.A || 'glaeda-x' }}"}),
