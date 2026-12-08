@@ -1353,7 +1353,12 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             }
             // The list says "Updating…" the whole time it is read (the TURN rig: 70 s of dimmed rows
             // with nothing said before the list was whole).
-            #expect(rig.store.macListReading.contains("m1"), "nothing said the list was updating at step \(steps)")
+            // Rows short of the whole list say so; once every row is in, "Updating…" may end before the
+            // phase reads live (they publish apart: kit run on 0960d597, step 114 of 110 pages).
+            let rows = rig.store.workspaces.filter { $0.macID == "m1" }.count
+            if rows < pages {
+                #expect(rig.store.macListReading.contains("m1"), "\(rows) of \(pages) rows with nothing said the list was updating at step \(steps)")
+            }
             try await deliverLineRead(on: channel, rig)
             // About 2 s a page: the list's bound passes every five pages. The clock moves only once the
             // phone has the line: on a slow simulator, time moved over unread lines (several held at
