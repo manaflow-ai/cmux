@@ -159,10 +159,11 @@ fn no_published_channel_installs_the_session_service() {
     } else {
         assert!(lines.contains("launchctl bootstrap"), "{lines}");
     }
-    // Nothing of the store was fetched beyond the channel's one 404.
+    // Nothing of the store was fetched beyond the signed envelope and legacy channel 404s.
     let hits = env.fetcher.hits.lock().unwrap().clone();
-    assert_eq!(hits.len(), 1, "{hits:?}");
-    assert!(hits[0].ends_with("/latest.json"), "{hits:?}");
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    assert!(hits[0].ends_with("/latest.envelope.json"), "{hits:?}");
+    assert!(hits[1].ends_with("/latest.json"), "{hits:?}");
 }
 
 #[test]

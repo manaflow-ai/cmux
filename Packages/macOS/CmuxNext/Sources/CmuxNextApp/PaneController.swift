@@ -129,7 +129,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         view.stripView.hoverCards = services.hoverCards
         view.stripView.onHoverTab = { [weak self] id in self?.noteHover(id) }
 
-        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map { pane in NewTabOmnibarRow.paneField(key: "pane-field-\(pane.paneKey)", cardClip: pane.view, suggestions: { pane.services.cache.suggestionEngine(forPage: $0) }, history: pane.services.cache.history(for: .default), open: { [weak pane] in _ = pane?.newBrowserTab(url: $0) }, focusPage: { [weak pane] in pane?.focusContent() }) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
+        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map { pane in NewTabOmnibarRow.paneField(key: "pane-field-\(pane.paneKey)", cardClip: pane.view, suggestions: { pane.services.cache.suggestionEngine(forPage: $0) }, history: pane.services.cache.history(for: .default), open: { [weak pane] url, disposition in if let pane { NewTabPage.openOmnibarURL(url, disposition: disposition, in: pane, opener: pane.selectedTab?.surface) } }, focusPage: { [weak pane] in pane?.focusContent() }) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
         view.onResize = { [weak services, weak paneView = view] in
             services?.surfaceInvariant.noteChange()
             services?.newTabSpares.paneLayoutDidChange(in: paneView?.window) // the parked New Tab spare draws the context Cmd-T gives
@@ -492,7 +492,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if case .browser(let entry) = content {
             let live = key.flatMap { services.cache.browsers[$0] } ?? entry // re-read if `present` restored a hibernated WebKit tab synchronously
             presented = .browser(live)
-            (live.tab as? CEFTab)?.willShow(inPane: BrowserPaneID(rawValue: "pane-\(state.map { String(describing: $0.id) } ?? "-")-\(paneKey)"))
+            (live.tab as? CEFTab)?.willShow(inPane: ChromiumNewTabNow.paneID(of: self))
             _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(live.tab, state: live.state) }
         }
         let morph = AgentPaneView.showOmnibarRow(presented, key: key, after: rowBefore, machine: daemon.machineID, services: services)

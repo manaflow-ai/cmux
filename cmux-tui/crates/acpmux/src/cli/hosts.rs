@@ -39,8 +39,8 @@ use host_migrate::{MIGRATING, REFUSED, UNIT_SHOW, migrate, migrate_back, unit_ba
 /// (cmux-tui `link/machine_update/apply.rs`, cmux#57192).
 pub use host_update::busy_sessions;
 pub(crate) use host_update::{
-    CLOUD_VM_MARK, Caller, Channel, RESTART_WINDOW, ServiceEnv, UpdateOptions, channel_url,
-    cloud_vm_check, restart_window_check, self_update, stamp_restart, update, watch_channel,
+    CLOUD_VM_MARK, Caller, RESTART_WINDOW, ServiceEnv, UpdateOptions, channel_url, cloud_vm_check,
+    restart_window_check, self_update, signed_channel, stamp_restart, update, watch_channel,
 };
 
 /// Where `host setup` installs acpmux and what its daemon runs.

@@ -43,7 +43,7 @@ export const UPSELL_PLANS: Readonly<Record<string, { readonly name: string; read
  * (TeamDO.nextPlanLink).
  */
 export const NEXT_PLANS: Readonly<Record<string, { readonly name: string; readonly usd: number }>> = {
-  next_plus: { name: "cmux NEXT Plus", usd: 20 },
+  next_plus: { name: "cmux NEXT Plus", usd: 10 },
   next_pro: { name: "cmux NEXT Pro", usd: 50 },
   next_max: { name: "cmux NEXT Max", usd: 200 }
 }
