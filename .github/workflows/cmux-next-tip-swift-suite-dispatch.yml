@@ -78,6 +78,21 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
 
+      # The job token shares the repository installation's hourly Actions budget with every workflow. The
+      # cmux-bot installation has its own budget, so make it the primary client and keep the job token as the
+      # spare read client when the App is unavailable or spent.
+      - name: Mint the cmux-bot token
+        id: cmux-bot-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
+
       - name: Checkout the plan
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -90,10 +105,12 @@ jobs:
         id: plan
         env:
           SUITE: ${{ matrix.suite }}
+          SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && github.token || '' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
+          github-token: ${{ steps.cmux-bot-token.outputs.token || github.token }}
           script: |
-            if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core });
+            if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const { plan } = require(`${process.env.GITHUB_WORKSPACE}/scripts/ci/tip_swift_suite_plan.js`);
             const p = await plan({ github, context, suite: process.env.SUITE });
             core.notice(`${p.action}: ${p.reason} (tip ${p.tip})`);
@@ -150,9 +167,11 @@ jobs:
           TIP: ${{ steps.plan.outputs.tip }}
           SINCE: ${{ steps.plan.outputs.since }}
           SUITE: ${{ matrix.suite }}
+          SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && github.token || '' }}
         with:
+          github-token: ${{ steps.cmux-bot-token.outputs.token || github.token }}
           script: |
-            if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core });
+            if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const { dispatch } = require(`${process.env.GITHUB_WORKSPACE}/scripts/ci/tip_swift_suite_plan.js`);
             const { TIP: tip, SINCE: since, SUITE: suite } = process.env;
             if (await dispatch({ github, context, suite, core, tip, since })) {
