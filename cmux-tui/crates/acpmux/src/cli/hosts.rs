@@ -958,8 +958,8 @@ if [ -n "$acpmux_q" ] && [ "$acpmux_q" != "$(systemctl --user show acpmux.servic
 /// ([`UNIT_MASKED`]): the script never writes, enables or starts it. A daemon
 /// that runs anyway (one a client started) restarts in place, detached, and
 /// says so ([`IN_PLACE`] `unitMasked`); with none running the script refuses
-/// (`unitMasked`, exit 3) before it stops or starts anything. huge-blue,
-/// 2026-12-08: `systemctl --user cat` answers for a masked unit, so the update
+/// (`unitMasked`, exit 3) before it stops or starts anything. A shared
+/// Linux host, 2026-12-08: `systemctl --user cat` answers for a masked unit, so the update
 /// shut its daemon down, then failed `enable --now` on the mask, and the
 /// rollback did the same: every attempt stopped the daemon, the next daemon's
 /// update watch started the update again, 23 restarts in 6 h.

@@ -14,7 +14,7 @@ pub(super) struct WebFetch {
     connect_timeout: std::time::Duration,
     /// Send this host's cmux-ci profile token ([`profile_token`]): the
     /// controller answers a tagged host that sends none 401 ("carries no
-    /// client tag"), as it did huge-blue's every artifact lookup.
+    /// client tag"), as it did a shared host's every artifact lookup.
     profile_token: bool,
 }
 

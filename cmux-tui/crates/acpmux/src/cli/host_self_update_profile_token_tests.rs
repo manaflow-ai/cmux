@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn the_token_goes_only_to_a_tailnet_or_loopback_controller() {
     for url in [
-        "http://100.89.225.106:18765/v1/artifacts/sha256:ab/url",
+        "http://100.100.1.2:18765/v1/artifacts/sha256:ab/url",
         "http://127.0.0.1:18765/v1/channels/x",
         "http://localhost:1/",
         "http://controller.tail1234.ts.net/v1/channels/x",

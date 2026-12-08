@@ -739,13 +739,9 @@ fn a_restart_keeps_agents_and_falls_back_only_for_a_cli_without_the_flag() {
 #[test]
 #[cfg(unix)]
 fn a_masked_unit_stays_masked_and_a_running_daemon_restarts_in_place() {
-    // huge-blue, 2026-12-08: the unit masked on purpose, the daemon started by a client.
-    let host = LinuxHost {
-        installed: true,
-        masked: true,
-        daemon_unit: Some("transcripts-index.service"),
-        ..LINGERING
-    };
+    // A shared Linux host, 2026-12-08: the unit masked on purpose, the daemon started by a client.
+    let host =
+        LinuxHost { installed: true, masked: true, daemon_unit: Some("tmux.service"), ..LINGERING };
     for (tag, install) in [("masked-setup", true), ("masked-update", false)] {
         let run = linux_restart_run(tag, install, host);
         assert_eq!(run.code, Some(0), "{tag}: {}", run.err);
