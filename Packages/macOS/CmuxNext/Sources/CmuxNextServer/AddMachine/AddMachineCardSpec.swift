@@ -14,30 +14,30 @@ enum AddMachineCardSpec {
     static func spec(runs: AddMachineRuns, candidates: AddMachineDialog.Candidates, values: [String: CmuxDialogValue]) -> CmuxDialogSpec {
         let mode = runs.request.mode
         let adding = mode == .add
-        // No icon column: the title says what the card is, so the fields take the card's whole width (Leo: "a symbol
-        // making space for ABSOLUTLEY NOTHING"). What a line under the title would explain shows on its info circle.
-        func card(_ title: String, info: String? = nil, fields: [CmuxDialogField] = [], buttons: [CmuxDialogButton]) -> CmuxDialogSpec {
-            CmuxDialogSpec(usesTransientMaterial: true, title: title, fields: fields, buttons: buttons, leadsWithIcon: false,
-                           info: info, identifier: "cmux.addMachine.card")
+        // Neutral Settings Phase 1 sheet styling (380 pt width): no theme glass tint, no icon column,
+        // no info (i) tooltips, quiet translucent inputs with hairline borders.
+        func card(_ title: String, fields: [CmuxDialogField] = [], buttons: [CmuxDialogButton]) -> CmuxDialogSpec {
+            CmuxDialogSpec(usesTransientMaterial: false, title: title, fields: fields, buttons: buttons, leadsWithIcon: false,
+                           info: nil, identifier: "cmux.addMachine.card", usesNeutralSheetStyle: true)
         }
         guard let run = runs.run else {
             let destination = values[ID.destination]?.text ?? ""
             var fields: [CmuxDialogField] = [
-                .text(id: ID.destination, label: nil, initial: destination, placeholder: AddMachineStrings.hostPlaceholder, secure: false),
+                .text(id: ID.destination, label: AddMachineStrings.host, initial: destination, placeholder: AddMachineStrings.hostPlaceholder, secure: false),
                 .text(id: ID.name, label: AddMachineStrings.name, initial: values[ID.name]?.text ?? "", placeholder: nil, secure: false),
             ]
             switch candidates {
             case .loading: fields.append(.progress(AddMachineStrings.lookingForPeers))
             case let .loaded(list) where !list.isEmpty:
                 let picked = list.first { $0.destination == destination }
-                let options = [CmuxDialogOption(label: "—", value: "")] + list.map {
+                let options = [CmuxDialogOption(label: AddMachineStrings.selectMachine, value: "")] + list.map {
                     CmuxDialogOption(label: [$0.name, $0.os, badge($0) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), value: $0.id,
                                      isEnabled: $0.isPickable)
                 }
                 fields.append(.choice(id: ID.candidate, label: AddMachineStrings.tailnet, options: options, selected: picked?.id ?? ""))
             default: break
             }
-            return card(AddMachineStrings.title, info: AddMachineStrings.subtitle, fields: fields, buttons: [
+            return card(AddMachineStrings.title, fields: fields, buttons: [
                 CmuxDialogButton(id: ID.cancel, title: AddMachineStrings.cancel, role: .cancel),
                 // Return always reaches Add; the card dims it while the field holds no host ssh takes, and Add does nothing then.
                 CmuxDialogButton(id: ID.add, title: AddMachineStrings.add, role: .default),
@@ -60,8 +60,7 @@ enum AddMachineCardSpec {
                 ? [done(.cancel), CmuxDialogButton(id: ID.openWorkspace, title: AddMachineStrings.openWorkspace, role: .default,
                                                    isEnabled: run.machineID != nil)]
                 : [done(.default)]
-            return card(AddMachineStrings.ready(run.name), info: adding ? AddMachineStrings.readyDetail : nil, fields: [.steps(steps)],
-                        buttons: buttons)
+            return card(AddMachineStrings.ready(run.name), fields: [.steps(steps)], buttons: buttons)
         case .failed:
             let title = adding ? AddMachineStrings.addFailed(run.name) : AddMachineStrings.checkFailed(run.name)
             let buttons: [CmuxDialogButton] = switch mode {
