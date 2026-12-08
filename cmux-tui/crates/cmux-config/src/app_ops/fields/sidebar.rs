@@ -95,9 +95,11 @@ impl<'a> Ctx<'a> {
 const MAX_SHARE_SUM: f64 = 0.8;
 
 const FLAGS_AFTER_NAV: [&str; 2] = ["sidebar.showProjects", "sidebar.showSpaces"];
-const FLAGS_AFTER_SPACES: [&str; 15] = [
+const FLAGS_AFTER_SPACES: [&str; 18] = [
     "sidebar.showProfileControl",
     "sidebar.showSearchButton",
+    "sidebar.footerIcons",
+    "sidebar.folderHeader.badge",
     "sidebar.showLiveToggle",
     "presence.live",
     "sidebar.showNewWorkspaceChooser",
@@ -111,6 +113,7 @@ const FLAGS_AFTER_SPACES: [&str; 15] = [
     "sidebar.detailedStatusIcons",
     "sidebar.showTimestamps",
     "sidebar.settleFinished",
+    "sidebar.showReadyDot",
 ];
 
 /// `fields.sidebar_sections`: every `sidebar.*` section key resolved (a missing key is its default, a bad
@@ -139,6 +142,7 @@ pub(super) fn sidebar_sections(root: &Value) -> (Value, Vec<Value>) {
     cx.flag_at("sidebar.pinnedBandsScroll", from);
     cx.choice("sidebar.minimalMode");
     cx.flag("sidebar.sessionTree");
+    cx.flag("sidebar.showKeycaps");
     cx.flag("sidebar.cards.tips");
     cx.choice("sidebar.numbering");
     cx.choice("sidebar.cmd9");

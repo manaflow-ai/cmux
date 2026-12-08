@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agentPane.display.genericFullAccessChip.help" : {
+      "comment" : "Settings: the agent chat's and Markdown viewer's display rows",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The access chip shows Full access with a lock, whatever the agent calls its full-access mode."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "تعرض شارة الوصول «وصول كامل» مع قفل، أيًا كان اسم وضع الوصول الكامل لدى الوكيل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oznaka pristupa prikazuje Potpuni pristup s lokotom, kako god agent zove svoj način potpunog pristupa."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Adgangschippen viser Fuld adgang med en lås, uanset hvad agenten kalder sin tilstand med fuld adgang."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Der Zugriffs-Chip zeigt Vollzugriff mit einem Schloss, egal wie der Agent seinen Vollzugriffsmodus nennt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La etiqueta de acceso muestra Acceso total con un candado, llame como llame el agente a su modo de acceso total."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La pastille d'accès affiche Accès complet avec un cadenas, quel que soit le nom que l'agent donne à son mode d'accès complet."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "L'etichetta di accesso mostra Accesso completo con un lucchetto, comunque l'agente chiami la sua modalità di accesso completo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "エージェントがフルアクセスモードを何と呼んでいても、アクセスチップには鍵付きで「フルアクセス」と表示されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ស្លាកសិទ្ធិចូលប្រើបង្ហាញ សិទ្ធិចូលប្រើពេញលេញ ជាមួយសោ មិនថាភ្នាក់ងារហៅរបៀបសិទ្ធិចូលប្រើពេញលេញរបស់វាយ៉ាងណាទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "에이전트가 전체 액세스 모드를 어떻게 부르든 액세스 칩에 자물쇠와 함께 전체 액세스가 표시됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tilgangsbrikken viser Full tilgang med en lås, uansett hva agenten kaller modusen for full tilgang."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Znacznik dostępu pokazuje Pełny dostęp z kłódką, niezależnie od tego, jak agent nazywa swój tryb pełnego dostępu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O chip de acesso mostra Acesso total com um cadeado, seja qual for o nome que o agente dá ao modo de acesso total."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Значок доступа показывает «Полный доступ» с замком, как бы агент ни называл свой режим полного доступа."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ชิปสิทธิ์เข้าถึงแสดง สิทธิ์เข้าถึงเต็มรูปแบบ พร้อมแม่กุญแจ ไม่ว่าเอเจนต์จะเรียกโหมดสิทธิ์เข้าถึงเต็มรูปแบบว่าอะไร"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erişim çipi, aracı tam erişim modunu ne olarak adlandırırsa adlandırsın kilitle birlikte Tam erişim gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Значок доступу показує «Повний доступ» із замком, хоч би як агент називав свій режим повного доступу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nhãn truy cập hiển thị Toàn quyền truy cập kèm ổ khóa, bất kể tác nhân gọi chế độ toàn quyền của nó là gì."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "无论代理如何称呼其完全访问模式，访问标签都显示带锁的“完全访问”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "無論代理程式如何稱呼其完整存取模式，存取標籤都顯示帶鎖的「完整存取」。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

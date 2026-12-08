@@ -17,7 +17,8 @@
       "description" : "Where the mode, model and effort sit: under the box or inside it.",
       "enum" : [
         "auto",
-        "studio"
+        "studio",
+        "claude-code"
       ],
       "title" : "Composer Look",
       "type" : "string"
@@ -7337,6 +7338,12 @@
       "title" : "Show Workspace Colors",
       "type" : "boolean"
     },
+    "sidebar.showKeycaps" : {
+      "default" : true,
+      "description" : "In the session tree, the first rows show their Command-number in a small keycap.",
+      "title" : "Show Row Shortcuts",
+      "type" : "boolean"
+    },
     "sidebar.showLiveToggle" : {
       "default" : false,
       "description" : "A Live button after the profile button turns presence on or off. Off: use the palette.",
@@ -7365,6 +7372,12 @@
       "default" : true,
       "description" : "Show Projects",
       "title" : "Show Projects",
+      "type" : "boolean"
+    },
+    "sidebar.showReadyDot" : {
+      "default" : true,
+      "description" : "A finished chat you have not read yet shows a blue dot at the end of its row.",
+      "title" : "Show Ready Dot",
       "type" : "boolean"
     },
     "sidebar.showSearchButton" : {

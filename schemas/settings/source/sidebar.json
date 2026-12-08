@@ -316,6 +316,32 @@
           }
         },
         {
+          "key": "sidebar.showKeycaps",
+          "note": "The session tree's Command-number keycaps (SidebarKeycapView, SidebarModel+Keycaps). On by default; the claude-code-app recipe turns them off, as the Claude desktop app's Code tab draws none.",
+          "title": {
+            "key": "settings.sidebar.showKeycaps",
+            "text": "Show Row Shortcuts"
+          },
+          "help": {
+            "key": "settings.sidebar.showKeycaps.help",
+            "text": "In the session tree, the first rows show their Command-number in a small keycap."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "sidebar",
+            "keycap",
+            "shortcut",
+            "command",
+            "number",
+            "session tree"
+          ],
+          "swift_owner": {
+            "type": "SidebarSectionsSetting",
+            "prefixed": true
+          }
+        },
+        {
           "key": "sidebar.workspaceListApp",
           "title": {
             "key": "settings.sidebar.workspaceListApp",
@@ -542,6 +568,60 @@
             "footer",
             "hide",
             "show"
+          ],
+          "swift_owner": {
+            "type": "SidebarSectionsSetting",
+            "prefixed": true
+          }
+        },
+        {
+          "key": "sidebar.footerIcons",
+          "note": "Whether the sidebar footer draws Settings, Source Control and Usage buttons before Search (Swift SidebarFooterIcons, placed by SidebarFooterBand), each running its action (openSettings, openDiffViewer, chief.openUsage). Off, the default: the footer is unchanged. A look turns it on (customize-app-profiles, the t3-code profile's foot icon row).",
+          "title": {
+            "key": "settings.sidebar.footerIcons",
+            "text": "Footer Icons"
+          },
+          "help": {
+            "key": "settings.sidebar.footerIcons.help",
+            "text": "Settings, source control and usage buttons at the bottom of the sidebar."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "sidebar",
+            "footer",
+            "settings",
+            "source control",
+            "git",
+            "usage",
+            "icons"
+          ],
+          "swift_owner": {
+            "type": "SidebarSectionsSetting",
+            "prefixed": true
+          }
+        },
+        {
+          "key": "sidebar.folderHeader.badge",
+          "note": "Whether a Group by Folder header (Swift FolderHeaderRowView) starts with a colored badge of the folder's initials, its color the folder's stable palette color (GroupColor.unset). Off, the default: the header is its name alone. A look turns it on (customize-app-profiles, the t3-code profile's project headers).",
+          "title": {
+            "key": "settings.sidebar.folderHeader.badge",
+            "text": "Folder Badges"
+          },
+          "help": {
+            "key": "settings.sidebar.folderHeader.badge.help",
+            "text": "With Group by Folder, each folder header starts with a colored badge of its initials."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "sidebar",
+            "folder",
+            "project",
+            "badge",
+            "initials",
+            "color",
+            "group"
           ],
           "swift_owner": {
             "type": "SidebarSectionsSetting",
@@ -1252,6 +1332,34 @@
             "chats",
             "threads",
             "tidy"
+          ],
+          "swift_owner": {
+            "type": "SidebarSectionsSetting",
+            "prefixed": true
+          }
+        },
+        {
+          "key": "sidebar.showReadyDot",
+          "note": "The row badge's Ready glyph, the blue done-and-unread dot (WorkspaceRowBadges). Errors, needs-you and Working still show. On by default; the claude-code-app recipe turns it off, as the Claude desktop app's Code tab draws none.",
+          "title": {
+            "key": "settings.sidebar.showReadyDot",
+            "text": "Show Ready Dot"
+          },
+          "help": {
+            "key": "settings.sidebar.showReadyDot.help",
+            "text": "A finished chat you have not read yet shows a blue dot at the end of its row."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "sidebar",
+            "ready",
+            "unread",
+            "dot",
+            "blue",
+            "finished",
+            "done",
+            "badge"
           ],
           "swift_owner": {
             "type": "SidebarSectionsSetting",

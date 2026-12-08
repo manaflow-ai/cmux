@@ -172,6 +172,14 @@ public nonisolated struct SidebarWorkspace: Identifiable, Hashable, Sendable {
     /// The front tab's working directory, abbreviated (`~/src/app`): the
     /// bucket Group by Folder puts the row in. Nil when no tab reports one.
     public var folder: String? { get { box.fields.folder } _modify { unique(); yield &box.fields.folder } }
+    /// The folder Group by Folder puts the row under: `folder` when a caller set one, else the row's own
+    /// working directory. The live feed fills `directory` and never `folder`, so reading `folder` alone
+    /// put every live row in one "No Folder" bucket and the look's project headers never drew.
+    public var groupingFolder: String? {
+        if let folder, !folder.isEmpty { return folder }
+        if let directory, !directory.isEmpty { return directory }
+        return nil
+    }
     /// A starting Cloud machine's stage (cx-lu8f), until the machine's own
     /// workspace replaces the row: an expanded row's meta line shows it (a
     /// compact row has no second line of its own, Leo 2026-10-30). Nil for

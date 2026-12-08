@@ -130,6 +130,38 @@ fn the_claude_code_look_tucks_the_transcript_to_the_composers_plus() {
     );
 }
 
+/// The Claude Code app's composer: the prompt alone in the box over one row of +, access, model and
+/// effort, the mic and a round Send (composerLook.ts `claude-code`), not cmux's own (customize-app-profiles
+/// parity r31: "+, / and a return-arrow send sit inside the field").
+#[test]
+fn the_claude_code_look_draws_the_claude_code_composer() {
+    let profile = find("claude-code-app").expect("no claude-code-app recipe").profile().unwrap();
+    assert_eq!(
+        profile.settings.get("agentPane.composerLook"),
+        Some(&serde_json::json!("claude-code"))
+    );
+}
+
+#[test]
+fn the_claude_code_look_keeps_its_foot_avatar_and_search_row_in_view() {
+    // Claude's Code tab always draws the avatar and search at the sidebar's foot; Show Sidebar Controls
+    // Only on Hover would fade them out until the pointer is over the sidebar (parity r30d).
+    let profile = find("claude-code-app").expect("no claude-code-app recipe").profile().unwrap();
+    let on = |key: &str| profile.settings.get(key).and_then(|v| v.as_bool());
+    assert_eq!(on("sidebar.controlsOnHover"), Some(false), "the foot row hides until hover");
+    assert_ne!(on("sidebar.showProfileControl"), Some(false), "the avatar is turned off");
+    assert_ne!(on("sidebar.showSearchButton"), Some(false), "the search button is turned off");
+}
+
+#[test]
+fn the_claude_code_look_draws_no_keycaps_or_ready_dots_in_its_sidebar() {
+    // Claude's Code tab lists sessions with no Command-number keycaps and no blue unread dot (parity r30d).
+    let profile = find("claude-code-app").expect("no claude-code-app recipe").profile().unwrap();
+    let on = |key: &str| profile.settings.get(key).and_then(|v| v.as_bool());
+    assert_eq!(on("sidebar.showKeycaps"), Some(false), "the session tree keeps its keycaps");
+    assert_eq!(on("sidebar.showReadyDot"), Some(false), "finished chats keep the blue dot");
+}
+
 #[test]
 fn the_claude_code_look_keeps_its_foot_avatar_and_search_row_in_view() {
     // Claude's Code tab always draws the avatar and search at the sidebar's foot; Show Sidebar Controls
@@ -393,4 +425,39 @@ fn every_recipe_and_theme_it_carries_says_it_in_a_few_plain_words() {
     }
     assert!(long.is_empty(), "not one short plain phrase:\n{}", long.join("\n"));
     assert!(checked >= 70, "checked only {checked} phrases");
+}
+
+/// CMUX-642, Leo: "make customization for codex, t3code, claude code app (everything)". Claude
+/// Code's model menu is a short list with number keys and an Effort submenu: no search field until
+/// you type and no account row, the same short menu the codex-app profile opens (cmux#64411).
+#[test]
+fn the_claude_code_look_opens_a_short_model_menu() {
+    let profile = find("claude-code-app").expect("no claude-code-app recipe").profile().unwrap();
+    let get = |key: &str| profile.settings.get(key).cloned();
+    assert_eq!(get("agentPane.display.modelPickerStyle"), Some(serde_json::json!("menu")));
+    assert_eq!(get("agentPane.display.modelMenu.searchField"), Some(serde_json::json!("typed")));
+    assert_eq!(get("agentPane.display.modelMenu.accountRow"), Some(serde_json::json!(false)));
+}
+
+/// CMUX-642, Leo: "make customization for codex, t3code, claude code app (everything)". The r31
+/// parity capture of the codex-app recipe drew no account control at the sidebar's foot and no
+/// New thread or Automations rows at its top; the reference app keeps both always in view.
+#[test]
+fn the_codex_look_heads_its_sidebar_with_new_thread_and_keeps_its_account_at_the_foot() {
+    let profile = find("codex-app").expect("no codex-app recipe").profile().unwrap();
+    let at = |key: &str| profile.settings.get(key).cloned();
+    assert_eq!(at("sidebar.showProfileControl"), Some(serde_json::json!(true)));
+    assert_eq!(at("sidebar.controlsOnHover"), Some(serde_json::json!(false)));
+    assert_eq!(at("sidebar.profileMenu.style"), Some(serde_json::json!("account")));
+    let nav = at("sidebar.nav").expect("no sidebar.nav");
+    let rows: Vec<&str> = nav.as_array().unwrap().iter().map(|row| row.as_str().unwrap()).collect();
+    for (action, title) in
+        [("palette.newAgentChat", "New thread"), ("automations.show", "Automations")]
+    {
+        assert!(
+            rows.iter().any(|row| row.starts_with(action) && row.contains(title)),
+            "no {title} row ({action}) in {rows:?}"
+        );
+        assert!(cmux_action_catalog::find(action).is_some(), "{action} is not an action");
+    }
 }

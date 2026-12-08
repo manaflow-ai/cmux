@@ -87,6 +87,10 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// `sidebar.showSearchButton`: the footer's Search button after the profile avatar
     /// (plans/cmux-next/sidebar-search.md). On by default; off hides the button only.
     public var showSearchButton = true
+    /// `sidebar.footerIcons`: Settings, Source Control and Usage buttons on the footer line before Search. Off by default; a look turns it on.
+    public var footerIcons = false
+    /// `sidebar.folderHeader.badge`: a Group by Folder header starts with a colored badge of its initials. Off by default.
+    public var folderHeaderBadge = false
     /// `sidebar.showLiveToggle`: the footer's Live button after the profile avatar (Leo 2026-11-24: "an icon
     /// maybe toggle somewhere omnipresent... say the bottom left of the sidebar area"). Off by default
     /// (Lawrence 2026-11-25: "keep things as minimal as possible"); off hides the button only.
@@ -148,6 +152,12 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// "Settled (N)" row at the end of its list until its next turn, question or failure (the rule is Rust's,
     /// `cmux-layout-reducer` `settle`). Off by default; the Studio look turns it on.
     public var settleFinished = false
+    /// `sidebar.showReadyDot`: a finished chat the person has not read shows the row badge's Ready glyph, the blue
+    /// dot. On by default; off, errors, needs-you and Working still show (the claude-code-app recipe turns it off).
+    public var showReadyDot = true
+    /// `sidebar.showKeycaps`: with `sessionTree` on, the first rows show their Command-number keycap. On by default;
+    /// the claude-code-app recipe turns it off, as the Claude desktop app's Code tab draws none.
+    public var showKeycaps = true
     /// `sidebar.showAgentSessions`: sessions another session's agent started list in the sidebar, each nested under
     /// the row of the session that started it. Off by default: they draw no row (Leo 2026-11-25 about the nested
     /// helper sessions: "idk who asked for those in teh sidebar. it's weird"), except one that waits on the person

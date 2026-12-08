@@ -560,6 +560,40 @@ fn folder_headers_then_no_folder_last() {
 }
 
 #[test]
+fn an_empty_second_computer_keeps_the_folder_headers() {
+    // The t3-code look's one-list sidebar: this Mac's chats in two projects, and a Cloud machine with no
+    // chat yet. The empty machine draws nothing, so the projects still head their chats.
+    let sections = vec![
+        machine(
+            "local",
+            "local",
+            vec![
+                in_folder("a", Some("~/Projects/acme-web")),
+                in_folder("b", Some("~/Projects/orders-api")),
+            ],
+        ),
+        machine("cloud-1", "cloud", vec![]),
+    ];
+    let l = layout(sections, json!({"grouping": {"by": "folder"}, "flattensMachines": true}));
+    let k = keys(&l);
+    assert!(k.contains(&json!({"folder": [{"machine": "local"}, "~/Projects/acme-web"]})), "{k:?}");
+    assert!(
+        k.contains(&json!({"folder": [{"machine": "local"}, "~/Projects/orders-api"]})),
+        "{k:?}"
+    );
+}
+
+#[test]
+fn two_computers_with_rows_list_with_no_folder_headers() {
+    let sections = vec![
+        machine("local", "local", vec![in_folder("a", Some("/src"))]),
+        machine("box", "ssh", vec![in_folder("b", Some("/src"))]),
+    ];
+    let l = layout(sections, json!({"grouping": {"by": "folder"}, "flattensMachines": true}));
+    assert!(!keys(&l).iter().any(|k| k.get("folder").is_some()), "{:?}", keys(&l));
+}
+
+#[test]
 fn folderless_ungrouped_draws_the_no_folder_rows_with_no_header() {
     let sections =
         vec![machine("local", "local", vec![in_folder("a", None), in_folder("b", Some("/src"))])];

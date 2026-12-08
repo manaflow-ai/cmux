@@ -28,6 +28,8 @@
     // attach clip and a round accent send button at the right; the branch and checkout sit in a tray
     // under it (cmux#46738). A new, empty chat holds it in the middle of the pane under its heading.
     "agentPane.composerLook": "studio",
+    // The t3-code reference's access chip reads Full access with a lock, whatever the agent calls its full-access mode.
+    "agentPane.display.genericFullAccessChip": true,
     "agentPane.emptyChatComposerPosition": "center",
 
     // The model chip (parity table, model/effort picker): the reference opens a short list of models
@@ -50,6 +52,8 @@
     "sidebar.sections.hidden": ["sec_top"],
     "sidebar.density": "comfortable",
     "sidebar.groupBy": "folder",
+    "sidebar.folderHeader.badge": true,
+    "sidebar.footerIcons": true,
     "sidebar.settleFinished": true,
     "sidebar.drawnMenus": true,
     "sidebar.showTimestamps": true,

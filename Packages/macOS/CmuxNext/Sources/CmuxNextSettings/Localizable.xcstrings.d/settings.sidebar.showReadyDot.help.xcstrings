@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sidebar.showReadyDot.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A finished chat you have not read yet shows a blue dot at the end of its row."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُظهر المحادثة المنتهية التي لم تقرأها بعد نقطة زرقاء في نهاية صفها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Završen razgovor koji još niste pročitali prikazuje plavu tačku na kraju svog reda."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En afsluttet chat, du ikke har læst endnu, viser en blå prik i slutningen af sin række."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein abgeschlossener Chat, den du noch nicht gelesen hast, zeigt am Ende seiner Zeile einen blauen Punkt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un chat terminado que aún no has leído muestra un punto azul al final de su fila."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une discussion terminée que vous n’avez pas encore lue affiche un point bleu au bout de sa ligne."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una chat conclusa che non hai ancora letto mostra un punto blu alla fine della sua riga."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "まだ読んでいない完了済みのチャットは、行の末尾に青い点を表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការជជែកដែលបានបញ្ចប់ដែលអ្នកមិនទាន់បានអាន បង្ហាញចំណុចពណ៌ខៀវនៅចុងជួររបស់វា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 읽지 않은 완료된 채팅은 행 끝에 파란 점을 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En ferdig chat du ikke har lest ennå, viser en blå prikk på slutten av raden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zakończony czat, którego jeszcze nie przeczytano, pokazuje niebieską kropkę na końcu wiersza."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um chat concluído que você ainda não leu mostra um ponto azul no fim da linha."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершённый чат, который вы ещё не прочли, показывает синюю точку в конце строки."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แชตที่เสร็จแล้วแต่คุณยังไม่ได้อ่านจะแสดงจุดสีน้ำเงินที่ท้ายแถว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henüz okumadığınız biten bir sohbet, satırının sonunda mavi bir nokta gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершений чат, який ви ще не прочитали, показує синю крапку в кінці рядка."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuộc trò chuyện đã xong mà bạn chưa đọc sẽ hiện một chấm xanh ở cuối hàng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已完成但尚未阅读的聊天会在其行尾显示一个蓝色圆点。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已完成但尚未閱讀的聊天會在其列尾顯示一個藍色圓點。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

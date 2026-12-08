@@ -185,9 +185,9 @@
               "sidebar.topBandMaxShare", "sidebar.bottomBandMaxShare", "sidebar.pinnedBandsScroll"
             ]},
             {"title": {"key": "settings.pageGroup.sidebarWorkspaces", "text": "Sidebar Workspaces"}, "keys": [
-              "workspaces.newPlacement", "workspaces.autoName", "sidebar.groupByComputer", "sidebar.sessionTree",
+              "workspaces.newPlacement", "workspaces.autoName", "sidebar.groupByComputer", "sidebar.sessionTree", "sidebar.showKeycaps",
               "sidebar.showProjects", "sidebar.groupBy", "sidebar.detailedStatusIcons", "sidebar.showTimestamps", "sidebar.relativeTimestamps",
-              "sidebar.settleFinished", "sidebar.showAgentSessions", "sidebar.showColors", "sidebar.showLocalMachine", "sidebar.groupHeader.memberCount",
+              "sidebar.settleFinished", "sidebar.showReadyDot", "sidebar.showAgentSessions", "sidebar.showColors", "sidebar.showLocalMachine", "sidebar.groupHeader.memberCount",
               "sidebar.groupHeader.unreadCount", "sidebar.groupHeader.background"
             ]},
             {"title": {"key": "settings.pageGroup.sidebarPriority", "text": "Priority View"}, "note": "The Priority view's keys (the Codex app's activity list) get their own card so Sidebar Workspaces stays under max_rows_per_card.", "keys": [
@@ -204,7 +204,7 @@
             {"title": {"key": "settings.pageGroup.sidebarExtras", "text": "Sidebar Buttons and Spaces"}, "keys": [
               "sidebar.showSpaces", "sidebar.spacesPosition", "sidebar.spacesVisibility", "appearance.metrics.spaceButtonSpacing",
               "sidebar.showProfileControl", "sidebar.profileMenu.style",
-              "sidebar.showSearchButton", "sidebar.showLiveToggle", "presence.live", "sidebar.showNewWorkspaceChooser", "sidebar.cards.tips", "sidebar.nowPlaying.enabled", "sidebar.nowPlaying.otherApps",
+              "sidebar.showSearchButton", "sidebar.footerIcons", "sidebar.folderHeader.badge", "sidebar.showLiveToggle", "presence.live", "sidebar.showNewWorkspaceChooser", "sidebar.cards.tips", "sidebar.nowPlaying.enabled", "sidebar.nowPlaying.otherApps",
               "home.channelsEnabled"
             ]},
             {"title": {"key": "settings.pageGroup.workspaceCards", "text": "Workspace Hover Cards"}, "keys": [
@@ -372,7 +372,7 @@
               "agentPane.attachmentView", "agentPane.scrollToBottomOnSend", "agentPane.followUpMode", "agentPane.display.ownHarnessUpdatesOnly", "agentPane.display.queueing"
             ]},
             {"title": {"key": "settings.pageGroup.modelPicker", "text": "Model Picker"}, "note": "Out of Message Box so it stays under max_rows_per_card.", "keys": [
-              "agentPane.display.harnessPlacement", "agentPane.display.modelChipIcon", "agentPane.display.modelPickerStyle", "agentPane.display.modelMenu.searchField", "agentPane.display.modelMenu.accountRow"
+              "agentPane.display.harnessPlacement", "agentPane.display.modelChipIcon", "agentPane.display.modelPickerStyle", "agentPane.display.modelMenu.searchField", "agentPane.display.modelMenu.accountRow", "agentPane.display.genericFullAccessChip"
             ]},
             {"title": {"key": "settings.pageGroup.filesLinks", "text": "Files and Links"}, "keys": [
               "agentPane.links.outsideRoots", "agentPane.links.openCitationsInEditor", "agentPane.images.remote", "agentPane.editedFiles.show",

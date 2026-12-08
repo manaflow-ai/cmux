@@ -8553,6 +8553,18 @@
 			<string>boolean</string>
 		</dict>
 		<dict>
+			<key>pfm_default</key>
+			<true/>
+			<key>pfm_description</key>
+			<string>In the session tree, the first rows show their Command-number in a small keycap.</string>
+			<key>pfm_name</key>
+			<string>sidebar.showKeycaps</string>
+			<key>pfm_title</key>
+			<string>Show Row Shortcuts</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
 			<key>pfm_description</key>
 			<string>The id of an installed extension that draws the whole workspace list (cmux.sidebar/1), such as local/workspace-list. Empty draws the built-in list, which also shows while the extension loads, fails or is removed.</string>
 			<key>pfm_name</key>
@@ -8922,6 +8934,18 @@
 			<string>sidebar.settleFinished</string>
 			<key>pfm_title</key>
 			<string>Settle Finished Chats</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<true/>
+			<key>pfm_description</key>
+			<string>A finished chat you have not read yet shows a blue dot at the end of its row.</string>
+			<key>pfm_name</key>
+			<string>sidebar.showReadyDot</string>
+			<key>pfm_title</key>
+			<string>Show Ready Dot</string>
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
@@ -13758,6 +13782,7 @@
 			<array>
 				<string>auto</string>
 				<string>studio</string>
+				<string>claude-code</string>
 			</array>
 			<key>pfm_title</key>
 			<string>Composer Look</string>
