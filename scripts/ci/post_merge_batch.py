@@ -294,13 +294,16 @@ def read_tokens() -> list[str]:
     return _distinct(env("GH_READ_TOKEN", ""), env("GH_TOKEN", ""), env("GH_FALLBACK_TOKEN", ""))
 
 
-def write_tokens() -> list[str]:
-    """Tokens a write may use, in order: GH_TOKEN, then GH_FALLBACK_TOKEN. A rate-limited write never ran, so
+def write_tokens(path: str = "") -> list[str]:
+    """A workflow dispatch can specify an Actions-only DISPATCH_TOKEN. Other writes use GH_TOKEN, then GH_FALLBACK_TOKEN.
+    A rate-limited write never ran, so
     trying it on another budget is safe. main's cmux-next-post-merge-dispatch.yml ticks on the cmux bot App's
     token with the job token as the fallback: from 2026-11-27 23:55Z every tick for over 2 h ended "tick
     skipped: ... API rate limit exceeded for installation ID 175618676" (the bot App, which every post-merge
     read had moved onto) with the job token, on its own budget, never tried, and no batch ran."""
     env = os.environ.get
+    if path.endswith("/dispatches") and (dispatch := env("DISPATCH_TOKEN", "")):
+        return [dispatch]
     return _distinct(env("GH_TOKEN", ""), env("GH_FALLBACK_TOKEN", ""))
 
 
@@ -314,7 +317,7 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=su
         argv += ["--input", "-"]
         data = json.dumps(fields)
     if tokens is None:
-        tokens = read_tokens() if method == "GET" else write_tokens()
+        tokens = read_tokens() if method == "GET" else write_tokens(path)
     if reset_at is None:
         def reset_at() -> float | None:
             return _core_reset(tokens)
