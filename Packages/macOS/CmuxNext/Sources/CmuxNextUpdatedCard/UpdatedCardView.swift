@@ -19,7 +19,6 @@ final class UpdatedCardView: NSView {
     var onDrag: ((SidebarCardDrag) -> Void)?
     var place = SidebarCardPlace(anchor: .bottom, above: 0, below: 0)
     private var press: (start: NSPoint, dragging: Bool)?
-    private let fill = CALayer()
     private let rimTop = CALayer(), rimBottom = CALayer()
 
     var text: UpdatedCardText? {
@@ -40,7 +39,8 @@ final class UpdatedCardView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = false
-        [fill, rimTop, rimBottom].forEach { $0.cornerCurve = .continuous; layer?.addSublayer($0) }
+        layer?.cornerCurve = .continuous
+        [rimTop, rimBottom].forEach { $0.cornerCurve = .continuous; layer?.addSublayer($0) }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
@@ -225,11 +225,11 @@ final class UpdatedCardView: NSView {
         let material = UpdatedCardMaterial(appearance: effectiveAppearance)
         let radius = LayoutGrid.composerRadius * Self.scale
         let hair = 1 / max(window?.backingScaleFactor ?? 2, 1)
-        fill.frame = bounds
-        fill.cornerRadius = radius
-        fill.backgroundColor = material.fill.cgColor
-        fill.borderWidth = material.edge == nil ? 0 : hair
-        fill.borderColor = material.edge?.cgColor
+        // The fill is the view's own layer: a sublayer would cover the words ``draw(_:)`` paints into it.
+        layer?.cornerRadius = radius
+        layer?.backgroundColor = material.fill.cgColor
+        layer?.borderWidth = material.edge == nil ? 0 : hair
+        layer?.borderColor = material.edge?.cgColor
         // The top-lit rim inside the edge: one hairline of light at the top, a fainter one at the bottom.
         for (rim, color, top) in [(rimTop, material.rimTop, true), (rimBottom, material.rimBottom, false)] {
             rim.isHidden = color == nil

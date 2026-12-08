@@ -43,6 +43,17 @@ struct UpdatedCardNativeTests {
         #expect(!view.nameRect().isEmpty, "the build's name in the title is the copy target")
     }
 
+    /// The words are drawn into the card's own layer, so its fill must be that layer's background: a filled sublayer
+    /// sits over them (the first fleet run showed a dim title and no change line under the 84% fill).
+    @Test func nothingFilledCoversTheWords() throws {
+        let view = UpdatedCardView(frame: NSRect(x: 0, y: 0, width: 240, height: 60))
+        view.text = UpdatedCardText(Self.highlights(), background: false)
+        view.layout()
+        #expect(view.layer?.backgroundColor != nil, "the card's fill is its own layer's background")
+        let covers = (view.layer?.sublayers ?? []).filter { !$0.isHidden && $0.backgroundColor != nil && $0.mask == nil }
+        #expect(covers.isEmpty, "an unmasked filled sublayer would cover the title and change line")
+    }
+
     /// At rest the card is the page's one surface: the host's frost stays hidden (Leo 2026-11-27: "there's a glass
     /// back that shouldnt be there") and shows only while the card stands over rows.
     @Test func aRestingNativeCardShowsNoSecondGlass() throws {
