@@ -60,6 +60,42 @@ class WorkflowRef(unittest.TestCase):
                 args = (root / "args").read_text().splitlines()
                 self.assertEqual(args[args.index("--ref") + 1], expected)
 
+    def test_submission_detaches_when_gateway_client_supports_it(self):
+        step = yaml.safe_load(WORKFLOW.read_text())["jobs"]["bench"]["steps"][0]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            client = root / "cmux-ci"
+            client.write_text(
+                """#!/bin/sh
+if [ "$1" = run ] && [ "$2" = --help ]; then
+  printf '%s\\n' '--detach'
+  exit 0
+fi
+if [ "$1" = run ]; then
+  printf '%s\\n' "$@" > "$PROOF_ARGS"
+  printf '%s\\n' 'cmux-ci: step abc123 (exclusive, key bench) detached; check run cmux-next perf bench (fleet)'
+fi
+"""
+            )
+            client.chmod(0o700)
+            env = {
+                **os.environ, "CMUX_CI_CLIENT": str(client), "RUN_SHA": "a" * 40,
+                "RUNNER_TEMP": folder, "GITHUB_STEP_SUMMARY": str(root / "summary"),
+                "GH_TOKEN": "fixture", "GITHUB_API_URL": "https://fixture.invalid",
+                "GITHUB_REPOSITORY": "owner/repo", "WORKER": "", "ROUNDS": "1",
+                "BROWSERS": "cmux-budget", "GATE": "1", "TABSWITCH": "off", "PALETTE": "off",
+                "PROOF_ARGS": str(root / "args"),
+            }
+            done = subprocess.run(["bash", "-c", step["run"]], env=env,
+                                  capture_output=True, text=True, timeout=10)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            args = (root / "args").read_text().splitlines()
+            self.assertIn("--detach", args)
+            self.assertEqual(args[args.index("--report-check") + 1], "cmux-next perf bench (fleet)")
+            self.assertEqual(args[args.index("--repo") + 1], "owner/repo")
+            summary = (root / "summary").read_text()
+            self.assertIn('check "cmux-next perf bench (fleet)" carries the verdict', summary)
+
 
 if __name__ == "__main__":
     unittest.main()
