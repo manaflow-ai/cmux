@@ -335,6 +335,24 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         }
         const top = [...byFn].filter(([k]) => !k.includes("startBurn") && !k.startsWith("tick") && !k.startsWith("(idle)")).sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, ms]) => `${Math.round(ms)}ms ${k}`);
         console.log(`SHIFT-ENTER-PROFILE ${JSON.stringify(top)}`);
+        const parent = new Map<number, number>();
+        for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id);
+        const nodeById = new Map<number, any>(profile.nodes.map((n: any) => [n.id, n]));
+        const label = (n: any) => `${n.callFrame.functionName || "(anon)"} ${String(n.callFrame.url).split("/").pop()?.split("?")[0]}:${n.callFrame.lineNumber + 1}`;
+        const incl = new Map<string, number>();
+        profile.samples.forEach((id: number, i: number) => {
+          const chain: any[] = [];
+          for (let at: number | undefined = id; at !== undefined; at = parent.get(at)) chain.push(nodeById.get(at));
+          if (!chain.some((n) => String(n.callFrame.functionName).includes("flushSync"))) return;
+          const seen = new Set<string>();
+          for (const n of chain) {
+            const k = label(n);
+            if (seen.has(k)) continue;
+            seen.add(k);
+            incl.set(k, (incl.get(k) ?? 0) + (dt[i] ?? 0) / 1000);
+          }
+        });
+        console.log(`SHIFT-ENTER-INCL ${JSON.stringify([...incl].sort((a, b) => b[1] - a[1]).slice(0, 45).map(([k, ms]) => `${Math.round(ms)}ms ${k}`))}`);
       }
       const marks = (await page.evaluate(() => (window as any).__sel.marks)) as Record<string, number>;
       if (trace) {

@@ -182,19 +182,12 @@ export function watchDockMotion(
       const rows = thread();
       if (!rows || growth?.field !== target) return;
       // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
-      const t0 = performance.now();
       release(false);
       const top = drawnAt(rows);
-      const t1 = performance.now();
       const before = top();
-      const t2 = performance.now();
       rise?.cancel();
       rise = undefined;
-      const tg = toGrow();
-      const t3 = performance.now();
-      measure(tg);
-      const t4 = performance.now();
-      console.log(`GT release+drawnAt ${(t1 - t0).toFixed(1)} before ${(t2 - t1).toFixed(1)} toGrow ${(t3 - t2).toFixed(1)} measure ${(t4 - t3).toFixed(1)}`);
+      measure(toGrow());
       // Where the rows lie against where they were drawn: they start there and go home.
       const delta = before - top();
       if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
