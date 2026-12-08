@@ -595,12 +595,12 @@ final class AgentTabStore {
             return kept
         }
         // An existing chat of this Mac (a sidebar click, Open in Tab, a subagent's pane) adopts the
-        // spare too: it is loaded and connected, and switches to the chat in place.
-        if let session = AgentPaneSpareAdoption(thisMac: kind == .local, session: sessions[tabKey] ?? record.session,
-                                                newTabPage: newTabPages[tabKey] != nil, seeded: seed != nil,
-                                                wake: wakeStates[tabKey].map { !$0.holdsOnlyPlace } ?? false || relaunchWake.mayHold(tabKey.relaunchKeyCandidates))
-            .adoptedCounting(relaunchWake: relaunchWake.mayHold(tabKey.relaunchKeyCandidates), chiefKeeps: chiefKeepsSession, into: retirer.sources),
-           let spare = takeConnectedSpare?(), adoptSpare(spare, key: tabKey, session: session, revealTurn: pendingTurns.removeValue(forKey: tabKey)) {
+        // spare too: it is loaded and connected, and switches to the chat in place. So does a new chat
+        // whose seed a loaded page can take after its handshake (AgentPaneSeedAdopter).
+        let seedAdopts = AgentPaneSeedSpareAdoption(thisMac: kind == .local, session: sessions[tabKey] ?? record.session, newTabPage: newTabPages[tabKey] != nil, seedHandsAfterHandshake: seed?.handsAfterHandshake == true, wake: wakeStates[tabKey] != nil || relaunchWake.mayHold(tabKey.relaunchKeyCandidates), revealsTurn: pendingTurns[tabKey] != nil).adopts
+        let existing: String? = seedAdopts ? nil : AgentPaneSpareAdoption(thisMac: kind == .local, session: sessions[tabKey] ?? record.session, newTabPage: newTabPages[tabKey] != nil, seeded: seed != nil, wake: wakeStates[tabKey].map { !$0.holdsOnlyPlace } ?? false || relaunchWake.mayHold(tabKey.relaunchKeyCandidates))
+            .adoptedCounting(relaunchWake: relaunchWake.mayHold(tabKey.relaunchKeyCandidates), chiefKeeps: chiefKeepsSession, into: retirer.sources)
+        if seedAdopts || existing != nil, let spare = takeConnectedSpare?(), adoptSpare(spare, key: tabKey, session: existing, revealTurn: existing == nil ? nil : pendingTurns.removeValue(forKey: tabKey), seed: seedAdopts ? seed : nil) {
             track(key, in: store, machine: tabKey.machine)
             onPageBuilt?(key)
             return spare

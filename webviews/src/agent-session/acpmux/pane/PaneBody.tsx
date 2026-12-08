@@ -452,6 +452,8 @@ export type PaneBodyDeps = NewTabShown &
     forkPendingLine: React.JSX.Element | undefined;
     composer: false | React.JSX.Element;
     artifact: OpenedArtifact | undefined;
+    /** The open side panel covers the whole pane (a narrow pane, App.tsx `artifactCovers`). */
+    artifactCovers: boolean;
     liveArtifact: Artifact | undefined;
     artifactVersionList: readonly Artifact[] | undefined;
     setArtifact: React.Dispatch<React.SetStateAction<OpenedArtifact | undefined>>;
@@ -757,6 +759,7 @@ export function drawPaneBody({
   forkPendingLine,
   composer,
   artifact,
+  artifactCovers,
   liveArtifact,
   artifactVersionList,
   setArtifact,
@@ -834,6 +837,8 @@ export function drawPaneBody({
         data-tab-row={inTabRow ? "" : undefined}
         data-solo-tab={soloTab ? "" : undefined}
         data-background-pane={ownBackgroundPane ? "" : undefined}
+        // The side panel covers the pane: what it covers is hidden (conversation.css).
+        data-artifact-covers={artifactCovers && liveArtifact ? "" : undefined}
         aria-label={composerSnapshot.summary?.title || t("header.agentChat")}
         style={inTabRow ? tabRowStyle(tabRow) : undefined}
       >

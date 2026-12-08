@@ -3248,8 +3248,7 @@ impl Hub {
         notify: bool,
     ) -> (EventRecord, bool) {
         let msg = restore_writer::marked(msg);
-        // A restore owns the chat: the record waits for it to end (`restore_writer.rs`).
-        let (msg, kept) = match self.parked_write(
+        let (msg, kept) = match self.hold_restore_write(
             session,
             dir,
             kind,
@@ -3260,22 +3259,7 @@ impl Hub {
             kept,
             notify,
         ) {
-            Ok(parked) => return parked,
-            Err(back) => back,
-        };
-        // What a restore's end could not store yet goes in first, and this one after it.
-        let (msg, kept) = match self.behind_unparked(
-            session,
-            dir,
-            kind,
-            msg,
-            host_seq,
-            at,
-            stored_only,
-            kept,
-            notify,
-        ) {
-            Ok(behind) => return behind,
+            Ok(held) => return held,
             Err(back) => back,
         };
         self.write_record_locked(session, dir, kind, msg, host_seq, at, kept, notify)

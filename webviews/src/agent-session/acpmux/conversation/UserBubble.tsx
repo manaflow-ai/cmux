@@ -46,6 +46,7 @@ import { ImageIcon, Pencil } from "./icons";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
 import { ImageViewerContext } from "./imageViewerContext";
+import { useUnsettledHeight } from "./unsettledHeights";
 import { useStableImage } from "./imageEntries";
 import { PromptText } from "./PromptText";
 import { InlinePromptContent, PromptFile } from "./InlinePromptContent";
@@ -484,6 +485,12 @@ export const SentImage = memo(function SentImage({
   const openImage = useContext(ImageViewerContext);
   // Bytes the row holds (this pane's own send) draw at once; acpmux cannot read a composer id.
   const shown = useStableImage(image.src ? { src: image.src } : { id: image.id, read: read ?? promptImage }, image);
+  const unsizedPending =
+    (shown.width === undefined || shown.height === undefined) &&
+    shown.src === undefined &&
+    shown.status !== "missing" &&
+    shown.status !== "failed";
+  useUnsettledHeight(unsizedPending);
   const [failed, setFailed] = useState<string>();
   // The source app, at the thumbnail's top-right corner (composer/SourceBadge.tsx).
   const from = useSourceLabel(image.source);

@@ -93,10 +93,22 @@ check("run.conclusion === 'success'" in text and "run.status" in text,
 publish_text = PUBLISH_WORKFLOW.read_text()
 verify = re.search(r"^  verify:\n(.*?)(?=^  publish:\n)", publish_text, re.MULTILINE | re.DOTALL)
 verify_text = verify.group(1) if verify else ""
-check("needs: [sign, runner, sign-blacksmith]" in verify_text,
-      "DEV verify must wait for the owned-Mac placement job")
-check("needs.runner.outputs.label" in verify_text and "vars.CI_OVERFLOW_MAC || 'cmux-mac'" in verify_text,
-      "DEV verify must prefer the picked owned Mac and fall back to cmux-mac behind vars.CI_OVERFLOW_MAC")
+if "needs: [sign, runner, sign-blacksmith]" in verify_text:
+    selected_on_first_attempt = (
+        "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
+        "github.run_attempt == 1 && needs.runner.outputs.label || 'cmux-mac' }}" in verify_text
+    )
+    overflow_after_picker = (
+        "needs.runner.outputs.label" in verify_text
+        and "vars.CI_OVERFLOW_MAC || 'cmux-mac'" in verify_text
+    )
+    check(selected_on_first_attempt or overflow_after_picker,
+          "DEV verify must use the selected Mac with the cmux-mac fallback")
+else:
+    check("needs: [sign, sign-blacksmith]" in verify_text and "needs.runner" not in verify_text,
+          "DEV verify must wait for both sign jobs with controller placement")
+    check("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}" in verify_text,
+          "DEV verify must run on the controller's owned Mac label")
 check("workflow_run:" not in publish_text,
       "the publisher must be dispatch-only; unrelated cmux-next completions are not DEV artifacts")
 check("SOURCE_RUN_ID: ${{ inputs.source_run_id }}" in publish_text,

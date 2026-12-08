@@ -107,7 +107,7 @@ extension DaemonStore {
              .setDividerVisible(let screen, _, _):
             return self.screen(screen).flatMap { index.workspace(holding: $0) }.map { [$0.handle] }
         case .setWorkspaceGroupCollapsed, .setTabGroupCollapsed, .setRowHeights, .createTab, .bindAgentSession, .splitPane,
-             .createWorkspace, .closeTabs, .dockTab, .closeStandInPane:
+             .createWorkspace, .closeTabs, .dockTab, .splitTab, .closeStandInPane:
             return nil
         }
     }

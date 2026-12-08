@@ -2700,6 +2700,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-codex-acp",
  "serde_json",
+ "tungstenite",
 ]
 
 [[package]]

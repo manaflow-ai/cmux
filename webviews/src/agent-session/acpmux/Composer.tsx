@@ -207,7 +207,6 @@ import { moveStash, stashMoves, useNewChatStash } from "./composer/draftStash";
 import { isStashKey, useDraftStash } from "./composer/useDraftStash";
 import { StashedChip } from "./composer/StashedChip";
 import { fillPrompt, refreshSavedPrompts, savedPromptCommands, useSavedPrompts, wordEnd } from "./savedPrompts";
-import { attachmentViewMenu } from "./composer/attachmentViewMenu";
 import { focusRoute } from "../../ui/focusRoute";
 import { outcomeAsk } from "./outcomeAsk.experiment";
 import { withOutcomeAsk } from "./outcomeAsk";
@@ -1111,7 +1110,6 @@ function ComposerFrame({
     composerVimKeys: vimKeys,
     scrollToBottomOnSend,
     plainFooter,
-    attachmentView,
     followUpMode,
     composerPlaceholder,
   } = useComposerSettings();
@@ -1189,6 +1187,8 @@ function ComposerFrame({
     dropZone: () => composerBox.current?.closest(".acpmux-main") ?? null,
     // Parked under New Tab (App.tsx `parked`) the card is unseen: New Tab's box takes the drag.
     dropTarget: () => composerBox.current,
+    // A drop the box takes puts the keyboard in the message box (composer/dropFocus.ts).
+    dropField: () => field.current,
     // During a Cloud start the host carries text, not chips: files are refused with this note rather than lost with the tab.
     refusal: () => attachRefusal ?? (cloudStarting ? t("composer.cloudStartingAttach") : undefined),
     // A file pasted in shell mode is kept for the next prompt, uploads nothing; mode stays.
@@ -2825,10 +2825,6 @@ function ComposerFrame({
       separatorBefore: true,
       onSelect: () => setScrollToBottomOnSend(!scrollToBottomOnSend),
     },
-    // Where attachments show (`agentPane.attachmentView`, also in Settings): inline where added (default) or in one top row
-    // (Leo, 2026-11-09: "In the right-click menu for the composer ... all attachments
-    // in line, or all attachments at the top like normal"). Look only; the draft is the same.
-    ...attachmentViewMenu(attachmentView, t),
   ];
 
   // Location strip: folder and computer chips over the card (hq#1957, composerLocation.css). Visible only on a new chat before its first send (locationRow.ts).
