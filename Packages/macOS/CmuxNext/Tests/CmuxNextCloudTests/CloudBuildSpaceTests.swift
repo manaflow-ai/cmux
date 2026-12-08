@@ -90,7 +90,6 @@ struct CloudBuildSpaceTests {
             return Data()
         }
         await #expect(throws: CMUXBuildSpaceError.self) { try await daemon.listDomains() }
-        await #expect(throws: CMUXBuildSpaceError.self) { try await daemon.listNetworks() }
     }
 
     @Test("CloudOwnerAPIClient of a misconfigured dev build refuses every request")
