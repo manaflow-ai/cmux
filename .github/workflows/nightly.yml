@@ -6628,9 +6628,15 @@ jobs:
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
       - *claim-publication-mac
+      # The adoption holds the R2 publication keys, so a stray-process check comes first, as before every other set
+      # of secrets. Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-refuse-stray-processes-before-secrets.md
+      - name: Refuse stray processes before the source adoption
+        id: adopt-source-fence
+        if: needs.admit-nightly-next-source.result == 'success'
+        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
       - name: Adopt the Nightly build source reservation
         id: adopt-source
-        if: needs.admit-nightly-next-source.result == 'success'
+        if: steps.adopt-source-fence.outcome == 'success'
         env:
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           ADMITTED_ATTEMPT: ${{ needs.admit-nightly-next-source.outputs.attempt }}
