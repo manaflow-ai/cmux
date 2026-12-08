@@ -439,12 +439,7 @@ final class SidebarListView: NSView {
     // MARK: - Hover
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self
-        ))
+        keepHoverArea()
     }
     override func mouseMoved(with event: NSEvent) { pointerEvent(event) }
     override func mouseEntered(with event: NSEvent) { pointerEvent(event) }

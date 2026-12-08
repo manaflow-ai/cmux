@@ -11,6 +11,8 @@ struct SidebarScrollTick {
     var pointerSent: CGPoint?
     /// Sends a still pointer on to the hover cards once the rows under it rest (`pointerEvent`).
     let pointerRest = DemandTimer(owner: "SidebarListView.pointerRest")
+    /// The list's one tracking area (`keepHoverArea`).
+    var hoverArea: NSTrackingArea?
 }
 
 // One scroll tick: AppKit's ask for the move's content, then the clip's bounds notification.
@@ -107,5 +109,22 @@ extension SidebarListViewComponents {
     func forgetStillPointer() {
         scrollTick.pointerSent = nil
         scrollTick.pointerRest.cancel()
+    }
+
+    // MARK: - The list's tracking area
+
+    /// The list's one tracking area, made once: `.inVisibleRect` follows the clip, so it never needs replacing. AppKit
+    /// calls `updateTrackingAreas` on every scroll tick (the clip's move dirties every view under it), and making the
+    /// area again each time had AppKit send its entered event again under a still pointer, the hover path above. Any
+    /// other area on the list goes, as before.
+    func keepHoverArea() {
+        var kept = false
+        for area in trackingAreas {
+            if area === scrollTick.hoverArea { kept = true } else { removeTrackingArea(area) }
+        }
+        guard !kept else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        scrollTick.hoverArea = area
     }
 }
