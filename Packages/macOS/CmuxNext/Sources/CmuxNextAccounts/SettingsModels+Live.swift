@@ -285,7 +285,7 @@ extension SettingsModels {
 
     /// The code Claude's page showed (when it did not return to the run on its own), typed into the run.
     func claudeTokenCode(_ code: String) async throws {
-        let code = Self.withoutWhitespace(code)
+        let code = Self.secret(code).clean
         guard let attempt = claudeTokenAttempt else { throw PageError.invalidParams("claudeTokenCode needs a Claude sign-in in progress") }
         guard !code.isEmpty, code.utf8.count <= 4096 else { throw PageError.invalidParams("claudeTokenCode needs the code Claude showed") }
         _ = try await daemon(try await requireDaemonEnvironment(), .claudeTokenCode, ["attempt": attempt, "code": code])
@@ -312,9 +312,10 @@ extension SettingsModels {
     /// Save an API key in the Keychain and send its reference to the connection owner.
     /// A refused write removes the newly saved item.
     func addKey(provider: String, key: String, label: String?, replacing: (id: String, instance: String)?, servesCloud: Bool?, checkStoredKey: Bool) async throws {
-        guard Self.providers.contains(provider) else { throw PageError.invalidParams("addKey needs a known provider") }
-        let key = Self.withoutWhitespace(key)
-        guard Self.isModelAPIKey(key) else { throw PageError.invalidParams("addKey needs a valid API key") }
+        let facts = Self.secret(key, provider: provider)
+        guard facts.providerKnown else { throw PageError.invalidParams("addKey needs a known provider") }
+        let key = facts.clean
+        guard facts.apiKey else { throw PageError.invalidParams("addKey needs a valid API key") }
         var params: [String: any Sendable] = ["provider": provider]
         if let replacing {
             params["replace"] = replacing.id
@@ -327,12 +328,13 @@ extension SettingsModels {
 
     /// Add a Claude setup token (`claude setup-token`'s `sk-ant-oat…`, pasted after the terminal tab ran
     /// it): into the Keychain first, then `connections/claude_token.add` with its reference only. Every
-    /// whitespace character is taken out first (`withoutWhitespace`): a terminal that wrapped the token
+    /// whitespace character is taken out first (`secret(_:)`'s `clean`): a terminal that wrapped the token
     /// across lines or padded it with spaces still gives the one token it printed. What is left must
-    /// read as a token (`isClaudeToken`).
+    /// read as a token (`claudeToken`).
     func addClaudeToken(_ token: String, label: String?, replacing: (id: String, instance: String)?) async throws {
-        let token = Self.withoutWhitespace(token)
-        guard Self.isClaudeToken(token) else {
+        let facts = Self.secret(token)
+        let token = facts.clean
+        guard facts.claudeToken else {
             throw PageError.invalidParams("addClaudeToken needs the sk-ant-oat token claude setup-token printed")
         }
         let reply = try await addSecret(token, store: "claude-token", method: .claudeTokenAdd, params: [:], label: label)
@@ -361,24 +363,6 @@ extension SettingsModels {
             $0["id"]?.stringValue == id && $0["credentialInstance"]?.stringValue == instance
         }) else { throw changed }
         try await mutate(.connectionsRemove, ["id": replacing.id, "instance": replacing.instance])
-    }
-
-    nonisolated static let claudeTokenPrefix = ClaudeSetupToken.prefix
-
-    nonisolated static func isModelAPIKey(_ key: String) -> Bool {
-        isOneWord(key) && !key.hasPrefix("sk-ant-oat")
-    }
-
-    /// TOKEN with every space, tab, line break and invisible space (zero-width, BOM) taken out
-    /// (``ClaudeSetupToken/withoutWhitespace(_:)``, which the chat's Add account checks with too).
-    nonisolated static func withoutWhitespace(_ secret: String) -> String { ClaudeSetupToken.withoutWhitespace(secret) }
-
-    /// Whether TOKEN reads as a Claude setup token (``ClaudeSetupToken/isValid(_:)``).
-    nonisolated static func isClaudeToken(_ token: String) -> Bool { ClaudeSetupToken.isValid(token) }
-
-    /// One line of printable characters with no spaces, as a key or token is; the Keychain line must not break.
-    nonisolated static func isOneWord(_ secret: String) -> Bool {
-        !secret.isEmpty && secret.utf8.count <= keyLimit && secret.unicodeScalars.allSatisfy { $0.value >= 0x21 && $0.value <= 0x7E }
     }
 
     /// SECRET into the Keychain (as STORE), then METHOD with its reference only; a refused add takes it back out.

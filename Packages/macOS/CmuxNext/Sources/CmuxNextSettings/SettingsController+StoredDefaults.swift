@@ -18,22 +18,16 @@ public nonisolated struct StoredDefaultsReport: Sendable, Equatable {
 
 extension SettingsSchema {
     /// Keys (or, ending in ".", key prefixes) whose readers fill an unset key with something other
-    /// than the row's default, which the controller cannot see, with that reader. A written default
-    /// stays stored for these (it is the person's override), and the launch pass keeps such copies.
-    nonisolated static let unsetIsNotDefaultKeys: [String: String] = [
-        // `editor.importFrom` (FilePageLook), `LANGUAGE_DEFAULTS` in webviews' `settingsForLanguage`
-        // (Markdown and commit messages wrap, Go and Makefiles indent with tabs), and keys that
-        // follow another (`autoClosingQuotes` follows `autoClosingBrackets`).
-        // `editor.importFrom` itself is none of these (`unsetIsNotDefault` leaves it out).
-        "editor.": "another editor's settings, the built-in per-language values, a key it follows",
-        // webviews' `resolveHarnessPlacement`: the Debug tunable `agent.harnessPlacement` fills it.
-        "agentPane.display.harnessPlacement": "the Debug tunable agent.harnessPlacement",
-    ]
+    /// than the row's default, with that reader: a written default stays stored for these, and the
+    /// launch pass keeps such copies (`stored_defaults.*` in cmux-config's app_ops decides).
+    nonisolated static var unsetIsNotDefaultKeys: [String: String] {
+        (SettingsRust.answer("stored_defaults.unset_is_not_default_keys", [:])["keys"]?.objectValue ?? [:])
+            .compactMapValues(\.stringValue)
+    }
 
     /// Whether `unsetIsNotDefaultKeys` names `key`.
     nonisolated static func unsetIsNotDefault(_ key: String) -> Bool {
-        key != EditorSettingsSchema.importFromPath.joined(separator: ".")
-            && unsetIsNotDefaultKeys.keys.contains { $0.hasSuffix(".") ? key.hasPrefix($0) : key == $0 }
+        SettingsRust.answer("stored_defaults.unset_is_not_default", ["key": .string(key)])["is"]?.boolValue ?? false
     }
 }
 
@@ -154,14 +148,14 @@ extension SettingsController {
             let (removed, before) = try await removeUnchanged(
                 candidates.map { (path: $0.0.path, value: $0.1) }, recordBeside: Self.storedDefaultsForgottenRecordSuffix
             ) { removed, before in
-                Self.storedDefaultsRecord(Self.settled(read, candidates: candidates, removed: removed, before: before), before: before)
+                try Self.storedDefaultsRecord(Self.settled(read, candidates: candidates, removed: removed, before: before), before: before)
             }
             report = Self.settled(report, candidates: candidates, removed: removed, before: before)
         }
         if !(await file.hasRecordBeside(suffix: Self.storedDefaultsForgottenRecordSuffix)) {
             // Nothing went (or the removal found every value changed): the record still marks the file.
             try await file.writeBeside(suffix: Self.storedDefaultsForgottenRecordSuffix,
-                                       text: Self.storedDefaultsRecord(report, before: try await file.source()))
+                                       text: try Self.storedDefaultsRecord(report, before: try await file.source()))
         }
         let dropped = report.dropped.keys.sorted().joined(separator: ", "), kept = report.kept.keys.sorted().joined(separator: ", ")
         Logger(subsystem: "com.cmuxterm.app.next", category: "settings").info(
@@ -170,29 +164,26 @@ extension SettingsController {
         return report
     }
 
-    /// The record's text: what went, what stayed and the file's text before the pass.
-    nonisolated static func storedDefaultsRecord(_ report: StoredDefaultsReport, before: String) -> String {
-        let record: JSONValue = .object([
-            "note": .string("cmux dropped these stored copies of defaults once, so each key follows its default again. "
-                + "To keep one, set it again in Settings or copy it back from `before`."),
-            "dropped": .object(report.dropped),
-            "kept": .object(report.kept),
-            "before": .string(before),
-        ])
-        return record.prettyText() + "\n"
+    /// The record's text: what went, what stayed and the file's text before the pass (`stored_defaults.record`).
+    nonisolated static func storedDefaultsRecord(_ report: StoredDefaultsReport, before: String) throws -> String {
+        let request: JSONValue = ["dropped": .object(report.dropped), "kept": .object(report.kept), "before": .string(before)]
+        guard let text = try SettingsRust.call("stored_defaults.record", request)["text"]?.stringValue else {
+            throw SettingsRust.Failure(status: -1)
+        }
+        return text
     }
 
-    /// `report` once the write removed only `removed`: each other candidate is kept, with its value
-    /// in `before` (the file at the write).
+    /// `report` once the write removed only `removed` (`stored_defaults.settled`).
     nonisolated static func settled(_ report: StoredDefaultsReport, candidates: [(SettingDescriptor, JSONValue)],
                                     removed: [[String]], before: String) -> StoredDefaultsReport {
-        var report = report
-        let root = try? JSONC.parse(before)
-        for (descriptor, read) in candidates where !removed.contains(descriptor.path) {
-            report.dropped[descriptor.id] = nil
-            report.kept[descriptor.id] = root?.value(at: descriptor.path) ?? read
-        }
-        return report
+        let path = { (keys: [String]) -> JSONValue in .array(keys.map(JSONValue.string)) }
+        let reply = SettingsRust.answer("stored_defaults.settled", [
+            "dropped": .object(report.dropped), "kept": .object(report.kept), "before": .string(before),
+            "removed": .array(removed.map(path)),
+            "candidates": .array(candidates.map { ["id": .string($0.0.id), "path": path($0.0.path), "value": $0.1] }),
+        ])
+        return StoredDefaultsReport(dropped: reply["dropped"]?.objectValue ?? report.dropped,
+                                    kept: reply["kept"]?.objectValue ?? report.kept)
     }
 
     /// The UserDefaults key that records `dropStrayNulls` ran on this channel.
