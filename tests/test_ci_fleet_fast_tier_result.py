@@ -206,6 +206,18 @@ class Workflow(unittest.TestCase):
         self.assertIn("fast-tier-mac-fleet", consumer[0]["needs"])
         self.assertIn("needs.fast-tier-mac-fleet.outputs.verdict", str(consumer[0]))
 
+    def test_fleet_reader_and_mac_fallback_use_the_registry_suite_sets(self):
+        expected = {}
+        for entry in json.loads((ROOT / "scripts/cmux-next/fast-tier.json").read_text())["entries"]:
+            if entry.get("kind") == "swift":
+                expected.setdefault(entry["package"], []).append(entry["filter"])
+        expected = {package: ",".join(filters) for package, filters in expected.items()}
+        for name in ("fast-tier-fleet", "fast-tier-mac-fleet"):
+            env = next(step["env"] for step in self.jobs[name]["steps"]
+                       if "CMUX_NEXT_SUITES" in step.get("env", {}))
+            self.assertEqual(env["HOME_RENDER_SUITES"], expected["Packages/Shared/CmuxHomeRender"], name)
+            self.assertEqual(env["CMUX_NEXT_SUITES"], expected["Packages/macOS/CmuxNext"], name)
+
 
 if __name__ == "__main__":
     unittest.main()
