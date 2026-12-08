@@ -10,6 +10,14 @@ extension AgentPaneView {
     /// `ready` calls this again (``AgentPaneBridge/reply(to:)``). With a page host no reply does: by a read of the page's
     /// source, a page there gets no context with its document, and it asks `newTab.context` only after it listens.
     public func adoptNewTab(_ page: AgentPaneNewTab) {
+        adoptNewTab(page, replay: false)
+    }
+
+    func adoptNewTab(_ page: AgentPaneNewTab, replay: Bool) {
+        if !replay {
+            model.handshakeCwd = nil
+            model.startFolders.answer = nil
+        }
         model.adoptNewTab(page)
         model.newTabPrepared = false
         model.newTabAdoptUnheard = !model.hasHandshake

@@ -33,7 +33,7 @@ prepare_variant() {
   local feed_url="$3"
   local app_plist="$app_dir/cmux.app/Contents/Info.plist"
 
-  if [ "$TRACK" = "nightly-next" ]; then
+  if [ "$TRACK" = "nightly-next" ] || [ "$TRACK" = "rc" ]; then
     # NEXT owns update downloads in CmuxUpdater. Keep Sparkle's shared automatic-update
     # preference available to classic cmux while preventing SPUAutomaticUpdateDriver from
     # bypassing the app-owned policy when this bundle starts.
