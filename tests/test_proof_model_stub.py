@@ -183,7 +183,8 @@ class StubShape(unittest.TestCase):
                            capture_output=True)
             env = json.loads(Path(home, ".claude/settings.json").read_text())["env"]
             self.assertEqual(env, {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4242",
-                                   "ANTHROPIC_API_KEY": "sk-ant-oat01-proofstubabc"})
+                                   "ANTHROPIC_API_KEY": "sk-ant-oat01-proofstubabc",
+                           "ANTHROPIC_AUTH_TOKEN": "sk-ant-oat01-proofstubabc"})
             self.assertEqual(Path(home, ".config/cmux/agent-auth/claude").read_text(), "own\n")
             # No key (a caller with no made-up login): only the base URL, and no choice is recorded.
             Path(home, ".claude/settings.json").unlink()
