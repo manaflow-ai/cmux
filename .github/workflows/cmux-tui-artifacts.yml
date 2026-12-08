@@ -5538,25 +5538,31 @@ jobs:
           rm -rf assets/windows
 
       - name: Publish the complete tree with the trusted helper
+        id: publish-tree-key
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          KEY_V2: ${{ needs.tree-preflight.outputs.key }}
-          LEGACY_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
-        run: |
+          TREE_KEY: ${{ needs.tree-preflight.outputs.key }}
+          TREE_KEY_VERSION: v2
+        run: &publish-tree-key |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           # This run's downloaded build, kept apart: a call that completes an
           # existing publication overwrites assets/tree with that commit's
           # binaries, and the next call must start from this run's again.
-          rm -rf assets/run
-          cp -R assets/tree assets/run
-          # fetch's read-once copies of write-once commit objects (below): a new
-          # directory for each run of this step, so nothing read by another run
-          # (or another step on a reused runner) is ever served from it.
-          r2_read="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/r2-read.XXXXXX")"
+          if [[ "$TREE_KEY_VERSION" == v2 ]]; then
+            rm -rf assets/run
+            cp -R assets/tree assets/run
+            # Keep the exact run's read-once commit objects for the compatibility
+            # pass, in a fresh directory on this runner.
+            r2_read="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/r2-read.XXXXXX")"
+            echo "read_cache=$r2_read" >> "$GITHUB_OUTPUT"
+          else
+            r2_read="$TREE_R2_READ_CACHE"
+            [[ -d "$r2_read" ]]
+          fi
           # A binary of this commit's prefix that this run built with the
           # bytes the prefix serves: the commit's manifest (read from R2 first)
           # names this run's file's SHA-256, so the file is the object R2 holds
@@ -5797,16 +5803,16 @@ jobs:
             exit "$status"
           fi
           }
-          publish_tree "$KEY_V2" v2
-          if [[ -n "$LEGACY_KEY" && "$LEGACY_KEY" != "$KEY_V2" ]]; then
-            publish_tree "$LEGACY_KEY" v2-legacy
-          fi
+          publish_tree "$TREE_KEY" "$TREE_KEY_VERSION"
 
       - name: Verify the tree publication
+        id: verify-tree-key
+        # A readback failure still lets the compatibility upload finish below,
+        # then fails the job before any same-tree notifications or handoffs.
+        continue-on-error: true
         env:
           KEY: ${{ needs.tree-preflight.outputs.key }}
-          LEGACY_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
-        run: |
+        run: &verify-tree-key |
           set -euo pipefail
           # Reads through files.cmux.com, as users read the tree. curl's --retry
           # never retries a transfer error (exit 92, an HTTP/2 reset, run
@@ -5905,10 +5911,62 @@ jobs:
             echo "Verified: $base/$name"
           }
           verify_tree "$KEY"
-          # CMUX-TUI-TREE-KEY-V2: the v2-legacy publication too, until B2.
-          if [[ -n "$LEGACY_KEY" && "$LEGACY_KEY" != "$KEY" ]]; then
-            verify_tree "$LEGACY_KEY"
-          fi
+
+      # This commit's tree-commit marker, the one nightly-next promotion
+      # needs, written here after verifying the current key and before the legacy
+      # publish. The later mark-tree-commits job also covers earlier commits.
+      # Only this commit (--window 1); mark-tree-commits still walks the last
+      # 40 from here and from the tip, and the markers are write-once, so a
+      # second write of the same marker is a no-op. A failure here only
+      # leaves the marker to that job.
+      - name: Mark this commit's tree as ready for nightly-next
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.verify-tree-key.outcome == 'success'
+        continue-on-error: true
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        run: scripts/cmux-next/tree-commit-marker.sh write --window 1
+
+      # Ask main's nightly-next tick now that this commit is promotable. Its
+      # workflow_run trigger fires only when this whole run ends, after the
+      # Windows legs, the daemon tests and the macOS cross checks (20-40 min
+      # later on 2026-10-28). The tick's own group keeps one running and the
+      # newest waiting, and it promotes only a commit that moves nightly-next
+      # forward, so an extra ask costs one short job.
+      - name: Ask the nightly-next tick to promote this commit
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && steps.verify-tree-key.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+      # CMUX-TUI-TREE-KEY-V2: still publish and verify the v2-legacy copy
+      # for older clients. Only the verified v2 key gates Nightly.
+      - name: Publish the compatibility tree
+        if: needs.tree-preflight.outputs.legacy_key != '' && needs.tree-preflight.outputs.legacy_key != needs.tree-preflight.outputs.key
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          TREE_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
+          TREE_KEY_VERSION: v2-legacy
+          TREE_R2_READ_CACHE: ${{ steps.publish-tree-key.outputs.read_cache }}
+        run: *publish-tree-key
+
+      - name: Fail if the current tree did not verify
+        if: steps.verify-tree-key.outcome == 'failure'
+        run: |
+          echo "::error title=Tree verification failed::The current tree did not pass CDN readback."
+          exit 1
+
+      - name: Verify the compatibility tree publication
+        if: needs.tree-preflight.outputs.legacy_key != '' && needs.tree-preflight.outputs.legacy_key != needs.tree-preflight.outputs.key
+        env:
+          KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
+        run: *verify-tree-key
 
       # cmux-next runs that probed this tree before it was published left a
       # cmux-next-tree-wait-<key> marker and skipped their tree jobs (no runner
@@ -5944,36 +6002,6 @@ jobs:
           path: ${{ runner.temp }}/tree-notify-pending/pending.json
           retention-days: 3  # retention-class: report
           overwrite: true
-
-      # This commit's tree-commit marker, the one nightly-next promotion
-      # needs, written here as soon as the tree is verified instead of one
-      # more runner queue later in mark-tree-commits (1-7 min on 2026-10-28).
-      # Only this commit (--window 1); mark-tree-commits still walks the last
-      # 40 from here and from the tip, and the markers are write-once, so a
-      # second write of the same marker is a no-op. A failure here only
-      # leaves the marker to that job.
-      - name: Mark this commit's tree as ready for nightly-next
-        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        continue-on-error: true
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-        run: scripts/cmux-next/tree-commit-marker.sh write --window 1
-
-      # Ask main's nightly-next tick now that this commit is promotable. Its
-      # workflow_run trigger fires only when this whole run ends, after the
-      # Windows legs, the daemon tests and the macOS cross checks (20-40 min
-      # later on 2026-10-28). The tick's own group keeps one running and the
-      # newest waiting, and it promotes only a commit that moves nightly-next
-      # forward, so an extra ask costs one short job.
-      - name: Ask the nightly-next tick to promote this commit
-        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
 
       # RFD 0166 step 2: the smaller acpmux update files beside the tree's
       # binaries, which `acpmux machine self-update` reads before the raw

@@ -50113,7 +50113,6 @@
     {
       "accepts" : [
         "flat",
-        "flat-no-border",
         "shell",
         "connected-tab-sheet"
       ],
@@ -50126,13 +50125,6 @@
             "text" : "Flat"
           },
           "value" : "flat"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.flatNoBorder",
-            "text" : "Flat (No Border)"
-          },
-          "value" : "flat-no-border"
         },
         {
           "title" : {
@@ -50169,8 +50161,6 @@
         "style",
         "chrome",
         "flat",
-        "borderless",
-        "no border",
         "shell",
         "connected",
         "tab",
