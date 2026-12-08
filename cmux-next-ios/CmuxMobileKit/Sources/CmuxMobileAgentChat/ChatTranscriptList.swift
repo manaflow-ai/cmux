@@ -1023,6 +1023,32 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         return true
     }
 
+    /// Whether turns before the first one shown are still to come, for a reader who asked for
+    /// the chat's top (`ChatKeyboardDock.topIntent`): the page before it is asked for, unless one
+    /// is being read or is waiting to go in.
+    func readOlderForTop() -> Bool {
+        guard source.pagesHistory, loaded else { return false }
+        // The chat's first page has no page before it, but the store holds its turns before the
+        // list has taken them in, and they then wait for their layouts: the jump is over only
+        // when the chat's first turn has a row.
+        guard store.hasEarlierHistory else { return steadyWaitingTurns > 0 || !showsFirstTurn }
+        if steadyWaitingTurns == 0 { store.loadEarlier() }
+        return true
+    }
+
+    /// Whether the first turn the store holds has a row among the list's first few (a header or
+    /// a pill may come before it).
+    private var showsFirstTurn: Bool {
+        guard let first = store.turns.first?.id else { return true }
+        return shownIDs.prefix(6).contains { rows[$0]?.turnID == first }
+    }
+
+    /// The oldest turn with a row in the list.
+    var oldestTurnShown: String? {
+        for id in shownIDs { if let turn = rows[id]?.turnID { return turn } }
+        return nil
+    }
+
     /// The rows at the top get their layouts now, so a jump there meets rows already drawn.
     func prepareTop() {
         for id in shownIDs.prefix(Self.steadyPrimeRows) {

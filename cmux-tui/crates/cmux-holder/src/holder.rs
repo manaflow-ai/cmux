@@ -51,20 +51,7 @@ const LINK_END_READS: usize = 16;
 const ENDS_ON_CHILD_EXIT: bool = !cfg!(target_os = "linux");
 
 /// Error codes of [`Kind::Error`].
-pub mod error_code {
-    pub const UNKNOWN_KIND: u16 = 1;
-    pub const BAD_TOKEN: u16 = 2;
-    pub const NO_COMMON_VERSION: u16 = 3;
-    pub const UNKNOWN_CHAN: u16 = 4;
-    pub const BAD_PAYLOAD: u16 = 6;
-    pub const SPAWN_FAILED: u16 = 8;
-    pub const CHAN_IN_USE: u16 = 9;
-    /// Another daemon authenticated and took this link's place.
-    pub const SUPERSEDED: u16 = 10;
-    /// Out of descriptors on [`crate::wire::STREAM_FAULT`]: ends the link. Passing descriptors
-    /// costs none ([`Terminal::descriptors`]).
-    pub const NO_DESCRIPTORS: u16 = 11;
-}
+pub use crate::error_code;
 
 struct Terminal {
     id: [u8; 16],
@@ -1048,8 +1035,14 @@ impl Holder {
         }
         let request = SpawnRequest::decode(payload)
             .map_err(|error| (error_code::BAD_PAYLOAD, error.to_string()))?;
-        let spawned = pty::spawn(&request, self.child_open_file_limit)
-            .map_err(|error| (error_code::SPAWN_FAILED, error.to_string()))?;
+        let spawned = pty::spawn(&request, self.child_open_file_limit).map_err(|error| {
+            let code = if pty::is_pty_exhausted(&error) {
+                error_code::PTY_EXHAUSTED
+            } else {
+                error_code::SPAWN_FAILED
+            };
+            (code, error.to_string())
+        })?;
         let mut terminal = Terminal::new(request.id, spawned.master, spawned.pid, true, 0);
         // Until ATTACH (from 0), read as if attached.
         terminal.held = Some(terminal.ring.end());

@@ -12,10 +12,12 @@ dependencies = [
  "acpmux-core",
  "acpmux-hot",
  "acpmux-list-types",
+ "acpmux-sandbox",
  "aho-corasick",
  "anyhow",
  "arc-swap",
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "backtrace",
  "base64",
@@ -233,6 +235,21 @@ version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "acpmux-sandbox"
+version = "2.0.0"
+dependencies = [
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "uuid",
+ "wait-timeout",
 ]
 
 [[package]]
@@ -3253,6 +3270,7 @@ dependencies = [
 name = "cmux-server"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "base64",
  "cmux-build-space",
  "cmux-cloud-environment",
@@ -3260,6 +3278,7 @@ dependencies = [
  "cmux-json",
  "cmux-link",
  "cmux-server-core",
+ "cmux-signed-envelope",
  "cmux-tui-util",
  "flate2",
  "futures-util",
@@ -4008,10 +4027,10 @@ name = "cmux-tui-lib"
 version = "2.0.0"
 dependencies = [
  "acpmux",
- "acpmux-build-id",
  "acpmux-tui",
  "anyhow",
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "backtrace",
  "base64",
@@ -4090,6 +4109,7 @@ dependencies = [
  "cmux-server-core",
  "cmux-sign-clone-sweep",
  "cmux-signed-bundle",
+ "cmux-signed-envelope",
  "cmux-stack-auth",
  "cmux-sync",
  "cmux-tag-cache",
