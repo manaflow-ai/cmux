@@ -748,6 +748,12 @@
       "title" : "Start New Chats In",
       "type" : "string"
     },
+    "agentPane.reroutePromptsToAgyTerminal" : {
+      "default" : false,
+      "description" : "Open a terminal tab running agy with your prompt and attachments instead of sending in GUI agent chats, and rename the old chat tab.",
+      "title" : "Send GUI Prompts to agy Terminal",
+      "type" : "boolean"
+    },
     "agentPane.savedPrompts" : {
       "default" : {
 
