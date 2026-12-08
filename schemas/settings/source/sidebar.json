@@ -316,6 +316,32 @@
           }
         },
         {
+          "key": "sidebar.showKeycaps",
+          "note": "The session tree's Command-number keycaps (SidebarKeycapView, SidebarModel+Keycaps). On by default; the claude-code-app recipe turns them off, as the Claude desktop app's Code tab draws none.",
+          "title": {
+            "key": "settings.sidebar.showKeycaps",
+            "text": "Show Row Shortcuts"
+          },
+          "help": {
+            "key": "settings.sidebar.showKeycaps.help",
+            "text": "In the session tree, the first rows show their Command-number in a small keycap."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "sidebar",
+            "keycap",
+            "shortcut",
+            "command",
+            "number",
+            "session tree"
+          ],
+          "swift_owner": {
+            "type": "SidebarSectionsSetting",
+            "prefixed": true
+          }
+        },
+        {
           "key": "sidebar.workspaceListApp",
           "title": {
             "key": "settings.sidebar.workspaceListApp",
@@ -1252,6 +1278,34 @@
             "chats",
             "threads",
             "tidy"
+          ],
+          "swift_owner": {
+            "type": "SidebarSectionsSetting",
+            "prefixed": true
+          }
+        },
+        {
+          "key": "sidebar.showReadyDot",
+          "note": "The row badge's Ready glyph, the blue done-and-unread dot (WorkspaceRowBadges). Errors, needs-you and Working still show. On by default; the claude-code-app recipe turns it off, as the Claude desktop app's Code tab draws none.",
+          "title": {
+            "key": "settings.sidebar.showReadyDot",
+            "text": "Show Ready Dot"
+          },
+          "help": {
+            "key": "settings.sidebar.showReadyDot.help",
+            "text": "A finished chat you have not read yet shows a blue dot at the end of its row."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "sidebar",
+            "ready",
+            "unread",
+            "dot",
+            "blue",
+            "finished",
+            "done",
+            "badge"
           ],
           "swift_owner": {
             "type": "SidebarSectionsSetting",

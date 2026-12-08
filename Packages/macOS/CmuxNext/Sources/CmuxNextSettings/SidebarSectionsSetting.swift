@@ -43,6 +43,7 @@ public nonisolated enum SidebarSectionsSetting {
         }
         result.minimalMode = ColumnLayoutSettings.choice(root, minimalModePath, fallback: minimalModeDefault, diagnostics: &diagnostics)
         result.sessionTree = flag(root, sessionTreePath, fallback: sessionTreeDefault, &diagnostics)
+        result.showKeycaps = flag(root, showKeycapsPath, fallback: showKeycapsDefault, &diagnostics)
         result.workspaceListApp = workspaceListApp(root, &diagnostics)
         result.showsTips = flag(root, tipsPath, fallback: tipsDefault, &diagnostics)
         SidebarNavigationSetting.parse(root, into: &result.navigation, diagnostics: &diagnostics)
@@ -65,6 +66,7 @@ public nonisolated enum SidebarSectionsSetting {
         result.showTimestamps = flag(root, showTimestampsPath, fallback: showTimestampsDefault, &diagnostics)
         result.relativeTimestamps = flag(root, relativeTimestampsPath, fallback: relativeTimestampsDefault, &diagnostics)
         result.settleFinished = flag(root, settleFinishedPath, fallback: settleFinishedDefault, &diagnostics)
+        result.showReadyDot = flag(root, showReadyDotPath, fallback: showReadyDotDefault, &diagnostics)
         result.showAgentSessions = flag(root, showAgentSessionsPath, fallback: showAgentSessionsDefault, &diagnostics)
         result.showColors = flag(root, showColorsPath, fallback: showColorsDefault, &diagnostics)
         result.workspaceColorIndicator = WorkspaceColorsSetting.parseIndicatorStyle(root, fallback: WorkspaceColorsSetting.indicatorStyleDefault, &diagnostics)

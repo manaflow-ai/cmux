@@ -20,6 +20,8 @@
     // The app lists chats with no project as plain rows, with no "No Folder" group header.
     "sidebar.folderlessUngrouped": true,
     "sidebar.sessionTree": true,
+    "sidebar.showKeycaps": false,
+    "sidebar.showReadyDot": false,
     "sidebar.groupHeader.background": "sections",
     "sidebar.groupHeader.memberCount": false,
     "sidebar.groupHeader.unreadCount": false,

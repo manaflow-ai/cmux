@@ -148,6 +148,12 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// "Settled (N)" row at the end of its list until its next turn, question or failure (the rule is Rust's,
     /// `cmux-layout-reducer` `settle`). Off by default; the Studio look turns it on.
     public var settleFinished = false
+    /// `sidebar.showReadyDot`: a finished chat the person has not read shows the row badge's Ready glyph, the blue
+    /// dot. On by default; off, errors, needs-you and Working still show (the claude-code-app recipe turns it off).
+    public var showReadyDot = true
+    /// `sidebar.showKeycaps`: with `sessionTree` on, the first rows show their Command-number keycap. On by default;
+    /// the claude-code-app recipe turns it off, as the Claude desktop app's Code tab draws none.
+    public var showKeycaps = true
     /// `sidebar.showAgentSessions`: sessions another session's agent started list in the sidebar, each nested under
     /// the row of the session that started it. Off by default: they draw no row (Leo 2026-11-25 about the nested
     /// helper sessions: "idk who asked for those in teh sidebar. it's weird"), except one that waits on the person

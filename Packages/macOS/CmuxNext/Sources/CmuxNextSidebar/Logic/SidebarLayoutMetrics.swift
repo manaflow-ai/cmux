@@ -138,6 +138,8 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var workspacesAsTabs = false
     /// Row badges draw each state apart (`sidebar.detailedStatusIcons`), not Working or Ready only.
     public var detailedStatus = false
+    /// A finished, unread chat shows the Ready dot (`sidebar.showReadyDot`, on by default).
+    public var showsReadyDot = true
     /// Rows show when they last changed (`sidebar.showTimestamps`): an expanded row's age and a
     /// compact row's dim time on the name's line. Off by default (Lawrence 2026-10-19): no row
     /// draws a time unless the user picks the Last Activity element.
@@ -218,6 +220,7 @@ nonisolated extension SidebarLayoutOptions {
     private func rowContent(_ ws: SidebarWorkspace, machine: String?, cached: Bool) -> WorkspaceRowContent {
         var content = baseRowContent(ws, machine: machine, cached: cached)
         content.detailedStatus = detailedStatus
+        content.showsReadyDot = showsReadyDot
         content.statusLeads = workspaceRow.statusPlacement == .leading
         content.machine = cloudMachines.contains(ws.machineID) ? nil : machines[ws.machineID].map(SidebarMachineMark.init)
         // Every mode (each density, workspaces as tabs), mark drawn or not: VoiceOver says the

@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sidebar.showKeycaps.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In the session tree, the first rows show their Command-number in a small keycap."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في شجرة الجلسات، تُظهر الصفوف الأولى رقم Command الخاص بها في مفتاح صغير."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "U stablu sesija prvi redovi prikazuju svoj Command-broj na maloj tipki."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I sessionstræet viser de første rækker deres Command-tal på en lille tast."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Sitzungsbaum zeigen die ersten Zeilen ihre Befehlstaste-Nummer auf einer kleinen Taste."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el árbol de sesiones, las primeras filas muestran su número de Comando en una pequeña tecla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans l’arbre des sessions, les premières lignes affichent leur numéro Commande sur une petite touche."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nell’albero delle sessioni, le prime righe mostrano il loro numero Comando su un piccolo tasto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションツリーで、最初の行に Command と数字のキーを小さく表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "នៅក្នុងមែកធាងវគ្គ ជួរដំបូងបង្ហាញលេខ Command របស់វានៅលើគ្រាប់ចុចតូចមួយ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션 트리에서 처음 몇 행에 Command-숫자를 작은 키캡으로 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I økttreet viser de første radene Command-tallet sitt på en liten tast."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "W drzewie sesji pierwsze wiersze pokazują swój numer Command na małym klawiszu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na árvore de sessões, as primeiras linhas mostram seu número de Command em uma pequena tecla."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В дереве сеансов первые строки показывают свой номер Command на маленькой клавише."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ในแผนผังเซสชัน แถวแรก ๆ จะแสดงหมายเลข Command บนปุ่มเล็ก ๆ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oturum ağacında ilk satırlar Command numaralarını küçük bir tuşta gösterir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У дереві сеансів перші рядки показують свій номер Command на маленькій клавіші."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trong cây phiên, các hàng đầu tiên hiện số Command của chúng trên một phím nhỏ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在会话树中，前几行会在小键帽中显示其 Command 数字。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在工作階段樹中，前幾列會在小鍵帽中顯示其 Command 數字。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
