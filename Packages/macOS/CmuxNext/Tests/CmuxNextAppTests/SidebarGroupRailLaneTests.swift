@@ -171,4 +171,16 @@ import Testing
             }
         }
     }
+
+    /// A row inset smaller than the lane (`appearance.metrics.sidebarRowInset`): the rail stays on the list, at its edge.
+    @Test func aRailNeverLeavesTheList() {
+        for inset in [0, 1, 2, 3, 4, 8] as [CGFloat] {
+            let head = CGRect(x: inset, y: 0, width: 200, height: 24)
+            let x = SidebarGroupLine.railX(head, .edge)
+            #expect(x >= 0, "inset \(inset): the rail starts at \(x)")
+            if inset >= SidebarStyle.groupRailReach - SidebarStyle.groupRailInset {
+                #expect(x + SidebarStyle.groupBarWidth == inset - SidebarStyle.groupRailInset, "inset \(inset): the rail starts at \(x)")
+            }
+        }
+    }
 }
