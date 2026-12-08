@@ -42,6 +42,7 @@ class Look(unittest.TestCase):
         (500, 1, 80.0, "/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild", "-scheme cmux"),
         (501, 500, 99.0, "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend", "-c"),
         (502, 500, 3.0, "/usr/bin/clang", "-c a.c"),
+        (503, 500, 77.0, "(swift-frontend)", ""),
         (600, 1, 45.0, "/Library/Developer/CoreSimulator/Volumes/iOS/launchd_sim", ""),
         (601, 1, 19.0, "/usr/bin/something", ""),
         (602, 1, 35.0, "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", "-daemon"),
@@ -68,7 +69,8 @@ class Look(unittest.TestCase):
     def test_the_benchmarks_own_processes_are_never_somebodys_work(self):
         seen = self.look("400", self.APP, "t1")
         self.assertEqual([(row[0], row[1], row[3]) for row in seen],
-                         [("build", "500", "xcodebuild"), ("build", "501", "swift-frontend"), ("load", "600", "launchd_sim"), ("load", "604", "Runner.Worker")])
+                         [("build", "500", "xcodebuild"), ("build", "501", "swift-frontend"), ("build", "503", "swift-frontend"), ("load", "600", "launchd_sim"),
+                          ("load", "604", "Runner.Worker")])
 
     def test_without_a_suite_its_cargo_build_is_a_build_like_any_other(self):
         names = [row[3] for row in self.look("0", self.APP, "t1")]

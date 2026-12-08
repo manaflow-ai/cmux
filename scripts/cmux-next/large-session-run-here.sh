@@ -284,7 +284,7 @@ follow() {
 
 # heavy_builds: the compilers and build tools at work on this Mac now, anybody's (one line each: pid, CPU %, name).
 heavy_builds() {
-  ps -axc -o pid=,pcpu=,command= | awk -v builds="$BUILD_NAMES" '$2 >= 5 && $3 ~ builds { print $1 " " $2 "% " $3 }'
+  ps -axc -o pid=,pcpu=,command= | awk -v builds="$BUILD_NAMES" '{ gsub(/^[(]|[)]$/, "", $3) } $2 >= 5 && $3 ~ builds { print $1 " " $2 "% " $3 }'
 }
 
 # look_for_load SUITE APP TAG: one look at what runs on this Mac that is not the benchmark's own. One line each:
@@ -316,6 +316,7 @@ look_for_load() {
         if (mine) continue
         name = exe[p]
         sub(/.*\//, "", name)
+        gsub(/^[(]|[)]$/, "", name)  # ps prints (name) for a process that is starting or ending
         if (name ~ builds) { if (cpu[p] >= 5) print "build " p " " cpu[p] "% " name }
         else if (cpu[p] >= least + 0 && name !~ spared) print "load " p " " cpu[p] "% " name
       }
