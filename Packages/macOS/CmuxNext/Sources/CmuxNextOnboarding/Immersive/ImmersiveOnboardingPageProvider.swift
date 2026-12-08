@@ -72,7 +72,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         let memberName = name.isEmpty ? "EXPLORER" : name.uppercased()
 
         let importerModel = state.model.importer
-        let shouldSendImporter = state.stage == .importData
+        let shouldSendImporter: Bool = state.stage == .importData
             || (state.stage == .permissions && importerModel.phase != .idle)
         let importerPayload: OnboardingPageState.Importer? = shouldSendImporter
             ? OnboardingPageState.importer(importerModel, importImages, installedBrowsersOnly: true)
@@ -81,9 +81,8 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         let surfaceHex: String = {
             let c = ThemeScope.app.tokens.surfaceBackground.withAlpha(1).nsColor.usingColorSpace(.sRGB)
                 ?? NSColor(srgbRed: 0.07, green: 0.075, blue: 0.09, alpha: 1) // colour-allow: approved immersive onboarding studio palette
-            let r = Int(round(max(0, min(1, c.redComponent)) * 255))
-            let g = Int(round(max(0, min(1, c.greenComponent)) * 255))
-            let b = Int(round(max(0, min(1, c.blueComponent)) * 255))
+            func byte(_ component: CGFloat) -> Int { let clamped: CGFloat = max(0, min(1, component)); return Int((clamped * 255).rounded()) }
+            let r: Int = byte(c.redComponent), g: Int = byte(c.greenComponent), b: Int = byte(c.blueComponent)
             return String(format: "#%02x%02x%02x", r, g, b)
         }()
 

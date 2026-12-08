@@ -215,7 +215,7 @@ final class WindowManager {
             restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
         }
         // A stale launch snapshot (WindowRules+Launch) is dropped; on a live shown workspace only after the saved windows load (WindowRules+LaunchKeep).
-        let isLive = { (id: String) in self.services.machines.workspace(id: id) != nil }; var stale: (id: String, state: WindowState)?
+        let isLive = { (id: String) -> Bool in self.services.machines.workspace(id: id) != nil }; var stale: (id: String, state: WindowState)?
         if let launch = launchWindowID, let state = controller(for: launch)?.state, WindowRules().launchSnapshotIsStale(snapshot: services.daemon.launchSnapshotRegistryID,
             live: services.daemon.store.registryID, shown: state.workspaceID, listed: registry.provisional[launch], isLive: isLive) {
             services.daemon.launchSnapshotWindows = nil; if state.workspaceID.map(isLive) == true { stale = (launch, state) } else { state.adopt(WindowRecord(id: launch)) } }
