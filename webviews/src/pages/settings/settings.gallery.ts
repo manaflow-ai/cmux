@@ -1447,30 +1447,6 @@ Object.assign(variants, {
     focus: "browser.newTabPage",
     options: { diagnostics: [{ path: "browser.newTabPage", message: "The address must use an allowed scheme." }] },
   }),
-  "ghostty-diagnostics": variant("terminal", {
-    host: {
-      ...host,
-      ghostty_diagnostics: [
-        {
-          kind: "key",
-          name: "font-size",
-          file: "~/.config/ghostty/config",
-          line: 4,
-          reason: "superseded",
-          replacement: "terminal.fontSize",
-        },
-        {
-          kind: "keybind-action",
-          name: "new_window",
-          file: "~/.config/ghostty/config",
-          line: 8,
-          reason: "not-applicable",
-          replacement: null,
-        },
-        { kind: "invalid", name: "unknown setting", file: null, line: null, reason: null, replacement: null },
-      ],
-    },
-  }),
   // Settings > Computer Use (ComputerUseCard): the default (Full access, one grant missing, the
   // engine's deny list), every grant given with saved approvals, Look only, Off, a failed worker,
   // a policy lock and a short custom deny list. Focusing the mode picker scrolls the card into view.
@@ -2209,7 +2185,6 @@ export default settingsPageEntry({
     "pages/settings/components/ImportSuggestionsCard.tsx",
     "pages/settings/components/VoiceInputCard.tsx",
     "pages/settings/components/FontPicker.tsx",
-    "pages/settings/components/GhosttyDiagnostics.tsx",
     "pages/settings/components/GroupList.tsx",
     "pages/settings/components/Highlight.tsx",
     "pages/settings/components/HostCards.tsx",

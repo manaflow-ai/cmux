@@ -6,7 +6,7 @@ import Testing
 
 /// The Ghostty config's `unfocused-split-opacity` and `unfocused-split-fill` dim unfocused panes
 /// (cx-6so.35, R93): the value a config sets reaches the pane dim, cmux keeps no dim when the
-/// config sets none, and Settings' diagnostics stop listing the keys as not applied.
+/// config sets none, and the diagnostics stop listing the keys as not applied.
 @MainActor struct GhosttyUnfocusedSplitTests {
     private func dim(_ text: String) throws -> UnfocusedPaneDim {
         ThemeBridge.unfocusedPaneDim(try #require(GhosttyUnfocusedSplit.resolved(configText: text)))

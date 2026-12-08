@@ -404,6 +404,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             CustomizeDoctorNotice(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settingsFile: { [weak settings] in settings?.file.url }, untilWindow: {}, present: CustomizeDoctorNotice.toast { [weak registry] in // `customize doctor --announce` after each load; Review opens its card
                 _ = registry?.perform("openSettings", invocation: ActionInvocation(arguments: ["route": .string(CustomizeDoctorNotice.route)], origin: .user)) }).follow(settings)
         }
+        // After the first frame: the Ghostty lines cmux does not apply go to the app log, again on each config change.
+        firstFrame.whenOpen { _ = GhosttyDiagnosticsModel.shared }
         AppProcessRoot.shared.hangReports?.start(settings: settings, asks: services.machineAsks, isFirstLaunch: OnboardingWindowPresenter.isFirstLaunch(), firstWindow: { [firstFrame] in await firstFrame.opened() })
         AnonymousTelemetryConsent.install(on: settings) // after hang reports: `app.sendAnonymousTelemetry` writes reach the app's preference
         // Prefetch cmux-next feature flags off the critical path so onboarding and runtime gates are hot without blocking first paint.

@@ -27,9 +27,13 @@ enum SettingsHandlers {
         }, refuse: { [weak registry] in registry?.refuse(thrown: $0) })
         registry.bind("palette.openCmuxSettingsFile", run: { _ in try openCmuxConfig(context) })
         registry.bind("palette.openGhosttySettings", run: { _ in try openGhosttyConfig(context) })
-        // R92: Settings > Terminal shows the Ghostty config diagnostics.
-        registry.bind("ghostty.showDiagnostics", run: { invocation in
-            try context.services.settingsWindow.show(section: .terminal, focus: invocation.allowsViewChange)
+        // R92: the Ghostty lines cmux does not apply, on demand: the `cmux ghostty diagnostics`
+        // report opened as text (Settings no longer lists them; the app log does on each change).
+        registry.bind("ghostty.showDiagnostics", run: { [weak registry] _ in
+            registry?.trackOrRefuse(Task { @MainActor in
+                do { try await showGhosttyDiagnostics(context) } catch { return ActionWorkFailure("\(error.localizedDescription)") }
+                return nil
+            })
         })
         registry.bind("reloadConfiguration", run: { _ in
             let settings = try requireSettings(context)
@@ -156,7 +160,29 @@ enum SettingsHandlers {
         let url = GhosttyRuntime.editableConfigPath().map { URL(fileURLWithPath: $0) }
             ?? base.appending(path: "ghostty/config")
         try createIfMissing(url, contents: "")
-        // With no window to open it in (or a top page covering the panes), the system open is the only way.
+        try openAsText(url, context)
+    }
+
+    /// Show Ghostty Config Diagnostics: writes the socket's `ghostty.diagnostics` report (what
+    /// `cmux ghostty diagnostics` prints) to a temporary file and opens it in cmux's editor.
+    static func showGhosttyDiagnostics(_ context: AppActionContext,
+                                       control: GhosttyDiagnosticsControl = GhosttyDiagnosticsControl()) async throws {
+        let url = try await writeGhosttyDiagnostics(control: control)
+        try openAsText(url, context)
+    }
+
+    /// Writes the report as sorted, indented JSON and returns its file.
+    static func writeGhosttyDiagnostics(control: GhosttyDiagnosticsControl,
+                                        to url: URL = FileManager.default.temporaryDirectory.appending(path: "cmux-ghostty-diagnostics.json")) async throws -> URL {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try encoder.encode(await control.report()).write(to: url, options: .atomic)
+        return url
+    }
+
+    /// Opens `url` as text in cmux's editor beside the chat; with no window to open it in (or a top
+    /// page covering the panes), the system open is the only way.
+    private static func openAsText(_ url: URL, _ context: AppActionContext) throws {
         guard let window = context.services.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else { return try context.open(url) }
         context.services.linkOpener.openFile(url, from: pane, asText: true, besideChat: true)
     }

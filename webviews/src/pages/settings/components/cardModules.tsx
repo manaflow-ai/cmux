@@ -27,8 +27,6 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     import("./ThemeStudio").then(({ ThemeStudio }) => (focus) => <ThemeStudio focus={focus} />),
   terminalInfo: () =>
     import("./HostCards").then(({ TerminalInfo }) => () => <TerminalInfo />),
-  ghosttyDiagnostics: () =>
-    import("./GhosttyDiagnostics").then(({ GhosttyDiagnostics }) => () => <GhosttyDiagnostics />),
   computerUse: () =>
     import("./ComputerUseCard").then(({ ComputerUseCard }) => (focus) => <ComputerUseCard focus={focus} />),
   harnesses: () =>

@@ -2734,7 +2734,6 @@ export class MockSettingsProvider {
       config: { ...mockThemeColors.find((theme) => theme.name === "Apple System Colors")!, name: "" },
     },
     terminal: { ghostty_config: "~/.config/ghostty/config", shell_integration: "zsh" },
-    ghostty_diagnostics: [],
     computer_use: {
       phase: "ready",
       accessibility: true,

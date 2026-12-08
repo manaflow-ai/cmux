@@ -76,13 +76,11 @@ extension SettingsWindowService {
                     "derived": .object(window.pageDerivedNumbers()),
                 ]
             },
-            section("ghostty_diagnostics") { _ in
-                // R92: the Ghostty lines cmux does not apply (the socket's `ghostty.diagnostics` list).
-                ["ghostty_diagnostics": GhosttyDiagnosticsModel.shared.diagnostics.map { .array($0.map(GhosttyDiagnosticsControl.json)) } ?? .null,
-                 // The Theme section's notice: colors the Ghostty config sets itself, which no theme changes.
-                 "theme_overrides": .array(GhosttyDiagnosticsModel.shared.colorOverrides.map { override in
-                     ["key": .string(override.key), "file": .string((override.file as NSString).abbreviatingWithTildeInPath), "line": .number(Double(override.line))]
-                 })]
+            section("theme_overrides") { _ in
+                // The Theme section's notice: colors the Ghostty config sets itself, which no theme changes.
+                ["theme_overrides": .array(GhosttyDiagnosticsModel.shared.colorOverrides.map { override in
+                    ["key": .string(override.key), "file": .string((override.file as NSString).abbreviatingWithTildeInPath), "line": .number(Double(override.line))]
+                })]
             },
             // Computer Use Setup (Agents): the helper's grants, the same state as the palette action.
             section("computer_use") { ["computer_use": $0.services.onboarding.computerUseSetup.pageJSON] },

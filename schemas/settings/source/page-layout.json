@@ -5,7 +5,6 @@
   "cards": [
     {"id": "themeStudio"},
     {"id": "terminalInfo"},
-    {"id": "ghosttyDiagnostics"},
     {"id": "computerUse"},
     {"id": "harnesses"},
     {"id": "spaces"},
@@ -272,7 +271,6 @@
             ]}
           ],
           "lead": ["terminalInfo"],
-          "trail": ["ghosttyDiagnostics"],
           "actions": ["terminal"],
           "aliases": ["terminal"]
         },

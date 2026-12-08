@@ -79,16 +79,6 @@ export type SnapshotResult = {
   domains?: Partial<PublishedDomains> | null;
 };
 
-/** A Ghostty config key, keybind action or unreadable line cmux does not apply (R92). */
-export type GhosttyDiagnostic = {
-  kind: "key" | "keybind-action" | "invalid";
-  name: string;
-  file: string | null;
-  line: number | null;
-  reason: "superseded" | "not-applicable" | "later" | null;
-  replacement: string | null;
-};
-
 /** A color the Ghostty config sets itself; no theme changes it (config applies over theme). */
 export type ThemeOverride = {
   key: string;
@@ -262,8 +252,6 @@ export type HostLists = {
     system_scheme?: "light" | "dark";
   };
   terminal?: { ghostty_config: string; shell_integration: string | null };
-  /** R92: Ghostty lines cmux does not apply (socket `ghostty.diagnostics`). */
-  ghostty_diagnostics?: GhosttyDiagnostic[] | null;
   /** Theme section notice: colors the Ghostty config sets itself, which no theme changes. */
   theme_overrides?: ThemeOverride[];
   settings_file?: string | null;

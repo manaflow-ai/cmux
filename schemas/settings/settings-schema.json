@@ -957,10 +957,7 @@
         "title" : {
           "key" : "settings.section.terminal",
           "text" : "Terminal"
-        },
-        "trail" : [
-          "ghosttyDiagnostics"
-        ]
+        }
       },
       {
         "actions" : [

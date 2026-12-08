@@ -10,7 +10,6 @@ import { PHASE1_LAYOUT } from "./phase1Overhaul";
 export const CATEGORY_CARDS = [
   "themeStudio",
   "terminalInfo",
-  "ghosttyDiagnostics",
   "computerUse",
   "harnesses",
   "spaces",

@@ -113,7 +113,7 @@ export const PHASE1_CARDS: Readonly<
   appearance: { lead: [], trail: [], actions: [], hideAppearanceBar: true },
   sidebar: { lead: [], trail: [], actions: [], hideAppearanceBar: true },
   tabs: { lead: [], trail: [], actions: [] },
-  terminal: { lead: ["terminalInfo"], trail: ["ghosttyDiagnostics"], actions: [] },
+  terminal: { lead: ["terminalInfo"], trail: [], actions: [] },
   editor: { lead: [], trail: [], actions: [] },
   browser: { lead: [], trail: ["browserProfiles"], actions: [] },
   chat: { lead: [], trail: [], actions: [] },
