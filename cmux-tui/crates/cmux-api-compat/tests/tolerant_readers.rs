@@ -86,11 +86,6 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         "RetryKind: becomes `#[serde(other)] Unknown`",
     ),
     (
-        "cmux-tui/crates/cmux-auto-session/src/wire/owner.rs",
-        1,
-        "AssignmentKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
         "cmux-tui/crates/cmux-home-rules/src/mapping/wire.rs",
         1,
         "ReactionKind: becomes `#[serde(other)] Unknown`",

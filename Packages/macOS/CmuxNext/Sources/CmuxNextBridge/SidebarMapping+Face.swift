@@ -32,7 +32,7 @@ extension SidebarMapping {
         var newTabTitle = ""
         var pageFace: (WorkspaceModel, TabModel, TabModel?) -> PageFace? = { _, _, _ in nil }
         var tabTitle: ((WorkspaceModel, TabModel) -> String)?
-        var notificationText: (TabModel) -> String? = { _ in nil }, frontedTab: (TabModel) -> TabModel? = { _ in nil }
+        var notificationText: (TabModel) -> String? = { _ in nil }
         var iconAsset: (String) -> SidebarFavicon? = { _ in nil }
         /// Read per row as it stages (a row's own observation covers it).
         var harnessIcons: () -> HarnessIconLookup = { .none }
@@ -78,7 +78,7 @@ extension SidebarMapping {
                           focusedPane: options.focusedPane(workspace),
                           newTabPages: newTabPages,
                           listTitle: { SidebarMapping.listTitle($0, of: workspace, newTabPages: newTabPages, newTabTitle: newTabTitle, tabTitle: tabTitle) },
-                          branded: { $0.agentBrand != nil || icons.custom(for: $0.agentSession?.harness) != nil }, frontedTab: options.frontedTab)
+                          branded: { $0.agentBrand != nil || icons.custom(for: $0.agentSession?.harness) != nil })
             requests.append(request)
             self.icons.append(icons)
             return requests.count - 1
@@ -144,10 +144,9 @@ extension SidebarMapping {
     func faceRow(_ request: FaceRowRequest, face facts: SidebarFace, tabs: [TabModel], listTitles: [String],
                  harnessIcons: HarnessIconLookup, options: FaceOptions) -> SidebarWorkspace {
         let workspace = request.workspace, newTabPages = request.newTabPages, machine = options.machine
-        let (effectiveTabs, extraUnread) = CloudFrontedNotificationRouter.resolveTabs(tabs, frontedTab: options.frontedTab), unreadCount = max(workspace.unreadCount, 0) + extraUnread
         func at(_ index: Int?) -> TabModel? { index.flatMap { tabs.indices.contains($0) ? tabs[$0] : nil } }
-        func effective(_ index: Int?) -> TabModel? { index.flatMap { effectiveTabs.indices.contains($0) ? effectiveTabs[$0] : nil } }
-        let statuses = StatusMapping.shared.summaries(tabs: effectiveTabs, status: workspace.status, workspaceID: workspace.id), indicator = statuses.workspace
+        let statuses = StatusMapping.shared.summaries(tabs: tabs, status: workspace.status, workspaceID: workspace.id)
+        let indicator = statuses.workspace
         // The focused tab; the label tab the row is named for (a chat over an idle shell); the face tab (the
         // label, or the work a page beside it was opened from) whose name, icon and kind the row shows.
         let focused = at(facts.front), front = at(facts.label), folder = at(facts.folderTab), face = at(facts.face)
@@ -173,7 +172,7 @@ extension SidebarMapping {
         let title = Self.homeShellName(options.homeShellTitle, workspace: workspace, label: label, face: face,
                                        home: options.machine == .local ? home : nil)
             ?? Self.sidebarTitle(workspace, page: page)
-        let agentTab = effective(facts.agent)
+        let agentTab = at(facts.agent)
         let rowAgent = Self.agentMark(agentTab, harnessIcons: harnessIcons)
         // The user's icon or color, before the shown tab's marks (`iconFromShownTab`).
         let ownIcon = Self.icon(color: workspace.color, icon: workspace.icon, asset: options.iconAsset)
@@ -198,8 +197,8 @@ extension SidebarMapping {
                 ?? iconPage?.favicon.map(WorkspaceIcon.favicon)
                 ?? (Self.isSite(iconTab, newTabPages: newTabPages) ? .pagePlaceholder : nil),
             color: color(workspace.color), kind: facts.kind,
-            kindBrand: effective(facts.face)?.agentBrand ?? face?.agentBrand,
-            unread: facts.unread == 2 ? .count(unreadCount) : facts.unread == 1 ? .dot : .none,
+            kindBrand: face?.agentBrand,
+            unread: facts.unread == 2 ? .count(workspace.unreadCount) : facts.unread == 1 ? .dot : .none,
             activity: indicator.state,
             activityStyle: indicator.style,
             agentBrand: rowAgent.brand,
@@ -207,24 +206,30 @@ extension SidebarMapping {
             agentName: agentTab?.agentName,
             progress: facts.progress,
             tabs: zip(tabs, statuses.tabs).enumerated().map { index, pair in
-                let (tab, state) = pair, effectiveTab = effectiveTabs[index], listed = facts.listed.indices.contains(index) ? facts.listed[index] : nil
-                let blank = listed?.blank ?? false, listTitle = listTitles.indices.contains(index) ? listTitles[index] : tab.displayTitle
+                let (tab, state) = pair
+                let listed = facts.listed.indices.contains(index) ? facts.listed[index] : nil
+                let blank = listed?.blank ?? false
+                let listTitle = listTitles.indices.contains(index) ? listTitles[index] : tab.displayTitle
                 let kind: SidebarTabKind = switch listed?.kind {
                 case 1?: .newTab
                 case 2?: .agentChat
-                default: Self.tabKind(effectiveTab.kind)
+                default: Self.tabKind(tab.kind)
                 }
                 // The hover card's tab rows show each tab's own folder and status; a New Tab page shows neither.
-                var item = SidebarTab(id: TabID(tab.id), title: listed?.title ?? listTitle, kind: kind, isUnread: tab.showsUnread || effectiveTab.showsUnread,
-                                      brand: effectiveTab.agentBrand ?? tab.agentBrand, favicon: browserFaces[tab.id]?.favicon, folder: listed?.folder,
-                                      state: blank ? .idle : state, host: blank || tab.kind != .browser ? nil : Self.pageHost(tab.url),
-                                      branch: (effectiveTab.gitBranch ?? tab.gitBranch).flatMap { $0.isEmpty ? nil : $0 }, lastActivity: (listed?.lastActivityMs ?? 0) == 0 ? nil : Self.date(ms: listed?.lastActivityMs ?? 0))
+                var item = SidebarTab(id: TabID(tab.id), title: listed?.title ?? listTitle,
+                                      kind: kind, isUnread: tab.showsUnread,
+                                      brand: tab.agentBrand, favicon: browserFaces[tab.id]?.favicon,
+                                      folder: listed?.folder,
+                                      state: blank ? .idle : state,
+                                      host: blank || tab.kind != .browser ? nil : Self.pageHost(tab.url),
+                                      branch: tab.gitBranch.flatMap { $0.isEmpty ? nil : $0 },
+                                      lastActivity: (listed?.lastActivityMs ?? 0) == 0 ? nil : Self.date(ms: listed?.lastActivityMs ?? 0))
                 // Its chat's running subagents and commands, which the tab row counts.
                 item.pageIcon = browserFaces[tab.id]?.icon
-                (item.subagentsRunning, item.commandsRunning) = Self.running(effectiveTab)
+                (item.subagentsRunning, item.commandsRunning) = Self.running(tab)
                 item.isFreed = tab.kind == .pty && tab.dead && tab.relaunch?.onShow == true
                 // What the tab row's line says beyond its folder (Leo 2026-11-01: "not much metadata").
-                if !blank { Self.listedFacts(&item, of: effectiveTab, process: process(effectiveTab)) }
+                if !blank { Self.listedFacts(&item, of: tab, process: process(tab)) }
                 return item
             },
             muted: request.muted,
@@ -246,17 +251,17 @@ extension SidebarMapping {
         row.activityFromProgram = indicator.primary?.source == .program
         row.presence = presence(tabs)
         row.audio = SidebarWorkspaceAudio.merge(tabs.lazy.map { browserFaces[$0.id]?.audio })
-        row.lastMessage = effective(facts.chat)?.agentSession.flatMap(AgentTurnStateStore.shared.lastMessage(for:))
+        row.lastMessage = at(facts.chat)?.agentSession.flatMap(AgentTurnStateStore.shared.lastMessage(for:))
         // The chat the face picked: when it last changed what it does, its row's age (`SidebarWorkspace.rowAge`).
         // The row already reads this chat's detail (`detail(tabs:...)`), so this adds no observation.
-        row.chatActivity = effective(facts.chat)?.agentSession.flatMap(AgentTurnStateStore.shared.detail(for:))?.laneSinceMs
+        row.chatActivity = at(facts.chat)?.agentSession.flatMap(AgentTurnStateStore.shared.detail(for:))?.laneSinceMs
             .flatMap { $0 == 0 ? nil : Self.date(ms: $0) }
         // What an agent needs the person to do in a tab says why the row is marked; it comes
         // before the newest notification's text (tab-attention-v1).
         if options.showsUnread {
             row.notificationText = switch facts.notice {
-            case .attention(let index)?: effective(index)?.attention?.reason ?? at(index)?.attention?.reason
-            case .notification(let index)?: effective(index).flatMap { $0.hasUnread ? options.notificationText($0) : nil } ?? at(index).flatMap(options.notificationText)
+            case .attention(let index)?: at(index)?.attention?.reason
+            case .notification(let index)?: at(index).flatMap(options.notificationText)
             case nil: nil
             }
         }
@@ -264,8 +269,12 @@ extension SidebarMapping {
         row.workspaceDescription = workspace.workspaceDescription
         row.taskStatus = workspace.taskStatus.map(Self.taskStatus)
         row.checklist = workspace.checklist.map(Self.checklistItem)
-        row.detail = detail(tabs: effectiveTabs, indicator: indicator.state, agentTab: agentTab, front: effective(facts.label) ?? front, notification: row.notificationText)
+        row.detail = detail(tabs: tabs, indicator: indicator.state, agentTab: agentTab, front: front,
+                            notification: row.notificationText)
         row.detail.origin = Self.origin(workspace.createdBy)
+        // Only the row's own chat lists its subagents: another chat open in this workspace has a row of its own,
+        // often nested under this one, which lists its own. Gathering every chat's here showed a nested chat's
+        // subagents twice, once under its parent and once under itself (Leo, 2026-11-25 screenshot).
         row.subagents = Self.subagents(agentTab.map { [$0] } ?? [])
         return row
     }

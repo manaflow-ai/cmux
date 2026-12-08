@@ -29,12 +29,6 @@ public struct AgentShareActions {
     /// socket's press would let the asking script approve its own link.
     public static let consentDialogIdentifier = "cmux.dialog.agentShareConsent"
 
-    /// Whether the signed-in person owns the Cloud machine `links` reaches (its owner link resolves).
-    public nonisolated static func ownsCloudMachine(_ links: CloudMachineLinks) -> @MainActor @Sendable () async -> Bool {
-        let ownerLink = links.ownerLink
-        return { await ownerLink() != nil }
-    }
-
     let host: any AgentShareHost
 
     public init(host: any AgentShareHost) { self.host = host }

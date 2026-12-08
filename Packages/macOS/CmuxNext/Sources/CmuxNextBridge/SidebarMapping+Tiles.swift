@@ -13,10 +13,10 @@ extension SidebarMapping {
     /// reads the same state (`WorkspaceModel.showsUnreadDot`), so it never lands on a pinned row without a dot
     /// (Lawrence 2026-12-07: "it focuses a workspace that i think is indeed unread, but doesnt look unread").
     public func tileInfos(_ workspaces: [(workspace: WorkspaceModel, machine: MachineID)],
-                          pageFace: @escaping (WorkspaceModel, TabModel, TabModel?) -> PageFace, frontedTab: @escaping (TabModel) -> TabModel? = { _ in nil },
+                          pageFace: @escaping (WorkspaceModel, TabModel, TabModel?) -> PageFace,
                           homeShellTitle: (MachineID) -> String?, showsUnread: Bool = true,
                           faces: SidebarFaceBatch? = nil) -> [SidebarItemInfo] {
-        let mapped = self.rows(workspaces, showsUnread: showsUnread, pageFace: pageFace, frontedTab: frontedTab,
+        let mapped = self.rows(workspaces, showsUnread: showsUnread, pageFace: pageFace,
                                homeShellTitle: homeShellTitle, foldersLabel: true, faces: faces)
         return zip(workspaces, mapped).map { item, row in
             var info = SidebarItemInfo(workspaceRow: row, color: color(item.workspace.color))

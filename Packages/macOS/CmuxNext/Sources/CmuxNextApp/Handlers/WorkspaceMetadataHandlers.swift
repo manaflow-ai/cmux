@@ -5,7 +5,6 @@ import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextCompat
 import CmuxNextSidebar
-import CmuxNextTabs
 
 /// Workspace names, colors, notifications, and Finder reveal (identifier copies: `TabHandlers.bindIdentifiers`).
 /// Colors go through the sidebar bridge (optimistic row update, then
@@ -66,7 +65,7 @@ enum WorkspaceMetadataHandlers {
         })
         // The row menu shows Mark as Read on a row with an unread dot, else Mark as Unread, after Pin (#44931, classic).
         ActionTargetVisibility.showOne("palette.markWorkspaceRead", else: "palette.markWorkspaceUnread", in: registry) {
-            (try? context.workspace($0).model).map { CloudFrontedChats.showsUnreadDot($0, services: context.services) } ?? false
+            (try? context.workspace($0).model)?.showsUnreadDot ?? false
         }
     }
 
@@ -120,10 +119,6 @@ enum WorkspaceMetadataHandlers {
             for tab in tabs {
                 if tab.markedUnread { try? TabUnreadMark.set(false, tab: tab, daemon: daemon) }
                 if tab.attention != nil { try? TabUnreadMark.clearAttention(tab: tab, daemon: daemon) }
-            }
-            for (fronted, cloudDaemon) in CloudFrontedChats.frontedTabs(in: workspace, services: context.services) {
-                if fronted.hasUnread, cloudDaemon.supports(DaemonCapability.notificationAck.rawValue) { context.services.notifications.acknowledge(fronted, owner: cloudDaemon) }
-                if fronted.markedUnread { try? TabUnreadMark.set(false, tab: fronted, daemon: cloudDaemon) }; if fronted.attention != nil { try? TabUnreadMark.clearAttention(tab: fronted, daemon: cloudDaemon) }
             }
         }
     }

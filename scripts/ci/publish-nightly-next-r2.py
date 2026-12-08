@@ -159,29 +159,36 @@ def upload_one(path: Path) -> str:
     elif path.suffix == ".txt":
         content_type = "text/plain; charset=utf-8"
     subprocess.run(uploader_args(path, key, IMMUTABLE_CACHE, content_type) + ["--write-once"], check=True)
+    written_at = time.monotonic()
     size, sha256 = path.stat().st_size, file_sha256(path)
+    hashed_at = time.monotonic()
     url = public_base() + path.name
     attempts = verification_attempts()
     delay = verification_retry_delay()
+    storage_verified_at = None
     for attempt in range(1, attempts + 1):
-        try:
-            # The stored bytes, not only a length: an object of the right length with other bytes (stale or
-            # corrupt) must not pass the readback. A read-back transport failure is safe to retry because
-            # the write was write-once and the uploader itself handles an already-present object.
-            stored = stored_digest(key)
-        except subprocess.CalledProcessError:
-            if attempt == attempts:
-                raise
-            print(f"{key}: R2 read-back attempt {attempt} of {attempts} failed; retrying in {delay * attempt:g}s",
-                  file=sys.stderr, flush=True)
-            _sleep(delay * attempt)
-            continue
-        if stored != (size, sha256):
-            raise RuntimeError(f"s3://{env('NIGHTLY_NEXT_R2_BUCKET')}/{key} holds {stored[0]} bytes with SHA-256 "
-                               f"{stored[1]}, expected {size} bytes with SHA-256 {sha256}")
+        if storage_verified_at is None:
+            try:
+                stored = stored_digest(key)
+            except subprocess.CalledProcessError:
+                if attempt == attempts:
+                    raise
+                print(f"{key}: R2 read-back attempt {attempt} of {attempts} failed; retrying in {delay * attempt:g}s",
+                      file=sys.stderr, flush=True)
+                _sleep(delay * attempt)
+                continue
+            if stored != (size, sha256):
+                raise RuntimeError(f"s3://{env('NIGHTLY_NEXT_R2_BUCKET')}/{key} holds {stored[0]} bytes with SHA-256 "
+                                   f"{stored[1]}, expected {size} bytes with SHA-256 {sha256}")
+            # The object is write-once. Keep its verified digest across public length retries.
+            storage_verified_at = time.monotonic()
         served = public_length(url)
         if served == size:
-            return f"{path.name}: {size} bytes, SHA-256 {sha256}, in {time.monotonic() - started:.1f} s, live at {url}"
+            finished = time.monotonic()
+            return (f"{path.name}: {size} bytes, SHA-256 {sha256}, in {finished - started:.1f} s "
+                    f"(write {written_at - started:.1f} s, local hash {hashed_at - written_at:.1f} s, "
+                    f"R2 read-back {storage_verified_at - hashed_at:.1f} s, "
+                    f"public verification {finished - storage_verified_at:.1f} s), live at {url}")
         if attempt == attempts:
             raise RuntimeError(f"{url} serves {served} bytes, expected {size}")
         print(f"{url}: public verification attempt {attempt} of {attempts} served {served} bytes; "

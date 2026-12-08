@@ -6,8 +6,8 @@ import CmuxNextDesign
 import CmuxNextFocus
 import CmuxNextLayout
 import CmuxNextNotifications
+import CmuxNextRemote
 @testable import CmuxNextSidebar
-import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -15,10 +15,9 @@ import Testing
 /// Consistent notification move-to-top and unread blue dot:
 /// - `SidebarDocMachines.moveToTop` moves directly in `SidebarDocStore` at index 0 (no stale sibling anchors,
 ///   no user undo pollution, unarchiving archived workspaces before moving, stacking back-to-back finishes in order).
-/// - Cloud-fronted chats (`CloudFrontedChats`) mirror their unread dot, notification text, and attention ring onto
-///   their fronting Mac workspace/tab, route notification move-to-top to the Mac workspace, and clear on interaction.
 /// - `isViewed(_:onMachine:)` scopes viewed checks by machine so a focused local tab never auto-acknowledges a remote
 ///   tab sharing the same id.
+/// - A workspace covered by a top page (History/Settings/Home) still moves to the top on notification.
 @MainActor @Suite(.serialized, .closesItsWindows) struct NotificationConsistentMoveToTopTests {
     private static let session = "s-local"
 
@@ -188,78 +187,6 @@ import Testing
         func makeView(for key: String, in window: WindowController?) -> NSView { NSView() }
     }
 
-    @Test func cloudFrontedChatShowsBlueDotOnMacRowAndRoutesNotificationMoveToTopAndAck() async throws {
-        _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current([:]))
-        services.notifications.services = services
-        let design = DesignSettings.shared
-        let beforeAttention = design.attention
-        defer { design.attention = beforeAttention }
-        design.attention = AttentionSettings()
-
-        let local = services.machines.local
-        local.store.apply(snapshot: DaemonTree(registryID: Self.session, workspaces: [
-            Self.workspace(1, id: "ws_top", name: "Top"),
-            Self.workspace(2, id: "ws_mac", name: "Mac Fronting Cloud"),
-        ]))
-        let cloud = CloudTestLink.session(id: "vm-cloud-1", name: "Cloud VM")
-        let cloudIdentity = try JSONDecoder().decode(
-            DaemonIdentity.self,
-            from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-cloud","generation":"g1","capabilities":["notification-ack-v1","workspace-registry-v1"]}"#.utf8)
-        )
-        cloud.daemon.store.noteHandshake(cloudIdentity)
-        cloud.daemon.store.connectionState = .connected(cloudIdentity)
-        services.machines.add(cloud)
-        cloud.daemon.store.apply(snapshot: DaemonTree(registryID: "s-cloud", workspaces: [
-            Self.workspace(10, id: "ws_cloud", name: "cloud-hidden", unread: true),
-        ]))
-        let macWorkspace = try #require(local.store.workspace(id: "ws_mac"))
-        let macTab = try #require(local.store.tab(surface: SurfaceID(rawValue: 2)))
-        let cloudTab = try #require(cloud.daemon.store.tab(surface: SurfaceID(rawValue: 10)))
-
-        // Front the Cloud chat in place inside the Mac tab (holding ws_cloud out of windows).
-        let macKey = AgentTabKey(machine: local.machineID, key: macTab.id)
-        services.agentTabs.frontedChats.front(macKey, with: CloudFrontedChats.Front(machine: "vm-cloud-1", key: cloudTab.id, workspace: "ws_cloud"))
-
-        let wire = #"{"notification":10,"title":"Claude finished","body":"All tests pass","level":"info","source":"agent","surface":10}"#
-        let note = try JSONDecoder().decode(DaemonNotification.self, from: Data(wire.utf8))
-        cloud.daemon.store.apply(.notification(note))
-
-        // 1. Sidebar row for ws_mac shows the blue unread dot, tab unread, and notification text even though ws_mac.unreadCount == 0.
-        #expect(macWorkspace.unreadCount == 0)
-        #expect(CloudFrontedChats.showsUnreadDot(macWorkspace, services: services))
-        let row = SidebarMapping.shared.row(
-            macWorkspace, machine: .local, showsUnread: true,
-            notificationText: { services.machines.daemon(forTab: $0).store.notificationText(for: $0) },
-            frontedTab: { CloudFrontedChats.shown(by: $0, services: services) }
-        )
-        #expect(row.unread == .count(1), "Mac workspace fronting an unread Cloud chat must show the blue unread dot")
-        #expect(row.tabs.first?.isUnread == true, "fronting Mac tab must show unread in the tab list")
-        #expect(row.notificationText == "All tests pass")
-
-        // 2. Attention marks on ws_mac pick up the fronted Cloud tab's unread ring.
-        let notifications = services.notifications
-        #expect(notifications.attentionMarks(for: macWorkspace).count == 1)
-
-        // 3. Arriving notification for ws_cloud resolves to ws_mac and moves ws_mac to the top of SidebarDoc.
-        let docJSON = #"""
-        {"revision":"1","sections":[{"id":"sec_m_s-local","kind":{"type":"machine","session_id":"s-local"}}],
-         "items":[{"id":"itm_top","section":"sec_m_s-local","order":"a","body":{"type":"workspace","ref":{"session_id":"s-local","workspace_id":"ws_top"}}},
-                  {"id":"itm_mac","section":"sec_m_s-local","order":"b","body":{"type":"workspace","ref":{"session_id":"s-local","workspace_id":"ws_mac"}}}]}
-        """#
-        let (docStore, _, _) = try await Self.loadDoc(docJSON, stores: [local.store, cloud.daemon.store])
-        services.sidebarDoc.store = docStore
-        notifications.desktopPostingEnabled = false
-        let cloudLocated = try #require(notifications.locate(surface: SurfaceID(rawValue: 10), in: cloud.daemon.store))
-        notifications.arrive(note, located: cloudLocated, visibility: TerminalVisibility(tabSelected: false, paneOnScreen: false, windowShown: false, appActive: false), machine: "vm-cloud-1")
-        #expect(Self.looseOrder(in: docStore) == ["ws_mac", "ws_top"], "Cloud-fronted chat finish must move the fronting Mac workspace to the top")
-
-        // 4. Focusing the fronting Mac tab acknowledges the Cloud tab and clears the blue dot.
-        notifications.interacted(.focus, tab: macTab)
-        #expect(!cloudTab.hasUnread, "interacting with the fronting Mac tab must acknowledge the Cloud tab")
-        #expect(!CloudFrontedChats.showsUnreadDot(macWorkspace, services: services))
-    }
-
     @Test func crossMachineViewedCheckDoesNotAutoAcknowledgeRemoteTabWithSameID() async throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
@@ -269,19 +196,22 @@ import Testing
         local.store.apply(snapshot: DaemonTree(registryID: Self.session, workspaces: [
             Self.workspace(1, id: "ws_local", name: "Local"),
         ]))
-        let cloud = CloudTestLink.session(id: "vm-cloud-1", name: "Cloud VM")
-        let cloudIdentity = try JSONDecoder().decode(
+        let host = try SSHHost(destination: SSHDestination(parsing: "dev@remote.tail1.ts.net")).named("remote")
+        let remote = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"),
+                                       paths: SSHPaths(root: URL(fileURLWithPath: "/private/tmp/cn-cross-machine-viewed-unused")),
+                                       environment: { [:] }, mainWork: services.mainWork)
+        let remoteIdentity = try JSONDecoder().decode(
             DaemonIdentity.self,
-            from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-cloud","generation":"g1","capabilities":["notification-ack-v1"]}"#.utf8)
+            from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-remote","generation":"g1","capabilities":["notification-ack-v1"]}"#.utf8)
         )
-        cloud.daemon.store.noteHandshake(cloudIdentity)
-        cloud.daemon.store.connectionState = .connected(cloudIdentity)
-        services.machines.add(cloud)
-        cloud.daemon.store.apply(snapshot: DaemonTree(registryID: "s-cloud", workspaces: [
+        remote.daemon.store.noteHandshake(remoteIdentity)
+        remote.daemon.store.connectionState = .connected(remoteIdentity)
+        services.machines.add(remote)
+        remote.daemon.store.apply(snapshot: DaemonTree(registryID: "s-remote", workspaces: [
             Self.workspace(1, id: "ws_remote", name: "Remote", unread: true),
         ]))
         let localTab = try #require(local.store.tab(surface: SurfaceID(rawValue: 1)))
-        let remoteTab = try #require(cloud.daemon.store.tab(surface: SurfaceID(rawValue: 1)))
+        let remoteTab = try #require(remote.daemon.store.tab(surface: SurfaceID(rawValue: 1)))
         #expect(localTab.id == remoteTab.id, "fixture: both daemons assign the same tab id")
 
         // Focus localTab in a key window so isViewed(localTab.id, onMachine: local) is genuinely true.
@@ -296,14 +226,15 @@ import Testing
         try await PinnedPageTests.until({ controller.focus.state.windowKey && controller.focus.state.pane == localPane.id })
 
         let notifications = services.notifications
+        let remoteMachineID = remote.daemon.machineID
         #expect(notifications.isViewed(localTab.id, onMachine: local.machineID), "fixture: local tab must be viewed")
-        #expect(!notifications.isViewed(remoteTab.id, onMachine: "vm-cloud-1"), "same tab id on another machine must not count as viewed")
+        #expect(!notifications.isViewed(remoteTab.id, onMachine: remoteMachineID), "same tab id on another machine must not count as viewed")
         let wire = #"{"notification":1,"title":"Claude finished","body":"","level":"info","source":"agent","surface":1}"#
         let note = try JSONDecoder().decode(DaemonNotification.self, from: Data(wire.utf8))
-        let located = try #require(notifications.locate(surface: SurfaceID(rawValue: 1), in: cloud.daemon.store))
-        notifications.arrive(note, located: located, visibility: TerminalVisibility(tabSelected: false, paneOnScreen: false, windowShown: false, appActive: true), machine: "vm-cloud-1")
+        let located = try #require(notifications.locate(surface: SurfaceID(rawValue: 1), in: remote.daemon.store))
+        notifications.arrive(note, located: located, visibility: TerminalVisibility(tabSelected: false, paneOnScreen: false, windowShown: false, appActive: true), machine: remoteMachineID)
         #expect(remoteTab.hasUnread, "remote notification must stay unread when not viewed on its own machine")
-        #expect(notifications.desktop.posted.last?.id == "cmux-notification-1@vm-cloud-1")
+        #expect(notifications.desktop.posted.last?.id == "cmux-notification-1@\(remoteMachineID)")
     }
 
     @Test func workspaceCoveredByTopPageStillMovesToTopOnNotification() async throws {

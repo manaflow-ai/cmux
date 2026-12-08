@@ -4,7 +4,6 @@ import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextDaemon
 import CmuxNextNotifications
-import CmuxNextTabs
 import CmuxNextWindowRules
 
 /// Notification actions over the daemon's retained unread markers
@@ -46,7 +45,7 @@ enum NotificationHandlers {
         // no notification needed). The workspace row's Mark as Read / Mark as Unread show this key.
         registry.bind("toggleUnread", run: { invocation in
             let scope = context.scope(invocation)
-            if let workspace = scope.workspace, CloudFrontedChats.showsUnreadDot(workspace, services: context.services) { return try WorkspaceMetadataHandlers.acknowledge([workspace], context) }
+            if let workspace = scope.workspace, workspace.showsUnreadDot { return try WorkspaceMetadataHandlers.acknowledge([workspace], context) }
             guard let (pane, id) = scope.tab, let tab = pane.tab(id) else {
                 throw ActionFailure(message: MiscHandlerStrings.noPane)
             }

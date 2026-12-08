@@ -6,7 +6,6 @@ import CmuxNextBridge
 import CmuxNextSettings
 import CmuxNextFocus
 import CmuxNextNotifications
-import CmuxNextTabs
 
 /// Tab lookups, the dock badge and the pane attention marks.
 extension NotificationCenterService {
@@ -54,20 +53,6 @@ extension NotificationCenterService {
     /// The store a banner's tab is in: its machine's (nil once that machine left), else this Mac's.
     func store(ofBanner id: String?) -> DaemonStore? { Self.bannerMachine(id).map { services?.machines.daemon(machine: $0)?.store } ?? services?.daemon.store }
 
-    func frontingTarget(for located: LocatedTab, machine: String?) -> (located: LocatedTab, machine: String?) {
-        guard let services, let r = CloudFrontedNotificationRouter.frontingTarget(tabID: located.tab.id, machine: machine, localMachineID: services.machines.local.machineID, fronts: services.agentTabs.frontedChats, store: { services.machines.daemon(machine: $0)?.store }) else { return (located, machine) }
-        return (LocatedTab(tab: r.tab, pane: r.pane, workspace: r.workspace), r.machine)
-    }
-    func frontedCloudTab(of tab: TabModel) -> (tab: TabModel, daemon: DaemonService)? {
-        guard let services, let fronted = CloudFrontedChats.shown(by: tab, services: services) else { return nil }; return (fronted, services.machines.daemon(forTab: fronted))
-    }
-    func presentation(for located: LocatedTab?, workspace: WorkspaceModel?, machine: String?) -> (target: (located: LocatedTab, machine: String?)?, workspace: WorkspaceModel?, machine: String?, daemon: DaemonService?) {
-        let target = located.map { frontingTarget(for: $0, machine: machine) }
-        let ws = target?.located.workspace ?? (services.flatMap { s in workspace.flatMap { CloudFrontedNotificationRouter.frontingWorkspace(workspaceID: $0.id, machine: machine, fronts: s.agentTabs.frontedChats) { s.machines.daemon(machine: $0)?.store } } }) ?? workspace
-        let m = target != nil ? target?.machine : (ws === workspace ? machine : nil), d = m.flatMap { services?.machines.daemon(machine: $0) } ?? (m == nil ? services?.machines.local : located.flatMap { owner(of: $0.tab) })
-        return (target, ws, m, d)
-    }
-
     func locate(surface: SurfaceID, in store: DaemonStore) -> LocatedTab? {
         guard let tab = store.tab(surface: surface), let pane = store.pane(containing: surface),
               let workspace = store.workspace(containing: pane.handle) else { return nil }
@@ -89,7 +74,7 @@ extension NotificationCenterService {
     /// The badge count now: the store's unread tabs and Home's unread conversations.
     func currentUnreadCount() -> Int {
         let home = services?.home.unreadConversations ?? []
-        return Self.unreadCount(services?.daemon.store, homeUnread: home.map(\.rawValue)) + (services?.machines.cloud.reduce(0) { $0 + $1.daemon.store.unreadBadge() } ?? 0) // and each Cloud machine's (cmux#66086)
+        return Self.unreadCount(services?.daemon.store, homeUnread: home.map(\.rawValue))
     }
 
     /// Sets the Dock tile's unread count (``DockBadge``: written only when it changes, and again
@@ -170,18 +155,16 @@ extension NotificationCenterService {
         for screen in workspace.screens {
             for pane in screen.panes {
                 guard let id = shownTab(pane) ?? self.shownTab(of: pane), let shown = pane.tabs.first(where: { $0.id == id }) else { continue }
-                let fronted = frontedCloudTab(of: shown)?.tab, target = fronted ?? shown, targetKey = fronted.map { highlightKey(for: $0) } ?? key
                 if readsOnSight(shown) { continue }
                 // A chat that is thinking, on any machine, rings nothing (Leo, 2026-11-06). One whose turn ended rings
                 // until the person goes into it, only with the opt-in agent chat ring (`notifications.attention.agentChats`).
-                if let chat = target.agentSession, AgentTurnStateStore.shared.isWorking(chat, isChatMachine: { self.services?.machines.machineID(peer: $0) == targetKey.machine }) { continue }
-                let agentChatLook = target.agentSession != nil && attention.rings(agentChat: true)
+                if let chat = shown.agentSession, AgentTurnStateStore.shared.isWorking(chat, isChatMachine: { self.services?.machines.machineID(peer: $0) == key.machine }) { continue }
+                let agentChatLook = shown.agentSession != nil && attention.rings(agentChat: true)
                 if agentChatLook, key.machine == MachineRegistry.localID, let finished = agentFinished[shown.id] {
                     marks[LayoutPaneID(pane.id)] = AttentionMark(color: preferences.sources[.agent]?.color, generation: finished, agentChat: true, quiet: quietAgentFinishes.contains(shown.id)); continue
                 }
-                let frontedDismissed = fronted.flatMap { tab in services?.machines.daemon(forTab: tab).store }.flatMap { s in fronted.flatMap { s.workspace(holdingTab: $0.id) } }.map { dismissedHighlights[highlightKey(for: $0)] ?? 0 }
-                guard attention.rings(agentChat: agentChatLook), let generation = unreadRing(of: target, dismissed: frontedDismissed ?? dismissed) ?? (fronted != nil ? unreadRing(of: shown, dismissed: dismissed) : nil) else { continue }
-                let color = target.hasUnread ? preferences.sources[source(of: target)]?.color : (shown.hasUnread ? preferences.sources[source(of: shown)]?.color : nil)
+                guard attention.rings(agentChat: agentChatLook), let generation = unreadRing(of: shown, dismissed: dismissed) else { continue }
+                let color = shown.hasUnread ? preferences.sources[source(of: shown)]?.color : nil
                 marks[LayoutPaneID(pane.id)] = AttentionMark(color: color, generation: generation, agentChat: agentChatLook)
             }
         }
@@ -198,8 +181,8 @@ extension NotificationCenterService {
 
     /// A viewed tab reads its notifications and needs-you requests at once (cmux#42210), so it draws no ring (a mark stays). A tab a strip press holds is no look yet: it rings until the click's mouse-up blinks it out (cmux#46908).
     func readsOnSight(_ t: TabModel) -> Bool {
-        let target = frontedCloudTab(of: t)?.tab ?? t, machine = owner(of: t)?.machineID ?? services?.machines.local.machineID ?? MachineRegistry.localID
-        return (reads(.focus, t) || (target !== t && reads(.focus, target))) && isViewed(t.id, onMachine: machine) && !viewHolds.contains(t.id)
+        let machine = owner(of: t)?.machineID ?? services?.machines.local.machineID ?? MachineRegistry.localID
+        return reads(.focus, t) && isViewed(t.id, onMachine: machine) && !viewHolds.contains(t.id)
     }
     /// Going into `t`'s pane by `trigger` reads its ring: it clears every reason the ring draws for, an unread notification, a needs-you request, a mark (a click) and a finished turn (`turn`), by the policy.
     func reads(_ trigger: NotificationTrigger, _ t: TabModel, turn: Bool = false) -> Bool {
@@ -209,11 +192,8 @@ extension NotificationCenterService {
     func readOnEntry(_ pane: LayoutPaneID, click: Bool, in content: WorkspaceContentController) -> Bool {
         guard let services, services.appActiveSource(), click || NSApp?.currentEvent.map({ [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains($0.type) && clickedTab(in: $0.window, at: $0.locationInWindow)?.pane == pane }) != true,
               let window = services.windows.controllers.first(where: { $0.content === content }), window.shownTopPage == nil, ownsKey(window) || services.windows.active === window && services.keyWindowSource().map({ services.windows.owner(of: $0) == nil }) == true,
-              let model = content.paneModel(key: pane.rawValue), let id = shownTab(of: model), !viewHolds.contains(id), let tab = model.tabs.first(where: { $0.id == id }) else { return false }
-        let trigger: NotificationTrigger = click ? .click : .focus
-        let fronted = frontedCloudTab(of: tab)?.tab
-        guard reads(trigger, tab, turn: true) || (fronted.map { reads(trigger, $0, turn: false) } ?? false) else { return false }
-        interacted(trigger, tab: tab); return true
+              let model = content.paneModel(key: pane.rawValue), let id = shownTab(of: model), !viewHolds.contains(id), let tab = model.tabs.first(where: { $0.id == id }), reads(click ? .click : .focus, tab, turn: true) else { return false }
+        interacted(click ? .click : .focus, tab: tab); return true
     }
     /// Of the panes in `removed` (their mark just went away), those the person went into, focus included (cmux#42210: its
     /// ring is read on sight, maybe before `interacted(.focus)`): their ring blinks out. Forgets `workspace`'s entry reads.
@@ -265,18 +245,12 @@ extension NotificationCenterService {
         dismissedHighlights = dismissedHighlights.filter { $0.key.machine != key.machine || $0.key.session == key.session }
         dismissedMarks = dismissedMarks.filter { $0.key.machine != key.machine || $0.key.session == key.session }
         // Hide first (a refused read must not bring the ring back), then read and blink.
-        for tab in tabs where tab.showsUnread || agentFinished[tab.id] != nil || frontedCloudTab(of: tab)?.tab.showsUnread == true {
+        for tab in tabs where tab.showsUnread || agentFinished[tab.id] != nil {
             if key.machine == MachineRegistry.localID, agentFinished[tab.id] != nil { agentFinished[tab.id] = nil; quietAgentFinishes.remove(tab.id) }
             if tab.markedUnread { dismissedMarks[highlightKey(for: tab)] = tab.markedUnreadGeneration }
             if tab.attention != nil { hideAttentionRing(of: tab) }
             if DesignSettings.shared.attention.flashesOnRead { entryReads.insert(tab.id) }
             readDismissed(tab)
-            if let (fronted, cloudDaemon) = frontedCloudTab(of: tab), fronted.showsUnread {
-                if fronted.markedUnread { dismissedMarks[highlightKey(for: fronted)] = fronted.markedUnreadGeneration }
-                if fronted.attention != nil { hideAttentionRing(of: fronted) }
-                if fronted.hasUnread, let ws = cloudDaemon.store.workspace(holdingTab: fronted.id) { let fk = highlightKey(for: ws), fn = fronted.notification?.notification.rawValue ?? 1; if fn > (dismissedHighlights[fk] ?? 0) { dismissedHighlights[fk] = fn } }
-                readDismissed(fronted)
-            }
         }
         if workspace.markedUnread, let services { WorkspaceUnreadMark.set(false, on: [workspace], machines: services.machines) }
         if newest > (dismissedHighlights[key] ?? 0) { dismissedHighlights[key] = newest; note("highlight dismissed workspace=\(workspace.id) through=\(newest)") }
