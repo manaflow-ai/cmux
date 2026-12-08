@@ -187,6 +187,18 @@ struct Inner {
 pub const CONTROL_URL_ENV: &str = "CMUX_TAILNET_CONTROL_URL";
 /// A file holding a pre-auth key, for a headless first sign-in (later starts reuse the login).
 pub const AUTH_KEY_FILE_ENV: &str = "CMUX_TAILNET_AUTHKEY_FILE";
+/// The embedded node's host name, for a headless stable node whose machine name is not the one
+/// it should have on the tailnet (a CI runner). Unset or empty: the machine's host name.
+pub const HOSTNAME_ENV: &str = "CMUX_TAILNET_HOSTNAME";
+
+/// The embedded node's host name: `HOSTNAME_ENV` when set, else the machine's.
+pub fn node_hostname() -> String {
+    std::env::var(HOSTNAME_ENV)
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(crate::hand::pair::hostname)
+}
 
 /// Owns one embedded node per daemon install. The controller is cheap to
 /// clone; all state and node handles remain shared and serialized.
