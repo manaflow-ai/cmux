@@ -122,33 +122,58 @@ def gh_json(*args: str):
 
 def rate_limited(stderr: str) -> bool:
     s = stderr.lower()
-    return "rate limit" in s or "http 429" in s
+    return "rate limit" in s or "http 429" in s or "abuse detection" in s
 
 
-def rate_reset_in() -> int:
-    """Seconds to the core limit's reset (the rate_limit endpoint costs nothing); 60 when unknown."""
-    try:
-        out = gh_run(["rate_limit", "--jq", ".resources.core.reset"], timeout=30)
-        return max(5, int(out.stdout.strip()) - int(time.time()) + 5)
-    except Exception:  # noqa: BLE001
-        return 60
+def rate_reset_in() -> int | None:
+    """Seconds to an exhausted core bucket's reset, if the quota-free probe can say."""
+    out = gh_run(["rate_limit", "--jq", ".resources.core | select(.remaining == 0) | .reset"], timeout=30)
+    reset = out.stdout.strip()
+    return max(5, int(reset) - int(time.time()) + 5) if out.returncode == 0 and reset.isdigit() else None
+
+
+def rate_delay(out: subprocess.CompletedProcess, fallback: int) -> int:
+    """Use the failed request's Retry-After or exhausted core bucket before guessing a delay."""
+    headers = {}
+    if out.stdout.startswith("HTTP/"):
+        for line in out.stdout.partition("\n\n")[0].splitlines()[1:]:
+            name, sep, value = line.partition(":")
+            if sep:
+                headers[name.lower()] = value.strip()
+    retry_after = headers.get("retry-after", "")
+    if retry_after.isdigit():
+        return max(1, int(retry_after))
+    remaining = headers.get("x-ratelimit-remaining", "")
+    reset = headers.get("x-ratelimit-reset", "")
+    if remaining == "0" and reset.isdigit():
+        return max(5, int(reset) - int(time.time()) + 5)
+    secondary = any(hint in out.stderr.lower() for hint in ("secondary rate limit", "http 429", "abuse detection"))
+    if remaining == "0" or (not remaining and not secondary):
+        return rate_reset_in() or fallback
+    return fallback
 
 
 def gh_call(*args: str, stdin: str | None = None, wait_s: int | None = None) -> bool:
     """One `gh api` write. A rate-limit refusal waits for the reset, up to wait_s in all, and tries again."""
     budget = int(os.environ.get("NIGHTLY_GOLDEN_RATE_WAIT_SECONDS", "1200")) if wait_s is None else wait_s
     deadline = time.monotonic() + budget
+    backoff = 60
     while True:
-        out = gh_run(list(args), stdin=stdin)
+        out = gh_run([args[0], "--include", *args[1:]], stdin=stdin)
         if out.returncode == 0:
             return True
         print(f"nightly_golden: gh api {args[0]} failed: {out.stderr.strip()[:200]}", file=sys.stderr)
         left = deadline - time.monotonic()
         if not rate_limited(out.stderr) or left <= 0:
             return False
-        nap = min(rate_reset_in(), left)
-        print(f"nightly_golden: rate limited; trying again in {int(nap)}s", file=sys.stderr)
+        nap = rate_delay(out, backoff)
+        if nap >= deadline - time.monotonic():
+            print(f"nightly_golden: rate limited for {nap}s; retry would exceed the {budget}s wait budget",
+                  file=sys.stderr)
+            return False
+        print(f"nightly_golden: rate limited; trying again in {nap}s", file=sys.stderr)
         time.sleep(nap)
+        backoff *= 2
 
 
 def last_golden(repo: str) -> str:

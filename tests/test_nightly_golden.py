@@ -246,17 +246,21 @@ class GhCallTest(unittest.TestCase):
         nap.assert_called_once_with(7)
 
     def test_another_failure_is_not_retried(self):
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "HTTP 422 Validation Failed")) as run, \
-                mock.patch.object(golden.time, "sleep") as nap:
-            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
-        self.assertEqual(run.call_count, 1)
-        nap.assert_not_called()
+        for error in ("HTTP 422 Validation Failed", "HTTP 403 Resource not accessible by integration"):
+            with self.subTest(error=error), \
+                    mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, error)) as run, \
+                    mock.patch.object(golden.time, "sleep") as nap:
+                self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
+                run.assert_called_once()
+                nap.assert_not_called()
 
     def test_the_wait_is_bounded(self):
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")), \
+        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")) as run, \
                 mock.patch.object(golden, "rate_reset_in", return_value=3600), \
-                mock.patch.object(golden.time, "sleep"):
-            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=0))
+                mock.patch.object(golden.time, "sleep") as nap:
+            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=10))
+        run.assert_called_once()
+        nap.assert_not_called()
 
 
 class GhRunTransientTest(unittest.TestCase):

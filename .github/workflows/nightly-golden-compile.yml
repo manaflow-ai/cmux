@@ -232,6 +232,9 @@ jobs:
       - name: Record the verdict and alert on a failure
         env:
           DIAGNOSTIC: ${{ needs.compile.outputs.diagnostic }}
+          # The App wrapper still tries both tokens. Python owns the backoff so its 60 s
+          # subprocess timeout cannot cut off the wrapper's first 60 s sleep.
+          GH_APP_TOKEN_ATTEMPTS: "1"
         run: python3 -I scripts/ci/nightly_golden.py record --sha "$BUILD_SHA" --result "$RESULT" --diagnostic="$DIAGNOSTIC"
       # The tick requires the green compile and a published cmux-tui tree at the same commit. A tree request
       # re-runs the commit's ended push run. Until the tree is published, each tick also asks again.
