@@ -14,7 +14,11 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "daemon")
 @Observable
 public final class WorkspaceSync {
     public private(set) var tree: DaemonTree? {
-        didSet { tabsBySurface = nil }
+        didSet {
+            tabsBySurface = nil
+            // A program ended lately: the list without its tab may be its close (`noteExitCloses`).
+            if !exitedSurfaces.isEmpty, let oldValue, let tree { noteExitCloses(from: oldValue, to: tree) }
+        }
     }
     public private(set) var identity: String?
     /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line), nil until
@@ -45,6 +49,17 @@ public final class WorkspaceSync {
     @ObservationIgnored public var onRows: (@MainActor (DaemonTree, Set<String>, Bool) -> Void)?
     /// A notification was posted on the Mac (terminal agents, `cmux notify`).
     @ObservationIgnored public var onNotification: (@MainActor (NotificationPost) -> Void)?
+    /// What the Mac closed, as each close event comes, before the list without it: a screen on it
+    /// lands at once instead of holding it as a reconnect's partial list (`AppStore.noteClosed`).
+    /// The second set: the closed tabs whose program ended just before (`surface-exited`).
+    @ObservationIgnored public var onClosed: (@MainActor (DaemonCloses, Set<String>) -> Void)?
+    /// Surfaces whose program ended lately (`surface-exited`), so the close that follows says why.
+    @ObservationIgnored private var exitedSurfaces: [Int: Date] = [:]
+    /// Tabs a close event named lately, by surface: a `surface-exited` after it says why
+    /// (`noteExited`).
+    @ObservationIgnored private var closedByEvent: [Int: (tab: String, workspace: String, at: Date)] = [:]
+    /// How long a program's end and a close event wait for each other.
+    private static let exitPairing: TimeInterval = 30
     /// A terminal tab drew output on the Mac (`surface-output`), or (nil) any
     /// may have: the event stream started again, so output in between was not
     /// heard. Grid cards read the Mac's screen only after this.
@@ -58,6 +73,8 @@ public final class WorkspaceSync {
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var setupTask: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// The lists `refreshTask` runs and who waits for which (``refresh(joining:)``).
+    @ObservationIgnored private var refreshRuns: ListRuns?
     @ObservationIgnored private var updateTask: Task<Void, Never>?
     /// The projection the current line maps into (tests read it to see who writes to it).
     @ObservationIgnored private(set) var projection = WorkspaceProjection()
@@ -265,7 +282,6 @@ public final class WorkspaceSync {
     /// the rights (panes, screens, tab groups, tab order) stayed read-only after each redial until
     /// something else it read changed (review M1 of #66704).
     private var initializing = false
-    @ObservationIgnored private var dirty = false
     /// The daemon takes `known` on `list-workspaces` (`list-workspaces-known-v1` in its
     /// `identify`): a list then answers `unchanged` when the held tree is current. An older
     /// daemon (and the Mac lane in front of it, which refuses a field it does not know) never gets it.
@@ -437,7 +453,8 @@ public final class WorkspaceSync {
             for await line in events {
                 guard !Task.isCancelled else { break }
                 let event = DaemonEvent.parse(line.data)
-                await self?.receive(event, sequence: line.sequence, from: client)
+                let exited = event == .treeChanged ? DaemonEvent.surfaceEnd(line.data) : nil
+                await self?.receive(event, sequence: line.sequence, from: client, exited: exited)
             }
             // The stream ends with its channel. An unbind of this sync's own cancels this task first.
             guard !Task.isCancelled else { return }
@@ -585,6 +602,7 @@ public final class WorkspaceSync {
         updateTask?.cancel()
         eventTask = nil
         refreshTask = nil
+        refreshRuns = nil
         updateTask = nil
         queued.removeAll()
         snapshotSequence = 0
@@ -613,9 +631,9 @@ public final class WorkspaceSync {
         topologyHeld = false
         heldForMotionSince = nil
         connectionSerial += 1
+        forgetAllExits()
         if asksWaiting { handOnAsks() }
         initializing = false
-        dirty = false
     }
 
     /// The bound channel closed under this sync while it was bound (2026-11-28: the Mac's daemon
@@ -678,12 +696,81 @@ public final class WorkspaceSync {
         await candidate.close()
     }
 
-    private func receive(_ event: DaemonEvent, sequence: UInt64, from client: DaemonClient) {
+    private func receive(_ event: DaemonEvent, sequence: UInt64, from client: DaemonClient, exited: DaemonEvent.SurfaceEnd? = nil) {
         guard self.client === client else { return }
+        if let exited { noteExited(exited) }
         enqueue(event, sequence: sequence)
     }
 
+    /// A close event, read against the tree on screen before the list without it arrives.
+    private func noteClose(_ delta: DaemonTreeDelta) {
+        // The newest tree this phone holds: a frame's publication not handed on yet is newer.
+        guard let onClosed, let current = pendingPublication?.tree ?? self.tree else { return }
+        let closes = current.closes(of: delta)
+        guard !closes.isEmpty else { return }
+        let now = Date()
+        forgetExits(before: now.addingTimeInterval(-Self.exitPairing))
+        let exited = Set(closes.tabs.keys.filter { tab in current.surfaces[tab].map { exitedSurfaces[$0] != nil } ?? false })
+        for (tab, workspace) in closes.tabs {
+            guard let surface = current.surfaces[tab] else { continue }
+            if exited.contains(tab) {
+                // Said with its close: the list without it says nothing more (`noteExitCloses`).
+                exitedSurfaces[surface] = nil
+            } else {
+                closedByEvent[surface] = (tab, workspace, now)
+            }
+        }
+        onClosed(closes, exited)
+    }
+
+    /// A program ended on the Mac (`surface-exited`). A terminal the Mac's daemon runs itself says
+    /// its tab's close first and this after: when its program ended by itself (`end.kind`
+    /// `exited`), that is why it closed (close on exit). A close kills its program too (a signal):
+    /// that says nothing more. One the Mac hosts says this first and then lists the tree without
+    /// the tab, with no close event: the list without it says it (`noteExitCloses`).
+    private func noteExited(_ end: DaemonEvent.SurfaceEnd) {
+        let now = Date()
+        forgetExits(before: now.addingTimeInterval(-Self.exitPairing))
+        if let closed = closedByEvent.removeValue(forKey: end.surface) {
+            if end.endedByItself { onClosed?(DaemonCloses(tabs: [closed.tab: closed.workspace]), [closed.tab]) }
+            return
+        }
+        // A host the Mac lost keeps its tabs: nothing closes after it.
+        guard !end.hostLost else { return }
+        exitedSurfaces[end.surface] = now
+    }
+
+    /// A line going takes its programs' ends with it: the next line's first list is read on its own.
+    private func forgetAllExits() {
+        exitedSurfaces = [:]
+        closedByEvent = [:]
+    }
+
+    private func forgetExits(before cutoff: Date) {
+        if !exitedSurfaces.isEmpty { exitedSurfaces = exitedSurfaces.filter { $0.value > cutoff } }
+        if !closedByEvent.isEmpty { closedByEvent = closedByEvent.filter { $0.value.at > cutoff } }
+    }
+
+    /// The tree after a program's end, in place of the one before: a tab whose program ended and
+    /// that the list no longer has closed on exit (the Mac said no close event for it), with its
+    /// workspace when that went too (its last tab).
+    private func noteExitCloses(from old: DaemonTree, to new: DaemonTree) {
+        forgetExits(before: Date().addingTimeInterval(-Self.exitPairing))
+        guard let onClosed, !exitedSurfaces.isEmpty else { return }
+        let closes = old.exitCloses(to: new, exited: Set(exitedSurfaces.keys))
+        guard !closes.isEmpty else { return }
+        for tab in closes.tabs.keys { if let surface = old.surfaces[tab] { exitedSurfaces[surface] = nil } }
+        onClosed(closes, Set(closes.tabs.keys))
+    }
+
     func handle(_ event: DaemonEvent) { enqueue(event, sequence: nil) }
+
+    /// One line of the daemon's event stream, read as the line's task reads it (tests).
+    func receiveLine(_ line: Data) {
+        let event = DaemonEvent.parse(line)
+        if event == .treeChanged, let exited = DaemonEvent.surfaceEnd(line) { noteExited(exited) }
+        enqueue(event, sequence: nil)
+    }
 
     /// Returns once every queued event has been applied to the projection (tests).
     func waitForUpdates() async {
@@ -700,6 +787,7 @@ public final class WorkspaceSync {
 
     private func enqueue(_ event: DaemonEvent, sequence: UInt64?) {
         guard event != .other else { return }
+        if case .delta(let delta) = event, delta.kind.isClose { noteClose(delta) }
         if case .surfaceOutput(let surface) = event {
             terminalOutput(surface)
             return
@@ -1119,30 +1207,44 @@ public final class WorkspaceSync {
         await refresh()
     }
 
-    public func refresh() async {
-        if let refreshTask {
-            dirty = true
-            await refreshTask.value
+    /// Lists the Mac again and returns once a list that started after this call has answered (or
+    /// failed, or the line went). `joining`: a list already out will do (pull to refresh: the
+    /// events after that list's position keep the rows current, so a second list adds nothing).
+    ///
+    /// Lists coalesce (``ListRuns``): the lists asked for while one is out share one more, and a
+    /// caller waits for at most the list out and that one. Before, every caller waited for the
+    /// task's whole chain, which grew by one list for each list asked for while another was out
+    /// (chats, creation, arrangement): a pull that joined it on a busy Mac waited tens of seconds.
+    public func refresh(joining: Bool = false) async {
+        if let runs = refreshRuns {
+            await runs.wait(for: runs.ask(joining: joining))
             return
         }
         guard let client, !initializing else { return }
         let projection = projection
+        let runs = ListRuns()
+        let first = runs.ask(joining: joining)
         let task = Task { [weak self] in
+            // Every caller still waiting goes on once the task ends, however it ends.
+            defer { runs.end() }
             guard let self else { return }
             // Let a delta already being mapped commit before replacing its snapshot.
             await updateTask?.value
             await onResumed?(.listWaited)
             defer {
-                if self.client === client {
+                // This task's lists, not a later one's: a bind of the same client is a new line
+                // whose own task this one must not clear.
+                if refreshRuns === runs {
                     refreshTask = nil
+                    refreshRuns = nil
                     drain()
                 }
             }
-            repeat {
-                // A list whose line went while it waited clears nothing: `dirty` is then the
-                // next line's "list again". Cancelled too: a bind of the same client is a new line.
+            while runs.wantsAnother {
+                // A list whose line went while it waited clears nothing: a list asked for then is
+                // the next line's. Cancelled too: a bind of the same client is a new line.
                 guard self.client === client, !Task.isCancelled else { return }
-                dirty = false
+                runs.start()
                 do {
                     let reloadArrangement = arrangementStale
                     let arrangementCoveredThrough = await client.receivedPosition
@@ -1187,6 +1289,7 @@ public final class WorkspaceSync {
                             // gathered now, so a caller of `listNow` reads it in `tree`.
                             flushPublication()
                         }
+                        runs.finish()
                         continue
                     }
                     let next = try await projection.reset(snapshot: reply, macID: macID,
@@ -1200,16 +1303,18 @@ public final class WorkspaceSync {
                     tree = next
                     lastError = nil
                     onTree?(next)
+                    runs.finish()
                 } catch {
                     guard self.client === client, !Task.isCancelled else { return }
                     lastError = LinkController.reason(error)
                     log.error("list-workspaces failed: \(String(describing: error), privacy: .public)")
                     return
                 }
-            } while dirty && !Task.isCancelled
+            }
         }
         refreshTask = task
-        await task.value
+        refreshRuns = runs
+        await runs.wait(for: first)
     }
 
     /// Coalesces with an in-flight list and requires a new list after it, so a

@@ -15,13 +15,57 @@ struct OverviewLayout: Equatable, Sendable {
     /// The first `pinned` items are pinned: Safari shows them as capsules
     /// (177 x 30, two per row, 16 pt apart) above the grid.
     var pinned: Int = 0
+    /// The screen's leading and trailing safe-area insets (iPhone Duo's vertical bar on one
+    /// side; 0 on other iPhones). Cards and the grid's controls lay out between them; the
+    /// backdrop and the bottom bar's band still span the screen. Each side is its own: never
+    /// mirrored.
+    var safeLeading: CGFloat = 0
+    var safeTrailing: CGFloat = 0
+    /// A regular width and height (iPhone Duo's inner display, an iPad): a card is the page's band
+    /// (between its side insets, where the page's content is) and shows all of it, as Safari's tab
+    /// overview on iPad shows whole pages, so a page zooms into its card with no band of empty card
+    /// under it and nothing from under the Workspaces list or the side strip in it. Otherwise
+    /// Safari's iPhone card, which shows the top of a taller page across its whole width.
+    var wholePageCards = false
 
     static let pinnedHeight: CGFloat = 30
 
     static let gridInset: CGFloat = 16
     static let titleRow: CGFloat = 23
     static let rowGap: CGFloat = 16
-    static let cardAspect: CGFloat = 249.3 / 177.0
+    /// Safari's iPhone card: height over width.
+    static let safariCardAspect: CGFloat = 249.3 / 177.0
+    /// The card's height over its width: the page band's with `wholePageCards`, else Safari's.
+    var cardAspect: CGFloat {
+        guard wholePageCards, shownWidth > 0, size.height > 0 else { return Self.safariCardAspect }
+        return size.height / shownWidth
+    }
+    /// The page's points a card shows across: the band with `wholePageCards` (the page's leading
+    /// inset, under the floating Workspaces list or a side strip, is left out), else the whole width.
+    var shownMinX: CGFloat { wholePageCards ? bandMinX : 0 }
+    var shownWidth: CGFloat { wholePageCards ? bandWidth : size.width }
+    /// The page's height a card shows over the page's whole width (`tabsKitCardAspect`, which a
+    /// card's content reads at the page's own size).
+    var cardPageAspect: CGFloat {
+        guard wholePageCards, size.width > 0 else { return Self.safariCardAspect }
+        return cardPageHeight / size.width
+    }
+    /// The page's span drawn into a rect `width` wide as the zoom moves it: the whole page full
+    /// screen, the card's `shownMinX`/`shownWidth` on the card, linear in between with the card's
+    /// content anchor, so the band lands on the card and nothing jumps on the way.
+    func pageSpan(forWidth width: CGFloat) -> (minX: CGFloat, width: CGFloat) {
+        let f = cardAnchorFraction(width)
+        return (f * shownMinX, size.width + f * (shownWidth - size.width))
+    }
+    /// The close button's distance from the card's top and trailing edges. Safari's iPhone card:
+    /// 4 pt. A card whose corner is much rounder (`wholePageCards`, a card two or three times an
+    /// iPhone's) keeps the button concentric with that corner, as the button nests in an iPhone
+    /// card's corner: a 4 pt inset put it out over the curve.
+    func closeInset(radius: CGFloat, close: CGFloat) -> CGFloat {
+        guard wholePageCards else { return Self.closeInset }
+        return max(Self.closeInset, radius - close / 2)
+    }
+    static let closeInset: CGFloat = 4
     /// 15.2 pt at 196 pt wide on an iPhone 17 Pro Max device screenshot
     /// (continuous corner fitted to the edge profile); scaled with the card.
     static let baseCardRadius: CGFloat = 13.7
@@ -33,14 +77,20 @@ struct OverviewLayout: Equatable, Sendable {
     /// insets and title row, and "1 Tab" in the bar.
     var isLone: Bool { count - pinned == 1 }
 
+    /// The band between the side insets: the whole width where there are none.
+    var bandMinX: CGFloat { safeLeading }
+    var bandMaxX: CGFloat { max(safeLeading, size.width - safeTrailing) }
+    var bandWidth: CGFloat { bandMaxX - bandMinX }
+    var bandMidX: CGFloat { (bandMinX + bandMaxX) / 2 }
+
     /// Two-column card width: 177 pt on a 402 pt screen, 196 pt on 440.
-    var columnWidth: CGFloat { ((size.width - 3 * Self.gridInset) / 2).rounded(.down) }
+    var columnWidth: CGFloat { ((bandWidth - 3 * Self.gridInset) / 2).rounded(.down) }
     /// The card width: two thirds of the screen for a lone tab, else the
     /// column width.
-    var cardWidth: CGFloat { isLone ? (size.width * 2 / 3).rounded() : columnWidth }
-    var cardHeight: CGFloat { cardWidth * Self.cardAspect }
+    var cardWidth: CGFloat { isLone ? (bandWidth * 2 / 3).rounded() : columnWidth }
+    var cardHeight: CGFloat { cardWidth * cardAspect }
     /// Page points (from the page's top) a card shows.
-    var cardPageHeight: CGFloat { size.width * Self.cardAspect }
+    var cardPageHeight: CGFloat { shownWidth * cardAspect }
 
     /// How far a rect `width` wide is from full screen (0) to a grid card
     /// (1): a card's content anchor moves with the zoom, so it never jumps.
@@ -69,15 +119,15 @@ struct OverviewLayout: Equatable, Sendable {
     func card(_ index: Int) -> CGRect {
         if index < pinned {
             let col = index % 2, row = index / 2
-            let x = col == 0 ? Self.gridInset : size.width - Self.gridInset - columnWidth
+            let x = col == 0 ? bandMinX + Self.gridInset : bandMaxX - Self.gridInset - columnWidth
             return CGRect(x: x, y: pinnedTop + CGFloat(row) * (Self.pinnedHeight + Self.rowGap), width: columnWidth, height: Self.pinnedHeight)
         }
         let index = index - pinned
         if isLone, index == 0 {
-            return CGRect(x: (size.width - cardWidth) / 2, y: top, width: cardWidth, height: cardHeight)
+            return CGRect(x: bandMinX + (bandWidth - cardWidth) / 2, y: top, width: cardWidth, height: cardHeight)
         }
         let col = index % 2, row = index / 2
-        let x = col == 0 ? Self.gridInset : size.width - Self.gridInset - cardWidth
+        let x = col == 0 ? bandMinX + Self.gridInset : bandMaxX - Self.gridInset - cardWidth
         return CGRect(x: x, y: top + CGFloat(row) * pitch, width: cardWidth, height: cardHeight)
     }
 

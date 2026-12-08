@@ -39,8 +39,8 @@ struct MenuIconColumnTests {
         #expect(MenuIconColumn.rowsWithoutIcon(in: plain).isEmpty)
     }
 
-    /// The browser toolbar's More (⋮) menu, as `BrowserToolbarHandlers.overflowMenu` builds it (Show in Toolbar at the
-    /// end of Tools), on both engines.
+    /// The browser toolbar's More (⋮) menu, as `BrowserToolbarHandlers.overflowMenu` builds it: Helium-style
+    /// icon column with an icon on every top-level row and every submenu row (zero mixed icon/iconless rows).
     @Test(arguments: [false, true])
     func browserMoreMenuGivesEveryRowAnIcon(chromium: Bool) {
         let registry = Self.registry()
@@ -51,8 +51,9 @@ struct MenuIconColumnTests {
         ]
         let show = buttons.showInToolbarItem(enabled: true) { _ in }
         let more = registry.makeBrowserMoreMenu(tabKey: "t1", buttons: entries, chromium: chromium, toolsFooter: [show]) { buttons.zoomRow($0) }
-        #expect(show.menu != nil, "Show in Toolbar is in the menu")
-        #expect(show.image != nil)
+        #expect(show.menu != nil, "Show in Toolbar is in More Tools")
+        #expect(show.image != nil, "Show in Toolbar keeps its pin icon")
+        #expect(more.items.filter { !$0.isSeparatorItem && $0.view == nil }.allSatisfy { $0.image != nil })
         #expect(MenuIconColumn.rowsWithoutIcon(in: more).isEmpty, "rows with an empty icon slot")
     }
 

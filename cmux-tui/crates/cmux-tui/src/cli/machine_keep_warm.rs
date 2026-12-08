@@ -13,14 +13,10 @@
 //! (`breakglass.rs`).
 
 use std::io::Write;
-use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use super::OutputMode;
-
-/// One platform op answers it.
-const ASK_BOUND: Duration = Duration::from_secs(90);
+use super::{OutputMode, machine_request};
 
 pub(super) const USAGE: &str = "usage: cmux machine keep-warm --hours N --for \"why\" [--json]\n\n\
 Keep this cmux Cloud machine awake for N hours (at most 24; --hours 0 ends it): no idle pause\n\
@@ -96,60 +92,19 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if scope != "machine" || verb != "keep-warm" {
         return None;
     }
-    if rest.iter().any(|w| w == "--help" || w == "-h") {
-        println!("{USAGE}");
-        return Some(0);
-    }
-    let fail = |code: &str, message: &str, exit: i32| {
-        super::app::failure(code, &format!("cmux: {message}"), global.output, exit)
-    };
-    let ask = match parse(rest) {
-        Ok(ask) => ask,
-        Err(message) => return Some(fail("usage", &message, 2)),
-    };
-    Some(send(&ask, global.output, &mut std::io::stdout(), &fail))
-}
-
-#[cfg(unix)]
-fn send(
-    ask: &Ask,
-    output: OutputMode,
-    out: &mut dyn Write,
-    fail: &dyn Fn(&str, &str, i32) -> i32,
-) -> i32 {
-    let line = json!({ "machine_keep_warm": Value::Object(ask.0.clone()) });
-    let agent = cmux_apps::system::AgentSocket::default();
-    match agent.ask(&line, ASK_BOUND) {
-        Ok(reply) => print(&reply, output, out),
-        Err(refused) => fail(&refused.code, &refused.message, 1),
-    }
-}
-
-#[cfg(not(unix))]
-fn send(_: &Ask, _: OutputMode, _: &mut dyn Write, fail: &dyn Fn(&str, &str, i32) -> i32) -> i32 {
-    fail(
-        "machine.unavailable",
+    Some(machine_request::run(
+        rest,
+        global.output,
+        USAGE,
+        "machine_keep_warm",
         "run `cmux machine keep-warm` on a cmux Cloud machine (`cmux vm keep-warm NAME` from here)",
-        1,
-    )
+        |words| parse(words).map(|ask| ask.0),
+        |_, reply, output, out| print(reply, output, out),
+    ))
 }
 
 pub(super) fn print(reply: &Value, output: OutputMode, out: &mut dyn Write) -> i32 {
-    let written = match output {
-        OutputMode::Human => writeln!(out, "{}", super::machine_request::human(reply)),
-        OutputMode::Json | OutputMode::JsonLines => {
-            let mut value = reply.clone();
-            if let Some(map) = value.as_object_mut() {
-                map.remove("ok");
-            }
-            writeln!(out, "{value}")
-        }
-        OutputMode::Quiet => Ok(()),
-    };
-    if written.is_err() {
-        return 1;
-    }
-    exit_code(reply)
+    machine_request::print_reply(reply, output, out, exit_code)
 }
 
 #[cfg(test)]

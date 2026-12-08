@@ -302,10 +302,13 @@ test("an effort sent with a model that has no effort levels is not applied, and 
   expect(await applyWant(e.set as never, e.st as never, HARNESSES.claude, { model: "particle-ai/particle-1" })).toEqual([]);
   expect(await applyWant(e.set as never, e.st as never, HARNESSES.claude, { effort: "medium" })).toEqual([]);
   expect(e.sent).toEqual([{ configId: "model", value: "particle-ai/particle-1" }]);
-  // A session that never had efforts still says so when one is asked for.
+  // A harness whose efforts go with the model (a session that never had them, as a resumed one): still no error.
   const d = { st: { configOptions: [structuredClone(model)] as never[] }, set: a.set };
-  expect(await applyWant(d.set as never, d.st as never, HARNESSES.claude, { effort: "medium" })).toEqual(["Claude Code: could not set effort medium: this harness has no effort picker"]);
-  expect(await applyWant(d.set as never, d.st as never, HARNESSES.claude, { model: "particle-ai/particle-1", effort: "medium" })).toEqual(["Claude Code: could not set effort medium: this harness has no effort picker"]);
+  expect(await applyWant(d.set as never, d.st as never, HARNESSES.claude, { effort: "medium" })).toEqual([]);
+  // Any other harness that never had efforts still says so when one is asked for.
+  const plain = { ...HARNESSES.claude, effortsByModel: undefined } as never;
+  const f = { st: { configOptions: [structuredClone(model)] as never[] }, set: a.set };
+  expect(await applyWant(f.set as never, f.st as never, plain, { effort: "medium" })).toEqual(["Claude Code: could not set effort medium: this harness has no effort picker"]);
 });
 
 // ---------- what the composer renders ----------

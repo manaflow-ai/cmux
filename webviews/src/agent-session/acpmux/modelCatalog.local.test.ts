@@ -256,6 +256,26 @@ test("the feed's cmux catalog entry (the router's model list) draws no tab of it
   expect(ids).toContain("claude");
 });
 
+test("the feed's cmux catalog entry never shows as 'Cmux not installed' when acpmux has no cmux profile", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const acpmux = mergeModelCatalog(
+    { harnesses: { claude: { family: "claude", kind: "claude-stdio" } } },
+    { harnesses: [] },
+  );
+  const served = structuredClone(BUNDLED_MODEL_CATALOG);
+  served.harnesses.push({
+    id: "cmux",
+    name: "cmux",
+    brand: "cmux",
+    families: ["cmux"],
+    modelSource: "catalog",
+    models: [{ id: "deepseek/deepseek-v4-flash", name: "DeepSeek V4 Flash", shortName: "DeepSeek V4 Flash" }],
+  } as (typeof served.harnesses)[number]);
+  const ids = buildPickerCatalog({ catalog: served, acpmux }).harnesses.map((entry) => entry.id);
+  expect(ids).not.toContain("cmux");
+  expect(ids).toContain("claude");
+});
+
 test("an ACP harness that reported its menu lists only those catalog models; Claude Code keeps its catalog", async () => {
   const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
   const codexCatalog = BUNDLED_MODEL_CATALOG.harnesses.find((harness) => harness.id === "codex")!.models;

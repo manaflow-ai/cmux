@@ -111,6 +111,9 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.push(AGENT_SESSION_START_NO_CWD_CAPABILITY);
         capabilities.push(AGENT_SESSION_TRUST_CAPABILITY);
         capabilities.push(AGENT_SESSION_TRUST_VM_KIND_CAPABILITY);
+        capabilities.push(
+            agent_session_attach::agent_session_trust::AGENT_SESSION_TRUST_APP_TAB_CAPABILITY,
+        );
         capabilities.push(AGENT_SESSION_FOLDERS_CAPABILITY);
         capabilities.push(AGENT_SESSION_START_KEYED_REASON_CAPABILITY);
         capabilities.push(AGENT_SESSION_START_VM_KIND_CAPABILITY);
@@ -342,6 +345,8 @@ pub(super) fn advertised_capabilities(
         send_once::SEND_KEY_CAPABILITY,
         WORKSPACE_REGISTRY_CAPABILITY,
         DAEMON_HANDOFF_FORCE_CAPABILITY,
+        #[cfg(unix)]
+        DAEMON_TAKEOVER_CAPABILITY,
         GUARDED_BROWSER_POINTER_CAPABILITY,
         VIEWPORT_SPLITS_CAPABILITY,
         VIEWPORT_COLUMN_RESIZE_CAPABILITY,
@@ -449,6 +454,7 @@ pub(super) fn advertised_capabilities(
         WORKSPACE_NAME_SOURCE_CAPABILITY,
         TAB_SPLIT_RESPAWN_CAPABILITY,
         TAB_SPLIT_KEEP_FOCUS_CAPABILITY,
+        TAB_SPLIT_CLIENT_PANE_CAPABILITY,
         TAB_COLUMN_RESPAWN_CAPABILITY,
         TAB_COLUMN_CLIENT_PANE_CAPABILITY,
         NOTIFICATION_ACK_CAPABILITY,

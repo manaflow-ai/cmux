@@ -32,6 +32,9 @@ export type InferenceTiers = {
     agent?: string;
     model?: string;
     preselect?: string;
+    /** The model's reasoning levels and the one it runs at with none picked (the picker's Reasoning column). */
+    efforts?: string[];
+    default_effort?: string;
   }[];
   retention?: {
     available: boolean;
@@ -43,6 +46,8 @@ export type InferenceTiers = {
     can_manage_team: boolean;
     active: boolean;
     quota: InferenceQuota[];
+    /** Shared-data mode is free for everyone signed in (cmux issue https://github.com/manaflow-ai/cmux/issues/74496). */
+    free?: boolean;
     retained_multiplier?: number | null;
     estimated_prompts?: { zdr: number | null; retained: number | null };
   } | null;
@@ -57,6 +62,8 @@ export type ConsentView =
       models: string[];
       /** "5x more included usage": the number, or null when the backend says none. */
       multiplier: number | null;
+      /** The backend says shared-data mode is free for everyone signed in, and cmux keeps the data to train models. */
+      free: boolean;
       /** "About N agent prompts a month" in this mode, or null. */
       prompts: number | null;
       /** The same for zero data retention, so a sheet can say the two side by side; null when the backend says none. */
@@ -77,8 +84,12 @@ export function consentView(tiers: InferenceTiers | undefined): ConsentView {
   return {
     show: true,
     provider: r.providers.join(", "),
-    models: r.models.map((m) => m.name),
+    // The sheet names the provider once: a model the backend names with it ("GLM 5.3 Flash (Particle)") drops it here.
+    models: r.models.map((m) =>
+      r.providers.reduce((name, by) => (name.endsWith(` (${by})`) ? name.slice(0, -by.length - 3) : name), m.name),
+    ),
     multiplier: typeof r.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null,
+    free: r.free === true,
     prompts: r.estimated_prompts?.retained ?? null,
     promptsZdr: r.estimated_prompts?.zdr ?? null,
     team,
@@ -98,26 +109,22 @@ export type AgreeResult =
   | { ok: false; reason: "no_press" | "failed"; message?: string };
 
 /**
- * Records the person's agreement. Call it synchronously from the press's own handler: the tickets are taken first,
- * before anything is awaited on. An admin of a team that has the mode off turns it on for the team with the same
- * press (its own ticket), then agrees for themselves. With no ticket nothing is sent.
+ * Records the person's agreement. Call it synchronously from the press's own handler: the ticket is taken first,
+ * before anything is awaited on. A press is spent once (one ticket), so an admin of a team that has the mode off
+ * sends one ask, `agree:team`: the mode on for the team and their own agreement together. With no ticket nothing is
+ * sent.
  */
 export async function agreeToSharedData(
   port: ConsentPort,
   view: Extract<ConsentView, { show: true }>,
 ): Promise<AgreeResult> {
   if (!view.canAgree) return { ok: false, reason: "failed" };
-  const teamTicket = view.team === "admin_enables" ? port.ticket(CLOUD_INFERENCE_OPTION, "team:on") : undefined;
-  const agreeTicket = port.ticket(CLOUD_INFERENCE_OPTION, "agree");
+  const value = view.team === "admin_enables" ? "agree:team" : "agree";
+  const asked = port.ticket(CLOUD_INFERENCE_OPTION, value);
   try {
-    if (teamTicket) {
-      const t = await teamTicket;
-      if (!t) return { ok: false, reason: "no_press" };
-      await port.set(CLOUD_INFERENCE_OPTION, "team:on", { ticket: t });
-    }
-    const ticket = await agreeTicket;
+    const ticket = await asked;
     if (!ticket) return { ok: false, reason: "no_press" };
-    const meta = await port.set(CLOUD_INFERENCE_OPTION, "agree", { ticket });
+    const meta = await port.set(CLOUD_INFERENCE_OPTION, value, { ticket });
     return { ok: true, tiers: meta?.inference };
   } catch (e) {
     return { ok: false, reason: "failed", message: e instanceof Error ? e.message : undefined };

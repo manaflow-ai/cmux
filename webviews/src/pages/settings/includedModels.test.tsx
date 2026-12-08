@@ -84,6 +84,17 @@ test("the model is listed under the backend's name, and Zero data retention is o
   expect(section(plain)!.querySelector("[data-included-zdr-note]")?.textContent).not.toMatch(/\d/);
 });
 
+test("free for everyone signed in: the help and the switch say shared-data mode is free and zero data retention is paid", async () => {
+  // cmux issue https://github.com/manaflow-ai/cmux/issues/74496: the backend's `free`, with no multiple.
+  const rendered = await render(status({ free: true, retained_multiplier: null }));
+  const element = section(rendered)!;
+  expect(element.textContent).toContain("Free in shared-data mode for everyone signed in.");
+  const note = element.querySelector("[data-included-zdr-note]")?.textContent ?? "";
+  expect(note).toContain("usage comes from your plan or credits");
+  expect(note).toContain("Turn this off to use Particle free.");
+  expect(note).not.toContain("more included usage");
+});
+
 test("turning it off warns first: only 'Turn off and share data' changes it, 'Keep zero data retention' does not", async () => {
   const rendered = await render(status({ estimated_prompts: { zdr: 80, retained: 600 } }));
   await click(toggle(rendered));
@@ -167,4 +178,41 @@ test("the section is on the Models page, above the connections, and not on Cloud
   page = await renderPage({ path: "/settings/cloud", setup });
   await settle();
   expect(section(page)).toBeNull();
+});
+
+test("Included models loads Settings' paneStrings table and renders no raw keys", async () => {
+  const { readFileSync } = await import("node:fs");
+  expect(readFileSync(new URL("./components/IncludedModelsSection.tsx", import.meta.url), "utf8")).toContain(
+    'import "../paneStrings"',
+  );
+  const subset = JSON.parse(readFileSync(new URL("./generated/pane-strings.json", import.meta.url), "utf8"));
+  const before = globalThis.__cmuxPaneStrings;
+  globalThis.__cmuxPaneStrings = subset;
+  try {
+    const rendered = await render(status({ team_required: true, team_enabled: true, can_manage_team: true }));
+    const element = section(rendered)!;
+    expect(element.textContent).toContain("Included models");
+    expect(element.textContent).toContain("Zero data retention");
+    expect(element.textContent).toContain("Allow shared-data mode for your team");
+    expect(element.textContent).not.toContain("cloudIncluded.");
+    expect(element.textContent).not.toContain("inferenceConsent.");
+  } finally {
+    globalThis.__cmuxPaneStrings = before;
+  }
+});
+
+test("switching the active team refetches Included models for the newly selected team", async () => {
+  const { act } = await import("react");
+  const rendered = await render({ state: "unavailable" });
+  expect(section(rendered)).toBeNull();
+  const nextTeam = rendered.provider.accounts.teams!.options.find((option) => !option.active)!;
+  rendered.provider.inference = status();
+  await act(async () => {
+    await rendered.store.runAccounts({ action: "selectTeam", team: nextTeam.id });
+  });
+  await settle();
+  expect(section(rendered)).not.toBeNull();
+  expect(
+    rendered.provider.log.filter((call) => call.op === "cmux.settings.cloud.inference.get").length,
+  ).toBeGreaterThanOrEqual(2);
 });

@@ -63,6 +63,8 @@ import Testing
         snapshot.catalog = ControlCatalog(actions: [
             BrowserPageTabsTests.action("openBrowser", [ControlArgumentInfo(name: "url", title: "URL", kind: .string, isRequired: false),
                                                         ControlArgumentInfo(name: "profile", title: "Profile", kind: .string, isRequired: false)]),
+            // `browser right release` closes the agent's own tab through `closeTab`.
+            BrowserPageTabsTests.action("closeTab"),
         ], targetKinds: ["tab"], debugActionsAvailable: false)
         var chat = ControlTabInfo(id: "tab_chat", surface: "30", kind: "page", title: "Home")
         chat.page = "home-dock"

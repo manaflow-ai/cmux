@@ -245,7 +245,13 @@ impl RelayCarrier {
             headers.insert(crate::build_space::HEADER, header(space.as_str())?);
         }
         // Through the egress gate (docs/privacy.md) before the dial.
-        let join = cmux_egress::ws::connect_async(request, "cmux_mobile_link::dial::relay");
+        // Nagle off: the socket carries the tunnel's datagrams, already
+        // packed into frames by the writer. With it on, each frame behind
+        // an unacknowledged one waited for that ACK: terminal output through
+        // a 60 ms relay moved 21 to 32 Mbit/s where TURN, with the same
+        // round trip, moved 84 (link_flood_bench --row relay).
+        let join =
+            cmux_egress::ws::connect_async_with_config(request, None, true, "cmux_mobile_link::dial::relay");
         let (socket, _) = tokio::time::timeout(JOIN_WAIT, join)
             .await
             .map_err(|_| RelayFailure::Timeout)?
@@ -321,6 +327,7 @@ impl RelayCarrier {
             let (queue, dead_tx) = (Arc::clone(&queue), Arc::clone(&dead_tx));
             tokio::spawn(async move {
                 let mut heard = Instant::now();
+                let mut dropped = 0u64;
                 loop {
                     let next = tokio::select! {
                         next = source.next() => next,
@@ -350,7 +357,16 @@ impl RelayCarrier {
                             let Ok(datagrams) = frame.split_datagrams() else { continue };
                             for datagram in datagrams {
                                 match inbound_tx.try_send(Bytes::copy_from_slice(datagram)) {
-                                    Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
+                                    Ok(()) => {}
+                                    Err(mpsc::error::TrySendError::Full(_)) => {
+                                        dropped += 1;
+                                        if dropped.is_power_of_two() {
+                                            tracing::debug!(
+                                                dropped,
+                                                "relay inbound queue full; datagrams dropped"
+                                            );
+                                        }
+                                    }
                                     Err(mpsc::error::TrySendError::Closed(_)) => return,
                                 }
                             }

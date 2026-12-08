@@ -5,11 +5,12 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// Browse Folders…'s two screens on the Workspaces page: the first-use alert ("Allow “cmux” to see
-/// folders on “<Mac>”?", HIG Alerts: a question title, a verb on each button, Don't Allow as the
-/// cancel button on the leading side) and the folder browser sheet. It reads only `folders`, so a
-/// Mac update does not re-run it. `open` makes a workspace in a folder on a Mac: a terminal, or an
-/// agent chat (`agent`) where `startsAgents` says that Mac's agents start from a phone.
+/// Browse Folders…'s two screens on the Workspaces page: the first-use note ("“cmux” Can See
+/// Folders on “<Mac>”", one OK button that goes on to the folders: T14's alert made inform-only by
+/// T45, Aziz: "Everything should be allowed by default.") and the folder browser sheet. It reads
+/// only `folders`, so a Mac update does not re-run it. `open` makes a workspace in a folder on a
+/// Mac: a terminal, or an agent chat (`agent`) where `startsAgents` says that Mac's daemon starts
+/// agent chats in any folder.
 struct MacFolderPrompts: ViewModifier {
     let folders: MacFolderBrowsing
     var startsAgents: (_ macID: String) -> Bool = { _ in false }
@@ -23,11 +24,9 @@ struct MacFolderPrompts: ViewModifier {
                 isPresented: Binding(get: { folders.asking != nil }, set: { if !$0 { folders.asking = nil } }),
                 presenting: folders.asking
             ) { ask in
-                Button("Don't Allow", role: .cancel) { folders.answer(allow: false, to: ask) }
-                    .accessibilityIdentifier("folders.ask.deny")
-                Button("Allow") { folders.answer(allow: true, to: ask) }
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("folders.ask.allow")
+                // The cancel role: every way out of the note (OK, Escape) opens the folders.
+                Button("OK", role: .cancel) { folders.acknowledge(ask) }
+                    .accessibilityIdentifier("folders.ask.ok")
             } message: { ask in
                 Text(Self.message(ask.macName))
             }
@@ -39,13 +38,13 @@ struct MacFolderPrompts: ViewModifier {
             }
     }
 
-    /// "Allow “cmux” to see folders on “Studio”?", as iOS asks for an app's access.
+    /// "“cmux” Can See Folders on “Studio”": a note, not a question.
     static func title(_ macName: String) -> String {
-        String(localized: "Allow \u{201C}cmux\u{201D} to see folders on \u{201C}\(macName)\u{201D}?")
+        String(localized: "\u{201C}cmux\u{201D} Can See Folders on \u{201C}\(macName)\u{201D}")
     }
 
     static func message(_ macName: String) -> String {
-        String(localized: "Browse the folders cmux can open on \(macName) and start a workspace in any of them. Folders with keys and settings, such as .ssh, stay hidden. You can change this in Settings > Folders on Macs.")
+        String(localized: "Browse the folders cmux can open on \(macName) and start a workspace in any of them. You can change this in Settings > Folders on Macs.")
     }
 }
 
@@ -234,9 +233,6 @@ struct MacFolderPage: View {
         if listing.entries.contains(where: { $0.locked == .privacy }) {
             lines.append(String(localized: "Folders macOS protects, such as Desktop and Documents, open after you give cmux Full Disk Access on \(macName): System Settings > Privacy & Security > Full Disk Access."))
         }
-        if listing.entries.contains(where: { $0.locked == .private }) {
-            lines.append(String(localized: "Folders with keys and settings, such as .ssh and Library, never open on iPhone."))
-        }
         if listing.truncated {
             lines.append(String(localized: "Showing the first \(listing.entries.count) items."))
         }
@@ -339,7 +335,6 @@ struct MacFolderRow: View {
 
     private var detail: String? {
         switch entry.locked {
-        case .private: return String(localized: "Private")
         case .privacy: return String(localized: "Needs Full Disk Access")
         case nil: break
         }
