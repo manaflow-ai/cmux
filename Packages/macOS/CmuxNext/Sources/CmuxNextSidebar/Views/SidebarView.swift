@@ -142,7 +142,7 @@ public final class SidebarView: NSView {
     var minimalHiddenBands: (top: Bool, bottom: Bool) = (false, false)
     /// The hover chrome's last fade target; nil until the first reveal pass sets every piece.
     var appliedChromeReveal: SidebarChromeReveal?
-    var accessories: [SidebarAccessorySlot: NSView] = [:]
+    var accessories: [SidebarAccessorySlot: NSView] = [:]; var composer = SpaceComposerSlot()
     let footer = NSView()
     /// Edit mode's Add Items and Done (`SidebarView+EditItems`); nil out of edit mode.
     var editBar: SidebarEditBar?
@@ -515,7 +515,7 @@ public final class SidebarView: NSView {
         let footerHeight: CGFloat = noFade ? 0 : (footerBand.needsDedicatedSearchRow ||
             !(spacesPosition == .bottom && footerBand.dotsShareBandRow) ? SidebarStyle.footerHeight : 0)
         // The list makes room for a card (and takes it back) on a spring; the card sits at its place.
-        let cardsHeight = attachFooterCards(), slotHeight = cardSlot.height(width: b.width)
+        let cardsHeight = attachFooterCards(), measured = cardSlot.height(width: b.width), slotHeight = spaceComposerView == nil ? measured : 0
         // The Updated card after a relaunch takes its room in the frame it shows (Leo 2026-11-04).
         // A resized sidebar rewraps the card: its room follows the drag at once, never on a spring that stretches it.
         let landsAtOnce = cardSlot.updatedLandsAtOnce || widthChanged

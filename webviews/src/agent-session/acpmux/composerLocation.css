@@ -1026,23 +1026,12 @@
 }
 .acpmux-composer-bar .acpmux-send:is(.acpmux-send-ready, .acpmux-cancel) { color: var(--agent-muted); }
 
-/* Permission cards use the same quiet material language as the composer: the composer's hairline,
-   clear under appearance.borders = none, and the floating step of the elevation scale. The icon and title form
-   one readable header, while coverage and request count stay secondary metadata. */
-.acpmux-permission-panel .acpmux-permission-card.acpmux-permission-surface {
-  border: var(--cmux-hairline, .5px) solid var(--acpmux-composer-edge);
-  border-radius: 10px;
-  background: linear-gradient(var(--ds-surface-card), var(--ds-surface-card)), var(--agent-surface-elevated);
-  box-shadow: var(--elevation-2);
-}
+/* The permission card's heading (PermissionCardFrame); the card itself is the ask role's flat card (Unified C2). */
 .acpmux-permission-card-heading { display: flex; align-items: flex-start; gap: var(--ds-space-fixed-2); min-width: 0; }
 .acpmux-permission-card-heading strong { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-title); letter-spacing: var(--text-title--letter-spacing); }
 .acpmux-permission-card-leading { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--agent-muted); }
 .acpmux-permission-card-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-fixed-2); margin-top: 2px; color: var(--agent-muted); font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); }
 .acpmux-permission-card-meta .acpmux-permission-coverage { margin-left: auto; }
-.acpmux-permission-panel .acpmux-permission-surface .acpmux-permission-buttons button { border-radius: var(--ds-radius-control); }
-.acpmux-permission-panel .acpmux-permission-surface .acpmux-permission-buttons button:not(.acpmux-permission-deny) { background: var(--agent-accent); color: var(--agent-accent-text, #fff); }
-.acpmux-permission-panel .acpmux-permission-surface .acpmux-permission-buttons .acpmux-permission-deny { background: transparent; border: 0; color: var(--agent-muted); }
 
 /* A new chat's strip (Leo 2026-10-25: "what is going on with the composer area in the Command I
    section? Like, why is that a different style from everything else?"): the folder and computer
