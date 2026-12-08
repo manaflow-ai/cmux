@@ -8,17 +8,11 @@ import Foundation
 public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     let adapter: any ImmersiveOnboardingAppAdapter
     let opticalRegistry: OpticalScalerRegistry
-    let defaults: UserDefaults
+    let demoTracker: ImmersiveDemoWorkspaceTracker
     var hiddenNewTabViews: [ObjectIdentifier: NSView] = [:]
     var hideComposerTask: Task<Void, Never>?
 
-    /// The workspaces this walk made, also kept in ``demoWorkspacesKey`` so a walk cut short by a quit or crash
-    /// is cleaned up by the next one. Only these are ever closed: a person's own workspace, even one named
-    /// `~` or `webapp` like a demo, is never swept (the walk now opens over an upgrader's real work).
-    var createdWorkspaceIDs: [String] = [] {
-        didSet { defaults.set(createdWorkspaceIDs, forKey: Self.demoWorkspacesKey) }
-    }
-    public static let demoWorkspacesKey = "onboarding.immersive.demoWorkspaceIDs"
+    var createdWorkspaceIDs: [String] { get { demoTracker.createdWorkspaceIDs } set { demoTracker.createdWorkspaceIDs = newValue } }
     var workspaceIDByName: [String: String] = [:]
     var originalWorkspaceID: String?
     var didSplitBrowserForTour = false
@@ -54,9 +48,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var personalizeComposerHidden = false
 
     public init(adapter: any ImmersiveOnboardingAppAdapter, opticalRegistry: OpticalScalerRegistry, defaults: UserDefaults = .standard) {
-        self.adapter = adapter
-        self.opticalRegistry = opticalRegistry
-        self.defaults = defaults
+        self.adapter = adapter; self.opticalRegistry = opticalRegistry; self.demoTracker = ImmersiveDemoWorkspaceTracker(defaults: defaults)
     }
 
     public func realAppWindow() -> NSWindow? {
@@ -92,22 +84,10 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         adapter.agentIcon(agent, side: side)
     }
 
-    public func probeClassicImport() async -> ImmersiveClassicImportAvailability {
-        await adapter.probeClassicImport()
-    }
-
+    public func probeClassicImport() async -> ImmersiveClassicImportAvailability { await adapter.probeClassicImport() }
     public func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult {
-        // Restore any neutralized tour demo settings before Classic settings are merged, so exiting
-        // onboarding later cannot overwrite newly imported Classic settings with the pre-Splash snapshot.
-        if hasAppliedTourDemoSettings {
-            await restoreTourDemoSettings()
-        }
-        let result = await adapter.runClassicImport(progress: progress)
-        if case .imported(let workspaces, _, _) = result, workspaces > 0 {
-            // Keep the newly imported & revealed classic workspace active on exit instead of jumping back.
-            originalWorkspaceID = nil
-        }
-        return result
+        await demoTracker.runClassicImport(adapter: adapter, restoreTourDemoSettingsIfNeeded: { if self.hasAppliedTourDemoSettings { await self.restoreTourDemoSettings() } },
+                                           clearOriginalWorkspace: { self.originalWorkspaceID = nil }, progress: progress)
     }
 
     public func stopTourDemos() {
@@ -343,15 +323,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     }
 
     func captureOriginalWorkspaceIfNeeded() {
-        let recorded = Set(defaults.stringArray(forKey: Self.demoWorkspacesKey) ?? [])
-        guard originalWorkspaceID == nil,
-              let current = adapter.activeWorkspaceID(),
-              !createdWorkspaceIDs.contains(current),
-              !recorded.contains(current),
-              adapter.workspaceExists(current) else {
-            return
-        }
-        originalWorkspaceID = current
+        demoTracker.captureOriginalWorkspaceIfNeeded(originalWorkspaceID: &originalWorkspaceID, adapter: adapter)
     }
 
     func ensureDemoWorkspace(
@@ -413,18 +385,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         return (started.id, task)
     }
 
-    func sweepExistingDemoWorkspaces() async {
-        let recorded = defaults.stringArray(forKey: Self.demoWorkspacesKey) ?? []
-        let allIDs = Set(createdWorkspaceIDs + recorded)
-        guard !allIDs.isEmpty else { return }
-        guard adapter.isAppAndDaemonReady() else { return }
-        let live = allIDs.filter { adapter.workspaceExists($0) }
-        if !live.isEmpty {
-            await adapter.closeWorkspaces(Array(live))
-        }
-        let remaining = allIDs.filter { adapter.workspaceExists($0) }
-        createdWorkspaceIDs = Array(remaining)
-    }
+    func sweepExistingDemoWorkspaces() async { await demoTracker.sweepExistingDemoWorkspaces(adapter: adapter) }
 
     func selectWorkspaceAndWait(_ workspaceID: String) async {
         for _ in 0..<50 {

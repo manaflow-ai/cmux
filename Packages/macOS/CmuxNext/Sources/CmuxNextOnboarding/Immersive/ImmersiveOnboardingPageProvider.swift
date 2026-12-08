@@ -144,13 +144,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             importer: importerPayload,
             importerCanStart: importerModel.canStart,
             importerFlowProgress: importerModel.explainerProgress,
-            classicImport: .init(
-                phase: state.classicImport.phase.rawValue,
-                progress: state.classicImport.progress,
-                workspaces: state.classicImport.workspaces,
-                settingsOnly: state.classicImport.settingsOnly,
-                message: state.classicImport.message
-            ),
+            classicImport: .init(state.classicImport),
             workStyle: state.model.makeItYours.choices.workStyle.rawValue,
             density: state.model.makeItYours.choices.density,
             densities: state.model.makeItYours.densities.map { .init(id: $0.id, name: $0.name) },
@@ -163,9 +157,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
     }
 
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
-        if op == "cmux.onboarding.state" {
-            return try Self.json(payload())
-        }
+        if op == "cmux.onboarding.state" { return try Self.json(payload()) }
         if op == "cmux.onboarding.focused" {
             state.model.agents.refresh(recheck: true)
             state.loadAgentIcons()
@@ -174,9 +166,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             }
             return [:]
         }
-        guard op == "cmux.onboarding.immersive" else {
-            throw PageError.unknownOp(op)
-        }
+        guard op == "cmux.onboarding.immersive" else { throw PageError.unknownOp(op) }
         let action = params["action"]?.stringValue ?? ""
         switch action {
         case "splashIntroMounted":
@@ -324,8 +314,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case "importPasswordsCSV":
             state.sound.play(.interact)
             state.model.importer.importPasswordsFromCSV()
-        case "importClassic":
-            state.startClassicImport()
+        case "importClassic": state.startClassicImport()
         case "setWorkStyle":
             if let raw = params["value"]?.stringValue, let style = WorkStyle(rawValue: raw) {
                 state.model.makeItYours.setWorkStyle(style)
@@ -460,14 +449,6 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
         var label: String
     }
 
-    nonisolated struct ClassicImportItem: Encodable, Equatable, Sendable {
-        var phase: String
-        var progress: Double
-        var workspaces: Int
-        var settingsOnly: Bool
-        var message: String?
-    }
-
     var immersive: Bool
     var surface: String
     var stage: String
@@ -510,7 +491,7 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var importer: OnboardingPageState.Importer?
     var importerCanStart: Bool
     var importerFlowProgress: Double?
-    var classicImport: ClassicImportItem?
+    var classicImport: ImmersiveClassicImportPayload?
     var workStyle: String
     var density: String
     var densities: [DensityItem]

@@ -134,7 +134,7 @@ public extension ImmersiveClassicImportResult {
         }
         if !outcome.opened.isEmpty {
             let base = summaryNotice(outcome.summary)
-            let notice = outcome.failures.isEmpty ? base : "\(base) (\(outcome.failures.count) failed — retry to finish)"
+            let notice = outcome.failures.isEmpty ? base : "\(base) (\(outcome.failures.count) left for next launch)"
             return (.imported(workspaces: outcome.opened.count, settingsOnly: false, notice: notice), notice)
         }
         if outcome.summary.settingsOnly {

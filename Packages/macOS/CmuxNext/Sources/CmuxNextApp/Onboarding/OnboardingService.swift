@@ -253,6 +253,27 @@ final class OnboardingService {
 
     func closeImmersiveOnboarding(completed: Bool = false) { immersiveController?.dismiss(completed: completed) }
 
+    /// Reads and clears any leftover immersive-onboarding demo workspace IDs from a crashed/quit launch.
+    func consumeCrashedDemoWorkspaces() -> [String] {
+        let crashed = firstLaunchDefaults.stringArray(forKey: ImmersiveDemoWorkspaceTracker.demoWorkspacesKey) ?? []
+        if !crashed.isEmpty { firstLaunchDefaults.removeObject(forKey: ImmersiveDemoWorkspaceTracker.demoWorkspacesKey) }
+        return crashed
+    }
+
+    /// Presents immersive onboarding (if not already shown or finished) and defers automatic classic migration
+    /// and CLI install prompts until onboarding dismisses.
+    func startImmersivePostRestore(firstWorkspace: String?, onboarding: AppOnboardingServices) {
+        launchFirstWorkspaceID = firstWorkspace
+        if immersiveController == nil, !immersiveFinishedThisLaunch {
+            showImmersiveOnboarding(showDevBar: services.environment.immersiveOnboardingDevBar)
+        }
+        Task {
+            await untilImmersiveOnboardingFinished()
+            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+            await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
+        }
+    }
+
     /// Suspends until the currently presented immersive onboarding finishes or is dismissed;
     /// returns immediately if none is presented or it already finished this launch.
     func untilImmersiveOnboardingFinished() async {
