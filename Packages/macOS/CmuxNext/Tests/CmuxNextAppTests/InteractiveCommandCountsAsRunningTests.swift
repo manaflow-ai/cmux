@@ -8,7 +8,7 @@ import Testing
 /// so `commandSinceMs` is nil. It is still a command the person runs: whatever keeps or frees a terminal counts it as
 /// a running command (auto-archive, workspace activity for hibernation, terminal parking and the dock's unused shell),
 /// as it counts a quiet `sleep 600`. Before, each read only `commandSinceMs`, so an idle vim with unsaved edits looked
-/// like a shell nobody used.
+/// like a shell nobody used. An agent TUI typed at the shell is `in_use` too, but its own state decides.
 @MainActor @Suite
 struct InteractiveCommandCountsAsRunningTests {
     /// One workspace of one pane with one terminal tab, on a daemon that can park terminals.
@@ -33,6 +33,7 @@ struct InteractiveCommandCountsAsRunningTests {
         var since: UInt64?
         var activity, archive, dock: Bool
         var parkCommandSince: Date?, parkPromptSince: Date?
+        var parkInteractive = false
     }
 
     private static func reads(_ store: DaemonStore, _ workspace: WorkspaceModel, _ tab: TabModel) throws -> Reads {
@@ -44,7 +45,8 @@ struct InteractiveCommandCountsAsRunningTests {
             activity: WorkspaceActivityFacts(workspace, tabs: [tab]).running,
             archive: AutoArchiveCandidates(stores: [store]).candidate(workspace, item: "item").running,
             dock: DockWorkspace.DockTab(tab).commandRunning,
-            parkCommandSince: terminal.commandSince, parkPromptSince: terminal.promptSince)
+            parkCommandSince: terminal.commandSince, parkPromptSince: terminal.promptSince,
+            parkInteractive: terminal.interactive)
     }
 
     @Test func anIdleVimIsARunningCommandForEveryReaderThatKeepsATerminal() throws {
@@ -65,11 +67,19 @@ struct InteractiveCommandCountsAsRunningTests {
         #expect(vim.dock, "the dock took the tab with vim in it for an unused shell")
         #expect(vim.parkCommandSince == Date(timeIntervalSince1970: 2), "parking did not see the command that runs")
         #expect(vim.parkPromptSince == nil)
+        #expect(vim.parkInteractive, "parking would relaunch the vim and lose its buffer")
+
+        // An idle agent TUI typed at the shell is `in_use` too, but its own state decides: it may hibernate and resume.
+        tab.agent = AgentStatus(surface: 1, state: .idle, source: "hook", session: "s1", agent: "claude")
+        let agent = try Self.reads(store, workspace, tab)
+        #expect(agent.since == nil && !agent.activity && !agent.archive && !agent.parkInteractive,
+                "an idle agent counted as a running command: \(agent)")
+        tab.agent = nil
 
         // A quiet command reads the same, as before.
         tab.applyState(nil, progress: nil, commandSinceMs: 3_000)
         let quiet = try Self.reads(store, workspace, tab)
         #expect(quiet == Reads(since: 3_000, activity: true, archive: true, dock: true,
-                               parkCommandSince: Date(timeIntervalSince1970: 3), parkPromptSince: nil))
+                               parkCommandSince: Date(timeIntervalSince1970: 3), parkPromptSince: nil, parkInteractive: false))
     }
 }

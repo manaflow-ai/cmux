@@ -96,13 +96,16 @@ public nonisolated struct WorkspaceFreeingPlanner: Sendable {
         public var agent: Agent?
         /// When the command that runs now started; nil: none runs, or the shell sends no OSC 133.
         public var commandSince: Date?
+        /// That command is interactive (vim, htop, ssh, a REPL): `relaunch` never frees it, since starting it again
+        /// loses its state (an unsaved buffer, a remote session).
+        public var interactive: Bool
 
         /// A nil `promptSince` keeps the terminal running; `hibernated` and `local` default to true and `attached` to
         /// false, which the daemon's own attach and keep check backs up.
         public init(surface: String, workspace: String, workspaceLastActive: Date?, hibernated: Bool = true,
                     workspaceKept: Bool = false, promptSince: Date? = nil, lastOutput: Date? = nil,
                     programReported: Bool = false, attached: Bool = false, local: Bool = true, ended: Bool = false,
-                    agent: Agent? = nil, commandSince: Date? = nil) {
+                    agent: Agent? = nil, commandSince: Date? = nil, interactive: Bool = false) {
             self.surface = surface
             self.workspace = workspace
             self.workspaceLastActive = workspaceLastActive
@@ -116,6 +119,7 @@ public nonisolated struct WorkspaceFreeingPlanner: Sendable {
             self.ended = ended
             self.agent = agent
             self.commandSince = commandSince
+            self.interactive = interactive
         }
 
         /// A command of the person's (not an agent TUI) runs in it.
@@ -126,7 +130,7 @@ public nonisolated struct WorkspaceFreeingPlanner: Sendable {
             if !hibernated || workspaceKept || attached || !local || ended { return true }
             if let agent { return !(policy.agents && agent == .resumable) }
             if programReported { return true }
-            if runsCommand { return policy.runningCommands != .relaunch }
+            if runsCommand { return interactive || policy.runningCommands != .relaunch }
             return promptSince == nil
         }
 

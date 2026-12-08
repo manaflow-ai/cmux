@@ -48,7 +48,8 @@ public final class DaemonParkableTerminals {
                     lastOutput: date(tab.lastOutputMs),
                     programReported: !tab.programStatus.isEmpty || tab.agent != nil,
                     local: tab.remote == nil, ended: tab.dead, runsAgent: tab.agent != nil,
-                    agentResumable: resumable(tab), commandSince: date(tab.runningCommandSinceMs))
+                    agentResumable: resumable(tab), commandSince: date(tab.runningCommandSinceMs),
+                    interactive: tab.runsInteractiveCommand)
             }
         }
     }
