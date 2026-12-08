@@ -132,7 +132,7 @@ import Testing
         #expect(!chrome.addressBar.annotateButton.isHidden, "replacement web tab restores Annotate Page immediately after retirement")
     }
 
-    @Test func wakingAddressPreservesTrailingOmnibarIconsAcrossPendingAndBlankStates() throws {
+    @Test func wakingAddressPreservesTrailingOmnibarIconsAcrossPendingAndBlankStates() async throws {
         let engine = MockBrowserEngine(kind: .cef)
         let pageURL = try #require(URL(string: "https://example.com/app"))
         let otherURL = try #require(URL(string: "https://other.example/"))
@@ -162,8 +162,11 @@ import Testing
         // enters `.provisional` on `.started(id, url: pageURL)` (with `security == .none`) and may emit `about:blank`:
         // the hold must survive all three so neither the URL, security chip, nor trailing icons flicker before commit.
         waking.simulate(.addressPending(pageURL))
+        for _ in 0..<4 { await Task.yield() }
         waking.simulate(.started(waking.makeNavigationID(), url: pageURL))
+        for _ in 0..<4 { await Task.yield() }
         waking.simulate(.urlChanged(try #require(URL(string: "about:blank"))))
+        for _ in 0..<4 { await Task.yield() }
         #expect(bar.displayedText == "example.com/app")
         #expect(!bar.egressButton.isHidden)
         #expect(!bar.annotateButton.isHidden)
@@ -171,11 +174,12 @@ import Testing
 
         // Once a real load commits a different URL, the hold ends and the live address takes over.
         waking.load(otherURL)
+        for _ in 0..<4 { await Task.yield() }
         #expect(bar.displayedText == "other.example")
         #expect(!bar.annotateButton.isHidden)
     }
 
-    @Test func wakingAddressPreservesNotSecureChipAcrossProvisionalLocalhostLoad() throws {
+    @Test func wakingAddressPreservesNotSecureChipAcrossProvisionalLocalhostLoad() async throws {
         let engine = MockBrowserEngine(kind: .cef)
         let localhostURL = try #require(URL(string: "http://localhost:3000/"))
         let waking = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
@@ -190,14 +194,17 @@ import Testing
         chrome.frame = window.contentLayoutRect
         window.contentView = chrome
         chrome.bind(waking, state: state)
-        chrome.holdAddress(whileWaking: BrowserTabState(url: localhostURL, title: "Directory listing", security: .notSecure))
+        chrome.holdAddress(whileWaking: BrowserTabState(url: localhostURL, title: "Directory listing", security: .insecure))
 
         #expect(chrome.addressBar.chip.indicator.label == .notSecure)
         let navID = waking.makeNavigationID()
         waking.simulate(.addressPending(localhostURL))
+        for _ in 0..<4 { await Task.yield() }
         waking.simulate(.started(navID, url: localhostURL))
+        for _ in 0..<4 { await Task.yield() }
         #expect(chrome.addressBar.chip.indicator.label == .notSecure, "provisional load must not drop Not secure before commit")
         waking.simulate(.committed(navID, url: localhostURL))
+        for _ in 0..<4 { await Task.yield() }
         #expect(chrome.addressBar.chip.indicator.label == .notSecure)
     }
 

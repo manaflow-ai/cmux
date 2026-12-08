@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextBrowser
 import CmuxNextBrowserCore
+import CmuxNextDesign
 import CmuxNextIcons
 import CmuxNextTestSupport
 import Testing
@@ -93,6 +94,9 @@ import Testing
     }
 
     @Test func egressToggleAnimatesIconFlipWhileTabSwitchSnapsCleanly() {
+        let previousMotion = Motion.reduceMotionOverride
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = previousMotion }
         let (chrome, window) = chrome(url: "http://localhost:3000/")
         defer { window.close() }
         let state = BrowserChromeTabState()
