@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The `cmux.rb/1` messages and input events a phone sends
@@ -105,6 +106,13 @@ public struct RemoteBrowserPage: Sendable, Equatable {
     public var loading: Bool
     public var canGoBack: Bool
     public var canGoForward: Bool
+    /// The host says the page's background (`background` is in the message, a color or null): a Mac
+    /// from before it sends no such key, and the phone reads the color from the picture instead.
+    public var reportsBackground: Bool
+    /// The page's own background as the Mac reads it from the page (`<html>`'s, else `<body>`'s,
+    /// else its `theme-color`, else the color scheme's canvas; PROTOCOL.md `browser`). Nil until the
+    /// page's document reports one (a new document keeps the last page's color meanwhile).
+    public var background: RemoteBrowserColor?
 
     public init?(json: [String: Any]) {
         guard json["t"] as? String == "rb.page" else { return nil }
@@ -113,5 +121,33 @@ public struct RemoteBrowserPage: Sendable, Equatable {
         loading = json["loading"] as? Bool ?? false
         canGoBack = json["can_go_back"] as? Bool ?? false
         canGoForward = json["can_go_forward"] as? Bool ?? false
+        reportsBackground = json.keys.contains("background")
+        background = (json["background"] as? String).flatMap(RemoteBrowserColor.init(hex:))
+    }
+}
+
+/// An opaque sRGB color as `rb.page` carries it: `#rrggbb`.
+public struct RemoteBrowserColor: Sendable, Hashable {
+    public var red: UInt8
+    public var green: UInt8
+    public var blue: UInt8
+
+    public init(red: UInt8, green: UInt8, blue: UInt8) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+    }
+
+    /// `#rrggbb` (either case); nil for anything else.
+    public init?(hex: String) {
+        guard hex.count == 7, hex.first == "#", let value = UInt32(hex.dropFirst(), radix: 16),
+              hex.dropFirst().allSatisfy(\.isHexDigit) else { return nil }
+        red = UInt8(value >> 16 & 0xff)
+        green = UInt8(value >> 8 & 0xff)
+        blue = UInt8(value & 0xff)
+    }
+
+    public var cgColor: CGColor {
+        CGColor(srgbRed: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255, alpha: 1)
     }
 }
