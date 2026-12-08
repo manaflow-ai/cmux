@@ -333,7 +333,9 @@ impl<'de> Deserialize<'de> for ClaudeExtractedContent {
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
                 let mut out = ClaudeExtractedContent::default();
-                out.text.push_block(v);
+                if !crate::prompt_context::is_context_text(v) {
+                    out.text.push_block(v);
+                }
                 Ok(out)
             }
 
@@ -432,7 +434,10 @@ fn parse_claude_line(slice: &[u8]) -> ClaudeLineOutcome {
     }
     let text = match content.text.finish_trimmed() {
         Some(text) => {
-            if ECHOES.iter().any(|prefix| text.starts_with(prefix)) {
+            if ECHOES.iter().any(|prefix| text.starts_with(prefix))
+                || crate::adopt_replay::harness_queued(&text)
+                || crate::hub::paging::is_auto_resume_prompt_text(&text)
+            {
                 return ClaudeLineOutcome::Skip;
             }
             text

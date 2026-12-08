@@ -373,9 +373,11 @@ impl Hub {
                     return true;
                 }
                 if rec.kind == "user_message" {
-                    if rec.msg.get("steer") == Some(&Value::Bool(true))
-                        && (!crate::prompt_provenance::persons_prompt_record(&rec.msg)
-                            || steer_prompt_id(&rec.msg).is_some_and(|pid| withdrawn.contains(pid)))
+                    if is_hidden_prompt_record(&rec.msg)
+                        || (rec.msg.get("steer") == Some(&Value::Bool(true))
+                            && (!crate::prompt_provenance::persons_prompt_record(&rec.msg)
+                                || steer_prompt_id(&rec.msg)
+                                    .is_some_and(|pid| withdrawn.contains(pid))))
                     {
                         return true;
                     }

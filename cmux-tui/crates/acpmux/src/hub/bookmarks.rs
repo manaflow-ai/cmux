@@ -98,7 +98,7 @@ impl Hub {
             return false;
         }
         if seq < 0 {
-            return crate::hub::native_history::transcript(self, session).await.is_some();
+            return crate::hub::prompt_index_service::has_native_sources(self, session).await;
         }
         let seq = seq as u64;
         if seq > session.seq.load(Ordering::SeqCst) {
