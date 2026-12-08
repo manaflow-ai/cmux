@@ -20,7 +20,7 @@
   },
   "scopes": {
     "chat:read": "List your chats: to hide archived ones, for the project picker, and the ones waiting on you.",
-    "workspace:read": "Know which workspace is open, to mark its chat.",
+    "workspace:read": "Know which workspace is open, to mark its chat, and list the workspaces with no chat in them.",
     "workspace:write": "Show a chat's workspace when you click it.",
     "chat:write": "Pin and archive the chats you choose.",
     "actions:run": "Start a chat, start one in the project you pick, or open one in a tab.",

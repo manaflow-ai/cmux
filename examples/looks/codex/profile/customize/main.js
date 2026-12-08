@@ -32,6 +32,10 @@ const run = (id, args) => cmux.actions.run(id, args).catch(refused("Run actions"
 
 // The live chat.list read, once per section render.
 const chats = computed(() => (source() && source()()) || [])
+// This list stands in for the whole workspace list (cmux.sidebar/1), so a workspace no chat lives in
+// (a plain terminal, a browser) must still be reachable: the live workspace.list feeds its own group.
+const [spaces, setSpaces] = signal(null)
+const workspaces = computed(() => (spaces() && spaces()()) || [])
 
 function savePrefs(patch) {
   const next = { ...prefs(), ...patch }
@@ -66,6 +70,8 @@ let stored = false
 function follow() {
   const live = cmux.live("chat.list", { include_archived: true })
   lives.push(live)
+  const liveSpaces = cmux.live("workspace.list", {})
+  setSpaces(() => liveSpaces)
   setSource(() => live) // a function: passing the live itself would run it as an updater
   onCleanup(() => {
     lives.splice(lives.indexOf(live), 1)
@@ -118,6 +124,27 @@ const projects = computed(() => {
   }
   return [...groups.values()]
 })
+
+// The workspaces with no chat in them (local chats only: a peer's workspace ids are its own).
+const plainWorkspaces = computed(() => {
+  const withChat = new Set(chats().filter((c) => !c.machine && c.workspace != null).map((c) => c.workspace))
+  return workspaces().filter((w) => !withChat.has(w.id))
+})
+
+function workspaceRow(w) {
+  return HStack({ spacing: 8 }, [
+    Icon("terminal").size(13).color(cmux.theme.text.secondary).frame({ width: 16, height: 16 }),
+    Text(() => w().name).font(TEXT).lineLimit(1),
+    Spacer()
+  ])
+    .paddingHorizontal(ROW_PAD)
+    .frame({ height: ROW_HEIGHT })
+    .cornerRadius(ROW_RADIUS)
+    .background(() => (w().focused ? "selected" : null))
+    .hoverBackground(() => (w().focused ? "selected" : "hover"))
+    .cursor("pointer")
+    .onTap(() => cmux.workspace.focus({ workspace: w().id }).then(loadWorkspace, refused("Change workspaces")))
+}
 
 function show(chat) {
   // A peer chat's workspace id is that machine's, not ours: open it as a tab instead.
@@ -251,8 +278,12 @@ function renderChats() {
             ),
             () => (recents().length ? VStack({ spacing: 0 }, [heading("Recents"), limited("recents", recents)]) : null)
           ]),
+    () =>
+      plainWorkspaces().length
+        ? VStack({ spacing: 0 }, [heading("Workspaces"), ForEach({ items: plainWorkspaces, key: (w) => w.id }, workspaceRow)])
+        : null,
     () => (source() && source().error() ? Text(source().error().message).font(TEXT).color(cmux.theme.warning).paddingHorizontal(ROW_PAD) : null),
-    () => (visible().length || (source() && source().error()) ? null : Text("No chats").font(TEXT).color(cmux.theme.text.secondary).paddingHorizontal(ROW_PAD).frame({ height: ROW_HEIGHT }))
+    () => (visible().length || plainWorkspaces().length || (source() && source().error()) ? null : Text("No chats").font(TEXT).color(cmux.theme.text.secondary).paddingHorizontal(ROW_PAD).frame({ height: ROW_HEIGHT }))
   ]).paddingHorizontal(ROW_INSET)
 }
 
