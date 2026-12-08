@@ -209,6 +209,16 @@ pub const WAKE_DEBOUNCE_MS: u64 = 2_000;
 /// (`cold_wake::cache_expires_at`), so the turn it starts still reads warm; a result's own
 /// deadline (15 minutes) is later still.
 pub const WARM_HOLD_MS: u64 = 5 * 60 * 1000;
+/// Whether a notice's answer says its agent process no longer had the chat's conversation
+/// (`-32602 unknown session <agent session id>`): the prompt was written, but no model read it.
+/// 2026-12-08: eight Codex chats on one machine answered their inbox notice so after their agent
+/// restarted without loading its conversation, and each notice was logged answered with that
+/// error, so the other agents' messages it carried were dropped; `acpmux retry` of the same
+/// notice went in. Its messages now wait again and go in on the refused notice's backoff.
+pub(super) fn agent_lost_conversation(result: &super::queue::Answer) -> bool {
+    matches!(result, Err(e) if e.code == -32602 && e.message.starts_with("unknown session"))
+}
+
 /// A notice the chat refused is tried again no sooner than this.
 pub const REFUSED_RETRY_MS: u64 = 30_000;
 /// The minimum interval between turns started solely to carry FYIs. Keeping the
@@ -1591,7 +1601,9 @@ impl Hub {
             // Read under the inbox's lock, as `inbox_accept` reads it: a chat closed since
             // answers its waiting senders here, else `inbox_closed` did or will.
             let closed = super::queue::closing(session);
-            if went_in {
+            // Written, but the agent never read it: no answer of the model's, so its messages
+            // wait again as for a notice that did not go in (`agent_lost_conversation`).
+            if went_in && !agent_lost_conversation(&result) {
                 inbox.refused_at = 0;
                 inbox.refusals = 0;
                 let answer = Arc::new(if closed { Err(closed_error(session)) } else { result });
