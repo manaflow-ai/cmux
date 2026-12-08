@@ -174,7 +174,17 @@ pub fn persist_ratchet_at(path: std::path::PathBuf) {
 /// The payload of `body` when a `keys` signature covers it and it is this
 /// channel's, unexpired at `now` (unix seconds); else why not.
 pub fn verify(body: &[u8], keys: &[(String, [u8; 32])], now: u64) -> Result<Payload, String> {
-    let payload = open_envelope(body, keys)?;
+    verify_at(body, keys, now, None)
+}
+
+/// [`verify`] using an explicit persistent post-quantum ratchet file when given.
+pub fn verify_at(
+    body: &[u8],
+    keys: &[(String, [u8; 32])],
+    now: u64,
+    ratchet_path: Option<&std::path::Path>,
+) -> Result<Payload, String> {
+    let payload = open_envelope_with_ratchet(body, keys, ratchet_path)?;
     let payload: Payload =
         serde_json::from_slice(&payload).map_err(|e| format!("the payload does not parse: {e}"))?;
     if payload.schema != SCHEMA {
@@ -314,19 +324,30 @@ impl Cache {
         keys: &[(String, [u8; 32])],
         now: u64,
     ) -> Result<Payload, String> {
+        self.take_at(answer, keys, now, None)
+    }
+
+    /// [`take`] using an explicit persistent post-quantum ratchet file when given.
+    pub fn take_at(
+        &mut self,
+        answer: Answer,
+        keys: &[(String, [u8; 32])],
+        now: u64,
+        ratchet_path: Option<&std::path::Path>,
+    ) -> Result<Payload, String> {
         match answer {
             Answer::NotModified => {
                 let Some(kept) = &self.kept else {
                     return Err("304 Not Modified, but no verified file is kept".to_owned());
                 };
-                let verified = verify(&kept.body, keys, now);
+                let verified = verify_at(&kept.body, keys, now, ratchet_path);
                 if verified.is_err() {
                     self.kept = None;
                 }
                 verified
             }
             Answer::Full { body, etag, last_modified } => {
-                let verified = verify(&body, keys, now);
+                let verified = verify_at(&body, keys, now, ratchet_path);
                 self.kept = match (&verified, etag.is_some() || last_modified.is_some()) {
                     (Ok(_), true) => Some(Kept { body, etag, last_modified }),
                     _ => None,

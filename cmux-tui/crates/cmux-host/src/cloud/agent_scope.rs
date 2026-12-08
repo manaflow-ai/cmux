@@ -272,10 +272,10 @@ pub const PLUMBING: &[Plumbing] = &[
         platform: &[],
     },
     Plumbing {
-        what: "a chat's start: its agent home pull and the hand-off report of a moved chat",
+        what: "a chat's start: its agent home pull",
         cli: &[],
-        socket: &["agent_home_pull", "handoff_report"],
-        platform: &["/v1/handoffs/{id}/report"],
+        socket: &["agent_home_pull"],
+        platform: &[],
     },
     Plumbing {
         what: "the session host's relay tickets and keys",
@@ -284,13 +284,7 @@ pub const PLUMBING: &[Plumbing] = &[
         platform: &["/v1/cloud/machines/{machine}/carrier", "/v1/cloud/keyset"],
     },
     Plumbing {
-        what: "AutoCloud's chat moves",
-        cli: &[],
-        socket: &["auto_session", "pausing"],
-        platform: &["/v1/auto-sessions"],
-    },
-    Plumbing {
-        what: "the machine agent's own reports, sign-in and transcripts (never an agent's ask)",
+        what: "the machine agent's own reports, sign-in and vault (never an agent's ask)",
         cli: &[],
         socket: &[],
         platform: &[
@@ -303,7 +297,6 @@ pub const PLUMBING: &[Plumbing] = &[
             "/v1/read",
             "/v1/install-counts/additions",
             "/v1/cloud/vault/machine",
-            "/v1/cloud/machines/{machine}/trajectories/{action}",
         ],
     },
 ];

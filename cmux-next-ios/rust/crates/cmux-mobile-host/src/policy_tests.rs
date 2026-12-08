@@ -356,3 +356,28 @@ fn agent_tabs_get_this_macs_host_when_they_name_none() {
         br#"{"id":1,"cmd":"new-conversation-tab","pane":1,"agent_session":{"harness":"claude"}}"#,
     );
 }
+
+/// The phone's Trust Folder for this Mac's agent tab names this Mac's app as the start does, so
+/// the daemon records it in the acpmux that start reads (`agent-session-trust-app-tab-v1`).
+#[test]
+fn trust_of_an_agent_tab_gets_this_macs_host_when_it_names_none() {
+    let line = br#"{"id":5,"cmd":"agent-session-trust","surface":7,"cwd":"/Users/me/p","level":"trusted"}"#;
+    let Verdict::Rewrite(sent) = agent_policy().evaluate(line) else { panic!("not rewritten") };
+    let (sent, asked): (Value, Value) =
+        (serde_json::from_slice(&sent).unwrap(), serde_json::from_slice(line).unwrap());
+    assert_eq!(sent["app_host"], "install:mac-1");
+    for (key, value) in asked.as_object().unwrap() {
+        assert_eq!(&sent[key], value, "{key}");
+    }
+    // A host the phone named (another app's, or `null` for a tab of this store) goes on as sent,
+    // and so does every trust call to a Mac app that names no agent tab host.
+    forwarded(
+        &agent_policy(),
+        br#"{"id":5,"cmd":"agent-session-trust","surface":7,"cwd":"/p","app_host":"install:other"}"#,
+    );
+    forwarded(
+        &agent_policy(),
+        br#"{"id":5,"cmd":"agent-session-trust","surface":7,"cwd":"/p","app_host":null}"#,
+    );
+    forwarded(&policy(), br#"{"id":5,"cmd":"agent-session-trust","surface":7,"cwd":"/p"}"#);
+}

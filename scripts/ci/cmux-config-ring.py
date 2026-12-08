@@ -32,8 +32,10 @@ MAX_FLAGS = 512
 MAX_NAME = 64
 MAX_STRING = 1024
 NAME = re.compile(r"^[a-z0-9._-]+$")
-# Payload bytes grow by about 4/3 in base64, plus the envelope and one signature.
-MAX_PAYLOAD_BYTES = (MAX_RING_BYTES - 1024) * 3 // 4
+# Payload bytes grow by 4/3 in base64; reserve 16 KiB for envelope framing + hybrid Ed25519
+# + ML-DSA-87 signatures (including dual-slot PQ rotation, ~6.3 KiB per ML-DSA-87 signature)
+# so the signed file always stays within Rust's MAX_RING_BYTES (64 KiB).
+MAX_PAYLOAD_BYTES = (MAX_RING_BYTES - 16 * 1024) * 3 // 4
 
 
 class Refused(Exception):

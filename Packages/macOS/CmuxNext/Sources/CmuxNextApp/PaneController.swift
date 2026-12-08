@@ -129,7 +129,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         view.stripView.hoverCards = services.hoverCards
         view.stripView.onHoverTab = { [weak self] id in self?.noteHover(id) }
 
-        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map { pane in NewTabOmnibarRow.paneField(key: "pane-field-\(pane.paneKey)", cardClip: pane.view, suggestions: { pane.services.cache.suggestionEngine(forPage: $0) }, history: pane.services.cache.history(for: .default), open: { [weak pane] in _ = pane?.newBrowserTab(url: $0) }, focusPage: { [weak pane] in pane?.focusContent() }) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
+        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map { pane in NewTabOmnibarRow.paneField(key: "pane-field-\(pane.paneKey)", cardClip: pane.view, suggestions: { pane.services.cache.suggestionEngine(forPage: $0) }, history: pane.services.cache.history(for: .default), open: { [weak pane] url, disposition in if let pane { NewTabPage.openOmnibarURL(url, disposition: disposition, in: pane, opener: pane.selectedTab?.surface) } }, focusPage: { [weak pane] in pane?.focusContent() }) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
         view.onResize = { [weak services, weak paneView = view] in
             services?.surfaceInvariant.noteChange()
             services?.newTabSpares.paneLayoutDidChange(in: paneView?.window) // the parked New Tab spare draws the context Cmd-T gives
@@ -297,8 +297,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
         // content, when the app becomes available after the tree arrived.
         // An app or page tab names and badges itself like the page it shows.
         if let page = titles.page(tab) {
-            item.title = page.title
-            item.icon = page.icon
+            (item.title, item.icon) = (page.title, page.icon)
+            if let path = services.pages.documentPath(of: tab) { item.subtitle = daemon.isLocal ? (path as NSString).abbreviatingWithTildeInPath : path } // its hover card's path
         } else if let mark = titles.chatMark(tab) { item.icon = mark }
         // A Home tab dots while any Home conversation is unread, as the sidebar's Home item counts them.
         if HomeService.isHomeTab(page: tab.page, app: tab.appTab?.app), !services.home.unreadConversations.isEmpty { item.isUnread = true }
@@ -308,15 +308,14 @@ final class PaneController: SurfacePresenter, PresentablePane {
         item.isDormant = services.cache.dormantTabs.contains(tab.id)
         if tab.kind == .remoteTerminal {
             let (badge, name) = services.remoteTerminals.badge(for: tab)
-            item.setMachineBadge(badge, name: name, cloud: tab.remote.flatMap { services.machines.daemon(session: $0.sessionID) }.map { services.machines.session($0.machineID) != nil } ?? false)
+            item.setMachineBadge(badge, name: name, cloud: false)
             item.icon = .terminal
         } else if tab.kind != .browser {
-            item.setMachineBadge(machine, name: machine.flatMap { _ in services.machines.machineName(daemon.machineID) }, cloud: services.machines.session(daemon.machineID) != nil); if daemon.isLocal, CloudChatTabMark.isCloudV2(harness: tab.agentSession?.harness) || services.agentTabs.cloudTerminals.isMarked(tab.surface) { item.setCloudChatBadge(name: nil); item.machineBadgeHelp = item.machineBadge } else if daemon.isLocal, let cloud = CloudChatTabMark.mark(agent: tab.agentSession != nil, frontedMachine: services.agentTabs.frontedChats.front(of: AgentTabKey(machine: daemon.machineID, key: tab.id))?.machine, sentToCloud: services.cloudStartTitles.marksCloud(tab, workspace: ownWorkspace?.id), localSession: tab.agentSession?.session != nil) { item.setCloudChatBadge(name: cloud.machine.flatMap { services.machines.machineName($0) }) } // a Cloud chat this Mac's tab sends, starts or shows in place: the cloud from the Send (cmux#51000)
-            item.themeBadge = services.themes.badge(forTerminal: TerminalThemeKey(machine: daemon.machineID, tab: tab))
+            item.setMachineBadge(machine, name: machine.flatMap { _ in services.machines.machineName(daemon.machineID) }, cloud: false); if daemon.isLocal, CloudChatTabMark.isCloudV2(harness: tab.agentSession?.harness) || services.agentTabs.cloudTerminals.isMarked(tab.surface) { item.setCloudChatBadge(name: nil); item.machineBadgeHelp = item.machineBadge }
         } else {
             // A browser tab names the machine whose localhost it sees; a Cloud browser tab wears the cloud icon.
             let engine: BrowserEngineKind = tab.browserEngine == BrowserEngineTag.cef.rawValue ? .cef : .webkit
-            CloudFrontedChats.applyBrowserBadge(for: tab, daemon: daemon, workspace: ownWorkspace?.id, engine: engine, to: &item, services: services)
+            CloudChatFocus.applyBrowserBadge(for: tab, daemon: daemon, workspace: ownWorkspace?.id, engine: engine, to: &item, services: services)
             if BrowserTabIconState.pageIcon(tab.url.flatMap(URL.init(string:))) == .remoteDisplay { item.setCloudBadgeIfUnbadged() } // a Cloud desktop
             // Incognito tabs have only a placeholder record in the daemon; its own workspace answers (a lookup by key walks every store).
             let incognito = ownWorkspace.map { services.windows.isIncognito(workspace: $0) } ?? services.cache.browserTabs.isIncognitoTab(tab.id)
@@ -493,15 +492,17 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if case .browser(let entry) = content {
             let live = key.flatMap { services.cache.browsers[$0] } ?? entry // re-read if `present` restored a hibernated WebKit tab synchronously
             presented = .browser(live)
-            (live.tab as? CEFTab)?.willShow(inPane: BrowserPaneID(rawValue: "pane-\(state.map { String(describing: $0.id) } ?? "-")-\(paneKey)"))
+            (live.tab as? CEFTab)?.willShow(inPane: ChromiumNewTabNow.paneID(of: self))
             _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(live.tab, state: live.state) }
         }
         let morph = AgentPaneView.showOmnibarRow(presented, key: key, after: rowBefore, machine: daemon.machineID, services: services)
         DebugTabSwitch.mark(self, "content"); if let presented { DebugTabSwitch.kind(self, presented.kind.rawValue) }
+        let pendingBrowser = presented == nil && key.map({ services.cache.pendingBrowsers.contains($0) }) == true
+        view.stripView.activeTabSiteChromeARGB = pendingBrowser ? nil : (presented?.view as? BrowserChromeView)?.activeSiteChromeARGB
         if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } }
         DebugTabSwitch.mark(self, "stripSync")
         // Pending browser stand-in (cold Chromium or WebKit): keep the pane's toolbar row with an empty address instead of going bare.
-        if presented == nil, key.map({ services.cache.pendingBrowsers.contains($0) }) == true, let chrome = view.browserChrome.chrome {
+        if pendingBrowser, let chrome = view.browserChrome.chrome {
             chrome.awaitNewTab(); if view.content !== chrome { _ = view.show(chrome) }
         } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } }
         CATransaction.commit()

@@ -196,11 +196,22 @@ struct WebUpdatePointerTests {
         } throws: { _ in true }
     }
 
-    @Test func aMalformedPartnerInKeysJSONFailsClosedWhenLibraryChecksPartners() throws {
+    @Test func aMalformedPartnerInKeysJSONFailsClosedWhenLibraryLacksOp() throws {
         let badJSON = Data(#"{"keys":[{"id":"65b60673d6ed884b","ed25519":"ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=","ml_dsa_87":{"id":"0000000000000000","key":"AAAA","required":false}}]}"#.utf8)
         var keys = WebUpdateKeys(json: badJSON)
         #expect(keys.namesPartner)
         keys.checksPartners = false
+        #expect(throws: WebUpdateRefusal.unsigned) {
+            try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge")
+        }
+    }
+
+    @Test(.enabled(if: WebUpdateKeys.libraryChecksPartners))
+    func aMalformedPartnerInKeysJSONFailsClosedWhenLibraryChecksPartners() throws {
+        let badJSON = Data(#"{"keys":[{"id":"65b60673d6ed884b","ed25519":"ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=","ml_dsa_87":{"id":"0000000000000000","key":"AAAA","required":false}}]}"#.utf8)
+        var keys = WebUpdateKeys(json: badJSON)
+        #expect(keys.namesPartner)
+        keys.checksPartners = true
         #expect(throws: WebUpdateRefusal.unsigned) {
             try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge")
         }

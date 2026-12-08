@@ -778,3 +778,11 @@
   margin-inline-start: calc(-1 * (var(--cmux-link-chip-pad-inline) + var(--cmux-link-chip-icon)));
   padding-inline-start: calc(var(--cmux-link-chip-pad-inline) + var(--cmux-link-chip-icon) + var(--ds-space-1, 4px));
 }
+
+/* idleCaret.ts: after a quiet spell the page's caret stops blinking and stays drawn. A blinking
+   caret on a shown, idle pane kept the GPU process waking at the refresh rate. */
+html.caret-still [contenteditable],
+html.caret-still input,
+html.caret-still textarea {
+  caret-animation: manual;
+}

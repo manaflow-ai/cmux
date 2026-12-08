@@ -71,6 +71,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        run: bash scripts/ci/ensure-openssl-pq.sh
+
       - name: Sign and upload the switch file
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}

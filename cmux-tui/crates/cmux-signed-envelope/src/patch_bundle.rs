@@ -249,21 +249,32 @@ pub fn apply(
         return Err(format!("bundle {} is marked bad on this host: {}", bundle.id, why.trim()));
     }
     let applied_path = state.join("applied.json");
-    let prior_applied = if applied_path.exists() {
-        Some(applied(state).ok_or_else(|| {
+    let prior_applied = match std::fs::symlink_metadata(&applied_path) {
+        Ok(meta) if meta.file_type().is_file() => Some(applied(state).ok_or_else(|| {
             format!("{} is unreadable or corrupt; refusing to apply bundle", applied_path.display())
-        })?)
-    } else {
-        None
+        })?),
+        Ok(_) => {
+            return Err(format!(
+                "{} is a symlink or not a regular file; refusing to apply bundle",
+                applied_path.display()
+            ));
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            return Err(format!(
+                "{} is unreadable ({err}); refusing to apply bundle",
+                applied_path.display()
+            ));
+        }
     };
-    if let Some(record) = &prior_applied {
+    if let Some(record) = &prior_applied
+        && record.target == bundle.target
+        && record.base == bundle.base
+    {
         if record.id == bundle.id || record.applied_ids.contains(&bundle.id) {
             return Ok(Outcome::AlreadyApplied { id: bundle.id.clone() });
         }
-        if record.target == bundle.target
-            && record.base == bundle.base
-            && bundle.issued_at < record.max_issued_at
-        {
+        if bundle.issued_at < record.max_issued_at {
             return Err(format!(
                 "bundle {} (issued_at {}) is older than applied bundle {} (issued_at {}): a replayed bundle is refused",
                 bundle.id, bundle.issued_at, record.id, record.max_issued_at
@@ -328,9 +339,9 @@ pub fn apply(
 
 fn create_parent(path: &Path) -> Result<(), String> {
     match path.parent() {
-        Some(parent) => std::fs::create_dir_all(parent)
+        Some(parent) if !parent.as_os_str().is_empty() => std::fs::create_dir_all(parent)
             .map_err(|e| format!("creating {}: {e}", parent.display())),
-        None => Ok(()),
+        _ => Ok(()),
     }
 }
 

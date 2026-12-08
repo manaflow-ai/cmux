@@ -38,8 +38,9 @@ SERVES = ("last-good", "bundled")
 KEY = re.compile(r"[0-9a-f]{64}")
 # A finer id: its piece, then `/` and a name the fix-forward tools give (a page, a PR).
 PIECE_ID = re.compile(r"[a-z0-9-]+(/[A-Za-z0-9._-]+)*")
-# cmux-web-pieces MAX_BYTES bounds the whole signed file (the payload is base64 inside it).
-MAX_PAYLOAD_BYTES = 40 * 1024
+# cmux-web-pieces MAX_BYTES (64 KiB) bounds the whole signed file (base64 payload + envelope
+# + hybrid Ed25519/ML-DSA-87 signatures, including dual-slot PQ rotation ~16 KiB overhead).
+MAX_PAYLOAD_BYTES = (64 * 1024 - 16 * 1024) * 3 // 4
 MAX_REASON = 200
 
 

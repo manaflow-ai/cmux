@@ -279,16 +279,45 @@ async fn revoking_a_device_wakes_its_connections() {
     let p = Arc::new(Pairing::default());
     let (device, _) = p.issue("laptop", Role::Client).unwrap();
     let guard = p.opened(&device.id);
-    let ended = tokio::spawn(p.revoked(&device.id));
+    let ended = tokio::spawn(p.ended(&device.id, false));
     tokio::task::yield_now().await;
     assert!(!ended.is_finished());
     let v = p.revoke("laptop").unwrap();
     assert_eq!(v["closed_connections"], 1);
     tokio::time::timeout(std::time::Duration::from_secs(5), ended).await.unwrap().unwrap();
     // A connection that subscribes after the revocation ends at once.
-    tokio::time::timeout(std::time::Duration::from_secs(5), p.revoked(&device.id)).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), p.ended(&device.id, false))
+        .await
+        .unwrap();
     drop(guard);
     assert_eq!(p.list()["devices"][0]["connections"], 0);
+}
+
+/// A phone's connection is served by its Full-access setting when it opens
+/// (`server/pairing.rs` `origin_of`): a change either way ends it, so it connects again served by
+/// the new one. A client machine's setting changes how nothing is served, so its connection stays.
+#[tokio::test]
+async fn changing_a_phones_full_access_ends_its_connections() {
+    let wait = std::time::Duration::from_secs(5);
+    let p = Arc::new(Pairing::default());
+    let (phone, _) = p.issue_phone("iphone").unwrap();
+    let (laptop, _) = p.issue("laptop", Role::Client).unwrap();
+    let as_app = tokio::spawn(p.ended(&phone.id, true));
+    let machine = tokio::spawn(p.ended(&laptop.id, false));
+    tokio::task::yield_now().await;
+    assert!(!as_app.is_finished(), "on by default: served as the app's pane");
+    p.set_full_access(&phone.id, false).unwrap();
+    tokio::time::timeout(wait, as_app).await.unwrap().unwrap();
+    let as_web = tokio::spawn(p.ended(&phone.id, false));
+    tokio::task::yield_now().await;
+    assert!(!as_web.is_finished(), "off: served as the Web");
+    p.set_full_access(&phone.id, true).unwrap();
+    tokio::time::timeout(wait, as_web).await.unwrap().unwrap();
+    p.set_full_access(&laptop.id, true).unwrap();
+    tokio::task::yield_now().await;
+    assert!(!machine.is_finished(), "a client machine's connection stays");
+    p.revoke(&laptop.id).unwrap();
+    tokio::time::timeout(wait, machine).await.unwrap().unwrap();
 }
 
 #[test]
