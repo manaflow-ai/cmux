@@ -6,10 +6,26 @@
 //! Leo: "a paused machine comes back exactly as it was, with the agent, dev server and shell all
 //! intact."
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use super::{Mux, PONG};
+
+impl Mux {
+    /// Whether the circuit ended under its dialer, not by the dialer's choice: the carrier opens
+    /// it again rather than leave the next dial a whole new handshake.
+    /// Not while the far machine is paused ([`Self::far_pausing`]): the reopen would wake it,
+    /// and the next real dial opens a circuit anyway.
+    pub(crate) fn wants_reopen(&self) -> bool {
+        self.is_closed() && self.reopen.load(Ordering::SeqCst) && !self.far_pausing()
+    }
+
+    /// Whether the far machine said it is pausing and nothing came from it since.
+    pub(crate) fn far_pausing(&self) -> bool {
+        self.far_pausing.load(Ordering::SeqCst)
+    }
+}
 
 /// The payload of the PONG a serving machine sends on each kept circuit just before it pauses.
 pub(crate) const PAUSING_NOTE: &[u8] = b"pausing";
@@ -95,7 +111,7 @@ pub(super) async fn close_idle_dialers(dialed: Vec<Arc<Mux>>) -> usize {
             return false;
         }
         if !mux.is_held() {
-            mux.suppress_reopen();
+            mux.reopen.store(false, Ordering::SeqCst);
         }
         tokio::time::timeout(PAUSING_CLOSE_BOUND, mux.close()).await.is_ok()
     }))

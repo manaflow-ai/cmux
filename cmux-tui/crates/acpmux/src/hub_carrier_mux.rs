@@ -236,24 +236,6 @@ impl Mux {
         self.heard().elapsed()
     }
 
-    /// Whether the circuit ended under its dialer, not by the dialer's choice: the carrier opens
-    /// it again rather than leave the next dial a whole new handshake.
-    /// Not while the far machine is paused ([`Self::far_pausing`]): the reopen would wake it,
-    /// and the next real dial opens a circuit anyway.
-    pub(crate) fn wants_reopen(&self) -> bool {
-        self.is_closed() && self.reopen.load(Ordering::SeqCst) && !self.far_pausing()
-    }
-
-    /// Whether the far machine said it is pausing and nothing came from it since.
-    pub(crate) fn far_pausing(&self) -> bool {
-        self.far_pausing.load(Ordering::SeqCst)
-    }
-
-    /// Stop the reopen loop from automatically reopening this circuit after it closes.
-    pub(super) fn suppress_reopen(&self) {
-        self.reopen.store(false, Ordering::SeqCst);
-    }
-
     /// Hold the circuit: no idle close and no idle give-up on reopen (`hub_carrier_hold.rs`).
     pub(crate) fn hold(&self) {
         self.held.store(true, Ordering::SeqCst);
