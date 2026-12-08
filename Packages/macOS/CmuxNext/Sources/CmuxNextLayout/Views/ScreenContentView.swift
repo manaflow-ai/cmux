@@ -131,7 +131,7 @@ final class ScreenContentView: NSView {
 
     nonisolated override var isFlipped: Bool { true }
 
-    var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    var scale: CGFloat { window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
 
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size

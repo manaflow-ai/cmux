@@ -31,10 +31,13 @@ extension AddressBarView {
         let hidden = starButton.state == .hidden || state.phase == .editing
         // Annotate Page sits left of the star: on any web page, and hidden while you type, as the star.
         let annotateHidden = !annotatePageAvailable || state.phase == .editing
+        // The egress switch sits left of Annotate Page: in a Cloud browser tab, hidden while you type.
+        let egressHidden = egressButton.shown == nil || state.phase == .editing
         updateQuietIcons(fade: nil)
-        guard starButton.isHidden != hidden || annotateButton.isHidden != annotateHidden else { return }
+        guard starButton.isHidden != hidden || annotateButton.isHidden != annotateHidden || egressButton.isHidden != egressHidden else { return }
         starButton.isHidden = hidden
         annotateButton.isHidden = annotateHidden
+        egressButton.isHidden = egressHidden
         updateBadgeSpace()
     }
 

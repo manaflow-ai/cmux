@@ -6,7 +6,14 @@ extension AccountsPageState {
     /// `cmux.switchAccount`, `cmux.signOut`).
     public struct Cmux: Encodable, Equatable, Sendable {
         public let title: String
+        /// The signed-in user's display name (e.g. "Austin Wang"), or nil when signed out / unset.
+        public let name: String?
         public let detail: String?
+        /// The signed-in user's profile picture as a compact `data:image/png;base64,...` URL, once loaded.
+        public let avatar: String?
+        /// Up to two initials for the signed-in user's circular fallback avatar (matches the sidebar),
+        /// or nil when signed out.
+        public let initials: String?
         public let status: String
         /// `success`, `attention`, `neutral` or `quiet` (the status dot).
         public let statusKind: String
@@ -28,24 +35,41 @@ extension AccountsModel {
         }
         let error = account.failed ? AccountsStrings.cmuxSignInFailed : nil
         let backend = account.backend.map(AccountsStrings.cmuxBackend)
+        let name = account.signedIn ? account.name : nil
+        let detail = account.signedIn && account.label != name ? account.label : nil
+        let avatar = account.signedIn ? account.avatar : nil
+        let initials = account.signedIn ? (name ?? account.label).map(Self.accountInitials) : nil
         if account.signingIn {
-            return .init(title: AccountsStrings.cmuxTitle, detail: account.label, status: AccountsStrings.cmuxSigningIn,
+            return .init(title: AccountsStrings.cmuxTitle, name: name, detail: detail, avatar: avatar, initials: initials,
+                         status: AccountsStrings.cmuxSigningIn,
                          statusKind: "neutral", busy: true,
                          buttons: [button(.continueInBrowser, AccountsStrings.cmuxOpenInBrowser),
                                    button(.cancelSignIn, AccountsStrings.cancel)],
                          note: account.waitingForBrowser ? AccountsStrings.cmuxFinishInBrowser : nil, error: nil)
         }
         if account.signedIn {
-            return .init(title: AccountsStrings.cmuxTitle, detail: account.label, status: AccountsStrings.cmuxSignedIn,
+            return .init(title: AccountsStrings.cmuxTitle, name: name, detail: detail, avatar: avatar, initials: initials,
+                         status: AccountsStrings.cmuxSignedIn,
                          statusKind: "success", busy: false,
                          buttons: [button(.switchAccount, AccountsStrings.cmuxSwitchAccount),
                                    button(.signOut, AccountsStrings.cmuxSignOut, destructive: true)],
                          note: backend, error: error)
         }
-        return .init(title: AccountsStrings.cmuxTitle, detail: nil, status: AccountsStrings.cmuxSignedOut,
+        return .init(title: AccountsStrings.cmuxTitle, name: nil, detail: nil, avatar: nil, initials: nil,
+                     status: AccountsStrings.cmuxSignedOut,
                      statusKind: account.failed ? "attention" : "quiet", busy: false,
                      buttons: [button(.signIn, AccountsStrings.signInToCmux)],
                      note: backend, error: error, signInBackend: account.signInBackend)
+    }
+
+    /// Up to two initials: the first letters of the first and last words ("Austin Wang" is "AW"),
+    /// of an email's local part ("austin@manaflow.ai" is "A"), else "?". Matches ``SidebarAvatar/initials(for:)``.
+    static func accountInitials(for name: String) -> String {
+        let local = name.contains("@") ? String(name.prefix { $0 != "@" }) : name
+        let words = local.split(whereSeparator: \.isWhitespace).compactMap(\.first)
+        guard let first = words.first else { return "?" }
+        let letters = words.count > 1 ? [first, words[words.count - 1]] : [first]
+        return String(letters).uppercased()
     }
 }
 

@@ -116,7 +116,7 @@ fn texts(home: &mut Conn, conversation: &str) -> Vec<(String, String)> {
 
 #[test]
 fn the_person_adopts_an_agent_and_it_keeps_its_dm_history_and_credential() {
-    let server = HeadlessServer::start("chief-adopt");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-adopt");
     let mut home = Conn::open(&server.socket);
     let identity = home.request("identify", json!({}));
     assert!(
@@ -286,7 +286,7 @@ fn the_person_adopts_an_agent_and_it_keeps_its_dm_history_and_credential() {
 
 #[test]
 fn an_adopt_counts_toward_the_chief_limit() {
-    let server = HeadlessServer::start("chief-adopt-limit");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-adopt-limit");
     let mut home = Conn::open(&server.socket);
     let _ = dm_with(&mut home, "agent_release", "Release Chief");
     // The default Chief and 63 more: 64 live Chiefs, the limit.
@@ -330,7 +330,7 @@ fn an_adopted_chief_reaches_the_brain_supervisor_like_a_create() {
         "app": {"bin_dir": "/opt/cmux-test/bin", "user_name": "Test Person",
                 "chief_title": "Chief", "acpmux_bin": "/opt/cmux-test/bin/acpmux"}})
     .to_string();
-    let mut server = HeadlessServer::start_with_options(
+    let mut server = HeadlessServer::start_with_options_and_multiple_chiefs(
         "chief-adopt-brains",
         None,
         None,
