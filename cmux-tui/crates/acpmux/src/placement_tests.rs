@@ -1150,3 +1150,26 @@ fn a_host_takes_a_lane_only_with_ram_for_one_peak() {
     );
     assert_eq!(host(&place(&[mid], Some(&reg), Work::Build), "roomy")["ok"], false);
 }
+
+#[test]
+fn lane_tools_missing_reads_declared_derived_and_unused() {
+    let reg = json!({
+        "origins": {"origin-box": {"keys": {"fleet": "k"}}},
+        "machines": {
+            "mini": {"aliases": ["mini-a"], "lane_tools": ["gh", "wt"], "lanes": {}},
+            "bare": {"lanes": {}},
+            "half": {"lane_tools": ["gh"], "lanes": {}},
+            "origin-box": {"lanes": {}},
+            "vm": {"agent_vm": true}
+        }
+    });
+    assert!(lane_tools_missing(Some(&reg), "MINI-A.local").is_empty());
+    assert_eq!(lane_tools_missing(Some(&reg), "bare"), vec!["gh", "wt"]);
+    assert_eq!(lane_tools_missing(Some(&reg), "half"), vec!["wt"]);
+    assert!(lane_tools_missing(Some(&reg), "origin-box").is_empty());
+    assert!(lane_tools_missing(Some(&reg), "vm").is_empty());
+    // Not listed, no registry, or a registry that declares no lane_tools: nothing is judged.
+    assert!(lane_tools_missing(Some(&reg), "elsewhere").is_empty());
+    assert!(lane_tools_missing(None, "bare").is_empty());
+    assert!(lane_tools_missing(Some(&registry()), "small").is_empty());
+}
