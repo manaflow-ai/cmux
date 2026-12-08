@@ -160,6 +160,15 @@ class SkewTests(unittest.TestCase):
         code, out = self.run_gate(base)
         self.assertEqual(code, 0, out)
 
+    def test_local_session_move_peer_config_does_not_refuse_a_shipped_peer(self) -> None:
+        base = self.base(strips=True)
+        path = "cmux-tui/crates/acpmux/src/cli/run/session_move_peer.rs"
+        source = (SCRIPT.parents[2] / path).read_text(encoding="utf-8")
+        self.repo.commit({path: source})
+
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 0, out)
+
     def test_a_test_file_naming_a_strict_decoder_passes(self) -> None:
         base = self.base(strips=True)
         self.repo.commit({"cmux-tui/crates/x/tests/readers.rs":
