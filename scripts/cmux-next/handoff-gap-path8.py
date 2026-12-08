@@ -106,6 +106,10 @@ def main() -> int:
         daemon = None
     else:
         daemon = subprocess.Popen([a.acpmux, "daemon", "run"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Reap it the moment it exits, as a supervisor does: an unreaped child stays a zombie that
+        # answers kill(pid, 0), and the next daemon's start then waits its whole START_BUDGET (8 s)
+        # for an owner that is gone (run 48066012058: the first swap of every `run` pass, 797 failed).
+        threading.Thread(target=daemon.wait, daemon=True).start()
     try:
         for _ in range(300):
             if os.path.exists(sock):
