@@ -113,13 +113,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "You've done this {n} time. Save it as a skill?"
+                  "value" : "Done {n} time. Save as skill?"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "You've done this {n} times. Save it as a skill?"
+                  "value" : "Done {n} times. Save as skill?"
                 }
               }
             }

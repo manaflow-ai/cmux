@@ -98,7 +98,7 @@ const type = async (field: HTMLInputElement | HTMLTextAreaElement, value: string
 test("the card draws the question, the draft and its steps behind a disclosure, and takes no focus", async () => {
   const container = await render(<SkillOfferCard offer={OFFER} onResolve={() => {}} />);
   expect(container.querySelector(".cv-skill__question")?.textContent).toBe(
-    "You've done this 3 times. Save it as a skill?",
+    "Done 3 times. Save as skill?",
   );
   expect(container.querySelector(".cv-skill__name")?.textContent).toBe("run-webview-tests");
   expect(container.querySelector(".cv-skill__description")?.textContent).toBe(DRAFT.description);
@@ -142,7 +142,7 @@ test("Edit turns the draft into fields; Save sends the edited values, and an inv
   await type(name, "Bad Name");
   expect(name.getAttribute("aria-invalid")).toBe("true");
   expect(container.querySelector(".cv-skill__hint")?.textContent).toBe(
-    "Lowercase letters, digits and hyphens, up to 64",
+    "Lowercase, digits, hyphens; 64 max",
   );
   expect(button(container, "Save").disabled).toBe(true);
   await press(name, "Enter", { metaKey: true });

@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lowercase letters, digits and hyphens, up to 64"
+            "value" : "Lowercase, digits, hyphens; 64 max"
           }
         },
         "es" : {
