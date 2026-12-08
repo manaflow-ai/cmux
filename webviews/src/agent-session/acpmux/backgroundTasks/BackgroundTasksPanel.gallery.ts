@@ -132,6 +132,7 @@ const snapshot = (withDocument: boolean) =>
 
 const openPanel = async (ctx: PlayContext) => {
   await ctx.click({ role: "button", name: "Chat actions" });
+  await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
   await ctx.click({ role: "menuitem", name: "Background tasks" });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-bg"));
 };

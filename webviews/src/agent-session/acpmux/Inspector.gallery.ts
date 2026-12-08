@@ -26,6 +26,7 @@ export default agentPaneEntry({
       snapshot,
       play: async (ctx) => {
         await ctx.click({ role: "button", name: "Chat actions" });
+        await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
         await ctx.click({ role: "menuitem", name: "ACP inspector" });
         await ctx.waitFor(() => ctx.document.querySelector(".acpmux-inspector"));
       },
@@ -34,6 +35,7 @@ export default agentPaneEntry({
       snapshot,
       play: async (ctx) => {
         await ctx.click({ role: "button", name: "Chat actions" });
+        await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
         await ctx.click({ role: "menuitem", name: "ACP inspector" });
         await ctx.click({ role: "button", name: "Perf" });
         await ctx.waitFor(() => ctx.document.querySelector(".acpmux-inspector-perf-empty"));

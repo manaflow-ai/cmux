@@ -130,6 +130,7 @@ const snapshot = snapshotWith(helperView());
 
 const drill = async (ctx: PlayContext) => {
   await ctx.click({ role: "button", name: "Chat actions" });
+  await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
   await ctx.click({ role: "menuitem", name: "Background tasks" });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-bg"));
   await ctx.click({ selector: `.acpmux-bg__item[data-group="agent:${HELPER.id}"] .acpmux-bg__row-open` });
