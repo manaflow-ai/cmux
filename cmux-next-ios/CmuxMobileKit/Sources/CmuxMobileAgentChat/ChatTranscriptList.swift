@@ -862,6 +862,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         seekLands = false
         layout.room = (0, 0)
         self.store.hidden(by: self)
+        restsOffScreen = false
         store.shown(by: self)
         self.store = store
         source = .chat(store)
@@ -1269,54 +1270,73 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     surface.noteHeldChange()
                     return
                 }
-                // Off screen (a tab beside the one on screen): no reload per token either; what
-                // arrived goes in together, a little later, and at once when the page is shown.
+                // Off screen (a tab beside the one on screen): no reload at all; what arrived goes
+                // in together when the page is shown (`showAfterOffScreen`).
                 if surface.pageOffScreen {
                     self.catchUpOffScreen()
                     return
                 }
-                self.offScreenCatchUp?.cancel()
-                self.offScreenCatchUp = nil
+                self.wakeFromOffScreen()
+                self.offScreenPending = false
                 self.appliedHeldRefresh = surface.heldRefresh
                 self.reload()
             }
         }
     }
 
-    /// How often a list whose page is off screen takes in what arrived (`AgentChatSurface.pageOffScreen`).
-    /// Not never: the store's window is kept by this list's reloads (`spillIfResting`), and a page
-    /// that slides in is then at most this old before its own reload lands.
-    static let offScreenInterval: Duration = .seconds(2)
-    private var offScreenCatchUp: Task<Void, Never>?
+    /// A change arrived while the page was off screen and is not in the rows yet.
+    private var offScreenPending = false
+    /// The reload that brings an off-screen page up to date: the running answer shows in full.
+    private var showingAfterOffScreen = false
 
-    /// The page is shown again (a swipe starts toward it, a strip tap, its tab made the active
-    /// one): what arrived since the last catch-up goes in now, with no animation, so the page
-    /// slides in as it is and nothing in it moves after.
+    /// The page is shown again (a swipe starts toward it, a strip tap, the dock, its tab made the
+    /// active one): everything that arrived while it was off screen goes in now, in the update that
+    /// shows it and with no animation, so its first frame is the chat as it is and nothing in it
+    /// moves after. The list keeps the store's window again.
     private func showAfterOffScreen() {
-        guard offScreenCatchUp != nil else { return }
-        offScreenCatchUp?.cancel()
-        offScreenCatchUp = nil
+        wakeFromOffScreen()
+        guard offScreenPending else { return }
+        offScreenPending = false
         appliedHeldRefresh = surface.heldRefresh
         ChatPerfSignal.count("chat.offScreenShown")
+        let began = CACurrentMediaTime()
+        showingAfterOffScreen = true
+        defer { showingAfterOffScreen = false }
         UIView.performWithoutAnimation {
             reload()
             collectionView.layoutIfNeeded()
         }
+        ChatPerfSignal.count("chat.offScreenShownMs", (CACurrentMediaTime() - began) * 1000)
     }
 
-    /// A change arrived while the page is off screen: one reload, `offScreenInterval` later, with
-    /// every change that came in between.
-    private func catchUpOffScreen() {
-        guard offScreenCatchUp == nil else { return }
-        ChatPerfSignal.count("chat.offScreenHeld")
-        offScreenCatchUp = Task { @MainActor [weak self] in
-            // A refresh cadence for a page nobody sees, not synchronization.
-            try? await Task.sleep(for: Self.offScreenInterval)
-            guard !Task.isCancelled, let self else { return }
-            self.offScreenCatchUp = nil
-            self.appliedHeldRefresh = self.surface.heldRefresh
-            self.reload()
+    /// The page went off screen: the list stops following the stream, and the store keeps its own
+    /// window from here (`AgentChatStore.rests`), around the turns the reader was on.
+    private func restOffScreen() {
+        guard source.pagesHistory, !restsOffScreen else { return }
+        restsOffScreen = true
+        if surface.following {
+            store.rests(self, window: .newest)
+        } else if steady != nil, loaded, let seen = turnsOnScreen() ?? turnsBesideRoom() {
+            store.rests(self, window: .around(first: seen.first, last: seen.last))
+        } else {
+            store.rests(self, window: .all)
         }
+    }
+
+    private var restsOffScreen = false
+
+    /// On screen again: this list keeps the store's window, as before it rested.
+    private func wakeFromOffScreen() {
+        guard restsOffScreen else { return }
+        restsOffScreen = false
+        store.wakes(self)
+    }
+
+    /// A change arrived while the page is off screen: nothing is done with it until the page shows.
+    private func catchUpOffScreen() {
+        restOffScreen()
+        if !offScreenPending { ChatPerfSignal.count("chat.offScreenHeld") }
+        offScreenPending = true
     }
 
     /// Any file: reading whether it is viewed observes every viewed mark.
@@ -1375,7 +1395,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var turns = source.turns()
         // The running answer trails the stream at an even pace; anything not live shows in full.
         if let pace {
-            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || surface.pageOffScreen || store.lastChangeWasReplay || store.isLoadingHistory
+            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || surface.pageOffScreen || showingAfterOffScreen || store.lastChangeWasReplay || store.isLoadingHistory
                                  || ChatStreamPace.reducesMotion)
         }
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.

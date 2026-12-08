@@ -644,8 +644,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if id != activeID {
             context.isInteractive = false
             context.isActivePage = false
-            // Beside the page on screen, and the row is not moving: nothing of it is drawn.
-            context.isOffScreen = !chrome.swiping
+            // Beside the page on screen, the row is not moving and the dock is closed: nothing of
+            // it is drawn, and nothing can bring it on screen before this changes.
+            context.isOffScreen = !chrome.swiping && quickSlide.phase == .idle && stripTapTarget == nil
         }
         return context
     }
