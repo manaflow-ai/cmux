@@ -258,13 +258,13 @@ struct AgentPaneMenuLookTests {
         let find = NSMenuItem(title: "Find in Chat…", action: nil, keyEquivalent: "")
         let catalogPoint = NSMenuItem(title: AgentPaneMenuStrings.pointAtElement, action: nil, keyEquivalent: "")
         catalogPoint.identifier = NSUserInterfaceItemIdentifier("cmux.action.agentPane.togglePointerInspector")
-        AgentPaneContextMenu.build(
+        AgentPaneContextMenu.rebuild(
             menu,
             target: nil,
             selection: nil,
             devTools: false,
             chatMenu: [find, .separator(), catalogPoint],
-            actions: .init(copy: { _ in }, retry: { _ in }, edit: { _ in }, open: { _ in }, fork: { _ in }, inspectElement: {}),
+            actions: .init(copy: { _ in }, fork: { _ in }, retry: { _ in }, edit: { _ in }, open: { _ in }, inspectElement: {}),
         )
         let titles = menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
         #expect(titles == ["Find in Chat…", "-", AgentPaneMenuStrings.pointAtElement])

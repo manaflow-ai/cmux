@@ -330,6 +330,10 @@ enum CmuxStrings {
         String(localized: "home.webVideo.openInBrowser", defaultValue: "Open in Browser", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
 
+    static var webVideoShowInFinder: String {
+        String(localized: "home.webVideo.showInFinder", defaultValue: "Show in Finder", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
+    }
+
     // MARK: The transcript scroller's arrow and page parts (SequenceScroller)
 
     static var scrollerPageDown: String {

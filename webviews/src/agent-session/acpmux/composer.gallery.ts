@@ -763,8 +763,8 @@ const PARAGRAPH = Array.from(
 
 /// Pastes PARAGRAPH on the prompt and waits for its card (`card`).
 /// Pastes a 601-line build log into the inline prompt: its card of first lines over "Pasted text ·
-/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it. Inline is the right-click's
-/// pick: Attachments at Top is the default (Leo 2026-11-25, #55723: one place for an attachment).
+/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it. Inline is the default;
+/// we set it explicitly so the scene is independent of any earlier scene's view.
 async function pasteBuildLog(ctx: PlayContext) {
   const view = ctx.document.defaultView!;
   view.cmuxAcpmuxComposer?.({ attachmentView: "inline" });

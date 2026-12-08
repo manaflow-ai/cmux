@@ -33,6 +33,7 @@ extension TabStripView {
         setHovered(nil)
         hoverCards.dismiss(.action)
         cells[press.id]?.isLifted = true
+        reportCornerLead()
         escapeMonitor.install()
         TabSeparatorVisibility.apply(to: self)
     }
@@ -144,6 +145,7 @@ extension TabStripView {
         self.drag = nil
         escapeMonitor.remove()
         cells[drag.id]?.isLifted = false
+        reportCornerLead()
         if !dragCompanions.isEmpty { return endMultiDrag(drag) }
         // The release settles into the slot on a 200 ms ease-out from where it is (Chrome): `relayout`'s tabMove.
         let regrouped = drag.targetGroup != drag.originalGroup
@@ -214,6 +216,7 @@ extension TabStripView {
         self.drag = nil
         escapeMonitor.remove()
         cell.isLifted = false
+        reportCornerLead()
         detachedID = drag.id
         // Only the dragged tab leaves the strip; the other selected tabs show again (multi-tab moves
         // between strips, windows and the sidebar are a follow-up).

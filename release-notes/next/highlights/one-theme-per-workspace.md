@@ -1,5 +1,5 @@
-title: Themes are set for the app or a workspace
+title: Terminals take their workspace's theme
 category: improved
 docs: https://cmux.com/docs/next/settings
 
-The command palette offers App Theme and Workspace Theme only. A terminal uses its workspace's theme, or the app theme when the workspace has none.
+Set Terminal Theme is gone from the command palette (⇧⌘P). A terminal uses its workspace's theme, then its space's theme, then the app theme in Settings.
