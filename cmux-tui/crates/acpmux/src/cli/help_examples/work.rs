@@ -687,32 +687,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
-        "hand",
-        &[
-            ("Show this hand's id, API and roots", "acpmux hand status"),
-            (
-                "Pair this machine with a Cloud Chief",
-                "acpmux hand pair 4KQ7-X9PL --api https://cloud-api.cmux.dev",
-            ),
-        ],
-    ),
-    (
-        "hand pair",
-        &[
-            (
-                "Pair this machine as a sandbox hand",
-                "acpmux hand pair 4KQ7-X9PL --api https://cloud-api.cmux.dev",
-            ),
-            (
-                "Pair a Mac limited to one folder",
-                "acpmux hand pair 4KQ7-X9PL --api https://cloud-api.cmux.dev --profile mac \
-                 --root ~/Projects",
-            ),
-        ],
-    ),
-    ("hand run", &[("Connect and serve Cloud requests in the foreground", "acpmux hand run")]),
-    ("hand status", &[("Show this hand's id, API, profile and roots", "acpmux hand status")]),
-    (
         "share-host",
         &[
             ("See whether this Mac's share host runs, and why not", "acpmux share-host status"),

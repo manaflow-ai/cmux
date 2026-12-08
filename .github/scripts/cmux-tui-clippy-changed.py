@@ -103,6 +103,14 @@ command and its arguments are unchanged (the lints are judged from the JSON it a
 fresh unit's lints from the warm target), so the warm target stays warm and the step costs no extra build. The base's
 own lints never block a pull request: only lines the pull request writes are judged.
 
+A lint the change orphans is the change's own too: an `unused_imports` or `dead_code` lint on a line the change does
+not touch, naming an item whose references the change deletes (more of the name on its removed lines than on its
+added ones, orphan_names()), blocks like one on its own line. Removing an item's last caller leaves the import or the
+item itself unused on an untouched line, so the changed-lines rule passed it and the base went red for every
+`-D warnings` build: #76577 deleted the callers of `in_dev_bundle` and nine Cloud v1 items, and `cargo clippy -p
+cmux-tui-lib --lib -- -D warnings` (acpmux with hub-carrier) failed on feat-cmux-next for every lane after it (run
+48047652942, fixed by #77258). The judgement reads only the diff and the lints the run already printed: no build.
+
 A base red costs no whole run. cmux-tui-clippy-seed.yml's whole-workspace run records which members its commit fails
 to compile (CMUX_CLIPPY_VERDICT_OUT, write_verdict()), with the ids of everything each red rests on; a pull request's
 step reads the newest one (CMUX_CLIPPY_BASE_VERDICT, scripts/ci/clippy-base-seed.sh verdict) and neither lints nor
@@ -974,6 +982,44 @@ def changed_lines(repo: Path, base: str) -> dict[str, set[int]]:
     return lines
 
 
+# The lints a change makes by deleting the last use of something: the item (or its import) is then unused on a line
+# the change never touched (module docstring, "A lint the change orphans").
+ORPHAN_LINTS = frozenset({"unused_imports", "dead_code"})
+BACKTICKED = re.compile(r"`([^`]+)`")
+IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def lint_names(message: str) -> set[str]:
+    """The item names a rustc unused/dead lint message quotes: `a::b::c` gives c; `{x, y}` gives x and y."""
+    names = set()
+    for quoted in BACKTICKED.findall(message):
+        names.update(name for name in IDENTIFIER.findall(quoted.rsplit("::", 1)[-1] if "{" not in quoted else quoted)
+                     if name not in {"self", "super", "crate"})
+    return names
+
+
+def orphan_names(repo: Path, base: str) -> set[str]:
+    """Identifiers BASE..HEAD deletes from cmux-tui Rust more often than it adds them back."""
+    diff = fmt_changed.git(repo, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", base, "HEAD", "--",
+                           f"{ROOT}/*.rs")
+    removed: dict[str, int] = defaultdict(int)
+    added: dict[str, int] = defaultdict(int)
+    for line in diff.splitlines():
+        if line.startswith(("---", "+++")):
+            continue
+        if line.startswith("-"):
+            for name in IDENTIFIER.findall(line[1:]):
+                removed[name] += 1
+        elif line.startswith("+"):
+            for name in IDENTIFIER.findall(line[1:]):
+                added[name] += 1
+    return {name for name, count in removed.items() if count > added.get(name, 0)}
+
+
+def orphaned(lint: dict, orphans: set[str]) -> bool:
+    return lint["code"] in ORPHAN_LINTS and bool(lint_names(lint["message"]) & orphans)
+
+
 def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
     """Fail-level report of LINTS on lines the change adds or edits; return how many.
 
@@ -991,15 +1037,28 @@ def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> 
     except subprocess.CalledProcessError:
         print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
         return 0
-    own = [lint for lint in lints if not lint["file"].startswith("/") and lint["line"] in touched.get(lint["file"], ())]
-    for lint in own[:MAX_ANNOTATIONS]:
+    try:
+        orphans = orphan_names(repo, base) if any(lint["code"] in ORPHAN_LINTS for lint in lints) else set()
+    except subprocess.CalledProcessError:
+        orphans = set()
+    own, why = [], []
+    for lint in lints:
+        if lint["file"].startswith("/"):
+            continue
+        if lint["line"] in touched.get(lint["file"], ()):
+            own.append(lint)
+            why.append("a line this change adds")
+        elif orphaned(lint, orphans):
+            own.append(lint)
+            why.append("this change deletes its last use")
+    for lint, reason in list(zip(own, why))[:MAX_ANNOTATIONS]:
         print(f"::error file={escape_property(f'{ROOT}/' + lint['file'])},line={lint['line']},col={lint['column']},"
-              f"title={escape_property('clippy ' + lint['code'] + ' (a line this change adds)')}::"
+              f"title={escape_property('clippy ' + lint['code'] + ' (' + reason + ')')}::"
               f"{escape_data(lint['message'])}")
     if own:
-        print(f"::error title=cmux-tui clippy::{len(own)} lint(s) on lines this change adds or edits in {scope}; "
-              f"fix them (`cargo clippy --fix --all-targets -p <crate>` in cmux-tui fixes most). Lints on lines it "
-              f"does not touch are the base's and stay warnings")
+        print(f"::error title=cmux-tui clippy::{len(own)} lint(s) on lines this change adds or edits, or left unused "
+              f"by uses it deletes, in {scope}; fix them (`cargo clippy --fix --all-targets -p <crate>` in cmux-tui "
+              f"fixes most). Other lints on lines it does not touch are the base's and stay warnings")
     else:
         print(f"cmux-tui-clippy-changed: no lint on a line this change adds or edits ({len(lints)} elsewhere, warnings)")
     return len(own)
