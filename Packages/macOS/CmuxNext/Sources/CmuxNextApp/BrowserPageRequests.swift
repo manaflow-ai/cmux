@@ -211,7 +211,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
                                                          entries: services.registry.browserPageAfterEngineMenu,
                                                          implied: .browserFocused)
             let extra = BrowserProfileLinkMenu.items(for: request.target.linkURL, target: ActionTargetRef(kind: .pane, id: pane.id), machineID: services.daemon(for: pane).machineID,
-                                                     services: services) + host.items + PageShareMenu.items(for: page.state.url)
+                                                     services: services) + host.items + BrowserPageShareMenu.items(for: page.state.url, in: page.contentView, clickLocation: request.location, chrome: services.cache.existingBrowser(key)?.chrome)
             host.removeAllItems()
             // The engine's menu holds the page rows: Customize Menu… ends it as it ends every whole menu.
             // The engine's menu puts a separator before the extra rows; one more only after rows of ours.

@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxNextDesign
+public import CmuxNextDesign
 public import CmuxNextFiles
 import Quartz
 import UniformTypeIdentifiers
@@ -50,6 +50,9 @@ public final class FileActionsMenu {
     private let apps: any FileAppsProviding
     private let actions: Actions
     private let quickLook = QuickLookSource()
+    private var activeSharePicker: NSSharingServicePicker?
+    /// Seam for tests to inspect the resolved anchor without presenting the system popover.
+    public var presentSharePicker: (@MainActor (URL, SharingPickerAnchor) -> Void)?
 
     /// A menu builder.
     ///
@@ -70,6 +73,7 @@ public final class FileActionsMenu {
     ///   - resolve: the file on disk, fetched when a row runs; nil does nothing.
     /// - Returns: the rows, with separators, to append to a context menu.
     public func items(forFileNamed name: String, isDirectory: Bool = false, includeOpen: Bool = true,
+                      anchorView: NSView? = nil,
                       resolve: @escaping @MainActor @Sendable () async -> URL?) -> [NSMenuItem] {
         var rows: [NSMenuItem] = []
         let open = actions.openInCmux, reveal = actions.revealInFiles
@@ -83,7 +87,7 @@ public final class FileActionsMenu {
         rows.append(menuRow(FilesStrings.showInFinder, "macwindow") { Self.run(resolve) { NSWorkspace.shared.revealInBackground([$0]) } })
         rows.append(menuRow(FileActionStrings.revealInFiles, "folder") { Self.run(resolve, reveal) })
         rows.append(menuRow(FilesStrings.copyPath, "link") { Self.run(resolve) { FilePasteboard.writePaths([$0], to: .general) } })
-        rows.append(shareItem(resolve: resolve))
+        rows.append(shareItem(anchorView: anchorView, resolve: resolve))
         return rows
     }
 
@@ -103,9 +107,14 @@ public final class FileActionsMenu {
         return menuRow(FileActionStrings.openAsText, "chevron.left.forwardslash.chevron.right") { Self.run(resolve, open) }
     }
 
-    /// Share…: the system share picker for the file, at the pointer.
-    public func shareItem(resolve: @escaping @MainActor @Sendable () async -> URL?) -> NSMenuItem {
-        menuRow(FileActionStrings.share, "square.and.arrow.up") { Self.run(resolve) { Self.share($0) } }
+    /// Share…: the system share picker for the file, anchored to `anchorView` (when given)
+    /// and the pointer position captured at click time before `resolve` runs.
+    public func shareItem(anchorView: NSView? = nil,
+                          resolve: @escaping @MainActor @Sendable () async -> URL?) -> NSMenuItem {
+        menuRow(FileActionStrings.share, "square.and.arrow.up") { [weak self, weak anchorView] in
+            let captured = Self.captureShareAnchor(anchorView: anchorView)
+            Self.run(resolve) { self?.share($0, captured: captured) }
+        }
     }
 
     /// Open With ▸: every app the system reports for the type, the default first, then Other….
@@ -175,12 +184,43 @@ public final class FileActionsMenu {
         panel.makeKeyAndOrderFront(nil)
     }
 
-    /// Share…: the system share picker at the pointer, in the key window.
-    private static func share(_ file: URL) {
-        guard let view = NSApp.keyWindow?.contentView, let window = view.window else { return }
-        let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        NSSharingServicePicker(items: [file]).show(relativeTo: NSRect(origin: point, size: NSSize(width: 1, height: 1)),
-                                                   of: view, preferredEdge: .minY)
+    private struct CapturedShareAnchor {
+        weak var anchorView: NSView?
+        weak var window: NSWindow?
+        let screenPoint: NSPoint
+    }
+
+    private static func captureShareAnchor(anchorView: NSView?) -> CapturedShareAnchor {
+        CapturedShareAnchor(anchorView: anchorView,
+                            window: anchorView?.window ?? NSApp.keyWindow ?? NSApp.mainWindow,
+                            screenPoint: NSEvent.mouseLocation)
+    }
+
+    /// Resolves the share-picker anchor for a file context menu click, keeping the popover
+    /// clamped inside `anchorView` (when attached in a split pane) or the captured window's
+    /// content view.
+    public static func shareAnchor(anchorView: NSView?, window: NSWindow?,
+                                   screenPoint: NSPoint) -> SharingPickerAnchor? {
+        if let anchorView, let anchor = SharingPickerAnchor.forScreenPoint(screenPoint, in: anchorView) {
+            return anchor
+        }
+        if let contentView = (window ?? NSApp.keyWindow ?? NSApp.mainWindow)?.contentView {
+            return SharingPickerAnchor.forScreenPoint(screenPoint, in: contentView)
+        }
+        return nil
+    }
+
+    /// Share…: the system share picker anchored to the clicked pane and pointer location.
+    private func share(_ file: URL, captured: CapturedShareAnchor) {
+        guard let anchor = Self.shareAnchor(anchorView: captured.anchorView, window: captured.window,
+                                            screenPoint: captured.screenPoint) else { return }
+        if let presentSharePicker {
+            presentSharePicker(file, anchor)
+        } else {
+            let picker = NSSharingServicePicker(items: [file])
+            activeSharePicker = picker
+            anchor.show(picker: picker)
+        }
     }
 }
 
