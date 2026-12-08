@@ -140,9 +140,9 @@ function toggleWith(via: BookmarkTransport, sessionId: string, seq: number, on: 
 
 /// The seq of a prompt row (`user-<seq>`), or undefined for a row acpmux has not logged yet.
 export function promptSeq(rowId: string): number | undefined {
-  const match = /^user-(\d+)$/.exec(rowId);
+  const match = /^user-(-?\d+)$/.exec(rowId);
   const seq = match ? Number(match[1]) : NaN;
-  return Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
+  return Number.isSafeInteger(seq) && seq !== 0 ? seq : undefined;
 }
 
 /// The seq a row's pin is kept under: a prompt's (`user-<seq>`) or an answer's, its turn's

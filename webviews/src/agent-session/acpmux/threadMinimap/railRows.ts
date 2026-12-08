@@ -182,7 +182,9 @@ function turnSeq(turn: MinimapTurn): number | undefined {
 }
 
 function headPrefix64(heads: PromptHeads, index: number): string {
-  return PromptHeads.text(heads, index).trim().slice(0, 64);
+  return formatIndexedPrompt(PromptHeads.text(heads, index), PromptHeads.others(heads, index))
+    .prompt.trim()
+    .slice(0, 64);
 }
 
 function turnPrefix64(turn: MinimapTurn): string {
