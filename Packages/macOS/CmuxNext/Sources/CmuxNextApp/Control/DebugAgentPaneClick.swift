@@ -156,7 +156,7 @@ enum DebugAgentPaneClick {
     /// fires (untrusted, and no CSS `:hover`). WebKit takes no mouse moves in a window that is not
     /// key, and a capture slot's never is: recordings of the page's tooltips and hints there. `modifiers` (`option`, `command`, `control`, `shift`) ride on the events, so a capture can hold Option. `selector` or `text` in place of `x`,`y`: that element's center.
     static func hover(_ params: [String: JSONValue], pane: String, view: AgentPaneView) async -> JSONValue {
-        let found = params["x"] == nil && (params["selector"] ?? params["text"]) != nil ? await locate(params, view: view) : [:]
+        let found: [String: Any] = await (params["x"] == nil && (params["selector"] ?? params["text"]) != nil ? locate(params, view: view) : [:])
         let (x, y) = (params["x"]?.doubleValue ?? found["x"] as? Double, params["y"]?.doubleValue ?? found["y"] as? Double)
         guard let window = view.window, let x, let y else {
             return .object(["pane": .string(pane), "error": .string(found["error"] as? String ?? "pass x and y, or selector or text; the pane must be in a window")])
