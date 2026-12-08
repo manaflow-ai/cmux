@@ -54,8 +54,8 @@ class MotionFramesDispatchTest(unittest.TestCase):
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", FAKE_DIR=str(tmp),
                        GITHUB_STEP_SUMMARY=str(summary), GITHUB_REPOSITORY="manaflow-ai/cmux",
                        GITHUB_SERVER_URL="https://github.com", BRANCH="lane/x",
-                       MOTION_FRAMES_RESET_WAIT_S=bound)
-            proc = subprocess.run(["bash", "-e", "-c", STEP["run"]], env=env, capture_output=True, text=True)
+                       MOTION_FRAMES_RESET_WAIT_S=bound)  # short knob: 900 (the workflow's) or a case's bound on a fake gh's quota reset; no real call
+            proc = subprocess.run(["bash", "-e", "-c", STEP["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             slept = (tmp / "slept").read_text().split() if (tmp / "slept").exists() else []
             count = int((tmp / "count").read_text())
             return proc, summary.read_text(), slept, count
