@@ -366,7 +366,7 @@
 
 
 .row-main {
-  gap: var(--ds-space-5);
+  column-gap: var(--ds-space-5);
 }
 
 .row-title {
