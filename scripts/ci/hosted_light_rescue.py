@@ -937,6 +937,11 @@ BACKLOG_STALL = dt.timedelta(minutes=30)
 # (oldest 36 min) and 41 on cmux-gcp-secret-jit-x64 while the GCP scaler was full; a one-job VM boots in 1-2 min, so
 # 10 min is several boots past a normal wait, and the pass runs every 10 minutes.
 OWNED_LINUX_STALL = dt.timedelta(minutes=10)
+# Namespace runs every shape under one account-wide concurrent vCPU cap (.github/runner-vocabulary.json carriers.namespace;
+# about 180 observed). A spill that would take the busy Namespace runners past it is not made: the job stays on its owned
+# label, never a speculative or duplicate run. Leo, 2026-12-08: "just use it responsibly ofc".
+NAMESPACE_VCPU_CAP = 180
+NAMESPACE_CORES = re.compile(r"nscloud-[a-z0-9.-]+-(\d+)x\d+")
 BACKLOG_WINDOW = dt.timedelta(hours=24)
 BACKLOG_EVENTS = ("pull_request", "pull_request_target")
 BACKLOG_ACTIONS = 20
@@ -1094,6 +1099,28 @@ def backlog_rerun_moves(stuck: Sequence[Mapping[str, Any]], workflow: str | None
         if (label in MOVED_JIT_LABELS or owned_linux_spill.one_job(label)) and not (spills is not None and spills(job)):
             return label
     return ""
+
+
+def namespace_busy_vcpus(client: Any, pages: int = 5) -> int | None:
+    """The vCPUs of the busy Namespace runners registered to the repository (each names its shape in its labels), None
+    when the list could not be read."""
+    busy = 0
+    try:
+        for page in range(1, pages + 1):
+            body = client.request("GET", f"/actions/runners?per_page=100&page={page}")
+            runners = (body or {}).get("runners") or []
+            for runner in runners:
+                if not runner.get("busy"):
+                    continue
+                cores = [int(match.group(1)) for label in runner.get("labels") or ()
+                         for match in [NAMESPACE_CORES.fullmatch(str(label.get("name") if isinstance(label, Mapping)
+                                                                     else label))] if match]
+                busy += max(cores, default=0)
+            if len(runners) < 100:
+                break
+    except Exception:  # noqa: BLE001 - an unread list never blocks a spill
+        return None
+    return busy
 
 
 def owned_linux_stalled(job: Mapping[str, Any], now: dt.datetime) -> bool:
@@ -1254,6 +1281,19 @@ class RerunRoutes:
             found = [runs_on for pattern, runs_on in routes if pattern.fullmatch(name)]
             return bool(found) and all(owned_linux_spill.spills_on_rerun(runs_on, labels[0]) for runs_on in found)
         return spills
+
+    def spill_cores_for_run(self, run: Mapping[str, Any]) -> Callable[[Mapping[str, Any]], int]:
+        """The vCPUs a job's re-run asks Namespace for: the largest Namespace shape its matching `runs-on` names."""
+        bases = {str((pr.get("base") or {}).get("ref") or "") for pr in run.get("pull_requests") or ()
+                 if isinstance(pr, Mapping)}
+        workflow = workflow_file(run)
+        routes = self.routes(next(iter(bases)), workflow) if len(bases) == 1 and workflow is not None else []
+
+        def cores(job: Mapping[str, Any]) -> int:
+            name = str(job.get("name") or "")
+            return max((int(match.group(1)) for pattern, runs_on in routes or () if pattern.fullmatch(name)
+                        for match in NAMESPACE_CORES.finditer(runs_on)), default=0)
+        return cores
 
 
 def backlog_stalled(job: Mapping[str, Any], now: dt.datetime,
@@ -1709,6 +1749,7 @@ def backlog_scan(client: Any, journal: dict[int, Journalled] | None, *, now: dt.
     counts["candidates"] = len(order)
     in_progress_reads = 0
     held = False
+    namespace: dict[str, Any] = {"busy": None, "read": False, "sent": 0, "cap": NAMESPACE_VCPU_CAP}
     for run in order:
         if counts["cancelled"] >= actions:
             break
@@ -1757,6 +1798,19 @@ def backlog_scan(client: Any, journal: dict[int, Journalled] | None, *, now: dt.
             counts["stays"] += 1
             lines.append(f"{where}: {detail}; at its head, and its re-run would queue on {stays} again; left alone")
             continue
+        if head == "current" and spills is not None and routes is not None:
+            cost = routes.spill_cores_for_run(run)
+            need = sum(cost(job) for job in stuck if spills(job))
+            if need:
+                if namespace["busy"] is None and not namespace["read"]:
+                    namespace["busy"], namespace["read"] = namespace_busy_vcpus(client), True
+                busy = (namespace["busy"] or 0) + namespace["sent"]
+                if namespace["busy"] is not None and busy + need > namespace["cap"]:
+                    counts["stays"] += 1
+                    lines.append(f"{where}: {detail}; Namespace has {busy} of {namespace['cap']} vCPU busy and this "
+                                 f"needs {need}; left on its owned label")
+                    continue
+                namespace["sent"] += need
         if head == "current" and (journal is None or hold or len(journal) >= BACKLOG_PENDING_MAX):
             # A cancel the next pass could not re-run would leave its pull request with no checks: leave it queued.
             if not held:

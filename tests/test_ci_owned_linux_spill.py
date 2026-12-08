@@ -24,11 +24,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts" / "ci"), str(ROOT / "tests")]
 import hosted_light_rescue as rescue  # noqa: E402
 import owned_linux_spill as spill  # noqa: E402
+import runner_vocabulary as vocabulary  # noqa: E402
 import test_ci_secret_jobs_secret_jit as secret_jit  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 FORK = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 NOW = dt.datetime(2026, 12, 8, 3, 30, tzinfo=dt.timezone.utc)
+SHAPE = "nscloud-ubuntu-24.04-amd64-4x16"  # a fixture; workflows take spill_for() their job
 
 
 def iso(moment: dt.datetime) -> str:
@@ -64,23 +66,29 @@ class LabelClass(unittest.TestCase):
     def test_the_spill_is_a_namespace_label_no_owned_runner_registers(self) -> None:
         # cmuxterm-hq runner_pool.py POOL_LABELS registers every blacksmith-*vcpu-ubuntu-2404 label on reused VMs;
         # no owned runner registers an nscloud-* label, so a secret job's re-run there gets a fresh VM.
-        self.assertRegex(spill.SPILL, spill.NAMESPACE_LABEL)
-        self.assertNotIn("blacksmith", spill.SPILL)
+        vocab = vocabulary.load()
+        for size in vocabulary.sizes(vocab):
+            classes = {"jobs": {".github/workflows/x.yml|j": {"class": size["key"]}}}
+            label = spill.spill_for("x.yml", "j", vocab=vocab, classes=classes)
+            if label is None:
+                continue  # no Namespace shape holds the class: the job keeps its owned label
+            self.assertRegex(label, spill.NAMESPACE_LABEL)
+            self.assertNotIn("blacksmith", label)
 
 
 class Rung(unittest.TestCase):
     def test_a_tail_label_is_written_bare_so_it_still_leads_with_its_jit_label(self) -> None:
         before = FORK + "'cmux-gcp-secret-jit-x64' }}"
-        after = spill.rewrite_runs_on(before)
+        after = spill.rewrite_runs_on(before, SHAPE)
         self.assertEqual(after, FORK + "github.run_attempt == 1 && 'cmux-gcp-secret-jit-x64' || "
                                        "'nscloud-ubuntu-24.04-amd64-4x16' }}")
         self.assertTrue(secret_jit.leads_with_jit(after))
         self.assertTrue(spill.spills_on_rerun(after, "cmux-gcp-secret-jit-x64"))
-        self.assertEqual(spill.rewrite_runs_on(after), after, "the rewrite is idempotent")
+        self.assertEqual(spill.rewrite_runs_on(after, SHAPE), after, "the rewrite is idempotent")
 
     def test_an_inner_label_is_parenthesized(self) -> None:
         before = FORK + "github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || 'cmux-linux' }}"
-        after = spill.rewrite_runs_on(before)
+        after = spill.rewrite_runs_on(before, SHAPE)
         self.assertIn("&& (github.run_attempt == 1 && cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-4x16') ||".replace("&& cmux", "&& 'cmux"),
                       after)
         self.assertTrue(spill.spills_on_rerun(after, "cmux-need-gate"))
@@ -90,7 +98,7 @@ class Rung(unittest.TestCase):
                       "github.run_attempt == 1 && 'cmux-gcp-gate-jit-x64' || 'nscloud-ubuntu-24.04-amd64-4x16' }}"
         self.assertFalse(spill.spills_on_rerun(half, "cmux-gcp-gate-jit-x64"))
         self.assertEqual(spill.unguarded(half), ["cmux-gcp-gate-jit-x64"])
-        self.assertTrue(spill.spills_on_rerun(spill.rewrite_runs_on(half), "cmux-gcp-gate-jit-x64"))
+        self.assertTrue(spill.spills_on_rerun(spill.rewrite_runs_on(half, SHAPE), "cmux-gcp-gate-jit-x64"))
 
     def test_a_blacksmith_spill_is_not_a_spill(self) -> None:
         runs_on = FORK + "github.run_attempt == 1 && 'cmux-need-gate' || 'blacksmith-4vcpu-ubuntu-2404' }}"
@@ -147,7 +155,7 @@ class Detector(unittest.TestCase):
         offenders = [f"{name} {job_id}: {spill.unguarded(runs_on)}" for name, job_id, runs_on in runs_on_lines()
                      if spill.unguarded(runs_on) and (name, job_id) not in release and name not in EXCEPTIONS]
         self.assertEqual(offenders, [], "write each one-job owned Linux label as owned_linux_spill.rung(LABEL) "
-                                        "(python3 -c 'import owned_linux_spill as s; print(s.rewrite_runs_on(...))')")
+                                        "(python3 -c 'import owned_linux_spill as s; print(s.rewrite_runs_on(RUNS_ON, SPILL))'), then python3 scripts/ci/owned_linux_spill.py --write")
 
     def test_the_exceptions_are_still_needed(self) -> None:
         unguarded = {name for name, _, runs_on in runs_on_lines() if spill.unguarded(runs_on)}
@@ -164,31 +172,21 @@ SIZE_CLASSES = ROOT / ".github" / "job-size-classes.json"
 
 
 class SizeClass(unittest.TestCase):
-    def test_the_spill_is_the_namespace_shape_of_the_class(self) -> None:
-        self.assertEqual(spill.spill_for("s"), "nscloud-ubuntu-24.04-amd64-2x4")
-        self.assertEqual(spill.spill_for("m"), spill.SPILL)
-        self.assertEqual(spill.spill_for(None), spill.SPILL)
-        self.assertEqual(spill.spill_for("xl"), spill.SPILL)
-        for label in spill.NAMESPACE_SHAPE.values():
-            self.assertRegex(label, spill.NAMESPACE_LABEL)
+    """Leo, 2026-12-08: "but namespace has many more sizes/configuraitons"; "just use it responsibly ofc"."""
+
+    def test_the_spill_is_the_smallest_namespace_shape_of_the_class(self) -> None:
+        vocab = vocabulary.load()
+        for size in vocabulary.sizes(vocab):
+            classes = {"jobs": {".github/workflows/x.yml|j": {"class": size["key"]}}}
+            label = spill.spill_for("x.yml", "j", vocab=vocab, classes=classes)
+            self.assertEqual(label, vocabulary.shape_for(vocab, "namespace", size["key"], {"cmux-secret"}))
+        self.assertEqual(spill.spill_for("x.yml", "j", vocab=vocab, classes={"jobs": {}}),
+                         vocabulary.shape_for(vocab, "namespace", spill.LABEL_SIZE))
 
     def test_each_rung_spills_to_its_jobs_measured_class(self) -> None:
-        if not SIZE_CLASSES.exists():
-            self.skipTest("job-size-classes.json lands with cmux#77053")
-        import json
-        measured = json.loads(SIZE_CLASSES.read_text())["jobs"]
-        wrong = []
-        for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            for job_id, body in ((yaml.safe_load(path.read_text()) or {}).get("jobs") or {}).items():
-                runs_on = str(body.get("runs-on", ""))
-                shapes = set(re.findall(r"run_attempt == 1 && '(?:" + spill.ONE_JOB_LABEL.pattern + r")' \|\| '("
-                                        + spill.NAMESPACE_LABEL.pattern + r")'", runs_on))
-                row = (measured.get(f".github/workflows/{path.name}|{body.get('name', job_id)}")
-                       or measured.get(f".github/workflows/{path.name}|{job_id}"))
-                want = spill.spill_for(row and row.get("class"))
-                if shapes and shapes != {want}:
-                    wrong.append(f"{path.name} {job_id}: {sorted(shapes)} != {want}")
-        self.assertEqual(wrong, [])
+        stale = [path.name for path in sorted(WORKFLOWS.glob("*.y*ml"))
+                 if spill.respill(path.read_text(encoding="utf-8"), path.name) != path.read_text(encoding="utf-8")]
+        self.assertEqual(stale, [], "run python3 scripts/ci/owned_linux_spill.py --write")
 
 
 class BacklogPass(unittest.TestCase):
@@ -243,6 +241,27 @@ class BacklogPass(unittest.TestCase):
         stuck = [job("hop", "cmux-gcp-pr-control-jit-x64", 40)]
         self.assertEqual(rescue.backlog_rerun_moves(stuck, "cmux-next.yml"), "")
         self.assertEqual(rescue.backlog_rerun_moves(stuck, "other.yml"), "cmux-gcp-pr-control-jit-x64")
+
+    def test_namespace_busy_vcpus_count_each_busy_runners_shape(self) -> None:
+        class Client:
+            def request(self, method, path):
+                return {"runners": [
+                    {"busy": True, "labels": [{"name": "self-hosted"}, {"name": "nscloud-ubuntu-24.04-amd64-16x32"}]},
+                    {"busy": True, "labels": [{"name": "nscloud-ubuntu-24.04-amd64-2x4"}]},
+                    {"busy": False, "labels": [{"name": "nscloud-ubuntu-24.04-amd64-32x64"}]},
+                    {"busy": True, "labels": [{"name": "cmux-need-gate"}]}]}
+
+        class Broken:
+            def request(self, method, path):
+                raise RuntimeError("down")
+        self.assertEqual(rescue.namespace_busy_vcpus(Client()), 18)
+        self.assertIsNone(rescue.namespace_busy_vcpus(Broken()))
+        self.assertEqual(rescue.NAMESPACE_VCPU_CAP, 180)
+
+    def test_a_spill_asks_namespace_for_its_shapes_cores(self) -> None:
+        cost = self.routes.spill_cores_for_run(self.run_of(NOW - dt.timedelta(minutes=20)))
+        self.assertEqual(cost(job("gate", "cmux-gcp-gate-jit-x64", 15)), 4)
+        self.assertEqual(cost(job("old", "cmux-gcp-gate-jit-x64", 15)), 0)
 
     def test_last_change_reader_reads_once_per_file(self) -> None:
         calls = []

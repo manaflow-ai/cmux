@@ -13,12 +13,12 @@ re-run did not leave them, and the queue janitor's unclaimed-leg pass reads owne
 
 The fix has two halves, both keyed on the label class below, never on a list of today's names:
 - the route: a job on such a label names it on attempt 1 only, `github.run_attempt == 1 && 'LABEL' || 'SPILL'`, so a
-  re-run takes SPILL (rung(), rewrite(); tests/test_ci_owned_linux_spill.py is the detector: every such label in a
+  re-run takes SPILL, spill_for() the job's measured class (rung(), rewrite(); tests/test_ci_owned_linux_spill.py is the detector: every such label in a
   runs-on of main's workflows has the rung, release-secret jobs aside);
 - the move: hosted_light_rescue.py's backlog pass counts a job queued alone on such a label for STALL as stalled, and
   cancels and re-runs its run when spills_on_rerun() says the re-run leaves the label.
 
-SPILL is a Namespace label, not Blacksmith. Both are ephemeral sponsors (runner_pools.EPHEMERAL), but cmuxterm-hq's
+SPILL is a Namespace shape, not Blacksmith. Both are ephemeral sponsors (runner_pools.EPHEMERAL), but cmuxterm-hq's
 persistent pool runners also register every `blacksmith-*vcpu-ubuntu-2404` label (runner_pool.py POOL_LABELS), so a
 job asking for a Blacksmith label can land on a reused VM, which tests/test_ci_secret_jobs_secret_jit.py forbids for a
 secret-bearing job. No owned runner registers an `nscloud-*` label: each is a fresh Namespace VM for one job. So the
@@ -33,23 +33,40 @@ from collections.abc import Iterable
 
 # One-job owned Linux labels: GCP JIT VMs (`cmux-gcp-<role>-jit-x64`) and the provider-agnostic `cmux-need-<role>`
 # words (cmux#76467), each a fresh 4 vCPU VM for one job. A label with a size or machine word asks for more than
-# that (highmem, build, l, xl, quiet: a whole quiet host) and is not in the class: SPILL is 4 vCPU.
+# that (highmem, build, l, xl, quiet: a whole quiet host) and is not in the class.
 ONE_JOB_LABEL = re.compile(r"cmux-gcp-[a-z0-9-]+-jit-x64|cmux-need-[a-z0-9-]+")
 SIZED_WORD = re.compile(r"-(?:highmem|build|l|xl|quiet)(?=-|$)")
-# 4 vCPU and 16 GB, Blacksmith's 4 vCPU shape (runner_pools.NAMESPACE_LINUX; CI_CLOUD_LABEL_HEALTH probes it).
-SPILL = "nscloud-ubuntu-24.04-amd64-4x16"
 NAMESPACE_LABEL = re.compile(r"nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+")
-# A job's spill is the smallest Namespace shape holding its measured size class: runner_vocabulary.shape_for(vocab,
-# "namespace", CLASS) over .github/runner-vocabulary.json (cmux#77053, cmux-ci#532). The one-job class is 4 vCPU, so
-# only s and m occur; an unmeasured job takes m, the label's own size. Namespace is the secret route's first carrier
-# there ("secret": ["namespace", "blacksmith"]), and the only one a re-run takes here: Blacksmith labels can land on a
-# reused VM (above). tests/test_ci_owned_linux_spill.py holds each rung to the job's measured class.
-NAMESPACE_SHAPE = {"s": "nscloud-ubuntu-24.04-amd64-2x4", "m": SPILL}
+# The size the one-job labels themselves are: a fresh 4 vCPU, 16 GiB VM (the m class of
+# .github/runner-vocabulary.json). An unmeasured job spills at its label's size.
+LABEL_SIZE = "m"
 
 
-def spill_for(size_class: str | None) -> str:
-    """The Namespace shape a job of `size_class` spills to (m when unmeasured or larger than the one-job class)."""
-    return NAMESPACE_SHAPE.get(size_class or "m", SPILL)
+def measured_class(workflow: str, job_id: str, name: object = None, classes: dict | None = None) -> str | None:
+    """The job's measured size class in .github/job-size-classes.json (keyed `.github/workflows/FILE|NAME`)."""
+    import runner_vocabulary  # noqa: PLC0415  (scripts/ci; cmux#77053)
+    import json  # noqa: PLC0415
+    if classes is None:
+        classes = json.loads(runner_vocabulary.JOB_CLASSES.read_text(encoding="utf-8"))
+    jobs = classes.get("jobs") or {}
+    for key in (f".github/workflows/{workflow}|{name}" if name else None, f".github/workflows/{workflow}|{job_id}"):
+        row = jobs.get(key) if key else None
+        if isinstance(row, dict) and row.get("class"):
+            return str(row["class"])
+    return None
+
+
+def spill_for(workflow: str, job_id: str, name: object = None, *, vocab: dict | None = None,
+              classes: dict | None = None) -> str | None:
+    """The Namespace shape a job's re-run takes: the smallest shape holding its measured class
+    (runner_vocabulary.shape_for over .github/runner-vocabulary.json, cmux#77053), its label's size when unmeasured.
+    Never a hand-picked shape: Leo, 2026-12-08, "but namespace has many more sizes/configuraitons", and "just use it
+    responsibly ofc" (the smallest shape that fits, never upsized). None when no Namespace shape holds the class
+    (2xl): the job keeps its owned label."""
+    import runner_vocabulary  # noqa: PLC0415
+    vocab = vocab if vocab is not None else runner_vocabulary.load()
+    key = measured_class(workflow, job_id, name, classes) or LABEL_SIZE
+    return runner_vocabulary.shape_for(vocab, "namespace", key, {"cmux-secret"})
 
 
 def one_job(label: object) -> bool:
@@ -64,7 +81,7 @@ def one_job(label: object) -> bool:
 SWITCH = "!startsWith(vars.CI_OVERFLOW_LINUX, 'nscloud-')"  # accepted by _guarded() and unrung(), never written
 
 
-def rung(label: str, spill: str = SPILL) -> str:
+def rung(label: str, spill: str) -> str:
     """The attempt-1-only form of `label`: the owned label first, the sponsor on any re-run."""
     return f"github.run_attempt == 1 && '{label}' || '{spill}'"
 
@@ -103,7 +120,7 @@ def _tail(expression: str, start: int, end: int) -> bool:
         == expression.count(")", 0, start)
 
 
-def rewrite_runs_on(runs_on: str, labels: Iterable[str] | None = None, spill: str = SPILL) -> str:
+def rewrite_runs_on(runs_on: str, spill: str, labels: Iterable[str] | None = None) -> str:
     """`runs-on` with each unguarded one-job label (or each of `labels`) put behind rung(). A top-level tail operand
     is written bare (what test_ci_secret_jobs_secret_jit.leads_with_jit reads); anywhere else it is parenthesized."""
     wanted = set(labels) if labels is not None else set(unguarded(runs_on))
@@ -150,3 +167,37 @@ def keeps_owned(job: dict) -> bool:
     environment = job.get("environment")
     environment = str((environment.get("name") if isinstance(environment, dict) else environment) or "")
     return bool(KEEP_SECRET.search(json.dumps(job)) or KEEP_ENVIRONMENT.search(environment))
+
+
+def respill(text: str, workflow: str, *, vocab: dict | None = None, classes: dict | None = None) -> str:
+    """A workflow's text with each rung's spill set to spill_for() its job (`--write` below)."""
+    import yaml  # noqa: PLC0415
+    jobs = (yaml.safe_load(text) or {}).get("jobs") or {}
+    lines = text.split("\n")
+    current = None
+    for index, line in enumerate(lines):
+        header = re.match(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$", line)
+        if header:
+            current = header.group(1)
+            continue
+        if current in jobs and line.lstrip().startswith("runs-on:") and "github.run_attempt == 1 && '" in line:
+            want = spill_for(workflow, current, (jobs[current] or {}).get("name"), vocab=vocab, classes=classes)
+            if want is None:
+                continue
+            lines[index] = re.sub(r"(github\.run_attempt == 1 && (?:" + re.escape(SWITCH) + r" && )?'(?:"
+                                  + ONE_JOB_LABEL.pattern + r")' \|\| ')" + NAMESPACE_LABEL.pattern + "'",
+                                  lambda m: m.group(1) + want + "'", line)
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+    if sys.argv[1:] != ["--write"]:
+        sys.exit("usage: owned_linux_spill.py --write   (re-shape every rung to its job's measured class)")
+    for path in sorted((Path(__file__).resolve().parents[2] / ".github" / "workflows").glob("*.y*ml")):
+        text = path.read_text(encoding="utf-8")
+        new = respill(text, path.name)
+        if new != text:
+            path.write_text(new, encoding="utf-8")
+            print(f"re-shaped {path.name}")
