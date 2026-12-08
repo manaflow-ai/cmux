@@ -286,6 +286,8 @@ public final class SidebarModel {
     public var expanded = false
     /// Row badges draw each state apart (`sidebar.detailedStatusIcons`), not Working or Ready only.
     public var detailedStatus = false
+    /// A finished, unread chat shows the Ready dot (`sidebar.showReadyDot`, on by default).
+    public var showsReadyDot = true
     /// Rows show when they last changed (`sidebar.showTimestamps`, off by default).
     public var showsTimestamps = false
     /// Today's changes read as an age (`2h`), not a time (`sidebar.relativeTimestamps`, off by default).
@@ -800,6 +802,7 @@ public final class SidebarModel {
         workspaceRow = preferences.workspaceRow
         expanded = preferences.density == .expanded
         detailedStatus = preferences.detailedStatusIcons
+        showsReadyDot = preferences.showReadyDot
         (showsTimestamps, relativeTimestamps) = (preferences.showTimestamps, preferences.relativeTimestamps)
         settlesFinished = preferences.settleFinished
         (showsColors, colorIndicator) = (preferences.showColors, preferences.workspaceColorIndicator)
@@ -824,6 +827,7 @@ public final class SidebarModel {
         o.workspaceRow = workspaceRow
         o.expanded = expanded
         o.detailedStatus = detailedStatus
+        o.showsReadyDot = showsReadyDot
         o.showsTimestamps = showsTimestamps
         (o.showsColors, o.colorIndicator) = (showsColors, colorIndicator)
         o.flattensMachines = !groupsByComputer

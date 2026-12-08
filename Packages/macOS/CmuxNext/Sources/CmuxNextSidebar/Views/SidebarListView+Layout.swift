@@ -116,7 +116,10 @@ extension SidebarListViewComponents {
             // Lineage alone (an agent started a session) nests or hides rows; the keycaps and the chat history
             // stay `sidebar.sessionTree`'s.
             if DesignSettings.shared.sidebarSections.sessionTree {
-                o.keycaps = model.workspaceKeycaps(DesignSettings.shared.sidebarSections.navigation)
+                // `sidebar.showKeycaps` off (the claude-code-app recipe) draws the tree without them.
+                if DesignSettings.shared.sidebarSections.showKeycaps {
+                    o.keycaps = model.workspaceKeycaps(DesignSettings.shared.sidebarSections.navigation)
+                }
                 o.chatHistory = SidebarChatHistory.shared.state
             }
         }

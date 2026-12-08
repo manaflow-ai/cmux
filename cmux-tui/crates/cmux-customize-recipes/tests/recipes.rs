@@ -131,6 +131,15 @@ fn the_claude_code_look_tucks_the_transcript_to_the_composers_plus() {
 }
 
 #[test]
+fn the_claude_code_look_draws_no_keycaps_or_ready_dots_in_its_sidebar() {
+    // Claude's Code tab lists sessions with no Command-number keycaps and no blue unread dot (parity r30d).
+    let profile = find("claude-code-app").expect("no claude-code-app recipe").profile().unwrap();
+    let on = |key: &str| profile.settings.get(key).and_then(|v| v.as_bool());
+    assert_eq!(on("sidebar.showKeycaps"), Some(false), "the session tree keeps its keycaps");
+    assert_eq!(on("sidebar.showReadyDot"), Some(false), "finished chats keep the blue dot");
+}
+
+#[test]
 fn every_shortcut_a_recipe_binds_is_an_action_cmux_has() {
     for recipe in RECIPES {
         let profile = recipe.profile().unwrap();

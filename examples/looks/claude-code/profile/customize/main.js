@@ -1,5 +1,5 @@
-// Claude: the Claude app's home on every New Tab, Claude's usage left in the sidebar, and a
-// Claude Code status line in each chat's Session Info. One chat read per change
+// Claude: the Claude app's home on every New Tab and a Claude Code status line in each chat's
+// Session Info (the reference app draws no usage card in its sidebar). One chat read per change
 // (agent_chat.changed) and one usage read every five minutes; nothing polls.
 
 const [chats, setChats] = signal([])
@@ -110,7 +110,6 @@ function start() {
 }
 
 const pct = (n) => (n === null || n === undefined ? "–" : `${Math.round(n)}%`)
-const toneOf = (n) => (n === null ? cmux.theme.text.secondary : n < 15 ? cmux.theme.danger : n < 40 ? cmux.theme.warning : cmux.theme.accent)
 
 // ---- New Tab: Claude's home ---------------------------------------------------------------------
 
@@ -152,35 +151,6 @@ function renderHome() {
   ])
 }
 
-// ---- Sidebar: Claude's usage left ---------------------------------------------------------------
-
-function meter(label, value) {
-  return VStack({ spacing: 3 }, [
-    HStack({ spacing: 6 }, [Text(label).font("caption").color(cmux.theme.text.secondary), Spacer(), Text(() => pct(value())).monospaced().color(() => toneOf(value()))]),
-    ProgressView(() => (value() === null ? null : value() / 100))
-  ])
-}
-
-function renderUsage() {
-  follow()
-  return VStack({ spacing: 8 }, [
-    () => {
-      if (usageError() && !usage()) return EmptyState({ title: "No Claude usage here yet", message: usageError(), symbol: "context.usage" })
-      if (!usage()) return ProgressView()
-      return VStack({ spacing: 8 }, [
-        meter("Session left", () => usage().session),
-        meter("This week left", () => usage().weekly),
-        HStack({ spacing: 6 }, [
-          Badge(() => `${usage().usable}/${usage().accounts}`, cmux.theme.accent).help("Claude accounts that can take work now, of all you have"),
-          Text(() => ({ under: "under pace", onPace: "on pace", over: "over pace" })[usage().verdict] || "").font("caption").color(cmux.theme.text.secondary),
-          Spacer(),
-          Button("New chat", () => run("palette.newAgentChat", { harness: "claude" }))
-        ])
-      ])
-    }
-  ]).contextMenu([Button("Read usage now", () => loadUsage(true))])
-}
-
 // ---- Session Info: a Claude Code status line ----------------------------------------------------
 
 // Claude Code's status line, as cmux knows it: the folder, the branch, the harness, what the chat
@@ -212,4 +182,4 @@ function renderStatusLine(context) {
   ])
 }
 
-globalThis.__cmuxAppExports = { renderHome, renderUsage, renderStatusLine }
+globalThis.__cmuxAppExports = { renderHome, renderStatusLine }
