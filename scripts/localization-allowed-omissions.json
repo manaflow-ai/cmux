@@ -14079,5 +14079,16 @@
         ]
       }
     }
+  },
+  "keybindings.category.browser": {
+    "source": "Browser & Terminal",
+    "identityLocales": {
+      "de": {
+        "reason": "Browser and Terminal are the standard German words, as in macOS's own Terminal app.",
+        "values": [
+          "Browser & Terminal"
+        ]
+      }
+    }
   }
 }

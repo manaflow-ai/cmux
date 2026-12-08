@@ -7767,28 +7767,88 @@
             }
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一致するショートカット %lld 件を表示中"
+        "ar": {
+          "variations": {
+            "plural": {
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "عدد الاختصارات المطابقة: %lld"
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "عدد الاختصارات المطابقة: %lld"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "عدد الاختصارات المطابقة: %lld"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "عدد الاختصارات المطابقة: %lld"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "عدد الاختصارات المطابقة: %lld"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "عدد الاختصارات المطابقة: %lld"
+                }
+              }
+            }
           }
         },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示 %lld 个匹配的快捷键"
+        "bs": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Prikazano prečica koje odgovaraju: %lld"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Prikazano prečica koje odgovaraju: %lld"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Prikazano prečica koje odgovaraju: %lld"
+                }
+              }
+            }
           }
         },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "顯示 %lld 個符合的快速鍵"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "일치하는 단축키 %lld개 표시 중"
+        "da": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Viser %lld matchende genvej"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Viser %lld matchende genveje"
+                }
+              }
+            }
           }
         },
         "de": {
@@ -7804,30 +7864,6 @@
                 "stringUnit": {
                   "state": "translated",
                   "value": "%lld passende Kurzbefehle"
-                }
-              }
-            }
-          }
-        },
-        "fr": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld raccourci correspondant"
-                }
-              },
-              "many": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld raccourcis correspondants"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld raccourcis correspondants"
                 }
               }
             }
@@ -7857,6 +7893,30 @@
             }
           }
         },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld raccourci correspondant"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld raccourcis correspondants"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld raccourcis correspondants"
+                }
+              }
+            }
+          }
+        },
         "it": {
           "variations": {
             "plural": {
@@ -7876,6 +7936,108 @@
                 "stringUnit": {
                   "state": "translated",
                   "value": "%lld abbreviazioni corrispondenti"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "一致するショートカット %lld 件を表示中"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "一致するショートカット %lld 件を表示中"
+                }
+              }
+            }
+          }
+        },
+        "km": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "កំពុងបង្ហាញផ្លូវកាត់ត្រូវគ្នា %lld"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "កំពុងបង្ហាញផ្លូវកាត់ត្រូវគ្នា %lld"
+                }
+              }
+            }
+          }
+        },
+        "ko": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "일치하는 단축키 %lld개 표시 중"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "일치하는 단축키 %lld개 표시 중"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Viser %lld samsvarende snarvei"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Viser %lld samsvarende snarveier"
+                }
+              }
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Pasujące skróty: %lld"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Pasujące skróty: %lld"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Pasujące skróty: %lld"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Pasujące skróty: %lld"
                 }
               }
             }
@@ -7906,93 +8068,153 @@
           }
         },
         "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Найдено сочетаний клавиш: %lld"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Знайдено скорочень: %lld"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pasujące skróty: %lld"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld eşleşen kısayol gösteriliyor"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "عدد الاختصارات المطابقة: %lld"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đang hiện %lld phím tắt khớp"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Найдено сочетаний клавиш: %lld"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Найдено сочетаний клавиш: %lld"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Найдено сочетаний клавиш: %lld"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Найдено сочетаний клавиш: %lld"
+                }
+              }
+            }
           }
         },
         "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "แสดงคีย์ลัดที่ตรงกัน %lld รายการ"
-          }
-        },
-        "nb": {
           "variations": {
             "plural": {
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Viser %lld samsvarende snarvei"
+                  "value": "แสดงคีย์ลัดที่ตรงกัน %lld รายการ"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Viser %lld samsvarende snarveier"
+                  "value": "แสดงคีย์ลัดที่ตรงกัน %lld รายการ"
                 }
               }
             }
           }
         },
-        "da": {
+        "tr": {
           "variations": {
             "plural": {
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Viser %lld matchende genvej"
+                  "value": "%lld eşleşen kısayol gösteriliyor"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Viser %lld matchende genveje"
+                  "value": "%lld eşleşen kısayol gösteriliyor"
                 }
               }
             }
           }
         },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prikazano prečica koje odgovaraju: %lld"
+        "uk": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Знайдено скорочень: %lld"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Знайдено скорочень: %lld"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Знайдено скорочень: %lld"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Знайдено скорочень: %lld"
+                }
+              }
+            }
           }
         },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "កំពុងបង្ហាញផ្លូវកាត់ត្រូវគ្នា %lld"
+        "vi": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Đang hiện %lld phím tắt khớp"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Đang hiện %lld phím tắt khớp"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "显示 %lld 个匹配的快捷键"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "显示 %lld 个匹配的快捷键"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "顯示 %lld 個符合的快速鍵"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "顯示 %lld 個符合的快速鍵"
+                }
+              }
+            }
           }
         }
       }
