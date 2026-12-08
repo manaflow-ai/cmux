@@ -11,6 +11,7 @@ import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useStore } from "../context";
+import { CodeLine, CopyButton } from "./CodeLine";
 import { EmptyCallout } from "./EmptyCallout";
 import { GroupHeader } from "./GroupHeader";
 import type {
@@ -62,41 +63,6 @@ function ScopeChips({ scopes }: { scopes: readonly TokenScope[] }) {
         </span>
       ))}
     </span>
-  );
-}
-
-/** Copy with a moment of "Copied" on the button. */
-function CopyButton({ text, what, solid = false }: { text: string; what: string; solid?: boolean }) {
-  const store = useStore();
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <Button
-      type="button"
-      variant={solid ? "solid" : "subtle"}
-      className="button"
-      data-tokens-copy={what}
-      onClick={() => {
-        void store.copy(text).then(() => setCopied(true));
-      }}
-    >
-      {copied ? t("settingsWindow.tokens.copied") : t("settingsWindow.tokens.copy")}
-    </Button>
-  );
-}
-
-function CodeLine({ text, what }: { text: string; what: string }) {
-  return (
-    <div className="tokens-code-row">
-      <pre className="tokens-code selectable" data-tokens-code={what}>
-        {text}
-      </pre>
-      <CopyButton text={text} what={what} />
-    </div>
   );
 }
 

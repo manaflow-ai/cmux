@@ -1,10 +1,19 @@
-import { useEffect, useId, useState } from "react";
-import { isClaudeToken, normalizeClaudeToken } from "../../../agent-session/shared/claudeSetupToken";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  CLAUDE_SETUP_TOKEN_COMMAND,
+  isClaudeToken,
+  normalizeClaudeToken,
+} from "../../../agent-session/shared/claudeSetupToken";
 import { Button } from "../../../ui/Button";
+import { keyedIconProps } from "../../../ui/DialogButton";
+import { focusRoute } from "../../../ui/focusRoute";
 import { Input } from "../../../ui/Input";
 import type { ClaudeTokenPhase, ClaudeTokenState } from "../ops";
+import { Icon } from "../icons";
 import { t } from "../strings";
+import { CodeLine } from "./CodeLine";
 import { ConnectionError } from "./ModelConnectionFields";
+import { ModelProviderMark } from "./ModelProviderMark";
 import type { Run } from "./modelConnections";
 
 const CLAUDE_IDLE: ClaudeTokenState = { attempt: null, phase: null, error: null };
@@ -57,6 +66,117 @@ function ClaudeTokenStatus({ claude, busy, run }: { claude: ClaudeTokenState; bu
   return null;
 }
 
+/** Done once a run this form saw ends with its token saved (the host's `saved`; a Cancel is not). */
+function useClaudeTokenSaved(claude: ClaudeTokenState, onDone: () => void) {
+  const running = !!(claude.attempt || claude.phase);
+  const [seen, setSeen] = useState(false);
+  if (running && !seen) setSeen(true);
+  const saved = seen && !running && claude.error === null && claude.saved === true;
+  useEffect(() => {
+    if (saved) onDone();
+  }, [saved, onDone]);
+  return running;
+}
+
+/** Cloud > Models' Claude Code setup, in the page rather than a dialog, taught as Capy's Add a connection
+ * teaches it: Step 1 makes a token with `claude setup-token` (Copy, or Connect Claude runs it on this Mac
+ * and saves it with nothing to paste), Step 2 pastes the token it prints. Every way in (Add a connection,
+ * a Cloud chat's Set up Cloud, the model picker's connect rows, a recovery link) opens this. */
+export function CloudClaudeSetup({
+  state,
+  busy,
+  run,
+  error,
+  onDone,
+  onCancel,
+}: {
+  state: ClaudeTokenState | undefined;
+  busy: boolean;
+  run: Run;
+  error: string | null;
+  onDone(): void;
+  onCancel(): void;
+}) {
+  const claude = state ?? CLAUDE_IDLE;
+  const running = useClaudeTokenSaved(claude, onDone);
+  // A refusal shows under the step that asked: Connect Claude's (and its Try Again or Cancel) under
+  // Step 1, Add Token's under Step 2, never both.
+  const [asked, setAsked] = useState<"connect" | "paste" | null>(null);
+  const connectRun: Run = (gesture, onVerificationFailure) => {
+    setAsked("connect");
+    return run(gesture, onVerificationFailure);
+  };
+  const pasteRun: Run = (gesture, onVerificationFailure) => {
+    setAsked("paste");
+    return run(gesture, onVerificationFailure);
+  };
+  const titleId = useId();
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    panel.current?.scrollIntoView?.({ block: "nearest" });
+    focusRoute(panel.current, "system", "Focus Cloud's Claude setup steps as they open", { preventScroll: true });
+  }, []);
+  return (
+    <section
+      className="row models-claude-setup"
+      data-models-claude-setup=""
+      aria-labelledby={titleId}
+      tabIndex={-1}
+      ref={panel}
+    >
+      <div className="models-claude-setup-heading">
+        <ModelProviderMark mark={{ agent: "claude" }} />
+        <div className="models-claude-setup-intro">
+          <div className="row-title" id={titleId}>
+            {t("settingsWindow.models.claude.cloudTitle")}
+          </div>
+          <p className="row-help">{t("settingsWindow.models.claude.help")}</p>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          icon
+          className="models-claude-setup-close"
+          {...keyedIconProps(t("settingsWindow.studio.close"), "escape")}
+          onClick={onCancel}
+        >
+          <Icon name="xmark" />
+        </Button>
+      </div>
+      <div className="models-claude-step" data-models-claude-step="1">
+        <div className="row-title">{t("settingsWindow.models.claude.step1")}</div>
+        <CodeLine text={CLAUDE_SETUP_TOKEN_COMMAND} what="claude-setup-token" />
+        {running || claude.error ? (
+          <ClaudeTokenStatus claude={claude} busy={busy} run={connectRun} />
+        ) : (
+          <div className="accounts-buttons">
+            <Button
+              type="button"
+              className="button"
+              data-models-action="connectClaudeToken"
+              disabled={busy}
+              onClick={() => void connectRun({ action: "connectClaudeToken" })}
+            >
+              {t("connect.claude.button")}
+            </Button>
+          </div>
+        )}
+        {error && asked === "connect" && !claude.error && <ConnectionError>{error}</ConnectionError>}
+      </div>
+      <div className="models-claude-step" data-models-claude-step="2">
+        <div className="row-title">{t("settingsWindow.models.claude.step2")}</div>
+        <ClaudeTokenForm
+          busy={busy || running}
+          run={pasteRun}
+          error={asked === "paste" ? error : null}
+          onDone={onDone}
+          onCancel={onCancel}
+        />
+      </div>
+    </section>
+  );
+}
+
 export function ClaudeSetupTokenForm({
   state,
   unavailable,
@@ -75,14 +195,7 @@ export function ClaudeSetupTokenForm({
   onCancel(): void;
 }) {
   const claude = state ?? CLAUDE_IDLE;
-  const running = !!(claude.attempt || claude.phase);
-  // Done: a run this form saw ended with its token saved (the host's `saved`; a Cancel is not).
-  const [seen, setSeen] = useState(false);
-  if (running && !seen) setSeen(true);
-  const saved = seen && !running && claude.error === null && claude.saved === true;
-  useEffect(() => {
-    if (saved) onDone();
-  }, [saved, onDone]);
+  const running = useClaudeTokenSaved(claude, onDone);
   return (
     <div className="accounts-form" data-models-claude-token="">
       <p className="row-help">{t("settingsWindow.models.claude.help")}</p>
@@ -164,6 +277,7 @@ export function ClaudeTokenForm({
         autoComplete="off"
         spellCheck={false}
         maxLength={4096}
+        placeholder="sk-ant-oat01-…"
         value={token}
         disabled={busy}
         onChange={(event) => setToken(normalizeClaudeToken(event.target.value))}

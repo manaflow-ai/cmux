@@ -204,10 +204,6 @@ export default settingsPageEntry({
     "cloud-claude-token-signing-in": dialog("claude", mockModels.claudeSigningIn, cloud),
     "cloud-claude-token-saving": dialog("claude", mockModels.claudeSaving, cloud),
     "cloud-claude-token-error": dialog("claude", mockModels.claudeError, cloud),
-    "cloud-claude-token-paste": {
-      ...cloud,
-      steps: [...pick("claude"), click("[data-models-claude-paste] > summary")],
-    },
     "cloud-coming-soon": dialog("deepseek", { ...mockModels.empty, cloudHarnesses: [] }, cloud),
     "cloud-endpoint-toggle-error": {
       ...cloud,
@@ -221,17 +217,13 @@ export default settingsPageEntry({
       models: cloudKeyModels,
       steps: [openCloudKeyMenu, wait('[data-value="setCloud"]')],
     },
-    "claude-form": dialog("claude"),
-    "claude-approving": dialog("claude", mockModels.claudeApproving),
-    "cloud-pending-setup": dialog("claude", {
-      ...mockModels.empty,
-      cloudClaudeLogin: { phase: "preparing", error: null },
-    }),
-    "claude-browser-code": dialog("claude", mockModels.claudeCode),
-    "claude-cancelling": dialog("claude", mockModels.claudeCancelling),
-    "claude-timed-out": dialog("claude", mockModels.claudeTimedOut),
-    "claude-missing": dialog("claude", mockModels.claudeMissing),
-    "claude-failed": dialog("claude", mockModels.claudeFailed),
+    // Cloud > Models > Connect > Claude Code: the setup token steps in the page (Step 1 the command or
+    // Connect Claude, Step 2 paste the token it prints), never a dialog.
+    "cloud-claude-setup": {
+      ...cloud,
+      note: "Connect Claude on Cloud in the page: Step 1 claude setup-token or Connect Claude, Step 2 paste.",
+      steps: [...pick("claude"), wait("[data-models-claude-setup]")],
+    },
     "claude-connected": {
       ...cloud,
       models: {
@@ -239,22 +231,6 @@ export default settingsPageEntry({
         cloudClaudeLogin: { phase: "connected", error: null, machine: "vm_claude", machineName: "Claude Cloud" },
       },
     },
-    "claude-cloud-ready-to-connect": dialog("claude", {
-      ...mockModels.empty,
-      cloudClaudeLogin: { phase: "idle", error: null },
-    }),
-    "claude-cloud-start-failed": dialog("claude", {
-      ...mockModels.empty,
-      cloudClaudeLogin: { phase: "failed", error: "machine_start_failed" },
-    }),
-    "claude-shared-machine": dialog("claude", {
-      ...mockModels.empty,
-      cloudClaudeLogin: { phase: "disabled", error: "shared_machine" },
-    }),
-    "claude-update": dialog("claude", {
-      ...mockModels.empty,
-      cloudClaudeLogin: { phase: "disabled", error: "update_claude" },
-    }),
     "claude-standalone": { ...cloud, models: mockModels.claudeTokenOnly },
     "chatgpt-form": dialog("chatgpt"),
     "chatgpt-starting": dialog("chatgpt", { ...mockModels.macOnly, chatgptDevice: { phase: "starting" } }),
