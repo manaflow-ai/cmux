@@ -4108,12 +4108,6 @@
           "command": "cmux terminal reset"
         },
         {
-          "id": "terminal.clearTheme",
-          "title": "Reset Terminal Theme",
-          "shortcut": null,
-          "command": "cmux terminal clear-theme"
-        },
-        {
           "id": "terminal.runLastCommandAgain",
           "title": "Run Last Command Again",
           "shortcut": null,
@@ -4190,12 +4184,6 @@
           "title": "Set Tab Tint…",
           "shortcut": null,
           "command": "cmux tab set-tint"
-        },
-        {
-          "id": "terminal.setTheme",
-          "title": "Set Terminal Theme…",
-          "shortcut": null,
-          "command": "cmux terminal set-theme"
         },
         {
           "id": "toggleTerminalCopyMode",
@@ -8333,7 +8321,7 @@
         },
         {
           "id": "help.documentation",
-          "title": "cmux Documentation…",
+          "title": "cmux Documentation",
           "shortcut": null,
           "command": null
         },

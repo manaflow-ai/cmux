@@ -1154,7 +1154,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       return env;
     },
 
-    async beforeSessionStart({ thread, machine, req }) {
+    async beforeSessionStart({ thread, machine, req }): Promise<{ env?: Record<string, string> } | void> {
       const repo = repoOf(thread);
       await carry(thread.sessionId, machine.id, req, thread.id, repo);
       pushIdentity(thread.sessionId, machine.id);

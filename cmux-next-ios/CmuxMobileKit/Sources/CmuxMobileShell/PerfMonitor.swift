@@ -69,38 +69,70 @@ final class PerfMonitor: NSObject {
     func resetWatch() {
         watch?.reset()
         causes = [:]
+        roots = [:]
     }
 
     /// What held the main thread since the monitor started or the last `resetWatch()` (a bench
     /// run's own), the most time first. Every hold the sampler caught is in it, a single late
-    /// frame's too; the events keep only the ones of `stackEventBar` and over.
-    var topCauses: [PerfCause] {
-        causes.values.sorted { ($0.totalMs, $0.cause) > ($1.totalMs, $1.cause) }.prefix(Self.causesShown).map { cause in
+    /// frame's too, its time shared among the causes its stacks named (`PerfStallSampler.parts`);
+    /// the events keep only the holds of `stackEventBar` and over.
+    var topCauses: [PerfCause] { topCauses(Self.causesShown) }
+
+    /// The first `limit` of them (a bench script asks for every cause kept, to add a run's holds up).
+    func topCauses(_ limit: Int) -> [PerfCause] {
+        causes.values.sorted { ($0.totalMs, $0.cause) > ($1.totalMs, $1.cause) }.prefix(max(0, limit)).map { cause in
             var cause = cause
             cause.totalMs = Self.round1(cause.totalMs)
+            cause.cpuMs = Self.round1(cause.cpuMs)
             cause.maxMs = Self.round1(cause.maxMs)
             return cause
         }
     }
 
+    /// The same holds by what began the work (`PerfStallSampler.root`), the most time first.
+    func topRoots(_ limit: Int) -> [PerfCause] {
+        roots.values.sorted { ($0.totalMs, $0.cause) > ($1.totalMs, $1.cause) }.prefix(max(0, limit)).map { root in
+            var root = root
+            root.totalMs = Self.round1(root.totalMs)
+            root.cpuMs = Self.round1(root.cpuMs)
+            root.maxMs = Self.round1(root.maxMs)
+            return root
+        }
+    }
+
     private var causes: [String: PerfCause] = [:]
+    private var roots: [String: PerfCause] = [:]
     /// Causes kept apart; past these, a new one adds to "other causes".
     static let causeLimit = 200
     static let causesShown = 15
     /// A hold this long is an event with its stack, beside the stall event of the same frame.
     static let stackEventBar: Double = 25
 
-    private func noteHold(_ ms: Double, stack: String, cause: String) {
-        let key = causes[cause] != nil || causes.count < Self.causeLimit ? cause : "other causes"
-        var entry = causes[key] ?? PerfCause(cause: key)
-        entry.count += 1
-        entry.totalMs += ms
-        if ms > entry.maxMs {
-            entry.maxMs = ms
-            entry.stack = stack
+    private func noteHold(_ hold: PerfStallSampler.Hold) {
+        for part in hold.parts {
+            let key = causes[part.cause] != nil || causes.count < Self.causeLimit ? part.cause : "other causes"
+            var entry = causes[key] ?? PerfCause(cause: key)
+            entry.count += 1
+            entry.totalMs += part.ms
+            // The thread's own running time, shared as the hold's time is.
+            entry.cpuMs += hold.ms > 0 ? hold.cpuMs * part.ms / hold.ms : 0
+            if part.ms > entry.maxMs {
+                entry.maxMs = part.ms
+                entry.stack = part.stack
+            }
+            causes[key] = entry
         }
-        causes[key] = entry
-        if ms >= Self.stackEventBar { event("stack", value: ms, detail: stack) }
+        for part in hold.roots {
+            let key = roots[part.cause] != nil || roots.count < Self.causeLimit ? part.cause : "other roots"
+            var entry = roots[key] ?? PerfCause(cause: key)
+            entry.count += 1
+            entry.totalMs += part.ms
+            entry.cpuMs += hold.ms > 0 ? hold.cpuMs * part.ms / hold.ms : 0
+            entry.maxMs = max(entry.maxMs, part.ms)
+            roots[key] = entry
+        }
+        // The stack of the cause that took most of it.
+        if hold.ms >= Self.stackEventBar, let most = hold.parts.first { event("stack", value: hold.ms, detail: most.stack) }
     }
 
     /// The auto-scroller moves the list from code: those frames are not the reader's to measure.
@@ -171,8 +203,20 @@ final class PerfMonitor: NSObject {
                 : "status bar tap from another page: the first page came back at its top, with no scroll (Reduce Motion, or a list shorter than its screen)")
         }
 
+        // The scroll indicator dragged to rows the list did not hold: how long they took to show.
+        ListApplyProbe.shared.onSeek = { [weak self] list, ms in
+            guard list == "workspaces" else { return }
+            self?.event("seek", value: ms.rounded(), detail: "the scroll indicator went outside the pages held: the rows there showed \(Int(ms.rounded())) ms later")
+        }
+
+        // Where a bench's scroll left the list's scroll indicator, and the list's place then.
+        ListApplyProbe.shared.onIndicator = { [weak self] list, detail in
+            guard list == "workspaces" else { return }
+            self?.event("knob", detail: detail)
+        }
+
         // What the main thread was running each time it was held (`PerfStallSampler`).
-        PerfStallSampler.shared.start { [weak self] ms, stack, cause in self?.noteHold(ms, stack: stack, cause: cause) }
+        PerfStallSampler.shared.start { [weak self] hold in self?.noteHold(hold) }
 
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sample() }
@@ -205,6 +249,8 @@ final class PerfMonitor: NSObject {
         ListApplyProbe.shared.onPageShift = nil
         ListApplyProbe.shared.onPageWall = nil
         ListApplyProbe.shared.onTopJump = nil
+        ListApplyProbe.shared.onSeek = nil
+        ListApplyProbe.shared.onIndicator = nil
         lastMemMB = nil
         watch?.stop()
         watch = nil
