@@ -471,5 +471,4 @@ test("every reply draws once the folds open, each stretch's after the one before
       }
     }
   });
-  // 400 seeds through every arm: about 5 s alone, past bun's 5 s default in a full run on a busy host.
-}, 60_000);
+});
