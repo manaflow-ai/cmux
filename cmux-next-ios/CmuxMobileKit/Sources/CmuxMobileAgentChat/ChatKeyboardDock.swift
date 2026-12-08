@@ -1715,7 +1715,8 @@ extension ChatTranscriptController {
                 if toTop { self.scrollTranscript(toTop: true, animated: true) } else { self.surface.scrollToBottom() }
             },
             animateJumps: { [weak self] in self?.reducesMotion = { false } },
-            statusBarTap: { [weak self] in self?.benchStatusBarTap() ?? "gone" })
+            statusBarTap: { [weak self] in self?.benchStatusBarTap() ?? "gone" },
+            goesToTop: { [weak self] in self?.topIntent ?? false })
     }
 
     /// A tap on the status bar, through UIKit's own handler for one (`-[UIScrollView _scrollToTopIfPossible:]`,

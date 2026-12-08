@@ -859,6 +859,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard store !== self.store else { return }
         topJump = nil
         seekLands = false
+        layout.room = (0, 0)
         self.store.hidden(by: self)
         store.shown(by: self)
         self.store = store
@@ -1573,8 +1574,26 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let offsetBefore = collectionView.contentOffset.y
         let applyStart = CACurrentMediaTime()
         defer { ChatPerfSignal.count("chat.applyMs", (CACurrentMediaTime() - applyStart) * 1000) }
+        // The session line is the first turn's row. An older page that waits above for its heights
+        // takes it out of the list until it goes in (the line is that page's then): the row under
+        // it, and where it is now.
+        let underLine: (id: String, top: CGFloat)? = steady != nil && length == nil && loaded && shownIDs.first == "session-start"
+            && shownIDs.count > 1 ? layout.top(of: shownIDs[1]).map { (shownIDs[1], $0) } : nil
         layout.setItems(items)
         keepRoom(turnsInList: staged.count - waitingAbove - waitingBelow, waitingAbove: waitingAbove, waitingBelow: waitingBelow)
+        if steady != nil, length == nil {
+            if waitingAbove > 0, ids.first != "session-start" {
+                // Its place is kept while the page waits. A reader at the very top (Jump to top
+                // going on through each older page) has no offset above to be held by: the list
+                // shrank by the line's height under them, and every row on screen moved up by it
+                // (28 pt), once for each page.
+                if let underLine, ids.first == underLine.id, let top = layout.top(of: underLine.id) {
+                    layout.room.before = max(0, underLine.top - top)
+                }
+            } else if layout.room.before != 0 {
+                layout.room.before = 0
+            }
+        }
         // A row whose cell type changes (native and SwiftUI) is reloaded; reconfiguring one
         // must dequeue the same cell type.
         var reconfigure: [String] = []

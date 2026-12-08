@@ -49,6 +49,9 @@ final class ChatScrollBench: NSObject {
         /// A tap on the status bar, as UIKit handles one; returns the route it took (`uikit`: UIKit's
         /// own scroll to the top; `list`: the transcript took the tap itself).
         var statusBarTap: () -> String
+        /// Jump to top is still going on to the chat's first turn: each older page that goes in
+        /// above puts the reader on its first row.
+        var goesToTop: () -> Bool
     }
 
     static var isRequested: Bool { ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1" }
@@ -154,6 +157,7 @@ final class ChatScrollBench: NSObject {
         var reachedEdge: Bool?
         var stalled = false
         var landMs: Double?
+        var topFollowFrames = 0
         /// The `knob` pass: where the indicator was put, and what showed there.
         var knob: [String: Any]?
         var landedOnFirstTurn: Bool?
@@ -826,6 +830,8 @@ final class ChatScrollBench: NSObject {
     }
 
     private var lastOffset: CGFloat = 0
+    private var goesToTop = false
+    private var lastOldest: String?
 
     /// How the rows as drawn moved since the last frame (a row on screen in both): counted in the step's
     /// `moveFrames`, and a move against the one before it is a turn back. Whether they moved.
@@ -970,6 +976,16 @@ final class ChatScrollBench: NSObject {
             }
             return
         }
+        // Jump to top going on: an older page went in above and the reader was put on its first
+        // row. That is the jump, not a shift. A frame in which no page went in still counts.
+        let oldest = port.list?.oldestTurnShown
+        let wentToTop = (goesToTop || port.goesToTop()) && oldest != lastOldest
+        goesToTop = port.goesToTop()
+        lastOldest = oldest
+        if wentToTop {
+            stats.topFollowFrames += 1
+            return
+        }
         var byID: [String: VisibleRow] = [:]
         for row in rows { byID[row.id] = row }
         var first: (expect: Expect, moved: CGFloat)?
@@ -1058,7 +1074,8 @@ final class ChatScrollBench: NSObject {
             "hitch": ["over20": stats.over20, "over33": stats.over33, "over100": stats.over100,
                       "worstMs": num(stats.worstFrameMs, 1)] as [String: Any],
             "shift": ["frames": stats.shifts, "totalPt": num(stats.shiftTotal, 1), "worstPt": num(stats.shiftWorst, 1),
-                      "checked": stats.anchorFrames, "lost": stats.anchorLost, "following": stats.followFrames] as [String: Any],
+                      "checked": stats.anchorFrames, "lost": stats.anchorLost, "following": stats.followFrames,
+                      "toTop": stats.topFollowFrames] as [String: Any],
             "resize": ["frames": stats.resizes, "worstPt": num(stats.resizeWorst, 1)] as [String: Any],
             "blank": ["frames": stats.blankFrames, "worst": num(stats.blankWorst), "at": stats.blankAt] as [String: Any],
             "height": ["jumps": stats.heightJumps, "totalPt": num(stats.heightJumpTotal, 0), "worstPt": num(stats.heightJumpWorst, 0),
