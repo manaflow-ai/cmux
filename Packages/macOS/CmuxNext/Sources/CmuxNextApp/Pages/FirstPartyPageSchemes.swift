@@ -53,6 +53,7 @@ enum FirstPartyPageSchemes {
     /// and the app's other `cmux.` pages, so each can show in Chromium (`PageEnginePolicy` still
     /// keeps a page that cannot on WebKit, with its reason).
     static let descriptors: [PageDescriptor] = [
+        .addDevice,
         .agent,
         .agentActivity,
         .apps,
@@ -62,7 +63,7 @@ enum FirstPartyPageSchemes {
         .chiefInspector,
         .chiefUsage,
         .cloud,
-        .cloudProgress,
+        .cloudPricing,
         .debugSettings,
         .diff,
         .editor,

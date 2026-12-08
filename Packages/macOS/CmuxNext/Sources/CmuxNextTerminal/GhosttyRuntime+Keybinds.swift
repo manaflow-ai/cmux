@@ -14,12 +14,21 @@ import GhosttyNextKit
 /// program: `super+enter=toggle_fullscreen` (cmux's full screen is
 /// Ctrl-Cmd-F), `super+alt+w=close_tab:this` (Cmd-W closes a tab) and
 /// `super+alt+shift+w=close_all_windows`.
+///
+/// Ghostty's macOS `super+[` / `super+]` (`goto_split:previous` / `next`) are unbound too: pane focus
+/// keys are Ctrl-Cmd-H/J/K/L and the Cmd-Opt arrows, and a web page and the Markdown viewer take
+/// Cmd-[ / Cmd-] for Back / Forward. Kept, they were a second default key for a pane the other keys
+/// already reach, whose meaning changed with focus (Lawrence 2026-12-06: "i see cmd[] shortcuts when
+/// i hold cmd like same thing as cmd ctrl l which is a conflict and is bad and should not be the
+/// default"). They surfaced once Cmd-[ / Cmd-] stopped being Go Back / Go Forward (2026-12-02).
 extension GhosttyRuntime {
     nonisolated static let cmuxDefaultKeybindLines = [
         "keybind = super+j=unbind",
         "keybind = super+enter=unbind",
         "keybind = super+alt+w=unbind",
         "keybind = super+alt+shift+w=unbind",
+        "keybind = super+[=unbind",
+        "keybind = super+]=unbind",
     ]
 
     /// Loads the defaults into `config`; call before the user's files.
