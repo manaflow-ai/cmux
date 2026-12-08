@@ -863,15 +863,23 @@ extension LiveCoordinator {
             // failure), never "did not arrive" over those rows (the rig on bfdc3688: logged 12 s
             // after the first rows, mid-resume).
             if session.showsFirstRows, session.workspaces.daemon == nil {
-                if session.workspacesRebind == nil, let served = session.servedLink, served === link {
+                if session.workspacesRebind != nil { return }
+                if let served = session.servedLink, served === link {
                     log.info("workspaces: part of the list shown and its channel gone: reading the rest on a new one")
                     self.workspacesChannelLost(session, lostOn: link)
+                    return
                 }
-                return
+                // Not served (a pairing again, #77084's re-pair): nothing will read the rest, so the
+                // part says so, with Retry, instead of standing as the list.
             }
             log.error("workspaces did not arrive in time")
             self.failWorkspaces(session, Self.workspacesLate, atOnce: true)
         }
+    }
+
+    /// The list's bound on `link` (tests: a state the coordinator reaches only through a race).
+    func armWorkspacesDeadlineForTests(_ session: MacSession, _ link: any MacLink) {
+        armWorkspacesDeadline(session, link)
     }
 
     /// A paged read of the list that got part of the way and then stopped (a page that stalled on a
@@ -1570,12 +1578,16 @@ extension LiveCoordinator {
         let macID = session.macID
         guard !macID.isEmpty, sessions[macID] === session else { return }
         // A link that went down ends the read, unless it is only redialing under a part of the list
-        // (a missed probe redials, its standby kept): that part is still not the list, and its read
-        // goes on once the link answers (the rig, 2026-12-08: "Updating…" went at a probe's redial,
-        // 4.5 s before the list was whole).
+        // within the redial's quiet grace (a missed probe redials, its standby kept): that part is
+        // still not the list, and its read goes on once the link answers (the rig, 2026-12-08:
+        // "Updating…" went at a probe's redial, 4.5 s before the list was whole). Past the grace the
+        // Mac says Offline, and "Updating…" beside it would be a lie (`redialQuietEnded` looks again).
         switch session.link.phase {
         case .connected: break
-        case .connecting, .waiting: if !session.showsFirstRows { noteListReading(session, false) }
+        case .connecting, .waiting:
+            if !session.showsFirstRows || reconnectQuietLeft(session, now: instants.now()) == .zero {
+                noteListReading(session, false)
+            }
         case .idle, .macOffline, .signedOut: noteListReading(session, false)
         }
         switch session.link.phase {

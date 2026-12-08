@@ -1553,13 +1553,42 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(rig.store.macListPartial.contains("m1"), "the part was not said to be a part")
         #expect(rig.store.macListReading.contains("m1"))
         // A missed probe redials the link (its standby kept): the part is still a part.
+        rig.dialer.silent = true
         rig.dialer.holdsDials = true
         let generation = rig.session.link.dialGeneration
         rig.session.link.send(.probeFailed(generation: generation, reason: "probe timed out"))
         try await eventually("the link to redial") { !rig.session.link.phase.isConnected }
+        let graceEnd = rig.clock.now.advanced(by: LinkNoticeGrace.delay)
+        try await eventually("the redial's grace to wait", within: .seconds(30)) { rig.clock.isSleeping(until: graceEnd) }
         try await letWokenTasksRun()
         #expect(rig.store.macListReading.contains("m1"), "the link's redial hid that the list is still coming")
         #expect(rig.store.macListPartial.contains("m1"))
+        // Past the redial's quiet grace the Mac says Offline: "Updating…" beside it would be a lie
+        // (review of f96f7aeb).
+        rig.clock.advance(by: LinkNoticeGrace.delay)
+        try await eventually("the read's updating to end past the grace", within: .seconds(30)) {
+            !rig.store.macListReading.contains("m1")
+        }
+        try await eventually("the list to go last-known, the Mac not reached", within: .seconds(30)) {
+            rig.phase.isStale && rig.store.macConnection["m1"] != .connected
+        }
+    }
+
+    /// The list's bound passes over a part of the list whose channel is gone on a link not served
+    /// (a pairing again): nothing would read the rest, so the part is failed with Retry, not left
+    /// standing as the list (review of f96f7aeb).
+    @Test func aPartWithNoChannelOnALinkNotServedIsFailedAtTheBound() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        await rig.session.workspaces.unbind()
+        rig.session.showsFirstRows = true
+        rig.store.setMacListPartial(true, macID: "m1")
+        rig.session.servedLink = nil
+        rig.live.armWorkspacesDeadlineForTests(rig.session, link)
+        rig.clock.advance(by: Self.deadline)
+        try await eventually("the part to be failed", within: .seconds(30)) { rig.offersRetry }
+        #expect(!rig.store.macListReading.contains("m1"))
     }
 
     /// First rows a read shows on a bound line with no bound armed (a refresh whose line had no tree:
