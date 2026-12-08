@@ -3,6 +3,42 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import UIKit
 
+/// What the chat transcript's scroll indicator shows its place in (`devswitch.chat.indicator`).
+enum ChatIndicatorMode: String {
+    /// cmux draws it (`ListScrollKnob`), at the place in the whole chat, and a finger on it goes
+    /// through the whole chat (`ChatTranscriptList.seek(toPlace:)`). The list keeps the turns it
+    /// holds and its own length.
+    case app
+    /// The system's, on a list as long as the whole chat (`ChatListLength`'s room).
+    case length
+    /// The system's, on the list as long as the turns it holds: the place in those.
+    case pages
+
+    static let standard: Self = .app
+
+    /// What was chosen, whatever VoiceOver says: a bench's launch environment
+    /// (`CMUX_MOBILE_CHAT_INDICATOR`) and the developer switch where a build has them, then cmux
+    /// INTERNAL's own choice (Settings > Internal, `InternalSettings.chatIndicator`). With
+    /// neither, a developer build has `standard` and every other build `pages`.
+    static var chosen: Self {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_INDICATOR"].flatMap(Self.init(rawValue:)) { return asked }
+        if let mode = UserDefaults.standard.string(forKey: DevSwitches.key(ChatListLength.switchName)).flatMap(Self.init(rawValue:)) {
+            return mode
+        }
+        return InternalSettings.chatIndicator().flatMap(Self.init(rawValue:)) ?? standard
+        #else
+        return InternalSettings.chatIndicator().flatMap(Self.init(rawValue:)) ?? .pages
+        #endif
+    }
+
+    /// The mode in use. With VoiceOver on the list keeps its own length and the system's
+    /// indicator: VoiceOver reads and adjusts the indicator of the rows it can reach.
+    @MainActor static var current: Self {
+        UIAccessibility.isVoiceOverRunning ? .pages : chosen
+    }
+}
+
 /// How long the whole chat is, from the turns its list holds: the Workspaces list's measure
 /// (`WorkspacesListLength`), for the chat transcript.
 ///
@@ -14,6 +50,9 @@ import UIKit
 /// (`ChatTranscriptLayout.room`): the indicator is at the place in the whole chat, and a finger
 /// on it travels the whole chat. The room is the layout's own spacing: no row, no cell, no item
 /// in the data source, and no turn in memory.
+///
+/// With the switch at `app` the same counts and the same measure place the indicator cmux draws
+/// (`ChatTranscriptList.placeGeometry`), and the layout keeps no room.
 ///
 /// `turn` is one turn's height for the turns not held: the mean of the turns in the list the
 /// first time enough of them have their heights, taken once for a width and a text size
@@ -28,19 +67,6 @@ import UIKit
 @MainActor
 final class ChatListLength {
     static let switchName = "chat.indicator"
-
-    /// Developer builds with the switch at `length` (a bench's launch environment says it with
-    /// `CMUX_MOBILE_CHAT_INDICATOR`), then cmux INTERNAL's own choice (Settings > Internal,
-    /// `InternalSettings.chatIndicator`). With VoiceOver on the list keeps its own length:
-    /// VoiceOver reads and adjusts the indicator of the rows it can reach.
-    static var isOn: Bool {
-        guard !UIAccessibility.isVoiceOverRunning else { return false }
-        #if DEBUG
-        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_INDICATOR"] { return asked == "length" }
-        if let mode = UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) { return mode == "length" }
-        #endif
-        return InternalSettings.chatIndicator() == "length"
-    }
 
     /// A turn's height until turns were measured: a prompt and a short answer.
     static let guess: CGFloat = 400
@@ -103,17 +129,20 @@ final class ChatListLength {
 }
 
 extension ChatTranscriptList {
-    /// The layout keeps room for the turns the list does not hold, from this reload on: those
+    /// The turns the list does not hold are counted with each reload (`placeTurns`), and with
+    /// `length` the layout keeps room for them from this reload on: those
     /// on the Mac and on disk before the window and those waiting for their heights above it, and
     /// after it those waiting, those on disk and the newest turns kept in memory past them.
     func keepRoom(turnsInList: Int, waitingAbove: Int, waitingBelow: Int) {
-        guard let length, source.pagesHistory else { return }
-        length.measure(height: layout.rowsHeight, turns: turnsInList, width: layout.columnWidth)
-        let onMac = length.turnsOnMac(seen: store.turnsSeen, share: store.source.earlierShare, more: store.earlierOnMac,
-                                      held: collectionView.isTracking || collectionView.isDragging)
+        guard let measure = placeMeasure, source.pagesHistory else { return }
+        measure.measure(height: layout.rowsHeight, turns: turnsInList, width: layout.columnWidth)
+        let onMac = measure.turnsOnMac(seen: store.turnsSeen, share: store.source.earlierShare, more: store.earlierOnMac,
+                                       held: collectionView.isTracking || collectionView.isDragging || knob?.isDragged == true)
         let pastWindow = store.newerOnDisk > 0 ? store.turns.count - store.shownTurns.count : 0
-        layout.room = length.room(older: onMac + store.turnsOnDisk + waitingAbove,
-                                  newer: waitingBelow + store.newerOnDisk + pastWindow)
+        placeTurns = (onMac + store.turnsOnDisk + waitingAbove, turnsInList, waitingBelow + store.newerOnDisk + pastWindow)
+        // The app's indicator is placed from the counts alone: the list keeps its own length.
+        guard length != nil else { return }
+        layout.room = measure.room(older: placeTurns.older, newer: placeTurns.newer)
         ChatPerfSignal.gauge("chat.roomBefore", Double(layout.room.before))
         ChatPerfSignal.gauge("chat.roomAfter", Double(layout.room.after))
     }

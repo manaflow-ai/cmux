@@ -755,9 +755,16 @@ final class ChatScrollBench: NSObject {
                 landAt = nil
                 checksAnchors = false
                 beginDrag(scrollView, list)
-                let target = minOffset + (maxOffset - minOffset) * place
-                UIView.performWithoutAnimation { scrollView.contentOffset.y = target }
-                stats.traveled += Double(abs(target - offset))
+                if list.knob?.isOn == true {
+                    // The indicator cmux draws sends the list where a finger on it does
+                    // (`ListScrollKnob.pressed`), and the bench's finger holds it there.
+                    list.placeGrabbed?()
+                    list.seek(toPlace: place)
+                } else {
+                    let target = minOffset + (maxOffset - minOffset) * place
+                    UIView.performWithoutAnimation { scrollView.contentOffset.y = target }
+                    stats.traveled += Double(abs(target - offset))
+                }
             } else {
                 if shown.isEmpty {
                     // Nothing to hold in place yet.
@@ -777,12 +784,17 @@ final class ChatScrollBench: NSObject {
             if done {
                 // The indicator's place on its track, and the place of the turn at the top of the
                 // screen among all the chat's turns.
+                // The system's is at the list's place in its own scroll range. The one cmux draws
+                // is at the place among all the chat's turns (`placeGeometry`), where it rests
+                // once the finger lifts.
                 let track = Double(maxOffset - minOffset)
-                let at = track > 0 ? Double(offset - minOffset) / track : 0
+                var at = track > 0 ? Double(offset - minOffset) / track : 0
+                if list.knob?.isOn == true, let geometry = list.placeGeometry() { at = Double(min(max(geometry.place, 0), 1)) }
                 var knob: [String: Any] = ["asked": num(Double(place), 3), "indicator": num(at, 4), "landed": stats.landMs != nil,
                                            "contentHeight": num(Double(height), 0),
                                            "roomBefore": num(Double(list.layout.room.before), 0), "roomAfter": num(Double(list.layout.room.after), 0),
-                                           "turnPt": num(Double(list.length?.turn ?? 0), 0), "onMac": list.length?.onMac ?? 0,
+                                           "turnPt": num(Double(list.placeMeasure?.turn ?? 0), 0), "onMac": list.placeMeasure?.onMac ?? 0,
+                                           "mode": Self.indicatorName(list), "turnsBefore": list.placeTurns.older, "turnsAfter": list.placeTurns.newer,
                                            "diskOlder": store.turnsOnDisk, "diskNewer": store.newerOnDisk, "inList": list.layout.items.count,
                                            "length": list.length != nil]
                 if let ms = stats.landMs { knob["landMs"] = num(ms, 0) }
@@ -880,7 +892,7 @@ final class ChatScrollBench: NSObject {
             "fps": screen?.maximumFramesPerSecond ?? 0,
             "turns": store.turns.count, "earlier": store.hasEarlierHistory, "rows": list.layout.items.count,
             "contentHeight": num(Double(scrollView.contentSize.height), 0),
-            "list": ChatListEngine.isSteady ? "steady" : "classic", "indicator": list.length != nil ? "length" : "pages",
+            "list": ChatListEngine.isSteady ? "steady" : "classic", "indicator": Self.indicatorName(list),
             "reduceMotion": ChatStreamPace.reducesMotion, "memMB": num(Self.footprintMB(), 0),
         ]
         results.append(start)
@@ -918,6 +930,11 @@ final class ChatScrollBench: NSObject {
         stepIndex += 1
         guard stepIndex < steps.count else { return finish(error: nil) }
         startStep(now: now)
+    }
+
+    /// The scroll indicator in use (`ChatIndicatorMode`, as the list was built for it).
+    private static func indicatorName(_ list: ChatTranscriptList) -> String {
+        list.knob?.isOn == true ? "app" : list.length != nil ? "length" : "pages"
     }
 
     private func beginDrag(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList) {

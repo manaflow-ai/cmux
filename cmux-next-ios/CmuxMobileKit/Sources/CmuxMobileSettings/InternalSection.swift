@@ -30,7 +30,7 @@ struct InternalSection: View {
                     Text(verbatim: choice.title).tag(choice.value)
                 }
             } label: {
-                SettingsLabel(verbatim: "Chat Scroll Indicator", symbol: "text.line.first.and.arrowtriangle.forward")
+                SettingsLabel(verbatim: "Chat Scroll Indicator", symbol: "bubble.left.and.text.bubble.right")
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("settings.internal.chatIndicator")
