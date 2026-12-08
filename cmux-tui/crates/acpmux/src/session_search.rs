@@ -228,6 +228,8 @@ pub(crate) struct MessageHits {
     pub hits: Vec<MessageHit>,
     entries: u64,
     took_ms: u64,
+    #[serde(skip)]
+    pub matched_entries: usize,
 }
 
 /// Cross-session search includes prompts and replies and identifies their enclosing turn.
@@ -242,6 +244,7 @@ pub(crate) fn search_messages(
     // a search holds at most `limit` snippets however many messages match.
     let mut hits = std::collections::VecDeque::new();
     let mut entries = 0_u64;
+    let mut matched_entries = 0_usize;
     let mut turn_at = None;
     let mut visit = |entry: Entry| {
         entries = entries.saturating_add(1);
@@ -267,6 +270,7 @@ pub(crate) fn search_messages(
         }
         let flat = flatten(&text);
         if let Some(at) = query.needle.find(&flat) {
+            matched_entries = matched_entries.saturating_add(1);
             if hits.len() >= query.limit {
                 hits.pop_front();
             }
@@ -291,6 +295,7 @@ pub(crate) fn search_messages(
         hits: hits.into_iter().rev().collect(),
         entries,
         took_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        matched_entries,
     })
 }
 
