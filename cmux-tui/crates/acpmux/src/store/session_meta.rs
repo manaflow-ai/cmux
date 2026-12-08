@@ -714,6 +714,15 @@ pub struct CreatedBy {
     /// The acpmux session whose agent created it; only for `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// For a `script`: the program that ran the create, as this machine's kernel shows the unix
+    /// socket peer's process chain (`hub/created_by.rs`, named as `sender_program.rs` names a
+    /// send's): `idle_feeder.py`, `agent_revive.py`. Provenance only, never proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// For a `script`: the service-manager job that started it, a launchd label
+    /// (`ai.leo-workspace.leo-asks-tick`) or a systemd unit (`now-census.service`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
