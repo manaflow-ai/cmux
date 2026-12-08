@@ -125,6 +125,7 @@ extension LiveCoordinator {
             }
             session.daemonError = nil
             self.store.replaceWorkspaces(macID: macID, with: part.workspaces)
+            if !self.store.listsLoadingMore.contains(macID) { self.store.listsLoadingMore.insert(macID) }
             self.store.handleMacData(.received(count: part.workspaces.count), macID: macID)
             ConnectTimeline.shared.mark("workspaces_first_rows", detail: "\(part.workspaces.count) workspaces")
         }
@@ -250,6 +251,8 @@ extension LiveCoordinator {
         endWorkspacesRebind(session)
         resetWorkspacesRebindTries(session)
         session.workspacesLost = false
+        session.workspacesAwaitLinkDrop = false
+        session.workspacesNoPathSince = nil
         session.acpmux.approver = nil
         session.chatsError = nil
         session.daemonError = nil
@@ -292,7 +295,9 @@ extension LiveCoordinator {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             ConnectTimeline.shared.mark("daemon_channel_open")
             let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
-            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: pages)))
+            let sync = macID.flatMap(WorkspaceSync.syncSeed)
+            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
+                                                                                         pages: pages, sync: sync)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
         }
@@ -451,6 +456,8 @@ extension LiveCoordinator {
         endWorkspacesRebind(session)
         resetWorkspacesRebindTries(session)
         session.workspacesLost = false
+        session.workspacesAwaitLinkDrop = false
+        session.workspacesNoPathSince = nil
         startWorkspacesBind(session, link)
         Task { [weak self] in await self?.loadWorkspaces(session, link, prepared: prepared) }
     }
@@ -548,6 +555,8 @@ extension LiveCoordinator {
         guard sessions[macID] === session, let link = session.servedLink, session.currentLink === link,
               owner === link, session.workspaces.daemon == nil else { return }
         session.workspacesLost = true
+        session.workspacesAwaitLinkDrop = false
+        session.workspacesNoPathSince = nil
         // The bind's deadline no longer applies: each of the rebind's tries arms its own, and its last says so.
         session.workspacesTimeout?.cancel()
         session.workspacesTimeout = nil
@@ -564,10 +573,24 @@ extension LiveCoordinator {
     /// said) binds again, its tries over, once that link is connected again. A missed probe's standby
     /// comes back as the same link, so no `linkChanged` binds it (review M2 at 2c70176b: the list stayed
     /// unbound, and not editable, on a link that was fine until the person tapped Retry). Asked on each
-    /// phase change; a list whose last try said cmux isn't answering waits for Retry instead.
+    /// phase change. A list whose last try said cmux isn't answering binds again once the link has
+    /// dropped and come back (`workspacesAwaitLinkDrop`), or on Retry or a new link.
     func workspacesLinkBack(_ session: MacSession) {
         let macID = session.macID
-        guard session.workspacesLost, session.workspacesRebind == nil, session.link.phase.isConnected,
+        // A drop: the link not connected, or connected with no route (a network switch, Wi-Fi to
+        // cellular, which a roam rides out on the same link) for at least `noPathDrop`. Its return is a
+        // new path worth a try. A path monitor that flickers to no route and back is not a drop: each
+        // flicker would start the six tries over, with no backoff kept between them.
+        if session.workspacesAwaitLinkDrop, case .connected(_, .noPath, _) = session.link.phase {
+            if session.workspacesNoPathSince == nil { session.workspacesNoPathSince = instants.now() }
+            return
+        }
+        if let since = session.workspacesNoPathSince {
+            session.workspacesNoPathSince = nil
+            if since.duration(to: instants.now()) >= Self.noPathDrop { session.workspacesAwaitLinkDrop = false }
+        }
+        if !session.link.phase.isConnected { session.workspacesAwaitLinkDrop = false }
+        guard session.workspacesLost, !session.workspacesAwaitLinkDrop, session.workspacesRebind == nil, session.link.phase.isConnected,
               sessions[macID] === session, let link = session.servedLink, session.currentLink === link,
               session.workspaces.daemon == nil, store.macData[macID]?.source != .live else { return }
         log.info("workspaces: their link is back: binding them again")
@@ -588,10 +611,12 @@ extension LiveCoordinator {
     /// expand …", 2026-11-28). A try that fails says nothing; after the last, the Mac's view says
     /// cmux on it is not answering, with Retry, over the last-known rows.
     ///
-    /// A try runs only on a connected link, and lasts at most the list's own deadline
-    /// (`workspacesDeadline`): on a link that stays up, the last says so within 30.25 s of waits and
-    /// 10 s per try. A link that goes down ends the rebind without a word (the link's own state speaks
-    /// for the Mac), and its return starts it over (`workspacesLinkBack`).
+    /// A try runs only on a connected link, and ends once its channel delivers no reply bytes for the
+    /// list's own bound (`workspacesDeadline`, `armWorkspacesDeadline`): a try still receiving a long
+    /// list runs on. On a link that stays up and a Mac that answers nothing, the last says so within
+    /// 30.25 s of waits and 10 s per try. A link that goes down ends the rebind without a word (the
+    /// link's own state speaks for the Mac), and its return starts it over (`workspacesLinkBack`).
+    /// Tries that ran out wait for the link to drop and come back (`workspacesAwaitLinkDrop`).
     private func rebindWorkspaces(_ session: MacSession, _ link: any MacLink) {
         // Single flight: a loss while the loop runs (one of its own tries failing in its setup) is
         // its own. A running loop is always this link's: a new link ends the old one (`linkChanged`).
@@ -650,8 +675,9 @@ extension LiveCoordinator {
             }
             finished()
             guard let coordinator = self, let owner = session, owns(coordinator, owner) else { return }
-            log.error("workspaces: didn't bind after \(owner.workspacesRebindTries, privacy: .public) tries: waiting for Retry")
-            owner.workspacesLost = false
+            log.error("workspaces: didn't bind after \(owner.workspacesRebindTries, privacy: .public) tries: waiting for Retry or the link's return")
+            // Still lost: the link's return (after a drop) binds it again (`workspacesLinkBack`).
+            owner.workspacesAwaitLinkDrop = true
             owner.daemonError = lastTimedOut ? Self.workspacesLate : (owner.workspaces.lastError ?? "the Mac closed the workspaces channel")
             coordinator.updateDiagnostics(owner)
             // The link reaches the Mac; cmux on it does not answer: its view offers Retry. Said after the
@@ -699,14 +725,30 @@ extension LiveCoordinator {
         armWorkspacesDeadline(session, link, after: Self.macStartingDeadline)
     }
 
-    /// Fails the workspace list when `link` does not bring it in time (`after`: the list's own deadline, or
-    /// ``macStartingDeadline`` while the Mac says it is starting).
+    /// Fails the workspace list when `link` brings nothing of it for a whole `after` (the list's own
+    /// bound, or ``macStartingDeadline`` while the Mac says it is starting).
+    ///
+    /// The bound is on silence, not on the whole read (2026-12-07): each window in which the list's
+    /// channel delivered reply bytes starts it again (events, such as tree deltas, do not). A list
+    /// of 1,280 workspaces is about 5.6 MB, some 88 pages read one after another; over cellular or a relay that takes far longer than 10 s while
+    /// pages keep arriving. The fixed bound failed it at 10 s every time ("workspaces did not arrive
+    /// in time" exactly 10 s after the link was served), marked the cached rows failed, and each
+    /// rebind's try was cut the same way, so the rows stayed dimmed while the Mac showed online.
+    /// A channel that sends nothing for the bound still fails as before; each request of the read has
+    /// its own bound from its last bytes too (`DaemonClient.requestReceiving`).
     private func armWorkspacesDeadline(_ session: MacSession, _ link: any MacLink, after: Duration = LiveCoordinator.workspacesDeadline) {
         session.workspacesTimeout?.cancel()
         // A re-arm while the Mac says it starts (the pairing gate's, a rebind's try) keeps the longer bound.
         let after = store.macStarting[session.macID] != nil ? max(after, Self.macStartingDeadline) : after
         session.workspacesTimeout = Task { [weak self, weak session, clock] in
-            do { try await clock.sleep(for: after) } catch { return }
+            var heard = await Self.workspacesProgress(session)
+            while true {
+                do { try await clock.sleep(for: after) } catch { return }
+                guard let self, let session, session.currentLink === link, !self.listLive(session) else { return }
+                let now = await Self.workspacesProgress(session)
+                guard now.isProgress(since: heard) else { break }
+                heard = now
+            }
             guard let self, let session, session.currentLink === link, !self.listLive(session) else { return }
             // The Mac holds the daemon channel while its person answers "Allow … to connect?"
             // on this link; pairing re-arms the deadline once it passes, and a refusal or
@@ -724,6 +766,24 @@ extension LiveCoordinator {
             log.error("workspaces did not arrive in time")
             self.failWorkspaces(session, Self.workspacesLate, atOnce: true)
         }
+    }
+
+    /// What the list's channel has delivered so far: which channel, and how many bytes of replies on
+    /// it (``DaemonClient/replyBytes``; tree events a busy Mac keeps sending are not progress).
+    struct WorkspacesProgress: Equatable {
+        var channel: ObjectIdentifier?
+        var bytes: UInt64
+
+        /// Bytes came since `before` (on the same channel, or any on a channel opened since): an
+        /// open that the Mac never answers is not progress.
+        func isProgress(since before: WorkspacesProgress) -> Bool {
+            channel == before.channel ? bytes > before.bytes : bytes > 0
+        }
+    }
+
+    static func workspacesProgress(_ session: MacSession?) async -> WorkspacesProgress {
+        guard let client = session?.workspaces.daemon else { return WorkspacesProgress(channel: nil, bytes: 0) }
+        return WorkspacesProgress(channel: ObjectIdentifier(client), bytes: await client.replyBytes)
     }
 
     /// Retry the Mac represented by the global connection banner.
@@ -1340,6 +1400,7 @@ extension LiveCoordinator {
             resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
         session.showsFirstRows = false
+        if store.listsLoadingMore.contains(macID) { store.listsLoadingMore.remove(macID) }
         // Paced: a Mac whose workspaces come and go many times a second lists whole each time.
         scheduleSnapshotSave(paced: true)
         // History items name their workspace and tab once the tree places their session.
