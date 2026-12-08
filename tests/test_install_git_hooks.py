@@ -82,9 +82,6 @@ class InstallGitHooksTests(unittest.TestCase):
             "scripts/web_lint_prepush.py",
             "scripts/cmux-next/prepush-gate.py",
             "scripts/cmux-next/git_batch.py",
-            # The pre-push typecheck phase scopes its Swift files with it (#76355); without it every fixture push
-            # let the scope through, so no pass was recorded and a retry judged the push again.
-            "scripts/cmux-next/push_range.py",
             "scripts/ci/base_merge_warning.py",
             "scripts/ci/github_release_download.py",
             "scripts/ci/deadline_http.py",
@@ -2215,6 +2212,11 @@ mkdir -p node_modules/.bin
         return hook_dir / "pre-push", log, self.commit_all("a commit to push")
 
     def push_hook(self, hook, head, url="https://example.invalid/x.git", **settings):
+        # The typecheck phase (#76355) reads its scope with push_range.py from the checks copy, which a fixture
+        # install never has (the fixture's scripts/cmux-next files are not committed), so it let the scope through
+        # and no pass was recorded: these pass-cache tests judged every retry again. They test the cache, not the
+        # typecheck: skip it, as a person can, unless a test asks for it.
+        settings.setdefault("CMUX_PREPUSH_TYPECHECK_SKIP_REASON", "a pass-cache test")
         env = dict(self.env, CMUX_PREPUSH_QUEUE_DIR=str(self.root), **settings)
         return subprocess.run([str(hook), "origin", url], cwd=self.repo, env=env, text=True,
                               input=f"refs/heads/topic {head} refs/heads/topic {'0' * 40}\n", capture_output=True,
