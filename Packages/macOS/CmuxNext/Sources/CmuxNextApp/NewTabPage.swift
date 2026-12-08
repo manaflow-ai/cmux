@@ -58,8 +58,9 @@ enum NewTabPage {
     /// and recent pages, newest first.
     static func omnibar(_ services: AppServices, excluding selectedID: String?, paletteActions: Bool = true) -> AgentPaneOmnibar {
         let (tabs, workspaces, folders) = places(services, excluding: selectedID)
-        let history = services.cache.history(for: .default).entries.prefix(AgentPaneOmnibar.maximumEntries).map { AgentPaneOmnibar.Page(url: $0.url.absoluteString, title: $0.title, icon: services.faviconURL(services.siteFavicon($0.url, profile: .default))) }
-        let bookmarks = services.bookmarks.tree(BrowserProfileRecord.defaultID).bookmarks.prefix(AgentPaneOmnibar.maximumEntries).compactMap { b in b.url.map { AgentPaneOmnibar.Page(url: $0.absoluteString, title: b.displayTitle, icon: services.faviconURL(services.bookmarks.favicon(of: b, profile: BrowserProfileRecord.defaultID, fetching: true))) } }
+        let bookmarkRecords = services.bookmarks.tree(BrowserProfileRecord.defaultID).bookmarks
+        let history = NewTabHistoryFeed.pages(entries: services.cache.history(for: .default).entries.map { .init(url: $0.url, title: $0.title, visits: $0.visitCount, typed: $0.typedCount, lastVisit: $0.lastVisit, dedupeKey: BrowserHistoryRanker.dedupeKey(for: $0.url)) }, bookmarkedKeys: Set(bookmarkRecords.compactMap(\.url).map(BrowserHistoryRanker.dedupeKey(for:))), limit: AgentPaneOmnibar.maximumHistoryEntries, icon: { services.faviconURL(services.siteFavicon($0, profile: .default)) })
+        let bookmarks = bookmarkRecords.prefix(AgentPaneOmnibar.maximumEntries).compactMap { b in b.url.map { AgentPaneOmnibar.Page(url: $0.absoluteString, title: b.displayTitle, icon: services.faviconURL(services.bookmarks.favicon(of: b, profile: BrowserProfileRecord.defaultID, fetching: true)), bookmarked: true) } }
         let commands = services.history.commands.entries().prefix(AgentPaneOmnibar.maximumEntries).compactMap(\.title)
         // Every Commands palette (Cmd-Shift-P) action, from the palette's own rows (one source).
         let actions = paletteActions ? Self.paletteActions(services) : []
@@ -98,11 +99,7 @@ enum NewTabPage {
     /// The command line a terminal choice types: nil for an empty field,
     /// else the text run with a newline. The page's field is one line, so
     /// text with a line break is refused rather than run as several commands.
-    static func command(_ text: String) -> String?? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.contains(where: \.isNewline) { return .none }
-        return .some(trimmed.isEmpty ? nil : trimmed + "\n")
-    }
+    static func command(_ text: String) -> String?? { AgentPaneOpenTab.terminalCommand(text) }
 
     /// The page a new tab shows beside `selected`: its folder inherited and
     /// the location bar's suggestions, with the field empty.
