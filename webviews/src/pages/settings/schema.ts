@@ -39,7 +39,9 @@ export type NumberUnit = "points" | "milliseconds" | "seconds" | "minutes" | "da
 
 export type NumberRange = { min: number; max: number; step: number; unit: NumberUnit; placeholder: number };
 
-export type Choice = { value: string; title: LocalizedText };
+/** `summary`: what the choice does, the row's summary line while it is set (`sidebar.minimalMode` names the parts
+ * of the sidebar it hides); absent on most choices, which show the row's own summary. */
+export type Choice = { value: string; title: LocalizedText; summary?: LocalizedText };
 
 export type SchemaRow = {
   key: string;
