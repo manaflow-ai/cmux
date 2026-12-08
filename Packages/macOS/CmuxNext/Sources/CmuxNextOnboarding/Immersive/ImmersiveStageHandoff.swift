@@ -23,6 +23,10 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     private var stage: ImmersiveStage?
     /// The levels from before the stack stepped aside, put back on return without a layout.
     private var snapshot: StageLevelSnapshot?
+    /// The display the stage left to follow a hand-off that opened on another one; it goes back on return.
+    private var home: NSScreen?
+    /// The stage must be laid out on return (it went back to its display, or the cmux window came forward).
+    private var needsLayout = false
     /// How long another app, panel or alert may take to come in front before the stage comes back.
     static let leaveBoundMs = 4000
 
@@ -72,12 +76,16 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         defer { self.stage = stage }
         guard let previous = self.stage, previous != stage else { return }
         snapshot = nil
+        goHome()
+        needsLayout = false // this is the layout
         guard state.end() == .restore else { return }
         tearDown()
     }
 
     func stop() {
         snapshot = nil
+        home = nil
+        needsLayout = false
         _ = state.end()
         tearDown()
         stage = nil
@@ -130,7 +138,8 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         guard effect == .restore else { return }
         let reason = state.reason
         tearDown()
-        if reason?.showsAppWindow == true { snapshot = nil } // the cmux window came forward: the layout hides it again
+        if reason?.showsAppWindow == true { snapshot = nil; needsLayout = true } // the cmux window came forward: the layout hides it
+        goHome()
         // Inactive: the next activation puts the stage back (`refocused`).
         guard let controller, controller.isPresented, NSApp.isActive, !refocused() else { return }
         controller.applyWindowLayout(stage: controller.state.stage, beat: controller.state.tourBeat)
@@ -141,6 +150,11 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     /// the stage or its display changed since it stepped aside, or the cmux window came forward: lay it out.
     func refocused() -> Bool {
         guard state.isIdle, let controller else { return true }
+        if needsLayout {
+            needsLayout = false
+            snapshot = nil
+            return false
+        }
         guard let saved = snapshot else {
             controller.syncPresentationOptions(for: controller.state.stage)
             return true
@@ -205,15 +219,29 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         apply(state.nothingTookOver(appActive: NSApp.isActive, stageKey: controller.overlayWindow?.isKeyWindow == true))
     }
 
-    /// The hand-off's window is on another display and cmux cannot move it: onboarding moves there.
-    /// Not for an agent's Sign In, whose terminal tab stays with the cmux window on onboarding's display.
+    /// The hand-off's window is on another display and cmux cannot move it (macOS placed it: a TCC alert,
+    /// System Settings before cmux has Accessibility, the default browser): onboarding never fights macOS,
+    /// it moves there and goes back to its own display when the person returns (`goHome`). Not for an
+    /// agent's Sign In, whose terminal tab stays with the cmux window on onboarding's display.
     private func followDisplay(_ target: NSScreen, reason: OnboardingHandoffReason) {
         guard let controller, !reason.showsAppWindow else { return state.placed(.otherDisplay) }
+        if home == nil { home = controller.resolveLockedStageScreen() }
         controller.lockedStageScreen = target
         controller.lockedStageScreenFrame = target.frame
         snapshot = nil
         controller.applyWindowLayout(stage: controller.state.stage, beat: controller.state.tourBeat)
         state.placed(.followed)
+    }
+
+    /// The hand-off ended: a stage that followed it to another display goes back to its own.
+    private func goHome() {
+        guard let home, let controller else { return }
+        self.home = nil
+        guard NSScreen.screens.contains(where: { $0 === home }) else { return }
+        controller.lockedStageScreen = home
+        controller.lockedStageScreenFrame = home.frame
+        snapshot = nil
+        needsLayout = true
     }
 
     // MARK: Debug

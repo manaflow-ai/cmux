@@ -232,7 +232,7 @@ public final class ImmersiveOnboardingController {
             lockFeaturedAppWindow(appWindow)
         }
 
-        let screen = appWindow?.screen ?? NSScreen.screens.first ?? NSScreen.main
+        let screen = OnboardingScreen.preferred() ?? appWindow?.screen
         lockedStageScreen = screen
         lockedStageScreenFrame = screen?.frame
         let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -547,7 +547,7 @@ public final class ImmersiveOnboardingController {
               !state.isExpandingFromSplash,
               let backdrop = backdropWindow,
               let appWindow = featuredAppWindow ?? host?.realAppWindow() else { return }
-        let screen = backdrop.screen ?? appWindow.screen ?? NSScreen.main
+        let screen = resolveLockedStageScreen()
         let screenFrame = screen?.frame ?? backdrop.frame
         let notchTop = SplashStageGeometry.notchTop(for: screen)
         let splashRect = splashAppFrame(screenFrame: screenFrame, notchTop: notchTop)
@@ -658,7 +658,7 @@ public final class ImmersiveOnboardingController {
         lastScrubBeat1Phase = -1
         host?.scrubSplashToBeat1(phase: -1)
         guard isPresented, let backdrop = backdropWindow, let overlay = overlayWindow else { return }
-        let screen = backdrop.screen ?? featuredAppWindow?.screen ?? NSScreen.main
+        let screen = resolveLockedStageScreen()
         let screenFrame = screen?.frame ?? backdrop.frame
         let notchTop = SplashStageGeometry.notchTop(for: screen)
         updateSafeInsetsAndShowcaseRect(screenFrame: screenFrame, notchTop: notchTop)
@@ -782,7 +782,7 @@ public final class ImmersiveOnboardingController {
               let overlay = overlayWindow,
               let tourTop = tourTopWindow else { return }
 
-        let screen = backdrop.screen ?? featuredAppWindow?.screen ?? NSScreen.main
+        let screen = resolveLockedStageScreen()
         let screenFrame = screen?.frame ?? backdrop.frame
         let notchTop = SplashStageGeometry.notchTop(for: screen)
         updateSafeInsetsAndShowcaseRect(screenFrame: screenFrame, notchTop: notchTop)
@@ -1228,7 +1228,7 @@ public final class ImmersiveOnboardingController {
             self?.handleBlockedClick()
         }
         syncOnboardingFocusAndRing(stage: state.stage, beat: state.tourBeat)
-        let screen = backdrop.screen ?? featuredAppWindow?.screen ?? NSScreen.main
+        let screen = resolveLockedStageScreen()
         let screenFrame = screen?.frame ?? backdrop.frame
         let notchTop = SplashStageGeometry.notchTop(for: screen)
         let (_, showcaseAppRect, _) = tourBandFrames(screenFrame: screenFrame, notchTop: notchTop)
@@ -1409,7 +1409,7 @@ public final class ImmersiveOnboardingController {
                         if let rect = self.host?.beat4TargetRowRectInWindow(),
                            let backdrop = self.backdropWindow {
                             self.spotlightMaskView?.updateTargetRowRect(rect, animated: true)
-                            let screen = backdrop.screen ?? self.featuredAppWindow?.screen ?? NSScreen.main
+                            let screen = self.resolveLockedStageScreen()
                             let curScreenFrame = screen?.frame ?? backdrop.frame
                             let notchTop = SplashStageGeometry.notchTop(for: screen)
                             let (_, curAppRect, _) = self.tourBandFrames(screenFrame: curScreenFrame, notchTop: notchTop)
@@ -1513,7 +1513,7 @@ public final class ImmersiveOnboardingController {
     private func runCalculatorDemo() async -> Bool {
         guard isPresented, state.stage == .tour, state.tourBeat == .browser,
               let backdrop = backdropWindow else { return false }
-        let screen = backdrop.screen ?? featuredAppWindow?.screen ?? NSScreen.main
+        let screen = resolveLockedStageScreen()
         let screenFrame = screen?.frame ?? backdrop.frame
         let notchTop = SplashStageGeometry.notchTop(for: screen)
         let (_, showcaseAppRect, _) = tourBandFrames(screenFrame: screenFrame, notchTop: notchTop)
@@ -1566,7 +1566,7 @@ public final class ImmersiveOnboardingController {
             lockedStageScreen = matched
             return matched
         }
-        let fallback = backdropWindow?.screen ?? featuredAppWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let fallback = backdropWindow?.screen ?? featuredAppWindow?.screen ?? OnboardingScreen.preferred()
         lockedStageScreen = fallback
         lockedStageScreenFrame = fallback?.frame
         return fallback
@@ -1698,7 +1698,7 @@ public final class ImmersiveOnboardingController {
     }
 
     private func finalRestoredAppFrame(for appWindow: NSWindow, completed: Bool) -> NSRect {
-        let screen = backdropWindow?.screen ?? appWindow.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let screen = resolveLockedStageScreen() ?? appWindow.screen
         let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         var visible = screen?.visibleFrame ?? screenFrame
         // While `hideMenuBar` / `hideDock` is still unwinding, `screen.visibleFrame` may still report
