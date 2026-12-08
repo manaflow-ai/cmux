@@ -51,7 +51,25 @@ def modules() -> set[str]:
     return names
 
 
+def path_modules() -> dict[str, str]:
+    """Top-level modules lib.rs declares with `#[path = "..."]`: file -> module (`cli/machine_consent.rs`)."""
+    text = (SRC / "lib.rs").read_text()
+    found = {}
+    for match in re.finditer(
+        r'#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*|///[^\n]*\n\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;',
+        text,
+    ):
+        found[match.group(1)] = match.group(2)
+    return found
+
+
+PATH_MODULES: dict[str, str] = {}
+
+
 def owner(rel: str, known: set[str]) -> str:
+    for file, module in PATH_MODULES.items():
+        if rel == file or rel.startswith(file[:-3] + "/") or rel == file[:-3] + "_tests.rs":
+            return module
     first = rel.split("/")[0]
     stem = first[:-3] if first.endswith(".rs") else first
     if stem not in known or "/" not in rel and stem.endswith("_tests"):
@@ -89,7 +107,8 @@ def group_names(text: str, start: int) -> list[tuple[int, str]]:
 
 def upward() -> list[tuple[str, str, str, int, str]]:
     layer, _ = load()
-    known = modules()
+    known = modules() | set(path_modules().values())
+    PATH_MODULES.update(path_modules())
     level = {name: ORDER.index(layer.get(name, "base")) for name in known}
     rows = []
     for dirpath, _, files in os.walk(SRC):
