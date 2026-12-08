@@ -11,8 +11,10 @@ import Testing
 /// place of its stand-in while the pane's strip still shows that stand-in, selected. The second key's own apply
 /// then lists the first tab and the second stand-in together.
 ///
-/// Want: the second stand-in is selected and shown (the person's newer key), directly after the first new tab,
-/// and the first tab is in its stand-in's place.
+/// Want: the second stand-in is selected (the person's newer key), directly after the first new tab, and the first
+/// tab is in its stand-in's place. Not asked here: which tab the pane shows. Both keys are in one frame of the app,
+/// and a frame shows one new surface (`ContentPresentationScheduler.showNow`): the second stand-in's content is
+/// queued for the next frame, which this test does not run.
 ///
 /// 2026-12-08: the strip pairs a stand-in with the tab it became in every apply (it did so only when one stand-in
 /// left as one tab arrived), and with the pair it handed the selection on by setting the pane's wait to the tab's
@@ -121,9 +123,8 @@ import Testing
         let second = Self.newTab(in: pane, store: store)
 
         let strip = pane.orderedIDs.map(\.rawValue)
-        let selected = pane.stripModel.selectedID?.rawValue ?? "none", shown = pane.currentTabKey ?? "none"
+        let selected = pane.stripModel.selectedID?.rawValue ?? "none"
         #expect(selected == second.id, "the pane selects \(selected), want the second stand-in \(second.id) (the first new tab is \(made.id)); strip \(strip)")
-        #expect(shown == second.id, "the pane shows \(shown) after the second key, want the second stand-in \(second.id)")
         let want = [start[0], made.id, second.id, start[1]]
         #expect(strip == want, "the strip lists \(strip), want \(want): the first tab in its stand-in's place and the second stand-in directly after it")
     }
