@@ -1996,10 +1996,10 @@ LS_REMOTE_SECONDS = 20
 
 
 def origin_heads(repo: Path, head: str, pr: int | None = None) -> list[str]:
-    """The commits origin's branches point at: `git ls-remote` within LS_REMOTE_SECONDS, else the local
-    `refs/remotes/origin/*`, plus a pull request's head when GitHub says it is on origin (not a fork)."""
+    """The commits origin's branches point at. On timeout, use local `refs/remotes/origin/*` and the PR head
+    if GitHub confirms it is on origin. A nonzero `git ls-remote` exit raises Usage."""
     try:
-        return git(repo, "ls-remote", "--heads", "origin", check=False, timeout=LS_REMOTE_SECONDS).split()
+        return git(repo, "ls-remote", "--heads", "origin", timeout=LS_REMOTE_SECONDS).split()
     except subprocess.TimeoutExpired:
         pass
     tips = git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin", check=False).split()
@@ -2300,12 +2300,19 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         widen_sparse(tree)
     if tree is None:
         # A dev server runs the head's own code here: only a head on a branch of origin or already merged.
-        tips = origin_heads(repo, head, planned.get("pr"))
+        origin_query_failed = False
+        try:
+            tips = origin_heads(repo, head, planned.get("pr"))
+        except Usage:
+            origin_query_failed = True
+            tips = []
         merged = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", head, base_tip(repo)],
                                 capture_output=True).returncode == 0
         if head not in tips and not merged:
             merged = squash_landed(repo, planned.get("pr"))
         if head not in tips and not merged:
+            if origin_query_failed:
+                raise LookError(f"could not list origin branches to verify {head[:12]} for local dev server execution")
             raise LookError(f"{head[:12]} is on no branch of origin (a fork?): its dev server would run its code here")
         tree = web_checkout(repo, head, scratch, cache_dir() / "web-trees" / side.name, side.state())
         side.remember(worktree=str(tree), repo=str(repo))

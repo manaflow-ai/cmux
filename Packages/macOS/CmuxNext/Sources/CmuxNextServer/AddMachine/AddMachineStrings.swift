@@ -48,9 +48,11 @@ nonisolated enum AddMachineStrings {
 
     static var title: String { s("addMachine.title", "Add Machine") }
     static var subtitle: String { s("addMachine.subtitle", "Type a host you reach with ssh, or pick a machine on your tailnet.") }
+    static var host: String { s("addMachine.field.host", "Host") }
     static var hostPlaceholder: String { s("addMachine.hostPlaceholder", "user@host or a Tailscale name") }
     static var name: String { s("addMachine.name", "Name") }
     static var tailnet: String { s("addMachine.tailnet", "On your tailnet") }
+    static var selectMachine: String { s("addMachine.tailnet.select", "Select a machine…") }
     static var lookingForPeers: String { s("addMachine.lookingForPeers", "Looking for machines on your tailnet…") }
     static func addingTitle(_ name: String) -> String { String(format: s("addMachine.addingTitle", "Adding %@"), name) }
     static func checkingTitle(_ name: String) -> String { String(format: s("addMachine.checkingTitle", "Checking %@"), name) }

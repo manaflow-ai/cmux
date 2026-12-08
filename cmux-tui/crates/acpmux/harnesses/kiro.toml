@@ -1,0 +1,18 @@
+# Kiro CLI (`kiro-cli`) in its ACP mode.
+# Install: curl -fsSL https://cli.kiro.dev/install | bash
+# Sign in once with `kiro-cli login` (or `kiro-cli login --use-device-flow`).
+schema = 1
+id = "kiro"
+name = "Kiro"
+icon = "kiro"
+protocol = "acp"
+command = "kiro-cli"
+args = ["acp"]
+
+[capabilities]
+permission_modes = true
+resume = true
+
+[auth]
+login = "kiro-cli login"
+docs = "https://kiro.dev/docs/cli/acp/"
