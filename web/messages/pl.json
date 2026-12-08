@@ -3640,6 +3640,8 @@
         }
       },
       "demosTitle": "Zobacz, jak to wygląda",
+      "demosPrevious": "Poprzedni",
+      "demosNext": "Następny",
       "demos": {
         "columns": {
           "caption": "Kolumny przewijają się w bok; każda zachowuje swoją szerokość.",
