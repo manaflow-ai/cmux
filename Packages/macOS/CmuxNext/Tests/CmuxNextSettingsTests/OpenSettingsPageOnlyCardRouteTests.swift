@@ -16,6 +16,7 @@ struct OpenSettingsPageOnlyCardRouteTests {
         #expect(SettingsPageLayout.cardRoute("card.looksGallery") == "#/settings/appearance?focus=card.looksGallery")
         #expect(SettingsPageLayout.cardRoute("card.customizeLibrary") == "#/settings/appearance?focus=card.customizeLibrary")
         #expect(SettingsPageLayout.cardRoute("card.looksGallery.install") == "#/settings/appearance?focus=card.looksGallery.install")
+        #expect(SettingsPageLayout.cardRoute("card.cloudModels") == "#/settings/models?focus=card.cloudModels")
     }
 
     @Test func otherSettingsHaveNoCardRoute() {

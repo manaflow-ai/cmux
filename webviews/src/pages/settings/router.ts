@@ -91,7 +91,7 @@ export function stringifySettingsSearch(search: Record<string, unknown>): string
   return text ? `?${text}` : "";
 }
 
-/** Compatibility for links that opened Cloud setup through the Models category. */
+/** Compatibility for links that opened Cloud setup through the Models or Cloud category. */
 function legacyModelSetup(section: string | undefined, search: SettingsSearch): SettingsSearch | undefined {
   const { focus, provider } = search;
   if (provider === "ollama" || provider === "lm-studio") return undefined;
@@ -105,6 +105,14 @@ function legacyModelSetup(section: string | undefined, search: SettingsSearch): 
     (section === "cloud" && provider && !focus)
   ) {
     return { ...search, focus: CLOUD_MODELS_FOCUS, provider: provider ?? target };
+  }
+  if (
+    section === "cloud" &&
+    (focus === CLOUD_MODELS_FOCUS ||
+      focus === CLOUD_MODELS_ADD_FOCUS ||
+      focus?.startsWith(`${CLOUD_MODELS_ADD_FOCUS}.`))
+  ) {
+    return search;
   }
 }
 
@@ -151,7 +159,7 @@ export function createSettingsRouter(
         const setup = legacyModelSetup(section, settingsSearch);
         if (setup) {
           const search = stringifySettingsSearch({ ...setup, open: setup.open ?? crypto.randomUUID() });
-          throw redirect({ href: "/settings/cloud" + search, replace: true });
+          throw redirect({ href: "/settings/models" + search, replace: true });
         }
       },
       // The focused key picks the section (a key's home), so it is a loader dependency; the
@@ -252,7 +260,9 @@ export function parseLocation(href: string): SettingsLocation {
     }
   }
   const legacy = legacyModelSetup(requestedSection, validateSettingsSearch(Object.fromEntries(url.searchParams)));
-  const section = legacy ? "cloud" : routeSection(requestedSection, focus ?? legacyFocus(url.searchParams.get("part")));
+  const section = legacy
+    ? "models"
+    : routeSection(requestedSection, focus ?? legacyFocus(url.searchParams.get("part")));
   return {
     section,
     focus: legacy

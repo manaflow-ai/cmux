@@ -25,9 +25,9 @@ export type SettingsConnection = { section: string; focus: string; target: strin
  * catalog id, `connections/<id>`, and lands on its hub row once the hub draws it. */
 export const SETTINGS_CONNECTIONS: Readonly<Record<string, SettingsConnection>> = {
   github: { section: "accounts", focus: "connection.github", target: '[data-card="github-connection"]' },
-  claude: { section: "cloud", focus: "cloudModels.add.claude", target: '[data-card="cloudModels"]' },
-  chatgpt: { section: "cloud", focus: "cloudModels.add.chatgpt", target: '[data-card="cloudModels"]' },
-  apiKey: { section: "cloud", focus: "cloudModels.add", target: '[data-card="cloudModels"]' },
+  claude: { section: "models", focus: "cloudModels.add.claude", target: '[data-card="cloudModels"]' },
+  chatgpt: { section: "models", focus: "cloudModels.add.chatgpt", target: '[data-card="cloudModels"]' },
+  apiKey: { section: "models", focus: "cloudModels.add", target: '[data-card="cloudModels"]' },
 };
 
 /** Other spellings of a connection (`api-key` from the URL scheme's kebab case). */
@@ -72,6 +72,7 @@ function ownsBareFocus(category: string): boolean {
 /** The category a placed card is drawn in, preferring `category` when it draws it too. */
 export function cardHome(card: string, category?: string | null): string | null {
   if (!isCard(card)) return null;
+  if (card === "cloudModels") return "models";
   const draws = (id: string) => {
     const { lead, trail } = categoryById(id);
     return lead.includes(card) || trail.includes(card);
@@ -90,6 +91,7 @@ function rowTarget(key: string): string {
 }
 
 function cardTarget(card: string): string {
+  if (card === "cloudModels") return '[data-card="cloudModels"]';
   return `[data-card-slot="${card}"]`;
 }
 
@@ -126,10 +128,13 @@ function resolveFocus(focus: string, category: string | null, pathSection: strin
       required: true,
     };
   }
+  if (focus === "cloudModels.add" || focus.startsWith("cloudModels.add.")) {
+    return { section: "models", focus, card: null, target: '[data-card="cloudModels"]', required: false };
+  }
   if (focus.startsWith("cloud.")) {
     const named = connectionNamed(focus.slice("cloud.".length));
-    return named && named.section === "cloud"
-      ? { section: "cloud", focus: named.focus, card: null, target: named.target, required: false }
+    return named && named.target === '[data-card="cloudModels"]'
+      ? { section: named.section, focus: named.focus, card: null, target: named.target, required: false }
       : null;
   }
   // The URL scheme's second segment, bare: `accounts/github`, `accounts/machines`.
@@ -230,6 +235,9 @@ export function settingsLinkIds(): SettingsLinkId[] {
     for (const card of [...category.lead, ...category.trail]) {
       const home = cardHome(card) ?? category.id;
       push({ id: `${category.id}/${card}`, section: home, target: cardTarget(card) });
+      if (home !== category.id) {
+        push({ id: `${home}/${card}`, section: home, target: cardTarget(card) });
+      }
       if (!categoryNamed(card)) {
         push({ id: card, section: home, target: cardTarget(card) });
       }

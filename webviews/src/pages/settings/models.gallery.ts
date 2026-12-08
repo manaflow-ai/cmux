@@ -10,6 +10,10 @@ const input = (selector: string, value: string): PageFixtureStep => ({ selector,
 const wait = (selector: string): PageFixtureStep => ({ selector, action: "wait" });
 const action = (id: string) => click(`[data-models-action="${id}"]`);
 const pick = (id: string) => [click("[data-models-add]"), click(`[data-models-choice="${id}"]`)];
+const pickCloud = (id: string) => [
+  click('[data-card="cloudModels"] [data-models-add]'),
+  click(`[data-models-choice="${id}"]`),
+];
 const secret = '[data-models-dialog] input[type="password"]';
 const shown = wait('[data-card="models"]');
 const variant = (models: ModelsState, note: string, steps: PageFixtureStep[] = [shown]): SettingsPageVariant => ({
@@ -19,14 +23,14 @@ const variant = (models: ModelsState, note: string, steps: PageFixtureStep[] = [
   steps,
 });
 const page: SettingsPageVariant = { section: "models", models: mockModels.empty };
-const cloud: SettingsPageVariant = { section: "cloud", models: mockModels.empty };
+const cloud: SettingsPageVariant = { section: "models", focus: "card.cloudModels", models: mockModels.empty };
 const dialog = (
   provider: string,
   models = mockModels.empty,
   scope = provider === "claude" || provider === "chatgpt" ? cloud : page,
 ): SettingsPageVariant => ({
   ...scope,
-  focus: `${scope.section === "cloud" ? "cloudModels" : "models"}.add.${provider}`,
+  focus: `${scope === cloud ? "cloudModels" : "models"}.add.${provider}`,
   models,
 });
 const enterKey = [input(secret, "sk-ant-example"), action("addKey")];
@@ -81,7 +85,7 @@ const cloudKeyModels: ModelsState = {
     ],
   },
 };
-const openCloudKeyMenu = click('[data-menu="connection-openai-key"]');
+const openCloudKeyMenu = click('[data-card="cloudModels"] [data-menu="connection-openai-key"]');
 
 export default settingsPageEntry({
   id: "pages.settings-models",
@@ -206,7 +210,7 @@ export default settingsPageEntry({
     "cloud-claude-token-error": dialog("claude", mockModels.claudeError, cloud),
     "cloud-claude-token-paste": {
       ...cloud,
-      steps: [...pick("claude"), click("[data-models-claude-paste] > summary")],
+      steps: [...pickCloud("claude"), click("[data-models-claude-paste] > summary")],
     },
     "cloud-coming-soon": dialog("deepseek", { ...mockModels.empty, cloudHarnesses: [] }, cloud),
     "cloud-endpoint-toggle-error": {
@@ -280,7 +284,7 @@ export default settingsPageEntry({
         personal: { ...mockModels.empty.personal, connections: [cloudPlan] },
       },
       steps: [
-        click(`[data-menu="connection-${cloudPlan.id}"]`),
+        click(`[data-card="cloudModels"] [data-menu="connection-${cloudPlan.id}"]`),
         click('[data-value="signInAgain"]'),
         wait('[data-models-dialog="chatgpt"]'),
       ],

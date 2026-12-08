@@ -707,9 +707,13 @@ export function exactSettingsDestination(
   const page = visibleSearchCategories(devBuild).find(({ title }) => exact(text(title)) || exact(title.text));
   if (page) return { section: page.id };
   const cloud = "settingsWindow.cloud.models.title";
-  if (exact(t(cloud)) || exact(english(cloud))) return { section: "cloud", card: CLOUD_MODELS_FOCUS };
+  if (exact(t(cloud)) || exact(english(cloud)) || normalized === "cloud models") {
+    return { section: "models", card: CLOUD_MODELS_FOCUS };
+  }
   const models = "settingsWindow.models.personal.title";
-  if (exact(t(models)) || exact(english(models))) return { section: "models" };
+  if (exact(t(models)) || exact(english(models)) || normalized === "your connections") {
+    return { section: "models" };
+  }
 }
 
 export function modelSettingsMatches(query: string): { models: boolean; cloud: boolean } {
@@ -720,6 +724,7 @@ export function modelSettingsMatches(query: string): { models: boolean; cloud: b
     text(title),
     title.text,
     t("settingsWindow.models.personal.title"),
+    english("settingsWindow.models.personal.title"),
     t("settingsWindow.models.key.field"),
     t("settingsWindow.models.endpoint.title"),
     ...providerCatalog.filter((provider) => !provider.detectedOnly).map(providerName),
@@ -727,8 +732,9 @@ export function modelSettingsMatches(query: string): { models: boolean; cloud: b
   const modelsText = shared.join(" ").toLowerCase();
   const modelTokens = tokenize(modelsText);
   const cloudTitle = t("settingsWindow.cloud.models.title");
-  const cloudTokens = tokenize(`${modelsText} ${cloudTitle}`);
-  const cloudTitleTerms = new Set(queryTerms(cloudTitle));
+  const cloudEnglish = english("settingsWindow.cloud.models.title");
+  const cloudTokens = tokenize(`${modelsText} ${cloudTitle} ${cloudEnglish} cloud models`);
+  const cloudTitleTerms = new Set([...queryTerms(cloudTitle), ...queryTerms(cloudEnglish), "cloud"]);
   const modelTerms = new Set(queryTerms(modelsText));
   const matchesTokenPrefix = (tokens: readonly string[], term: string) => tokens.some((word) => word.startsWith(term));
   return {

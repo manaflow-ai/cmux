@@ -166,11 +166,11 @@ function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchMode
     bucket.children.push(child);
   };
 
-  // 1. Exact destination match (e.g. "Appearance", "Updates", "Cloud models") comes first.
+  // 1. Exact destination match (e.g. "Appearance", "Updates", "Cloud connections") comes first.
   const exactDest = exactSettingsDestination(trimmed, devBuild);
   if (exactDest) {
     if (exactDest.card === CLOUD_MODELS_FOCUS) {
-      ensureBucket(categoryById("cloud"), {
+      ensureBucket(categoryById("models"), {
         cardFocus: CLOUD_MODELS_FOCUS,
         titleOverride: t("settingsWindow.cloud.models.title"),
         idOverride: "page:cloudModels",
@@ -203,14 +203,14 @@ function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchMode
     if (place.key !== exactJoin?.key) pushPlace(place);
   }
 
-  // 3. Direct section/page matches (word-prefix category matches + Models / Cloud models).
+  // 3. Direct section/page matches (word-prefix category matches + Models / Cloud connections).
   const modelHits = modelSettingsMatches(trimmed);
   if (modelHits.models) ensureBucket(categoryById("models"), { headerMatched: true });
   for (const page of filterPages({ query: trimmed, devBuild })) {
     ensureBucket(page, { headerMatched: true });
   }
   if (modelHits.cloud) {
-    ensureBucket(categoryById("cloud"), {
+    ensureBucket(categoryById("models"), {
       cardFocus: CLOUD_MODELS_FOCUS,
       titleOverride: t("settingsWindow.cloud.models.title"),
       idOverride: "page:cloudModels",

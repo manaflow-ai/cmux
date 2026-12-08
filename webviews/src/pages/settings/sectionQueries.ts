@@ -350,7 +350,7 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
     reads.push({ options: { queryKey: settingsKeys.accounts }, revalidate: false });
   if (cards.has("harnesses") || cards.has("models"))
     reads.push({ options: { queryKey: settingsKeys.harnesses }, revalidate: false });
-  if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub"))
+  if (cards.has("models") || cards.has("integrationsHub"))
     reads.push({
       options: { queryKey: settingsKeys.models },
       revalidate: false,

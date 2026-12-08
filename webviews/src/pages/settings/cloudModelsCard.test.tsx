@@ -2,6 +2,7 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import modelsGallery from "./models.gallery";
 import type { ModelsState } from "./ops";
+import { CLOUD_MACHINES_KEY } from "./sectionQueries";
 import type { ModelsRetry } from "./store";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
@@ -20,7 +21,7 @@ afterEach(() => {
   page = null;
 });
 
-const render = async (models: ModelsState, path = "/settings/cloud", modelsRetry?: ModelsRetry) => {
+const render = async (models: ModelsState, path = "/settings/models", modelsRetry?: ModelsRetry) => {
   page = await renderPage({
     path,
     closedMore: true,
@@ -55,17 +56,52 @@ const storeChange = (rendered: Rendered, done: () => boolean) =>
     });
   });
 
-test("Cloud models sits alongside GitHub auth controls; Cloud environments moved to Projects & Setup and legacy Environment vault removed", async () => {
+test("Cloud connections sits alongside Local connections on Settings > Models", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
-  expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
+  const local = rendered.container.querySelector<HTMLElement>('[data-card="models"]')!;
+  const cloud = card(rendered);
+  expect(local.querySelector("h3")?.textContent).toBe("Local connections");
+  expect(cloud.querySelector("h3")?.textContent).toBe("Cloud connections");
+  expect(local.compareDocumentPosition(cloud) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
-  expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
+  expect(cloud.querySelectorAll(".models-rows > .row")).toHaveLength(4);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
+  expect(ops(rendered.provider, "cmux.settings.models.state")).toHaveLength(1);
+});
+
+test("Settings > Cloud omits Cloud connections and orders Billing & Usage, GitHub, Defaults, and Machines", async () => {
+  const rendered = (page = await renderPage({
+    path: "/settings/cloud",
+    closedMore: true,
+    setup: (provider) => {
+      provider.models = structuredClone(mockModels.macLogins);
+      provider.billing = {
+        has_plan: true,
+        plan_id: "pro",
+        plan_name: "cmux Pro",
+        upgrade_plan: null,
+        period_end_ms: Date.now() + 86_400_000,
+        payment: { attached: true, brand: "visa", last4: "4242" },
+        meters: [],
+        test_mode: false,
+        missing: [],
+      };
+    },
+  }));
+  await act(async () => {
+    rendered.store.queryClient.setQueryData(CLOUD_MACHINES_KEY, []);
+  });
+  await settle();
+  expect(rendered.container.querySelector('[data-card="cloudModels"]')).toBeNull();
   expect(rendered.container.querySelector('[data-card="environmentVault"]')).toBeNull();
   expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).toBeNull();
-  expect(rendered.container.querySelector('[data-card="github-connection"]')?.textContent).toContain("GitHub");
   expect(rendered.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]')).toHaveLength(1);
-  expect(ops(rendered.provider, "cmux.settings.models.state")).toHaveLength(1);
+  const cards = [...rendered.container.querySelectorAll<HTMLElement>("[data-card]")].map((el) => el.dataset.card);
+  expect(cards).toEqual(["cloud-billing-usage", "github-connection", "cloud-defaults", "cloud-machines"]);
+  const headings = [...rendered.container.querySelectorAll<HTMLElement>("[data-card] .group-title")].map(
+    (el) => el.textContent,
+  );
+  expect(headings).toEqual(["Billing & Usage", "GitHub", "Defaults", "Machines"]);
 });
 
 test.each([
@@ -102,7 +138,7 @@ test.each([
 ])("gallery variant %s reaches its Cloud Models state", async (name, result) => {
   const fixture = modelsGallery.variants[name]!;
   const rendered = (page = await renderPage({
-    path: "/settings/cloud",
+    path: "/settings/models",
     closedMore: true,
     mock: fixture.options,
     setup: (provider) => {
@@ -135,21 +171,21 @@ test.each([
 test.each([
   ["cloud.claude", "claude"],
   ["cloud.chatgpt", "chatgpt"],
-])("an old Cloud focus %s redirects to the %s form", async (focus, provider) => {
+])("an old Cloud focus %s redirects to the %s form in Settings > Models", async (focus, provider) => {
   const rendered = await render(mockModels.empty, `/settings/cloud?focus=${focus}`);
-  expect(rendered.history.location.pathname).toBe("/settings/cloud");
+  expect(rendered.history.location.pathname).toBe("/settings/models");
   expect(panel()?.dataset.modelsDialog).toBe(provider);
   expect(document.activeElement?.className).toBe("models-dialog-heading");
 });
 
 test("an old API-key focus still opens Add a connection and honors a named provider", async () => {
   const rendered = await render(mockModels.empty, "/settings/cloud?focus=cloud.apiKey");
-  expect(rendered.history.location.pathname).toBe("/settings/cloud");
+  expect(rendered.history.location.pathname).toBe("/settings/models");
   expect(panel()).toBeNull();
   await settle();
   expect(document.activeElement?.getAttribute("role")).toBe("combobox");
   await act(async () => rendered.history.push("/settings/cloud?focus=cloud.apiKey&provider=gemini&open=legacy"));
-  expect(rendered.history.location.pathname).toBe("/settings/cloud");
+  expect(rendered.history.location.pathname).toBe("/settings/models");
   expect(panel()?.dataset.modelsDialog).toBe("gemini");
 });
 
@@ -373,7 +409,7 @@ test("Connect on the held-send card opens the Cloud models form and waits for th
         params: { key: "held-send", action: "openSettings", family: "claude" },
       },
     ]);
-    expect(rendered.history.location.pathname).toBe("/settings/cloud");
+    expect(rendered.history.location.pathname).toBe("/settings/models");
     expect(panel()?.dataset.modelsDialog).toBe("claude");
     expect(document.activeElement?.className).toBe("models-dialog-heading");
     await act(async () => rendered.provider.setModels(mockModels.claudeForCloud));
@@ -676,7 +712,7 @@ test.each(["openai", "google", "vertex-express", "xai"])(
       provider,
       servesCloud: false,
     });
-    await act(async () => rendered.history.push("/settings/cloud"));
+    await act(async () => rendered.history.push("/settings/models?focus=card.cloudModels"));
     const { credentialInstance, keyRevision: revision } = rendered.provider.models!.personal.connections.find(
       (c) => c.id === id,
     )!;
@@ -711,7 +747,7 @@ test.each(["openai", "google", "vertex-express", "xai"])(
 );
 
 test("Cloud models adds a wrapped key with Cloud use enabled", async () => {
-  const rendered = await render(mockModels.empty, "/settings/cloud?focus=cloudModels.add.openai");
+  const rendered = await render(mockModels.empty, "/settings/models?focus=cloudModels.add.openai");
   await changeValue(panel()!.querySelector('input[type="password"]')!, " fixture-\n  api-\u2060key \t");
   await click(panel()!.querySelector('[data-models-action="addKey"]')!);
   expect(rendered.provider.modelRuns.at(-1)).toMatchObject({ action: "addKey", servesCloud: true });
@@ -722,7 +758,7 @@ test.each(["The provider refused the key (HTTP 401).", "the endpoint was not rea
   "Cloud models lets a person save after the Mac's probe reports %s",
   async (failure) => {
     const rendered = (page = await renderPage({
-      path: "/settings/cloud?focus=cloudModels.add.openai",
+      path: "/settings/models?focus=cloudModels.add.openai",
       mock: { modelAccess: { failure } },
       setup: (provider) => {
         provider.models = mockModels.empty;
@@ -787,26 +823,29 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
   }
 });
 
-test("Settings search opens the Cloud models card", async () => {
-  const rendered = await render(mockModels.empty, "/settings/models?q=cloud%20models");
+test.each(["cloud models", "cloud connections"])("Settings search opens Cloud connections for %s", async (query) => {
+  const rendered = await render(mockModels.empty, `/settings/general?q=${encodeURIComponent(query)}`);
   const result = rendered.container.querySelector('[data-page-hit="cloudModels"]')!;
   await click(result);
-  expect(rendered.history.location.pathname).toBe("/settings/cloud");
+  expect(rendered.history.location.pathname).toBe("/settings/models");
   expect(rendered.history.location.search).toContain("card.cloudModels");
-  expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
+  expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud connections");
 });
 
-test("Return takes the exact Cloud models title ahead of the local Models result", async () => {
-  const rendered = await render(mockModels.empty, "/settings/models?q=cloud%20models");
-  await fire(rendered.container.querySelector("[data-settings-search]")!, "keydown", {
-    key: "Enter",
-  });
-  expect(rendered.history.location.pathname).toBe("/settings/cloud");
-  expect(rendered.history.location.search).toContain("card.cloudModels");
-});
+test.each(["cloud models", "cloud connections"])(
+  "Return takes the exact Cloud connections destination for %s ahead of local Models",
+  async (query) => {
+    const rendered = await render(mockModels.empty, `/settings/general?q=${encodeURIComponent(query)}`);
+    await fire(rendered.container.querySelector("[data-settings-search]")!, "keydown", {
+      key: "Enter",
+    });
+    expect(rendered.history.location.pathname).toBe("/settings/models");
+    expect(rendered.history.location.search).toContain("card.cloudModels");
+  },
+);
 
 test("a picker link for an unsupported family lands in Cloud models with its status", async () => {
-  const rendered = await render(mockModels.empty, "/settings/cloud?focus=card.cloudModels&provider=cursor&open=visit");
+  const rendered = await render(mockModels.empty, "/settings/models?focus=card.cloudModels&provider=cursor&open=visit");
   const row = card(rendered).querySelector("[data-cloud-coming-soon]")!;
   expect(row.textContent).toContain("Cursor");
   expect(row.textContent).toContain("Runs on Cloud soon");
@@ -833,7 +872,7 @@ test("Connect opens the opted-out connection's Cloud toggle", async () => {
     email: null,
     plan: null,
   });
-  const rendered = await render(state, "/settings/cloud?focus=card.cloudModels&provider=claude&open=picker");
+  const rendered = await render(state, "/settings/models?focus=card.cloudModels&provider=claude&open=picker");
   expect(panel()).toBeNull();
   const enable = document.querySelector('[data-value="setCloud"]')!;
   expect(enable.textContent).toBe("Use on Cloud");
@@ -856,7 +895,6 @@ test.each(["new route", "in-place replacement"])(
     const rendered = await render(mockModels.empty, "/settings/models?focus=models.add.google");
     await changeValue(panel()!.querySelector('input[type="password"]')!, "fixture-api-key");
     await click(panel()!.querySelector('[data-models-action="addKey"]')!);
-    await act(async () => rendered.history.push("/settings/cloud"));
     const state = rendered.provider.models!;
     const saved = state.personal.connections.find((c) => c.id === "google-key")!;
     const instance = saved.credentialInstance ?? "";
@@ -895,7 +933,6 @@ test("refreshing Cloud Models after in-place key replacement closes the open con
   const rendered = await render(mockModels.empty, "/settings/models?focus=models.add.google");
   await changeValue(panel()!.querySelector('input[type="password"]')!, "fixture-api-key");
   await click(panel()!.querySelector('[data-models-action="addKey"]')!);
-  await act(async () => rendered.history.push("/settings/cloud"));
   const state = rendered.provider.models!;
   const saved = state.personal.connections.find((c) => c.id === "google-key")!;
   const menu = () => card(rendered).querySelector('[data-menu="connection-google-key"]')!;
@@ -1025,10 +1062,14 @@ test.each(["claude", "chatgpt", "openai"])("an explicit Models add focus opens %
   expect(panel()?.dataset.modelsDialog).toBe(provider);
 });
 
-test.each(["deepseek", "openrouter"])("Cloud Add links open the Cloud %s form", async (provider) => {
-  await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
-  expect(panel()?.dataset.modelsDialog).toBe(provider);
-});
+test.each(["deepseek", "openrouter"])(
+  "Cloud Add links open the Cloud %s form (including legacy /settings/cloud)",
+  async (provider) => {
+    const rendered = await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
+    expect(rendered.history.location.pathname).toBe("/settings/models");
+    expect(panel()?.dataset.modelsDialog).toBe(provider);
+  },
+);
 
 test("a named Cloud connection link opens its provider dialog", async () => {
   const rendered = await render(mockModels.macOnly, "/settings/connections?focus=chatgpt");
@@ -1080,7 +1121,7 @@ test("a first Cloud models read before acpmux is ready re-reads quietly until th
   // observed the query, so its refetchInterval never fired and the error stayed until a reopen.
   const unavailable = structuredClone(mockModels.empty);
   unavailable.personal.available = false;
-  const rendered = await render(unavailable, "/settings/cloud", { delayMs: 20, quietReads: 1_000 });
+  const rendered = await render(unavailable, "/settings/models", { delayMs: 20, quietReads: 1_000 });
   expect(card(rendered).querySelector("[data-models-connections-loading]")).not.toBeNull();
   expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
 
@@ -1102,7 +1143,7 @@ test("Cloud models shows its error only after the quiet re-reads, and a later re
   const unavailable = structuredClone(mockModels.empty);
   unavailable.personal.available = false;
   // A long delay: this test makes each re-read itself.
-  const rendered = await render(unavailable, "/settings/cloud", { delayMs: 60_000, quietReads: 2 });
+  const rendered = await render(unavailable, "/settings/models", { delayMs: 60_000, quietReads: 2 });
   const alert = () => card(rendered).querySelector('[role="alert"]');
   expect(alert()).toBeNull();
   await act(async () => void (await rendered.store.refreshModels()));
@@ -1120,7 +1161,7 @@ test("Cloud models shows its error only after the quiet re-reads, and a later re
 });
 
 for (const [path, cardId] of [
-  ["/settings/cloud", "cloudModels"],
+  ["/settings/models?focus=card.cloudModels", "cloudModels"],
   ["/settings/models", "models"],
 ] as const) {
   test(`a Models push before the first read never stands in for it (${cardId})`, async () => {
@@ -1146,7 +1187,7 @@ for (const [path, cardId] of [
 
 test("an unavailable Models push after a read re-reads quietly instead of showing the error", async () => {
   const loaded = structuredClone({ cloudHarnesses: ["claude"], ...mockModels.claudeForCloud });
-  const rendered = await render(loaded, "/settings/cloud", { delayMs: 20, quietReads: 1_000 });
+  const rendered = await render(loaded, "/settings/models", { delayMs: 20, quietReads: 1_000 });
   expect(ids(rendered)).toEqual(["claude-token"]);
   const unavailable = structuredClone(mockModels.empty);
   unavailable.personal.available = false;

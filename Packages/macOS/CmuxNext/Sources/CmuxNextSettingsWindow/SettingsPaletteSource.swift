@@ -87,7 +87,7 @@ package final class SettingsPaletteSource: PaletteSettingsSource {
         let title = SettingsDeepLink.cloudModelsTitle
         var item = PaletteItem(
             id: key, title: title, symbol: "cloud", section: SettingsPaletteProvider.section,
-            keywords: ["settings", "cloud models", "Claude", "ChatGPT", "API key", "endpoint"],
+            keywords: ["settings", "cloud models", "cloud connections", "Claude", "ChatGPT", "API key", "endpoint"],
             primary: PaletteCommand(id: "open", title: title, symbol: "return",
                                     effect: .perform { [openSetting] in openSetting?(key) })
         )

@@ -167,12 +167,12 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
                 type="button"
                 className="ask-cmux search-page"
                 data-page-hit="cloudModels"
-                onClick={() => router.history.push(sectionHref("cloud", CLOUD_MODELS_FOCUS))}
+                onClick={() => router.history.push(sectionHref("models", CLOUD_MODELS_FOCUS))}
               >
                 <Icon name="arrow.turn.down.right" />
                 <span className="ask-cmux-text">
                   <span className="ask-cmux-title">{t("settingsWindow.cloud.models.title")}</span>
-                  <span className="ask-cmux-words">{text(categoryById("cloud").title)}</span>
+                  <span className="ask-cmux-words">{text(categoryById("models").title)}</span>
                 </span>
               </Button>
             )}
@@ -224,11 +224,7 @@ let lastFilter: PriorFilter | null = null;
 function filterNarrowing(query: string, rows: SearchInputs["rows"], revision: number, devBuild: boolean) {
   const last = lastFilter;
   const within =
-    last &&
-    last.rows === rows &&
-    last.revision === revision &&
-    last.devBuild === devBuild &&
-    narrows(query, last.query)
+    last && last.rows === rows && last.revision === revision && last.devBuild === devBuild && narrows(query, last.query)
       ? last.matches
       : undefined;
   const matches = filterRows({
