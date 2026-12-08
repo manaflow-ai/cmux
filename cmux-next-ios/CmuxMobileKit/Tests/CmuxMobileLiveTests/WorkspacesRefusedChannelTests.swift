@@ -142,7 +142,14 @@ import Testing
         let opened = rig.dialer.daemonOpens
         rig.dialer.closeDaemonChannels()
         for (index, delay) in WorkspacesChannelLostTests.tries.enumerated() {
-            try await lost.nextTry(rig, in: delay, "try \(index + 1)")
+            // From the first refusal on, the refusal's loop waits beside the rebind, on the same schedule: both
+            // must be asleep before the clock moves, or the rebind's try would wait for a later move.
+            let deadline = rig.clock.now.advanced(by: delay)
+            let sleepers = index == 0 ? [deadline] : [deadline, deadline]
+            try await lost.eventually("the rebind (and the loop) to wait for try \(index + 1)") {
+                rig.clock.isSleeping(untilAll: sleepers)
+            }
+            rig.clock.advance(by: delay)
             try await lost.eventually("try \(index + 1)'s open") { rig.dialer.daemonOpens == opened + index + 1 }
         }
         try await lost.eventually("the rebind to give up") { rig.session.workspacesRebind == nil }
