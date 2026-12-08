@@ -82,7 +82,7 @@ describe("conversationMarkdown", () => {
       { id: "a", version: 1, at: 2, kind: "assistant", text: "answer" },
     ];
     let saved = 0;
-    const keys = (items: ReturnType<typeof copyRow>) => items?.children?.map((child) => child.key);
+    const keys = (items: ReturnType<typeof copyRow>) => items?.children?.map((child) => child.key) ?? [];
     const withSave = copyRow(
       { link: undefined, sessionId: "chat-1", rows },
       () => {},
@@ -92,7 +92,7 @@ describe("conversationMarkdown", () => {
         saved++;
       },
     );
-    expect(keys(withSave)).toEqual(["copyResponse", "copyMarkdown", "saveMarkdown", "copySessionId"]);
+    expect(keys(withSave)).toEqual(["copyResponse", "copyMarkdown", "saveMarkdown"]);
     withSave?.children?.find((child) => child.key === "saveMarkdown")?.onSelect?.();
     expect(saved).toBe(1);
     // No host save, or nothing answered yet: no row.
