@@ -204,7 +204,16 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
                 let mut row = json!({"path": "cloud_v2_move", "session": session, "status": status,
                                      "to": place, "answer": body});
                 if ask.timings {
-                    row.set("timings", json!({"move_ms": started.elapsed().as_millis() as u64}));
+                    // The bridge times each stage of a move it ran (folder, transcript, machine, resume);
+                    // `already` ran none. `bridge_ms` is its own total, `move_ms` adds the process start.
+                    let answer = &row["answer"];
+                    let steps = answer.get("steps").cloned().unwrap_or(json!([]));
+                    let bridge_ms = answer.get("totalMs").cloned().unwrap_or(Value::Null);
+                    row.set(
+                        "timings",
+                        json!({"move_ms": started.elapsed().as_millis() as u64,
+                               "bridge_ms": bridge_ms, "steps": steps}),
+                    );
                 }
                 moves.push(row);
             }
