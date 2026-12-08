@@ -2843,7 +2843,7 @@ jobs:
 
       - &init-cmux-next-notices-submodu
         name: Initialize cmux-next notices submodule
-        if: ${{ ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (github.ref_name == 'nightly-next')) && !env.LEFT_SLOT }}
+        if: ${{ ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (github.ref_name == 'nightly-next' || startsWith(github.ref, 'refs/heads/rc/'))) && !env.LEFT_SLOT }}
         shell: bash
         run: bash scripts/ci/init-submodule.sh ghostty-next
 
@@ -3219,7 +3219,7 @@ jobs:
 
       - &legacy-route-shared-5
         name: Initialize cmux-next notices submodule
-        if: github.ref_name == 'nightly-next'
+        if: github.ref_name == 'nightly-next' || startsWith(github.ref, 'refs/heads/rc/')
         shell: bash
         run: bash scripts/ci/init-submodule.sh ghostty-next
 

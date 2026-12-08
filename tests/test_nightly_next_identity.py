@@ -296,6 +296,10 @@ def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
         assert "needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER" in block, (
             f"{job_name} must route rc/* runs to CI_NIGHTLY_ONLY_RUNNER"
         )
+    # RC builds also run verify-app-bundle-licenses.sh -> toolchain_notices.py (reads ghostty-next/build.zig.zon),
+    # so both ghostty-next notices submodule init steps must run on rc/* branches as well as nightly-next.
+    assert "if: github.ref_name == 'nightly-next' || startsWith(github.ref, 'refs/heads/rc/')" in WORKFLOW
+    assert "(github.ref_name == 'nightly-next' || startsWith(github.ref, 'refs/heads/rc/'))" in WORKFLOW
     # verify-signed-ssh-daemon-contract skips classic --verify-cli when bundling the Rust CLI (including on RC).
     ssh_contract = (ROOT / "scripts/ci/nightly-steps/verify-signed-ssh-daemon-contract.sh").read_text()
     assert 'readlink "$CHANNEL_APP_PATH/Contents/Resources/bin/cmux-tui"' in ssh_contract
