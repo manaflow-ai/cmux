@@ -156,6 +156,21 @@ public nonisolated struct ImportJobLedger: Codable, Sendable, Equatable {
         self.jobs = jobs
     }
 
+    /// Each job alone: one this build cannot read (a source it no longer has, as AutoCloud after #76577) is
+    /// dropped, never the whole ledger with every other job's progress.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try container.decode(Int.self, forKey: .schema)
+        jobs = try container.decode([Readable].self, forKey: .jobs).compactMap(\.job)
+    }
+
+    private enum CodingKeys: String, CodingKey { case schema, jobs }
+
+    private struct Readable: Decodable {
+        let job: ImportJob?
+        init(from decoder: any Decoder) throws { job = try? ImportJob(from: decoder) }
+    }
+
     public func job(_ id: String) -> ImportJob? { jobs.first { $0.id == id } }
 
     /// Adds `job`, replacing an earlier job of the same card.
