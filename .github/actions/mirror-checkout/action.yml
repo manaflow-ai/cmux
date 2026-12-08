@@ -127,7 +127,14 @@ runs:
             sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's#^/##' -e 's#/$##' -e '/^$/d' <<<"$MC_SPARSE" \
               | git -C "$dest" sparse-checkout set --cone --stdin || fail "sparse-checkout"
           fi
-          git -C "$dest" -c advice.detachedHead=false checkout -q --detach "$sha" || fail "checkout"
+          # An owned host may fill the checkout faster than git can (a content store of recent commits): its hook
+          # leaves the work tree, index and detached HEAD at $sha in this .git, or exits nonzero and changes nothing.
+          hook=/opt/cmux/fast-checkout t0=$(date +%s.%N)
+          if [ -z "$MC_SPARSE" ] && [ -x "$hook" ] && "$hook" "$sha" "$dest" "$m"; then :; else
+            git -C "$dest" -c advice.detachedHead=false checkout -q --detach "$sha" || fail "checkout"
+            # The hook's log keeps both arms, so the host's p50 checkout time compares like for like.
+            [ -z "$MC_SPARSE" ] && [ -x "$hook" ] && "$hook" note "$sha" "$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "%.3f", b - a }')" || true
+          fi
         fi
         if [ "$MC_PERSIST" = "true" ]; then
           # A later git push or fetch to origin needs the credential actions/checkout would have stored.
