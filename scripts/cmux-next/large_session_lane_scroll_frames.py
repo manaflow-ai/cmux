@@ -275,6 +275,7 @@ FLING_POINTS = sum(abs(dy) for deltas in fling_plan() for dy in deltas)
 # Points the events of a scenario ask the list to travel (reported beside the rows it realized).
 POINTS_SENT = {"fling": FLING_POINTS, "wheel_fling": FLING_POINTS, "wheel_fling_pointer": FLING_POINTS, "flick": 2 * FLICK[0] * FLICK[1] * FLICK_ROUNDS, "slow": 2 * SLOW[0] * SLOW[1]}
 MIN_MOVES_PER_EVENT = 0.25
+SETTLE_S = 90.0
 
 
 def slow(times, delivered, arm):
@@ -348,20 +349,29 @@ def run(arm) -> dict:
     rows = out["scenarios"]
     arm.ensure_targets("scroll_frames")
     to_top(arm)
-    # Does the gesture move this list at all: thirty events down, the first rows read, and back. Told, not judged:
-    # each scenario fails by itself when its events never moved the clip view.
-    before = top_rows(arm)
-    arm.call("debug.sidebar_perf", {"reset": True})
-    reached: set = set()
-    gesture(arm, 30, -FLICK[1], [], reached)
-    time.sleep(0.5)
-    moved = top_rows(arm)
-    counted = arm.call("debug.sidebar_perf", {"reset": False}) or {}
-    to_top(arm)
-    out["moves_the_list"] = {"top_before": before, "top_after_30_events": moved, "moved": bool(before and moved and before != moved),
-                             "delivered_to": sorted(reached), "clip_moves": number(counted.get("scroll_realizes"))}
-    arm.say(f"scroll_frames: thirty events moved the first rows: {out['moves_the_list']['moved']}, clip moves "
-            f"{out['moves_the_list']['clip_moves']}, delivered to {sorted(reached)}")
+    # Does the gesture move this list at all: thirty events down, the clip view's moves counted, the first rows read,
+    # and back. A list that does not move is tried again for up to SETTLE_S (run 20261208T024238Z-4692: straight after
+    # the seed, 4 of 6 apps did not move for the first thirty events; the same app scrolled after its relaunch). Told,
+    # not judged: each scenario fails by itself when its events never moved the clip view.
+    tries, began = [], time.monotonic()
+    while True:
+        before = top_rows(arm)
+        arm.call("debug.sidebar_perf", {"reset": True})
+        reached: set = set()
+        gesture(arm, 30, -FLICK[1], [], reached)
+        time.sleep(0.5)
+        moved = top_rows(arm)
+        counted = arm.call("debug.sidebar_perf", {"reset": False}) or {}
+        to_top(arm)
+        tries.append({"at_s": round(time.monotonic() - began, 1), "clip_moves": number(counted.get("scroll_realizes")),
+                      "rows_changed": bool(before and moved and before != moved), "delivered_to": sorted(reached)})
+        if tries[-1]["clip_moves"] or time.monotonic() - began > SETTLE_S:
+            break
+        time.sleep(2.0)
+    out["moves_the_list"] = {"top_before": before, "top_after_30_events": moved, "moved": bool(tries[-1]["clip_moves"]),
+                             "rows_changed": tries[-1]["rows_changed"], "tries": tries}
+    arm.say(f"scroll_frames: thirty events moved the clip view: {out['moves_the_list']['moved']} after {len(tries)} tries "
+            f"({tries[-1]['at_s']} s), first try {tries[0]}")
 
     def scenario(name, body, points=None):
         to_top(arm)
