@@ -189,7 +189,7 @@ test("Cmd+D spare adoption with sameNewTabScreen picks up Cloud and its remember
   });
 
   await until(() => debug().runMode().runMode === "cloud", "adopted spare switches to Cloud");
-  await until(() => modeChipText() === "Bypass permissions", "Cloud permission mode chip shows Bypass permissions");
+  await until(() => modeChipText() === "Full access", "Cloud permission mode chip shows Bypass permissions");
 });
 
 test("switching from This Mac to Cloud keeps Cloud's remembered Bypass permissions mode", async () => {
@@ -212,7 +212,7 @@ test("switching from This Mac to Cloud keeps Cloud's remembered Bypass permissio
   });
 
   await until(() => debug().runMode().runMode === "cloud", "switched to Cloud");
-  await until(() => modeChipText() === "Bypass permissions", "permission chip shows Bypass permissions, not Auto");
+  await until(() => modeChipText() === "Full access", "permission chip shows Bypass permissions, not Auto");
 });
 
 async function pickModeRow(label: string) {
@@ -240,7 +240,7 @@ test("a Cloud mode pick goes to the app, and the app's copy brings it back after
   await until(() => debug().runMode().runMode === "cloud", "switched to Cloud");
   await until(() => modeChipText() === "Auto", "Cloud starts in Auto before any pick");
   await pickModeRow("Bypass");
-  await until(() => modeChipText() === "Bypass permissions", "picked Bypass");
+  await until(() => modeChipText() === "Full access", "picked Bypass");
   expect(posted.filter((m) => m.method === "newTab.remember").map((m) => m.params?.newChatMode)).toContainEqual({
     bucket: "cloud",
     harness: "claude",
@@ -267,7 +267,7 @@ test("a Cloud mode pick goes to the app, and the app's copy brings it back after
     debug().runMode("cloud");
   });
   await until(() => debug().runMode().runMode === "cloud", "switched to Cloud after the relaunch");
-  await until(() => modeChipText() === "Bypass permissions", "Cloud chip shows the last pick, not Auto");
+  await until(() => modeChipText() === "Full access", "Cloud chip shows the last pick, not Auto");
 });
 
 test("the app's copy never overrides a pick this launch's pages made", async () => {

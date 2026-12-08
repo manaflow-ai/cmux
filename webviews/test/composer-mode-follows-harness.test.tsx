@@ -256,7 +256,7 @@ test("Codex (Full access) -> Opus 5.5 -> Codex -> Opus 5.5: the Mode chip and me
   const claudeMenu = await modeMenu();
   expect(claudeMenu.checked).toContain("Accept edits");
   expect(claudeMenu.rows.join("|")).toContain("Bypass permissions");
-  expect(claudeMenu.rows.some((row) => row.includes("Full access"))).toBe(false);
+  expect(claudeMenu.rows.some((row) => row.includes("Full access · Accepts all permissions"))).toBe(false);
 
   // A pick there is the fork's mode and Claude Code's last pick; the running Codex chat gets none.
   await pickMode("Auto");
@@ -302,31 +302,33 @@ test("a held harness with no mode picked names none of the running chat's modes"
   const { rows, checked } = await modeMenu();
   expect(checked).toBeUndefined();
   expect(rows.join("|")).toContain("Accept edits");
-  expect(rows.some((row) => row.includes("Full access"))).toBe(false);
+  // Claude Code's unrestricted row is the shared "Full access", with its own name in the subtitle.
+  expect(rows.some((row) => row.includes("Full access") && row.includes("Bypass permissions"))).toBe(true);
 });
 
 /// Gemini CLI's rows as the menu draws them (name, then description and key).
-const GEMINI_ROWS = [/^Default/, /^Auto Edit/, /^YOLO/].map((name) => expect.stringMatching(name));
+// YOLO is Gemini's unrestricted mode: cmux names the row "Full access" and keeps YOLO in its subtitle.
+const GEMINI_ROWS = [/^Default/, /^Auto Edit/, /^Full access.*YOLO/].map((name) => expect.stringMatching(name));
 
 test("Gemini (YOLO) -> Claude Code -> Gemini: the menu lists Claude Code's modes, then Gemini's at YOLO again", async () => {
   const { rememberNewChatMode } = await import("../src/agent-session/acpmux/newChatMode");
   rememberNewChatMode("local", "claude", "bypassPermissions");
   await mountCodexChat({ harness: "gemini", modes: GEMINI_MODES, current: "yolo" });
-  expect(pill()).toBe("YOLO");
+  expect(pill()).toBe("Full access");
   expect((await modeMenu()).rows).toEqual(GEMINI_ROWS);
 
   await pickModel("Claude Code");
-  expect(pill()).toBe("Bypass permissions");
+  expect(pill()).toBe("Full access");
   const claude = await modeMenu();
-  expect(claude.checked).toContain("Bypass permissions");
+  expect(claude.checked).toContain("Full access");
   for (const gemini of ["Auto Edit", "YOLO"]) expect(claude.rows.some((row) => row.includes(gemini))).toBe(false);
   expect(claude.rows.join("|")).toContain("Accept edits");
 
   await pickModel("Antigravity", "running");
-  expect(pill()).toBe("YOLO");
+  expect(pill()).toBe("Full access");
   const back = await modeMenu();
   expect(back.rows).toEqual(GEMINI_ROWS);
-  expect(back.checked).toContain("YOLO");
+  expect(back.checked).toContain("Full access");
 });
 
 const CLAUDE_MODES = [
@@ -350,7 +352,7 @@ test("Claude (Bypass permissions) -> Gemini/Antigravity -> Claude -> Antigravity
         ? { ...entry, reportsModes: true, reportedModes: ANTIGRAVITY_MODES, ownStartMode: "auto" }
         : entry,
   );
-  expect(pill()).toBe("Bypass permissions");
+  expect(pill()).toBe("Full access");
 
   // Picking a Gemini/Antigravity model switches the pill and menu off Claude's Bypass permissions
   // to Antigravity's own modes (at its ownStartMode when acpmux sets none).
@@ -368,7 +370,7 @@ test("Claude (Bypass permissions) -> Gemini/Antigravity -> Claude -> Antigravity
 
   // Back to Claude: restores Bypass permissions.
   await pickModel("Claude Code", "running");
-  expect(pill()).toBe("Bypass permissions");
+  expect(pill()).toBe("Full access");
 
   // Back to Antigravity: restores Ask (the mode last picked for Antigravity).
   await pickModel("Antigravity");
@@ -380,13 +382,13 @@ test("Claude (Bypass permissions) -> modeless harness (Pi) -> Claude: hides Mode
   await mountCodexChat({ harness: "claude", modes: CLAUDE_MODES, current: "bypassPermissions" }, (entry) =>
     entry.id === "pi" ? { ...entry, modeless: true, models: [{ id: "pi-1", name: "Pi 1" }] } : entry,
   );
-  expect(pill()).toBe("Bypass permissions");
+  expect(pill()).toBe("Full access");
 
   await pickModel("Pi");
   expect(host.querySelector(".acpmux-access")).toBeNull();
 
   await pickModel("Claude Code", "running");
-  expect(pill()).toBe("Bypass permissions");
+  expect(pill()).toBe("Full access");
 });
 
 test("local New Tab / empty chat HarnessSwitch: Claude -> Antigravity -> Claude -> Antigravity keeps each harness's mode and reported modes", async () => {

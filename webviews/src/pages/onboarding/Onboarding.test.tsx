@@ -28,7 +28,7 @@ describe("agents", () => {
     const html = render(agentsState("mixed"));
     const words = text(html);
     expect(words).toContain("Sign In to Your Agents");
-    expect(words).toContain("Sign in to the agent CLIs you use. You can also do this later in Settings.");
+    expect(words).toContain("Sign in to the agents you use. You can also do this later in Settings.");
     for (const line of ["Signed in", "Not signed in", "Sign-in expired", "Sign-in not checked"])
       expect(words).toContain(line);
     expect(html).toContain('aria-label="Sign In to Codex"');
@@ -44,7 +44,7 @@ describe("agents", () => {
   test("the status line for each state", () => {
     expect(text(render(agentsState("checking")))).toContain("Checking…");
     expect(text(render(agentsState("none")))).toContain(
-      "No agent CLIs found on this Mac. Install Claude Code or Codex, then sign in from Settings.",
+      "No agents found on this Mac. Install Claude Code or Codex, then sign in from Settings.",
     );
     expect(text(render(agentsState("signingIn")))).toContain(
       "Finish signing in in the terminal tab, then come back here.",

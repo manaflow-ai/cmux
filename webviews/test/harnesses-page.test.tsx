@@ -227,7 +227,7 @@ test("a failed sign-in terminal launch shows its error and retries the same logi
   await act(async () => codex.querySelector<HTMLButtonElement>("button")!.click());
   expect(status(container, "Codex")).toBe("Failed: Terminal could not open");
   expect(codex.querySelector(".acpmux-harness-spinner")).toBeNull();
-  expect(codex.querySelector("button")?.textContent).toBe("Sign In");
+  expect(codex.querySelector("button")?.textContent).toBe("Sign in");
   await act(async () => codex.querySelector<HTMLButtonElement>("button")!.click());
   expect(attempts).toBe(2);
   expect(codex.dataset.harnessStatus).toBe("waiting");
@@ -279,7 +279,7 @@ test("signed out without a login command offers recovery, never Start Chat", asy
   });
   const claude = row(container, "Claude Code")!;
   expect(claude.dataset.harnessStatus).toBe("signIn");
-  expect(claude.textContent).toContain("Signed out");
+  expect(claude.textContent).toContain("Not signed in");
   expect(claude.textContent).not.toContain("Start Chat");
   expect(claude.querySelector("button")!.textContent).toBe("Setup guide");
   await act(async () => claude.querySelector<HTMLButtonElement>("button")!.click());
@@ -345,7 +345,7 @@ test("a health answer with no sign-in is unknown: never Ready or Start Chat, and
 });
 
 for (const [name, method, label] of [
-  ["Codex", "tab.open", "Sign In"],
+  ["Codex", "tab.open", "Sign in"],
   ["Grok", "chat.new", "Start Chat"],
 ] as const) {
   test(`${label} rejection stays visible and can be retried`, async () => {
@@ -711,7 +711,7 @@ test("Chief's row signs in Claude Code when Claude Code is signed out, and is Re
   const chief = row(container, "Chief")!;
   expect(chief.dataset.harnessStatus).toBe("signIn");
   expect(status(container, "Chief")).toBe("Sign in to Claude Code first");
-  expect([...chief.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Sign In"]);
+  expect([...chief.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Sign in"]);
   await act(async () => chief.querySelector<HTMLButtonElement>("button")!.click());
   expect(calls.find((call) => call.method === "tab.open")?.params).toMatchObject({
     kind: "terminal",

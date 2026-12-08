@@ -131,13 +131,13 @@ const BYPASS = { modeId: "bypassPermissions", name: "Bypass permissions" };
 const MANUAL = { modeId: "default", name: "Manual" };
 
 test("a Claude Cloud start names Bypass permissions when new chats start in full access", async () => {
-  expect(await chipText(cloudNewChat("claude", "claude"), BYPASS)).toBe("Bypass permissions");
+  expect(await chipText(cloudNewChat("claude", "claude"), BYPASS)).toBe("Full access");
 });
 
 test("a Claude Cloud start names Bypass permissions on its first frame, before any start-mode answer", async () => {
   // A fresh viewer: no answer kept, none asked yet. The default level is full access, so the chip
   // never shows Manual and then flips once the chat reports.
-  expect(await chipText(cloudNewChat("claude", "claude"))).toBe("Bypass permissions");
+  expect(await chipText(cloudNewChat("claude", "claude"))).toBe("Full access");
 });
 
 test("a Codex Cloud start names Full access by default", async () => {
@@ -155,5 +155,5 @@ test("a person whose new chats ask keeps the asking mode on a Cloud start", asyn
 
 test("a new chat on this Mac still names this Mac's start mode", async () => {
   expect(await chipText(cloudNewChat("claude", "claude", false), MANUAL)).toBe("Manual");
-  expect(await chipText(cloudNewChat("claude", "claude", false), BYPASS)).toBe("Bypass permissions");
+  expect(await chipText(cloudNewChat("claude", "claude", false), BYPASS)).toBe("Full access");
 });

@@ -204,7 +204,7 @@ test("a new chat paints its last effort and its kept start mode on the first fra
   await render(undefined);
   expect(host.querySelector(".acpmux-chip-skeleton, .acpmux-chip-skeleton-bar")).toBeNull();
   const first = chips();
-  expect(first).toEqual([earlier[0]!, { kind: "mode", label: "Bypass permissions" }]);
+  expect(first).toEqual([earlier[0]!, { kind: "mode", label: "Full access" }]);
 
   // Its session reports the same choices: the chips settle where they were.
   await render(reported("new"));
@@ -216,7 +216,7 @@ test("with no remembered chips a new chat draws no placeholder pills and no Reas
   expect(host.querySelector(".acpmux-chip-skeleton, .acpmux-chip-skeleton-bar")).toBeNull();
   // acpmux never answered for this harness here: the harness's highest level (Leo 2026-10-23: "if you
   // don't know what to switch to, typically just switch to the highest permission level").
-  expect(chips()).toEqual([{ kind: "mode", label: "Bypass permissions" }]);
+  expect(chips()).toEqual([{ kind: "mode", label: "Full access" }]);
   expect(host.textContent).not.toContain("Reasoning");
 });
 

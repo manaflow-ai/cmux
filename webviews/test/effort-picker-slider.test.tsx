@@ -277,7 +277,7 @@ test("on: the slider is a group the menu names Reasoning", async () => {
   await openMenu({ slider: true });
   const group = range()!.closest("fieldset")!;
   expect(group).not.toBeNull();
-  expect(doc.getElementById(group.getAttribute("aria-labelledby")!)?.textContent).toBe("Reasoning");
+  expect(doc.getElementById(group.getAttribute("aria-labelledby")!)?.textContent).toBe("Effort");
 });
 
 test("a delayed opening frame never steals focus after Down reaches speed rows", async () => {

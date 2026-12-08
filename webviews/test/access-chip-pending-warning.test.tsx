@@ -210,13 +210,13 @@ test("a new chat acpmux starts in full access draws its warning chip on the firs
   const pendingAccess = host.querySelector<HTMLButtonElement>(".acpmux-access-trigger");
   expect(pendingAccess).not.toBeNull();
   expect(pendingAccess?.disabled).toBe(false);
-  expect(access()).toEqual({ label: "Bypass permissions", warning: true });
+  expect(access()).toEqual({ label: "Full access", warning: true });
   await answer();
-  expect(access()).toEqual({ label: "Bypass permissions", warning: true });
+  expect(access()).toEqual({ label: "Full access", warning: true });
 
   // Its session reports the same mode: nothing changes.
   await render(reported("new", "bypassPermissions"));
-  expect(access()).toEqual({ label: "Bypass permissions", warning: true });
+  expect(access()).toEqual({ label: "Full access", warning: true });
 });
 
 // Leo, 2026-10-29, on the mode menu's "Granted access" section: "What is this bottom
@@ -240,7 +240,7 @@ test("a kept answer that is wrong gives way to acpmux's answer", async () => {
   await kept({ modeId: "bypassPermissions", name: "Bypass permissions" });
   const answer = await acpmux({ modeId: "default", name: "Ask before edits" });
   await fresh();
-  expect(access()).toEqual({ label: "Bypass permissions", warning: true });
+  expect(access()).toEqual({ label: "Full access", warning: true });
   await answer();
   expect(access()).toEqual({ label: "Manual", warning: false });
 });
@@ -266,7 +266,7 @@ test("a folder acpmux has not answered for names another folder's mode until its
   const answer = await acpmux(undefined);
   await fresh("/here");
   expect(host.querySelector("button.acpmux-access-trigger")).not.toBeNull();
-  expect(access()!.label).toBe("Bypass permissions");
+  expect(access()!.label).toBe("Full access");
   await answer();
   expect(access()).toEqual({ label: "Mode", warning: false });
 });
@@ -316,7 +316,7 @@ test("a pending chat whose pane cannot hold a mode pick keeps the inert chip", a
   await answer();
   expect(host.querySelector(".acpmux-chip-pending.acpmux-mode")).not.toBeNull();
   expect(host.querySelector("button.acpmux-access-trigger")).toBeNull();
-  expect(access()).toEqual({ label: "Bypass permissions", warning: true });
+  expect(access()).toEqual({ label: "Full access", warning: true });
 });
 
 test("a pending chat that starts in Plan keeps the inert chip: Plan is never an access row", async () => {
@@ -357,7 +357,7 @@ test("an ask that fails is not acpmux's answer: the chip keeps what it showed", 
   await act(async () => {
     await new Promise((done) => setTimeout(done, 0));
   });
-  expect(access()).toEqual({ label: "Bypass permissions", warning: true });
+  expect(access()).toEqual({ label: "Full access", warning: true });
 });
 
 // Last: it fills the shared profile store (`harnessProfiles` keeps no reset), which every
@@ -370,8 +370,8 @@ test("a pending chat's access menu names acpmux's start mode, never the mode thi
   await kept({ modeId: "bypassPermissions", name: "Bypass permissions" });
   const answer = await acpmux({ modeId: "bypassPermissions", name: "Bypass permissions" });
   await fresh();
-  expect(access()).toEqual({ label: "Bypass permissions", warning: true });
+  expect(access()).toEqual({ label: "Full access", warning: true });
   expect(host.querySelector<HTMLButtonElement>(".acpmux-access-trigger")?.disabled).toBe(false);
   await answer();
-  expect(access()).toEqual({ label: "Bypass permissions", warning: true });
+  expect(access()).toEqual({ label: "Full access", warning: true });
 });
