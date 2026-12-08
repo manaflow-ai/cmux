@@ -123,6 +123,17 @@ HOSTED_LOOP_JOBS = {
     "admit-nightly-next-source": "waits for the same source's publication reservation before allocating a signer",
     "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
 }
+SOURCE_ADMISSION_LOOP_JOBS = {
+    "admit-nightly-next-source": "waits for the same source's publication reservation before allocating a signer",
+    "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
+}
+MANUAL_SOURCE_ADMISSION_LOOP_JOBS = {
+    "admit-manual-nightly-next-source": "waits before signing a fresh manual Nightly NEXT build",
+    "release-manual-nightly-next-source": "releases the same source after split signing and publishing",
+}
+# The source copy can reach cmux before either workflow route starts using it.
+for admission_route in (SOURCE_ADMISSION_LOOP_JOBS, MANUAL_SOURCE_ADMISSION_LOOP_JOBS):
+    HOSTED_LOOP_JOBS.update({name: reason for name, reason in admission_route.items() if name in JOBS})
 # The secret-free runner preflight ahead of decide left GitHub-hosted Ubuntu on 2026-11-18: the org-wide hosted
 # queue held it 1h25m+ (run 44207617943), and every nightly with it, while the nightly Macs were idle. It now runs on
 # decide's own route: the nightly-only pool, or in one-mini mode vars.CI_NIGHTLY_MINI with the rest of the run
@@ -359,10 +370,15 @@ class EveryJobOnOurMinis(unittest.TestCase):
                                 "a JIT job without a secret or a write token moves to the light runners")
 
     def test_the_hosted_loop_upload_never_reaches_a_mini(self) -> None:
-        # Each of these secret jobs uses the reserved Linux label on every attempt. None needs to allocate a Mac.
+        # Each of these secret jobs uses the reserved Linux label on every attempt.
+        admission_jobs = set()
+        for admission_route in (SOURCE_ADMISSION_LOOP_JOBS, MANUAL_SOURCE_ADMISSION_LOOP_JOBS):
+            route_jobs = admission_route.keys() & JOBS.keys()
+            self.assertIn(route_jobs, (set(), set(admission_route)),
+                          "each source admission route enters the workflow with its cleanup")
+            admission_jobs.update(route_jobs)
         self.assertEqual(set(HOSTED_LOOP_JOBS), {"publish-nightly-next-github", "keep-published-dsyms",
-                                                 "nightly-next-variant-from-r2", "admit-nightly-next-source",
-                                                 "release-unadopted-nightly-next-source"})
+                                                 "nightly-next-variant-from-r2"} | admission_jobs)
         for name in HOSTED_LOOP_JOBS:
             job = JOBS[name]
             resolved = workflow_jobs.resolve(job, name)

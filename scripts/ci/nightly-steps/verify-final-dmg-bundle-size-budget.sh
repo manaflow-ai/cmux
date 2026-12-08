@@ -14,11 +14,16 @@ set -euo pipefail
 # The Linux checks job skips this macOS-only test of the release strip.
 /bin/bash tests/test_strip_release_bundle_atom_info.sh
 release="final-dmg/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg"
-mnt="$RUNNER_TEMP/bundle-size-mnt"
-mkdir -p "$mnt"
-hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$release" >/dev/null
-trap 'hdiutil detach "$mnt" -force >/dev/null 2>&1 || true' EXIT
-app="$(find "$mnt" -maxdepth 1 -name '*.app' -print -quit)"
+# The job's one mount of the final DMG (final-dmg-mount.sh) when it has one: this runs beside the launch smoke, and
+# its own attach of the same image beside the smoke's was refused ("attach failed - Resource busy", run 47706480801).
+app="$(bash "$(dirname "$0")/final-dmg-mount.sh" app "$release" 2>/dev/null || true)"
+if [ -z "$app" ]; then
+  mnt="$RUNNER_TEMP/bundle-size-mnt"
+  mkdir -p "$mnt"
+  hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$release" >/dev/null
+  trap 'hdiutil detach "$mnt" -force >/dev/null 2>&1 || true' EXIT
+  app="$(find "$mnt" -maxdepth 1 -name '*.app' -print -quit)"
+fi
 budget=scripts/cmux-next/bundle-size-budget.json
 # The tool from this workflow's commit: an older build commit's copy has no `summary`.
 tool="$(dirname "$0")/../../cmux-next/bundle-size.py"

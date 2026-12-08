@@ -130,7 +130,7 @@ workflow = WORKFLOW.read_text(encoding="utf-8")
 expect("appcast-with-nearest-deltas.sh" in workflow and "Check the published feed offers deltas" in workflow,
        "nightly-next-one builds the nearest deltas and the detector runs after the feed write")
 download = (ROOT / "scripts/ci/nightly-steps/publish-next-download.sh").read_text(encoding="utf-8")
-expect(".delta" in download and "prune" in download, "the publication uploads its deltas to R2 before the feed")
+expect(".delta" in download and "download-batch" in download, "the publication uploads its deltas to R2 before the feed")
 one_job = (ROOT / "scripts/ci/nightly-steps/one-job.sh").read_text(encoding="utf-8")
 expect('-"$NIGHTLY_BUILD"-*.delta' in one_job, "one-job.sh hands on only this build's deltas")
 expect("NIGHTLY_DELTAS_NEAREST_SHIPPED" in workflow and "RECENT_BASES=0" in (ROOT / "scripts/ci/generate-nightly-deltas.sh").read_text(encoding="utf-8"),
