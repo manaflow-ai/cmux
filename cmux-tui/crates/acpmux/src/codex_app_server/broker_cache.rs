@@ -42,8 +42,13 @@ pub(crate) fn session_relay(
     let workspace = cwd.canonicalize().ok()?;
     // This process uses host-side broker state and binaries. A workspace
     // covering any of those paths would make them writable in the chat.
-    for name in [".acpmux", ".cache", ".config", ".local"] {
-        let path = home.join(name);
+    let protected_paths = [
+        crate::config::default_home_in(&home),
+        home.join(".cache"),
+        home.join(".config"),
+        home.join(".local"),
+    ];
+    for path in protected_paths {
         let protected = path.canonicalize().unwrap_or(path);
         if protected.starts_with(&workspace) || workspace.starts_with(protected) {
             return None;
@@ -67,7 +72,7 @@ fn session_relay_root(home: &Path, session_id: &str) -> Option<String> {
     }
     let home = home.canonicalize().ok()?;
     let owner = home.metadata().ok()?.uid();
-    let acpmux = home.join(".acpmux");
+    let acpmux = crate::config::default_home_in(&home);
     let sessions = acpmux.join("sessions");
     let session = sessions.join(session_id);
     let cache = session.join("gh-broker-cache");
@@ -90,7 +95,7 @@ fn session_relay_root(home: &Path, session_id: &str) -> Option<String> {
 #[cfg(unix)]
 pub(crate) fn start_session_relay(
     spec: &crate::agent_host::SpawnSpec,
-) -> Option<tokio::process::Child> {
+) -> Option<cmux_process::Child> {
     let root = spec.codex_broker_cache.as_deref()?;
     if !spec.codex_bridge
         || !spec.env.iter().any(|(key, value)| key == SESSION_RELAY_ENV && value == root)
@@ -100,16 +105,16 @@ pub(crate) fn start_session_relay(
         return None;
     }
     let home = dirs::home_dir()?;
-    let mut command = tokio::process::Command::new(home.join(".local/bin/cmux-gh"));
+    let mut command = cmux_process::Command::new(home.join(".local/bin/cmux-gh"));
     command
         .args(["session-relay", root])
         .current_dir(&home)
         .env("HOME", &home)
         .env_remove(SESSION_RELAY_ENV)
         .env_remove("GLAEDA_GH_DIR")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .kill_on_drop(true);
+        .stdin(cmux_process::Stdio::piped())
+        .stdout(cmux_process::Stdio::null())
+        .process_group(0);
     match command.spawn() {
         Ok(child) => Some(child),
         Err(error) => {
@@ -252,7 +257,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let id = "00000000-0000-4000-8000-000000000001";
         let sibling = "00000000-0000-4000-8000-000000000002";
-        let cache = home.path().join(".acpmux/sessions").join(id).join("gh-broker-cache");
+        let cache = crate::config::default_home_in(home.path())
+            .join("sessions")
+            .join(id)
+            .join("gh-broker-cache");
         assert_eq!(session_relay_root(home.path(), id), None);
         std::fs::create_dir_all(&cache).unwrap();
         assert_eq!(session_relay_root(home.path(), id), None);
