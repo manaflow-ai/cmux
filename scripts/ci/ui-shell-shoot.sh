@@ -97,6 +97,19 @@ build_product() {
 build_args=()
 for product in "${products[@]}"; do build_args+=(--product "$product"); done
 echo "ui-shell-shoot: building ${products[*]} (swift build --package-path Prototypes/UiLayerHost)" >&2
+# A binary target's framework (WebRTC.xcframework, which cmux-ui-screen and the gallery link through CmuxScreenKit)
+# is not copied next to the executables by swift build's build system, and the host aborts at launch (dyld: Library
+# not loaded: @rpath/WebRTC.framework). Link each xcframework's macOS slice into the bin dir's PackageFrameworks,
+# one of the executables' rpaths.
+link_package_frameworks() {
+  local bin="$1" framework name
+  mkdir -p "$bin/PackageFrameworks"
+  while IFS= read -r framework; do
+    name="$(basename "$framework")"
+    [ -e "$bin/$name" ] || [ -e "$bin/PackageFrameworks/$name" ] || ln -s "$framework" "$bin/PackageFrameworks/$name"
+  done < <(find "$package/.build/artifacts" -path '*.xcframework/macos-*/*.framework' -prune -type d 2>/dev/null)
+}
+
 t=$(now)
 if [ "$mode" = build ] || [ ${#products[@]} -gt 1 ]; then
   # One product per swift build: `--product` takes one name.
@@ -108,6 +121,7 @@ else
 fi
 build_s=$(since "$t")
 bin_dir="$(swift build --package-path "$package" --show-bin-path)"
+link_package_frameworks "$bin_dir"
 
 if [ "$mode" = build ] && [ "$gallery" = 0 ]; then
   echo "ui-shell-shoot: {\"mode\": \"build\", \"products\": \"${products[*]}\", \"build_s\": $build_s}"

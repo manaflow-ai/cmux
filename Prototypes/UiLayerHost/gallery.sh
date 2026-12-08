@@ -31,7 +31,15 @@ done
 
 started=$(python3 -c 'import time; print(time.monotonic())')
 swift build --package-path "$package" --product cmux-ui-gallery >&2
-bin="$(swift build --package-path "$package" --show-bin-path)/cmux-ui-gallery"
+bin_dir="$(swift build --package-path "$package" --show-bin-path)"
+bin="$bin_dir/cmux-ui-gallery"
+# WebRTC.framework (a binary target, linked through CmuxScreenKit) is not copied next to the executable; without it
+# dyld aborts at launch. Link each xcframework's macOS slice into PackageFrameworks, one of the executable's rpaths.
+mkdir -p "$bin_dir/PackageFrameworks"
+while IFS= read -r framework; do
+  name="$(basename "$framework")"
+  [ -e "$bin_dir/$name" ] || [ -e "$bin_dir/PackageFrameworks/$name" ] || ln -s "$framework" "$bin_dir/PackageFrameworks/$name"
+done < <(find "$package/.build/artifacts" -path '*.xcframework/macos-*/*.framework' -prune -type d 2>/dev/null)
 python3 -c "import sys,time; print(f'ui-gallery: built in {time.monotonic()-float(sys.argv[1]):.1f} s', file=sys.stderr)" "$started"
 
 exec "$bin" ${args[@]+"${args[@]}"}
