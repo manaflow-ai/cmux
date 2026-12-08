@@ -47,6 +47,10 @@ struct SidebarListBlocks: Equatable {
     var drawsLines: Bool
     var appHeights: [LayoutSectionID: CGFloat]
 
+    /// Block `id` is a section pinned above the workspaces (Home, the App Store, pinned workspaces), not an app
+    /// section that draws after the list.
+    func isAbove(_ id: String) -> Bool { sections[id]?.region == .top }
+
     /// The same sections, drawing inputs and heights of app sections as `other`, whatever their items' infos.
     func differsOnlyInInfos(from other: SidebarListBlocks) -> Bool {
         var same = other
@@ -259,6 +263,21 @@ extension SidebarListViewComponents {
             heights[id] = SidebarRegionView.layout(of: content, width: bounds.width).height
         }
         return heights
+    }
+
+    /// The opacity block `id` draws at: ``aboveBlocksAlpha`` for a section pinned above the workspaces, else 1.
+    func blockAlpha(_ id: String) -> CGFloat {
+        blocks?.isAbove(id) == true ? aboveBlocksAlpha : 1
+    }
+
+    /// Sets ``aboveBlocksAlpha`` and gives every block in the list its opacity; called inside the hover fade's
+    /// animation, so the blocks fade with the bands. A block configured later takes it in `configure`.
+    func fadeAboveBlocks(to alpha: CGFloat) {
+        aboveBlocksAlpha = alpha
+        for case let view as SidebarBlockRowView in rowViews.values {
+            guard case let .block(id) = view.key else { continue }
+            view.region.animator().alphaValue = blockAlpha(id)
+        }
     }
 
     /// The blocks' regions now in the list (debug frames, the hover walk).

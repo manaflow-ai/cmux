@@ -6,13 +6,15 @@ public import CmuxNextCompat
 /// `sidebar.workspaceRow.*`; plans/cmux-next/sidebar-sections.md 7).
 /// `sidebar.showChats` lists every chat (All chats) on the New Tab page, where All chats moved
 /// from the sidebar (cx-n0i9); on by default (cx-xub5).
-/// `sidebar.minimalMode`: which pinned bands hide until the pointer is over
-/// the sidebar (R54).
+/// `sidebar.minimalMode` (Hide Sidebar Parts Until Hover): which parts of the sidebar hide until the
+/// pointer is over it (R54). Stored values never change; the Settings titles name the parts.
 public nonisolated enum SidebarMinimalMode: String, Hashable, Sendable, CaseIterable {
     case off
-    /// The bottom band: the Settings and account row.
-    case bottom
+    /// Top Apps: the sections pinned above the workspace list (Chief, the App Store, pinned items).
     case top
+    /// Bottom Bar: the band below the list and the footer row (the account button, Search).
+    case bottom
+    /// Both of them.
     case both
 
     public var hidesTop: Bool { self == .top || self == .both }

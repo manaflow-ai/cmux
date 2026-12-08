@@ -65,7 +65,7 @@ import Testing
         #expect(rest.newButton == 0)
     }
 
-    /// The older Hide Bands Until Hover (`sidebar.minimalMode`) keeps hiding its bands, footer included.
+    /// The older Hide Sidebar Parts Until Hover (`sidebar.minimalMode`) keeps hiding its bands, footer included.
     @Test func hideBandsUntilHoverStillHidesItsBands() {
         let rest = SidebarChromeReveal(revealed: false, minimalMode: .both, controlsOnHover: false, spacesVisibility: .hover)
         #expect(rest.topBand == 0 && rest.bottomBand == 0 && rest.footer == 0)

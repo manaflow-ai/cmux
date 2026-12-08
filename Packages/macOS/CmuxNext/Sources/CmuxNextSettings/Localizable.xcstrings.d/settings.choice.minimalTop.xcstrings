@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Top Sections"
+            "value" : "Top Apps (Chief, App Store)"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "上部のセクション"
+            "value" : "上部のアプリ（Chief、App Store）"
           }
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "التطبيقات العلوية (Chief وApp Store)"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Gornje aplikacije (Chief, App Store)"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Øverste apps (Chief, App Store)"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Obere Apps (Chief, App Store)"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Apps superiores (Chief, App Store)"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Apps du haut (Chief, App Store)"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "App in alto (Chief, App Store)"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "កម្មវិធីខាងលើ (Chief, App Store)"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "상단 앱(Chief, App Store)"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Øverste apper (Chief, App Store)"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Aplikacje u góry (Chief, App Store)"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Apps do topo (Chief, App Store)"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Приложения сверху (Chief, App Store)"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "แอปด้านบน (Chief, App Store)"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Üst Uygulamalar (Chief, App Store)"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Програми вгорі (Chief, App Store)"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "Ứng dụng phía trên (Chief, App Store)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "顶部应用（Chief、App Store）"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top Sections"
+            "state" : "translated",
+            "value" : "頂部 App（Chief、App Store）"
           }
         }
       }

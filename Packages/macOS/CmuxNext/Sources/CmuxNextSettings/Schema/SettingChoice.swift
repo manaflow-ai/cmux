@@ -3,18 +3,27 @@ public nonisolated struct SettingChoice: Sendable, Hashable {
     public let title: String
     /// The string catalog key of `title`; nil for a product name.
     public let titleKey: String?
+    /// What the choice does, shown as the row's summary while it is set (`sidebar.minimalMode`: which parts
+    /// of the sidebar hide); nil shows the row's own summary.
+    public let summary: String?
+    /// The string catalog key of `summary`.
+    public let summaryKey: String?
 
     public init(_ value: String, _ title: String) {
         self.value = value
         self.title = title
         self.titleKey = nil
+        self.summary = nil
+        self.summaryKey = nil
     }
 
-    /// A choice whose title comes from the string catalog.
-    public init(_ value: String, _ title: SettingText) {
+    /// A choice whose title (and summary) come from the string catalog.
+    public init(_ value: String, _ title: SettingText, summary: SettingText? = nil) {
         self.value = value
         self.title = title.text
         self.titleKey = title.key
+        self.summary = summary?.text
+        self.summaryKey = summary?.key
     }
 }
 

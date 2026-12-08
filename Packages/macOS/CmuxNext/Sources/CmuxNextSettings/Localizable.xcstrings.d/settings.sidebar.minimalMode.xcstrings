@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hide Bands Until Hover"
+            "value" : "Hide Sidebar Parts Until Hover"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ホバーするまで帯を隠す"
+            "value" : "ポインタを置くまでサイドバーの一部を隠す"
           }
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "إخفاء الأشرطة حتى التمرير فوقها"
+            "state" : "translated",
+            "value" : "إخفاء أجزاء الشريط الجانبي حتى التمرير فوقه"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sakrij trake do prelaska mišem"
+            "state" : "translated",
+            "value" : "Sakrij dijelove bočne trake do prelaska mišem"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skjul bånd indtil hover"
+            "state" : "translated",
+            "value" : "Skjul dele af sidepanelet indtil hover"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leisten bis zum Überfahren ausblenden"
+            "state" : "translated",
+            "value" : "Teile der Seitenleiste bis zum Überfahren ausblenden"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ocultar bandas hasta pasar el puntero"
+            "state" : "translated",
+            "value" : "Ocultar partes de la barra lateral hasta pasar el puntero"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Masquer les bandeaux jusqu’au survol"
+            "state" : "translated",
+            "value" : "Masquer des parties de la barre latérale jusqu’au survol"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nascondi le fasce fino al passaggio del puntatore"
+            "state" : "translated",
+            "value" : "Nascondi parti della barra laterale fino al passaggio del puntatore"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "លាក់របារ រហូតដល់ដាក់ទស្សន៍ទ្រនិចលើ"
+            "state" : "translated",
+            "value" : "លាក់ផ្នែកនៃរបារចំហៀង រហូតដល់ដាក់ទស្សន៍ទ្រនិចលើ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "마우스를 올릴 때까지 띠 숨기기"
+            "state" : "translated",
+            "value" : "마우스를 올릴 때까지 사이드바 일부 숨기기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Skjul bånd til pekeren er over"
+            "state" : "translated",
+            "value" : "Skjul deler av sidepanelet til pekeren er over"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ukryj pasy do najechania kursorem"
+            "state" : "translated",
+            "value" : "Ukryj części paska bocznego do najechania kursorem"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ocultar faixas até passar o ponteiro"
+            "state" : "translated",
+            "value" : "Ocultar partes da barra lateral até passar o ponteiro"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Скрывать полосы до наведения"
+            "state" : "translated",
+            "value" : "Скрывать части боковой панели до наведения"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ซ่อนแถบจนกว่าจะวางเมาส์"
+            "state" : "translated",
+            "value" : "ซ่อนบางส่วนของแถบข้างจนกว่าจะวางเมาส์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Üzerine Gelinene Kadar Bantları Gizle"
+            "state" : "translated",
+            "value" : "Üzerine Gelinene Kadar Kenar Çubuğu Bölümlerini Gizle"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Приховувати смуги до наведення"
+            "state" : "translated",
+            "value" : "Приховувати частини бічної панелі до наведення"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ẩn các dải cho đến khi rê chuột"
+            "state" : "translated",
+            "value" : "Ẩn các phần của thanh bên cho đến khi rê chuột"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "悬停前隐藏区块"
+            "state" : "translated",
+            "value" : "悬停前隐藏边栏的部分内容"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "懸停前隱藏區塊"
+            "state" : "translated",
+            "value" : "懸停前隱藏側邊欄的部分內容"
           }
         }
       }

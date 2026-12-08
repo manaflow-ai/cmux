@@ -8,7 +8,7 @@ import CmuxNextDesign
 /// show. Minimal Mode (`sidebar.minimal`, user 2026-11-15) or Show Sidebar Controls Only on Hover
 /// (`sidebar.controlsOnHover`, Lawrence 2026-10-27 message 14242) shows them only while the pointer is
 /// over the sidebar (``SidebarSectionsPreferences/hidesControlsUntilHover``, passed as `controlsOnHover`). `sidebar.spacesVisibility` Always
-/// keeps the strip shown even then. Hide Bands Until Hover (`sidebar.minimalMode`) still hides its
+/// keeps the strip shown even then. Hide Sidebar Parts Until Hover (`sidebar.minimalMode`) still hides its
 /// bands. Every piece is a fade only: it keeps its frame and its place in the accessibility tree.
 struct SidebarChromeReveal: Equatable {
     /// The titlebar row's New Workspace button.

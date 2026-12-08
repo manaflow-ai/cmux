@@ -51,8 +51,10 @@ name, a syntax example). A row:
                  string_map | sound_rules | string_list | ordered_choices | choice_set | json
                  (the SettingKind cases; ordered_choices and choice_set export as a string_list with
                  choices and `ordered`; json is a nested value of the row's `shape`)
-  choices        [{value, title: text, note?, swift_case?}]: choice, choice_or_number,
-                 choice_or_url, ordered_choices and choice_set rows, and only those. On a row with a
+  choices        [{value, title: text, summary?: text, note?, swift_case?}]: choice, choice_or_number,
+                 choice_or_url, ordered_choices and choice_set rows, and only those. A choice's summary
+                 is the row's summary line while that choice is set (what it does, in the person's
+                 words); the row's own summary shows for a choice without one. On a row with a
                  hand-written swift_enum, "swift_case": null marks a value that is no case of the
                  enum (the descriptor writes the string; it cannot be the default)
   choices_from   choice kinds: "Type.member", a Swift [SettingChoice] listed after `choices`, for
@@ -532,9 +534,10 @@ def check_row(src, row, seen_keys, idents):
                 or not all(isinstance(v, str) and v for v in values):
             fail(src, "%s: choices need unique non-empty string values" % key)
         for choice in row["choices"]:
-            if set(choice) - {"value", "title", "note", "swift_case"}:
-                fail(src, "%s choice %r: fields are value, title, note, swift_case" % (key, choice["value"]))
+            if set(choice) - {"value", "title", "summary", "note", "swift_case"}:
+                fail(src, "%s choice %r: fields are value, title, summary, note, swift_case" % (key, choice["value"]))
             check_text(src, key + " choice " + choice["value"], choice.get("title"))
+            check_text(src, key + " choice " + choice["value"] + " summary", choice.get("summary"), optional=True)
             check_note(src, key + " choice " + choice["value"], choice.get("note"))
     if kind in RANGE_KINDS:
         rng = row["range"]
@@ -763,7 +766,10 @@ def kind_swift(row, owner, names):
             return swift_string(text["text"]) if text["key"] is None else keyed(text)
         def value(choice):
             return "%s.%s.rawValue" % (enum["name"], case_name(choice)) if enum and not no_case(choice) else swift_string(choice["value"])
-        listed = "[%s\n                ]" % "".join("\n                    SettingChoice(%s, %s)," % (value(c), title(c)) for c in row["choices"])
+        def summary(choice):
+            return ", summary: %s" % keyed(choice["summary"]) if choice.get("summary") else ""
+        listed = "[%s\n                ]" % "".join("\n                    SettingChoice(%s, %s%s)," % (value(c), title(c), summary(c))
+                                                  for c in row["choices"])
         if row.get("choices_from"):
             return "%s + %s" % (listed, row["choices_from"]) if row["choices"] else row["choices_from"]
         return listed

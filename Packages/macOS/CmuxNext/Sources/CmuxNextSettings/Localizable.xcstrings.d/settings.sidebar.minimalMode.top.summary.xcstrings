@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sidebar.minimalMode.top.summary" : {
+      "comment" : "Settings: Hide Sidebar Parts Until Hover, the summary while Top Apps is chosen. Chief and App Store are app names.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store and other top items hide until hover."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يختفي Chief وApp Store وعناصر الأعلى حتى التمرير."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store i gornje stavke skriveni su do prelaska."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store og andre øverste emner skjules til hover."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store und obere Elemente erst beim Überfahren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oculta Chief, App Store y lo fijado arriba hasta pasar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, l’App Store et le haut masqués jusqu’au survol."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store e voci in alto nascosti fino al passaggio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief、App Store などの上部の項目をホバーまで隠します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store និងធាតុខាងលើត្រូវលាក់ រហូតដល់ដាក់ទស្សន៍ទ្រនិច។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store 등 상단 항목을 마우스를 올릴 때까지 숨깁니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store og elementer øverst skjules til hover."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store i elementy u góry ukryte do najechania."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store e itens do topo ficam ocultos até passar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store и всё сверху скрыты до наведения."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store และรายการด้านบนซ่อนจนกว่าจะวางเมาส์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store ve üst öğeler üzerine gelince görünür."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store та все вгорі приховано до наведення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief, App Store và mục phía trên ẩn đến khi rê chuột."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief、App Store 等顶部项目在悬停前隐藏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief、App Store 等頂部項目在懸停前隱藏。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
