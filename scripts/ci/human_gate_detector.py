@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -104,8 +105,36 @@ def head_findings(pr: dict, statuses: list[dict]) -> list[str]:
             for c, st in latest.items() if st in ("pending", "failure", "error") and any(g in c for g in AGENT_STATUSES)]
 
 
-def _gh(path: str):
-    return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
+def _rate_limit_wait(err: str) -> int:
+    """Seconds to wait when ERR (gh's stderr) is a spent API hour, else 0. Reads /rate_limit, which costs nothing."""
+    if "rate limit" not in err.lower() and "HTTP 403" not in err:
+        return 0
+    try:
+        core = json.loads(subprocess.run(["gh", "api", "rate_limit"], check=True, capture_output=True, text=True)
+                          .stdout)["resources"]["core"]
+    except (subprocess.CalledProcessError, KeyError, ValueError):
+        return 0
+    if core.get("remaining", 1) > 0:
+        return 0
+    return max(5, int(core.get("reset", 0)) - int(time.time()) + 5)
+
+
+def _gh(path: str, max_wait: int = 1500):
+    """One gh api read. A spent API hour (the daily 13:41 run met an empty pool on 2026-12-07 and 12-08: the job's
+    gh wrapper never saw the refusal because python reads gh's stderr itself) waits for the reset and tries again,
+    inside the job's 30-minute limit; any other failure prints gh's stderr, so the log names the cause."""
+    waited = 0
+    while True:
+        p = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+        if p.returncode == 0:
+            return json.loads(p.stdout)
+        print(f"gh api {path}: exit {p.returncode}: {p.stderr.strip()[:500]}", file=sys.stderr)
+        wait = _rate_limit_wait(p.stderr)
+        if not wait or waited + wait > max_wait:
+            raise subprocess.CalledProcessError(p.returncode, p.args, p.stdout, p.stderr)
+        print(f"human gate detector: API hour spent; waiting {wait}s for the reset", file=sys.stderr)
+        time.sleep(wait)
+        waited += wait
 
 
 def main(argv: list[str]) -> int:
