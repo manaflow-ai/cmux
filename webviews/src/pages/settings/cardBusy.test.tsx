@@ -30,10 +30,11 @@ afterAll(async () => {
 });
 installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
 installCardRects({ HTMLElement: globalThis.window.HTMLElement });
-const { changeValue, click, renderCard, renderPage, run, settle } = await import("./testing");
+const { changeValue, click, renderCard, run, settle } = await import("./testing");
 const { useStore } = await import("./context");
 const { HarnessesCard } = await import("./components/HarnessesCard");
 const { CustomizeLibraryCard } = await import("./components/CustomizeLibraryCard");
+const { SharedLinksCard } = await import("./components/SharedLinksCard");
 const { ChannelsCard } = await import("./components/ChannelsCard");
 const { mockLongLibrary } = await import("./mockLibrary");
 
@@ -255,10 +256,12 @@ test("Customization Library: a switch's change in flight disables every row cont
 });
 
 test("Shared Links: a revoke in flight disables every Revoke and draws no row, on and off", async () => {
-  page = await renderPage({
-    path: "/settings/privacy",
-    setup: (provider) => (provider.shares = manyShares(1_000, NOW)),
-  });
+  page = await renderCard(
+    <WithQuery>
+      <SharedLinksCard />
+    </WithQuery>,
+    { setup: (provider) => (provider.shares = manyShares(1_000, NOW)) },
+  );
   await settle();
   const selector = '[data-card="sharedLinks"] [data-shared-link]';
   const rows = () => [...page!.container.querySelectorAll<HTMLElement>(selector)];

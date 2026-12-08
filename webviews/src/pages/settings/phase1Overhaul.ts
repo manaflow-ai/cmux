@@ -134,7 +134,9 @@ export const PHASE1_CARDS: Readonly<
   developer: { lead: ["developerTokens", "keys"], trail: ["advancedInfo", "advancedActions"], actions: [] },
   devices: { lead: ["devices"], trail: ["tailnet"], actions: [] },
   import: { lead: ["importSuggestions"], trail: [], actions: [] },
-  privacy: { lead: [], trail: ["sharedLinks"], actions: [] },
+  // Shared Links commented out for now (cmux#77144): does not belong in Privacy & Security.
+  // privacy: { lead: [], trail: ["sharedLinks"], actions: [] },
+  privacy: { lead: [], trail: [], actions: [] },
 };
 
 const conditionalMap: Record<string, { parent: string; active: (value: unknown) => boolean }> = {};
