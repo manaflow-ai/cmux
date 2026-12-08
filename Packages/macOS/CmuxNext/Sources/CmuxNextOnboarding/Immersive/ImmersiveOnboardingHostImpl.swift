@@ -59,6 +59,11 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         adapter.sidebarWidth()
     }
 
+    public func splashSidebarMetrics() -> SplashSidebarMetrics? {
+        guard let data = adapter.splashSidebarMetricsData() else { return nil }
+        return try? JSONDecoder().decode(SplashSidebarMetrics.self, from: data)
+    }
+
     func ensureSidebarVisible() {
         if adapter.isSidebarHidden() {
             didHideSidebarBeforeTour = true

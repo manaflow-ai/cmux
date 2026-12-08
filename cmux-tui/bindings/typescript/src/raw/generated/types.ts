@@ -224,6 +224,13 @@ export type ClientTransport = "local" | "unix" | "ws";
 
 export type CloseReason = "session_end";
 
+export type CloseSizingPolicy = {
+  /** Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal. */
+  "even"?: boolean;
+  /** Rescale surviving scrolling columns equally across the viewport when they fit before the close. */
+  "fit_columns"?: boolean;
+};
+
 export type CloseTerminalResult = {
   "already_closed": boolean;
   "closed": true;
@@ -407,6 +414,8 @@ export type ConversationTabSplit = {
   "direction": string;
   /** Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed. */
   "pane_id"?: (string) | null;
+  /** Atomic split sizing policy applied in the same layout commit (even or halve). */
+  "sizing"?: (SplitSizingPolicy) | null;
   /** Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed. */
   "split_id"?: (string) | null;
 };
@@ -1198,6 +1207,8 @@ export type Screen = {
   "icon"?: (string) | null;
   "id": Id;
   "layout": Layout;
+  /** Monotonic layout revision incremented on structural or ratio changes to this screen. */
+  "layout_revision"?: bigint;
   "name": (string) | null;
   "panes": Array<Pane>;
   /** The screen is pinned. */
@@ -1644,6 +1655,8 @@ export type SplitRespawn = {
   "terminal_id"?: (string) | null;
   "url"?: (string) | null;
 };
+
+export type SplitSizingPolicy = "even" | "halve";
 
 export type SurfaceResult = {
   "pane_id"?: (string) | null;

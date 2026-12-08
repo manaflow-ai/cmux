@@ -102,6 +102,17 @@ extension AgentPaneView {
                 answer(reply.button == "enable")
             }
         }
+        // The shared-data consent: the page's words on the app's dialog card. SECURITY: "agree" only on the
+        // person's own click of Agree (the event in dispatch, as a native shortcut's gesture is judged), which
+        // pays for one ticket for that one option set; anything else declines.
+        model.onInferenceConsent = { [weak self] ask in
+            guard let self, self.isShownToPerson else { return AgentPaneModel.unsupported(AgentPaneInferenceConsent.method) }
+            return await withCheckedContinuation { continuation in
+                _ = CmuxDialogCenter.shared.present(ask.spec, in: .tab(self)) { [weak self] reply in
+                    continuation.resume(returning: AgentPaneInferenceConsent.reply(agreed: self?.inferenceConsentTicket(ask, reply)))
+                }
+            }
+        }
         installReplyLinks()
         // The host owns the acpmux socket; its frames reach the page in display-frame batches.
         let pacer = AgentPaneFramePacer(view: self)
@@ -156,6 +167,26 @@ extension AgentPaneView {
                                                  in: nil, in: .page) { _ in done() }
             }
         }
+    }
+
+    /// Whether a dialog answer is the person's agreement: the Agree button, pressed (never a dismissal), by the
+    /// person's own click now in dispatch (`event`; none, a posted one or a script's is not).
+    static func isPersonsAgreement(_ reply: CmuxDialogAnswer, event: NSEvent?, sources: EventSourceProcesses) -> Bool {
+        guard !reply.isDismissal, reply.button == AgentPaneInferenceConsent.agreeButton, let event else { return false }
+        return AgentPanePersonInput.isPerson(event, sources: sources)
+    }
+
+    /// The ticket of an agreement (``isPersonsAgreement(_:event:sources:)``): the click is recorded as this
+    /// pane's gesture and spent at once on the one intent, so it pays for nothing else.
+    func inferenceConsentTicket(_ ask: AgentPaneInferenceConsent, _ reply: CmuxDialogAnswer,
+                                event: NSEvent? = NSApp.currentEvent) -> String? {
+        guard Self.isPersonsAgreement(reply, event: event, sources: eventSources), let intent = ask.intent else { return nil }
+        let gestures = model.transport.gestures
+        gestures.record()
+        let ticket = model.transport.reserveGesture(intent, personOnly: true)
+        // No connection to redeem it on: the click is not left to pay for another request.
+        if ticket == nil { _ = gestures.consume() }
+        return ticket
     }
 
     /// The native sheet for `asked`: the option and the value it would take.

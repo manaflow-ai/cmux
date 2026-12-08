@@ -7,6 +7,7 @@ import CmuxNextAgentPane
 import CmuxNextAppCore
 import CmuxNextBrowser
 import CmuxNextBrowserImport
+import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextCookieImport
 import CmuxNextDaemon
@@ -34,6 +35,7 @@ final class OnboardingService {
     var controller: OnboardingWindowController? { presenter.controller }
     private(set) var immersiveController: ImmersiveOnboardingController?
     private var immersiveHost: ImmersiveOnboardingHostImpl?
+    private var immersiveFlagsUnsubscribe: (@MainActor () -> Void)?
     let opticalScalerRegistry = OpticalScalerRegistry()
     weak var immersivePinnedController: WindowController?
     var immersiveCursorDemo = AgentCursorDemo()
@@ -208,14 +210,14 @@ final class OnboardingService {
     }
     /// After it (``AppEnvironment/launchSteps``): for `.windows` the first-run windows, then this Mac's first launch is finished.
     func showFirstRunSteps(_ route: FirstRunSetup.Route?, isFirstRun: Bool) async {
-        guard await presenter.showLaunchSteps(services.environment.launchSteps, isFirstRun: isFirstRun), route == .windows else { return }
+        guard services.environment.launchSteps == .firstRun, route == .windows else { return }
+        await presenter.untilClosed() // a tool window already open stays first: Agents opens after it
         await presenter.showFirstRunSteps(isFirstRun: isFirstRun, source: signInHarnesses) {
             UserDefaults.standard.set(true, forKey: OnboardingWindowPresenter.historyShownKey)
         }
     }
 
-    /// A new person's first launch opens a new agent chat, composer ready, in a workspace of its own (cmux#48416): after
-    /// the launch's tool window closes (Make cmux Yours), none over a top page or for terminal-first.
+    /// A new person's first launch opens a new agent chat, composer ready, in its own workspace (cmux#48416), after any tool window closes; none over a top page or for terminal-first.
     @discardableResult
     func openFirstChat(isFirstRun: Bool, defaults: UserDefaults = .standard) async -> String? {
         await presenter.untilClosed(); await chief.untilEnded() // Home and Meet Chief stay in front until Meet Chief ended
@@ -239,11 +241,22 @@ final class OnboardingService {
         let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry)
         let controller = ImmersiveOnboardingController(host: host, opticalRegistry: opticalScalerRegistry, showDevBar: showDevBar)
         immersiveHost = host; immersiveController = controller
+        let syncFlags: @MainActor () -> Void = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            controller.state.featureFlags = OnboardingFeatureFlags(
+                pricingWall: self.services.featureFlags.peekBool(.onboardingPricingWall),
+                mobileQR: self.services.featureFlags.peekBool(.onboardingMobileQR),
+                cloud: self.services.featureFlags.peekBool(.onboardingCloud)
+            )
+        }
+        syncFlags()
+        immersiveFlagsUnsubscribe?()
+        immersiveFlagsUnsubscribe = services.featureFlags.observeUpdates(syncFlags)
         controller.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha, savedPresentationOptions: savedPresentationOptions)
     }
 
     func closeImmersiveOnboarding(completed: Bool = false) { immersiveController?.dismiss(completed: completed) }
-    func immersiveOnboardingDidFinish(completed: Bool) { immersiveController = nil; immersiveHost = nil; _ = completed }
+    func immersiveOnboardingDidFinish(completed: Bool) { immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil; immersiveController = nil; immersiveHost = nil; _ = completed }
 }
 
 extension SavingImportDestination {

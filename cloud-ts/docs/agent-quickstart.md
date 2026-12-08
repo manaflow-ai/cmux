@@ -49,6 +49,7 @@ has no folder. `--environment ID|NAME` starts from an environment made with `cmu
 | `cloud stop CHAT` | `cloud_stop` | Stops the running turn. |
 | `cloud chats` | `cloud_chats` | The caller's chats. |
 | `cloud machines list` (`list-machines`) | `cloud_machine_list` | Machines with id, name, state, size. |
+| `cloud prewarm [--size S] [--agent A]` | `cloud_prewarm` | Makes a standby machine the next `start-chat` of that size takes (a first reply in seconds). `state: off` on a backend that makes none. |
 | `cloud machines wake M` (`resume-machine`) | `cloud_machine_wake` | Wakes a paused machine. |
 | `cloud machines pause M` | `cloud_machine_pause` | Pauses a machine. |
 | `cloud machines delete M` | `cloud_machine_delete` | Deletes a machine. |
@@ -79,12 +80,14 @@ Nothing here has a config of its own. It is the bridge's (`config.ts`, `auth.ts`
 
 | Environment | Meaning |
 | --- | --- |
-| `CMUX_CLOUD_V2_URL` | The backend. Without it a dev build (`CMUX_BUILD_SPACE` set) uses `CMUX_CLOUD_V2_DEV_URL` or `http://127.0.0.1:4780`; any other build uses production. `--url` names it for one command. |
+| `CMUX_CLOUD_V2_URL` | The backend. Without it, it is Cloud on the API the cmux account is signed in to (`<api origin>/v1/cloud/v2`, read from the token command's `api_origin`); signed out or with no token command, `http://127.0.0.1:4780`. `--url` names it for one command. |
 | `CMUX_CLOUD_V2_TOKEN` | A fixed bearer token. |
 | `CMUX_CLOUD_V2_TOKEN_COMMAND` | With no token: a JSON argv that prints the account's token. Default here: `cmux --json auth token`, with the `cmux` beside the program when there is one. |
 | `CMUX_CLOUD_V2_TEAM` | The team to act in (`--team` for one command). Default: the one the token command names. |
 | `CMUX_BUILD_SPACE` | A dev build's data space, sent as `x-cmux-build-space`. The app sets it for everything it starts. |
 | `CMUX_CLOUD_V2_GITHUB_LOGIN` | `off`: this computer's gh login stays here. |
+| `CMUX_CLOUD_V2_GIT_IDENTITY` | `off`: this computer's git name and email (`git config --global user.name`, `user.email`) stay here; a commit on the machine is then by the GitHub account, when a login was carried. |
+| `CMUX_CLOUD_V2_LOAD_WAIT_MS` | How long opening a chat waits for Cloud before it fails in words (default 20000). |
 | `CMUX_CLOUD_V2_CREDENTIALS_COMMAND` | A JSON argv that prints the agent's model login as `{"env": {"NAME": "value"}, "expires_at": seconds}`. It is sent with a start and again before a follow-up, kept in the backend's memory for the chat and never put on the machine. With none, a command sends the login it runs on itself (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`); a chat started in the app gets the person's Cloud connection from cmux's agent daemon. Sent only to an https backend or this computer. |
 
 In a terminal or agent session of the app, `CMUX_BUILD_SPACE` is already set, so the only thing to name is the

@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures for the live line's subagent wait.
-// Leo, 2026-12-04, on the line's old look, a sparkle, "2" and "5s" with no shimmer: "wtf is this? waiting
-// on one subagent? waiting on 2 subagents? why is it displayed like this?" `before` redraws that look;
+// Leo, 2026-12-04, on the old line: "waiting on one subagent? waiting on 2 subagents?"
+// `before` redraws that look;
 // the others are the real live line (Thinking.tsx) saying what it waits on, in the shimmer every
 // status wears, then the wait's time. Hover lists the subagents by name.
 import { componentEntry } from "../../../gallery/format";

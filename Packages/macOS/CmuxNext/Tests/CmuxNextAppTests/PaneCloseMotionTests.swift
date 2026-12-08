@@ -78,19 +78,8 @@ struct PaneCloseMotionTests {
             return 240
         }
 
-        var widthIntents: [(ColumnID, Double)] {
-            intents.compactMap { intent in
-                guard case let .setColumnWidth(column, _, width, _, .ended) = intent else { return nil }
-                return (column, width)
-            }
-        }
-
-        var ratioIntents: [(SplitID, Double)] {
-            intents.compactMap { intent in
-                guard case let .setSplitRatio(split, ratio, _, .ended) = intent else { return nil }
-                return (split, ratio)
-            }
-        }
+        var widthIntents: [(ColumnID, Double)] { intents.flatMap(\.endedWidthChanges) }
+        var ratioIntents: [(SplitID, Double)] { intents.flatMap(\.endedRatioChanges) }
 
         func tearDown() { window.closeAfterTest() }
     }

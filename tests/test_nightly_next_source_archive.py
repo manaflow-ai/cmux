@@ -79,9 +79,28 @@ def steps(name: str) -> list[str]:
     return blocks
 
 
+# nightly.yml writes a value it repeats once, as a YAML scalar anchor (`if: &shared-if-14 VALUE`, later
+# `if: *shared-if-14`; #73944, to stay under the workflow size limit). A step's field reads the value either way.
+SCALAR_ANCHOR = re.compile(r"^ *[A-Za-z0-9_-]+: &([A-Za-z0-9_-]+) (\S.*)$", re.MULTILINE)
+
+
+def scalar_anchors() -> dict[str, str]:
+    """Every `key: &name value` anchor in the workflow: name -> value."""
+    found = SCALAR_ANCHOR.findall(expand(WORKFLOW.read_text(encoding="utf-8")))
+    names = [name for name, _ in found]
+    assert len(names) == len(set(names)), "a scalar anchor name is defined twice"
+    return {name: value.strip() for name, value in found}
+
+
 def field(block: str, key: str) -> str | None:
     match = re.search(rf"^        {key}: (.*)$", block, re.MULTILINE)
-    return match.group(1).strip() if match else None
+    if not match:
+        return None
+    value = match.group(1).strip()
+    alias = re.fullmatch(r"\*([A-Za-z0-9_-]+)", value)
+    if alias:
+        return scalar_anchors()[alias.group(1)]
+    return re.sub(r"^&[A-Za-z0-9_-]+ ", "", value)
 
 
 def with_field(block: str, key: str) -> str | None:

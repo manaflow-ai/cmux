@@ -9,7 +9,7 @@ import {
 } from "./cloudV2GitHub";
 import { createGitHubPicker, githubStatusFromReply, type GitHubPickerState } from "./githubRepos";
 import { translate } from "./i18n";
-import { githubRowStatus } from "./sourcePickerModel";
+import { githubRowStatus, githubSource } from "./sourcePickerModel";
 
 const repo = (full_name: string, isPrivate = false) => ({ full_name, private: isPrivate, default_branch: "main" });
 const answer = (picker: Partial<CloudV2Picker>) => ({
@@ -84,7 +84,7 @@ test("this Mac's gh login is the connection: ready with the account's name, one 
     waiting: false,
   };
   expect(githubStatusFromReply(status)?.ownLogin).toBe(true);
-  expect(githubRowStatus(state as GitHubPickerState, translate)).toBe(
+  expect(githubRowStatus(state as GitHubPickerState, githubSource(state as GitHubPickerState).status, translate)).toBe(
     `${translate("composer.envConnected")} · octocat`,
   );
   // Past its freshness the next open reads again.

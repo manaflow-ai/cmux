@@ -3,6 +3,7 @@
 // (native host today, a Rust config service later). Other host ops go through the page client.
 // This class drives the fetches and owns only UI state: the owner link and per-row refusals,
 // which components read via useSettingsState (context.ts).
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { MutationObserver, type QueryClient } from "@tanstack/react-query";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import { userMessage } from "../shared/userMessage";
@@ -68,9 +69,9 @@ import {
   type AgentsRun,
   type AgentsState,
   type AppUpdateAction,
+  type ChannelsState,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
-  type ChannelsState,
   type LibraryListing,
   type LibraryRun,
   type SharesState,
@@ -138,6 +139,7 @@ import {
   type DeveloperTokensRun,
   type DeveloperTokensState,
   type CloudPlanLimits,
+  type CloudInferenceChange,
   type VaultRun,
   type VaultRunReply,
   type VaultState,
@@ -383,19 +385,23 @@ export class SettingsStore {
     // Subscribe all at once (one round trip), before the reads, so no change lands between.
     const listening = Promise.all([
       this.listen("cmux.settings.host.changed", (host) => this.queryClient.setQueryData(settingsKeys.host, host)),
-      this.listen("cmux.settings.accounts.changed", (accounts) =>
-        this.queryClient.setQueryData(settingsKeys.accounts, accounts),
-      ),
+      this.listen("cmux.settings.accounts.changed", (accounts) => {
+        const prev = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
+        this.queryClient.setQueryData(settingsKeys.accounts, accounts);
+        const scopeOf = (state: AccountsState | undefined) =>
+          `${state?.cmux.detail ?? ""}\0${state?.teams?.options.find((option) => option.active)?.id ?? ""}`;
+        if (prev === undefined || scopeOf(prev) !== scopeOf(accounts)) {
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "cloudInference"] });
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "billing"] });
+        }
+      }),
       this.listen("cmux.settings.harnesses.changed", (harnesses) =>
         this.queryClient.setQueryData(settingsKeys.harnesses, harnesses),
       ),
       this.listen("cmux.settings.devices.changed", (devices) =>
         this.queryClient.setQueryData(settingsKeys.devices, devices),
       ),
-      this.listen("cmux.settings.models.changed", (models) => {
-        if (models.personal.available) this.modelsRead(true);
-        this.queryClient.setQueryData(settingsKeys.models, models);
-      }),
+      this.listen("cmux.settings.models.changed", (models) => this.modelsPushed(models)),
       // Extension installed, removed or saved (hot reload): Extensions re-reads.
       this.listen("cmux.settings.extensions.changed", () => {
         for (const listener of this.extensionListeners) listener();
@@ -1279,6 +1285,16 @@ export class SettingsStore {
     return this.request("cmux.settings.billing.summary", {});
   }
 
+  /** Settings > Models > Included models: the backend's inference status; the refusal where the host has none. */
+  async cloudInference(): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.get", {});
+  }
+
+  /** The person's click there: agree, revoke, or the team admin's switch; the status after it. */
+  async cloudInferenceSet(change: CloudInferenceChange): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.set", { change });
+  }
+
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */
   async cloudPlan(): Promise<CloudPlanLimits | null> {
     const reply = await this.request("cmux.settings.cloud.plan.get", {});
@@ -2084,6 +2100,26 @@ export class SettingsStore {
     }
   }
 
+  /** A pushed Models state. The host pushes the card's state on any change of it (a Cloud runner's
+   * link, the team's keys), and before the card's first acpmux read that state says unavailable
+   * without having asked (cmux#74437). Such a push never stands in for a read: seeded into the
+   * cache, it made the section's `ensureQueryData` skip the read, so the card showed its error until
+   * Try again. A later unavailable push re-reads quietly, as an unavailable read does. */
+  private modelsPushed(models: ModelsState): void {
+    if (models.personal.available) {
+      this.modelsRead(true);
+      this.queryClient.setQueryData(settingsKeys.models, models);
+      return;
+    }
+    const state = this.queryClient.getQueryState<ModelsData>(settingsKeys.models);
+    // Never read: the section's own read asks the host when it opens.
+    if (state?.data === undefined) return;
+    // A read in flight or a re-read already scheduled answers for this push. The re-read is scheduled
+    // before the write, so the page the write redraws already draws it as loading, not as the error.
+    if (state.fetchStatus !== "fetching" && this.modelsRetryTimer === undefined) this.modelsRead(false);
+    this.queryClient.setQueryData(settingsKeys.models, models);
+  }
+
   /** One Models read's outcome: an available one ends the re-reads; an unavailable one schedules
    * the next (quietly for the first few, then backing off to ``MODELS_RETRY_MAX_MS``). */
   private modelsRead(available: boolean): void {
@@ -2169,7 +2205,13 @@ export function managedOf(state: SettingsState, key: string): ManagedInfo | null
 
 /** The current value of a row, falling back to the schema default before the first list. */
 export function valueOf(state: SettingsState, key: string): unknown {
-  const row = state.rows.get(key);
+  return valueOfRows(state.rows, key);
+}
+
+/** `valueOf` from the rows alone: the owner's value, else the schema's default. The search reads it,
+ * so its prepared text and its scoring read the same values. */
+export function valueOfRows(rows: SettingsState["rows"], key: string): unknown {
+  const row = rows.get(key);
   return row ? row.value : rowsByKey.get(key)?.default;
 }
 

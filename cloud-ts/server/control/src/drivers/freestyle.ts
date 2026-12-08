@@ -67,7 +67,7 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
  */
 export class FreestyleDriver implements MachineDriver {
   readonly name = "freestyle";
-  readonly capabilities = { pause: true, snapshot: true, resize: true, exec: true };
+  readonly capabilities = { pause: true, snapshot: true, resize: true, exec: true, linksFolders: true };
   readonly api: FreestyleApi;
   private readonly prefix: string;
   /** The boot file last written per VM, so a resume rewrites it only when it changed. */

@@ -1,0 +1,17 @@
+{
+  "id": "still-pace-streaming-tab",
+  "title": "A streaming chat's dock still costs the page nothing: the chat on screen is never drawn again because its card changed (the dock copies the screen when it opens, and the still is built after the tab is left); a background card that keeps changing is drawn less and less often (1, 2, 4, then every 8 s), never while a page scrolls",
+  "source": [
+    "regression:still-pace-streaming-tab"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/QuickSlideStillPaceTests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/QuickSlidePreviews.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsKitStill.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/QuickSlideStillPaceTests.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PagedTabStrip.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsDataSource.swift"
+  ]
+}

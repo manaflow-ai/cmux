@@ -21,6 +21,14 @@ export type DriverCapabilities = {
   snapshot: boolean;
   resize: boolean;
   exec: boolean; // provider-side exec (rescue when the machine agent is down)
+  /** Its machines can show a folder of the person's computer as it is read (Linux, with NFSv4 or 9p to mount). */
+  linksFolders?: boolean;
+  /**
+   * The provider pauses a machine by itself when it looks idle, and does not say so: the machine's socket stays
+   * open and nothing answers on it. A link that has been quiet is asked before the control plane relies on it,
+   * and a machine that does not answer is woken (`resume`).
+   */
+  pausesIdle?: boolean;
 };
 
 /**

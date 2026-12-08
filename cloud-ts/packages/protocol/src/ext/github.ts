@@ -88,15 +88,51 @@ export type GithubRepo = {
 export type GithubReposResponse = { repos: GithubRepo[]; truncated: boolean };
 
 /**
- * "Use my GitHub login". The client reads the person's own GitHub token on their computer
- * (never the server) and passes it when it starts a thread, as an extra field on the
- * `POST /v1/threads` body. It serves that thread's session only: the control plane keeps it
- * in memory, never in its database or logs, and hands it to the machine on demand.
+ * "Use my GitHub login" via the Mac reverse proxy: the client announces only non-secret
+ * metadata (`proxy: { proxy: true, user, host }`). ZERO GitHub tokens ever leave the Mac
+ * or enter the control plane / Cloud VM.
  *
- * `login` says why no token came, so the page can offer the right step:
+ * Legacy fields (`token`, `accounts`) remain typed for backwards compatibility with older
+ * callers and direct tests, but new bridge clients only send `proxy`.
+ *
+ * `login` says why no login came, so the page can offer the right step:
  * "none": the computer has no GitHub login; "not_carried": the person's setting is off.
  */
-export type GithubThreadOptions = { github?: { token?: string; accounts?: GithubAccount[]; login?: "none" | "not_carried" } };
+export type GithubProxyMode = { proxy: true; user: string; host: string };
+export type GithubThreadOptions = {
+  github?: {
+    token?: string;
+    accounts?: GithubAccount[];
+    proxy?: GithubProxyMode;
+    login?: "none" | "not_carried";
+    identity?: GitIdentity;
+  };
+};
+
+/**
+ * Who the person's commits are by: `git config user.name` and `user.email` of their computer. Sent with a
+ * thread's start (and with `PUT /v1/github/threads/:id/login`), with or without a login, so a commit made on
+ * the machine is theirs. A field the client had none of is filled from the carried GitHub login (its name, and
+ * its noreply address). The machine writes it to its user's global git config only where that has none, or
+ * still has what this wrote before: an identity the person set on the machine themselves stays. Nothing else
+ * of a git config travels: no signing key, no credential helper.
+ */
+export type GitIdentity = { name?: string; email?: string };
+
+/** A name or address git would take on one line: no control characters, no angle brackets, at most 200. */
+export function cleanGitIdentity(x: unknown): GitIdentity | undefined {
+  if (!x || typeof x !== "object") return undefined;
+  const one = (v: unknown) => {
+    if (typeof v !== "string") return undefined;
+    const t = v.trim();
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
+    return t && t.length <= 200 && !/[\u0000-\u001f\u007f<>]/.test(t) ? t : undefined;
+  };
+  const name = one((x as GitIdentity).name);
+  const email = one((x as GitIdentity).email);
+  if (!name && !email) return undefined;
+  return { ...(name ? { name } : {}), ...(email ? { email } : {}) };
+}
 
 /**
  * One gh account of the person's computer (`gh auth status`: every host, every user, and the
@@ -117,27 +153,74 @@ export type GithubThreadStatus = {
   githubUser: string | null; // the carried login's account name, when known
   /** Set when the carried token was refused by GitHub (it is dropped then). */
   loginRejected?: boolean;
+  /** True when the session uses the repo-scoped Mac reverse proxy (zero tokens off Mac). */
+  proxy?: boolean;
   repo: string | null; // "owner/name" of the thread's repo
   /** Which credential serves the thread's repo; null when none does (`needs` says why). */
   source: GithubCredentialSource | null;
   needs: GithubErrorCode | null;
-  /** The gh accounts synced to the machine, when the client sent them. */
+  /** The gh accounts associated with this session (no tokens). */
   accounts?: GithubAccountInfo[];
+  /** The git identity sent to the machine for this session, when there is one. */
+  identity?: GitIdentity;
 };
 
 // ---------------------------------------------------------------------------------------
-// Ext messages, machine agent <-> control plane
+// Ext messages, machine agent <-> control plane <-> client (Mac reverse proxy)
 //
-//   machine -> control  "token"         GithubTokenRequest   (id set)
-//   control -> machine  "token.result"  GithubTokenResult | GithubTokenError (same id)
-//   control -> machine  "forget"        GithubForget         (drop cached credentials; with a
-//                                       sessionId also that session's synced gh accounts)
-//   control -> machine  "accounts"      GithubAccountsSync   (write the person's gh accounts)
-//   control -> machine  "seal"          (id set) -> "seal.result" {}: before a snapshot, delete
-//                                       every synced account and cached token (the control
-//                                       plane sends "accounts" again after it)
-//   control -> machine  "status"        (id set) -> "status.result" GithubMachineStatus
+//   machine -> control  "token"          GithubTokenRequest   (id set)
+//   control -> machine  "token.result"   GithubTokenResult | GithubTokenError (same id)
+//   machine -> control  "proxy.request"  GithubProxyRequest   (id set; relayed to Mac client)
+//   control -> client   "proxy.request"  GithubProxyRequest   (id set)
+//   client  -> control  "proxy.response" GithubProxyResponse  (same id; relayed to machine)
+//   control -> machine  "proxy.response" GithubProxyResponse  (same id)
+//   client  -> control  "proxy.register" GithubProxyRegister  (standing registration on live socket)
+//   control -> machine  "proxy.session"  GithubProxySession   (enable/disable local loopback proxy)
+//   control -> machine  "forget"         GithubForget         (drop cached credentials & proxy state)
+//   control -> machine  "accounts"       GithubAccountsSync   (deprecated; never writes tokens to disk)
+//   control -> machine  "identity"       GitIdentitySync      (the person's git name and email)
+//   control -> machine  "seal"           (id set) -> "seal.result" {}: before a snapshot, clear all
+//                                        cached tokens, proxy state, and any legacy synced files
+//   control -> machine  "status"         (id set) -> "status.result" GithubMachineStatus
 // ---------------------------------------------------------------------------------------
+
+export type GithubProxyKind = "git" | "api";
+
+export type GithubProxyRequest = {
+  id: string;
+  sessionId: string;
+  repo: string; // "owner/name"
+  kind: GithubProxyKind;
+  method: string;
+  path: string;
+  query: string;
+  headers: Record<string, string>;
+  bodyBase64?: string;
+};
+
+export type GithubProxyResponse = {
+  id: string;
+  status: number;
+  headers: Record<string, string>;
+  bodyBase64?: string;
+  error?: string;
+};
+
+export type GithubProxyRegister = {
+  threadIds: string[];
+  user: string;
+  host: string;
+};
+
+export type GithubProxySession = {
+  sessionId: string;
+  repo: string | null;
+  user: string;
+  host: string;
+  enabled: boolean;
+};
+
+export type GithubTokenPermissions = Record<string, "read" | "write">;
 
 export type GithubCredentialSource = "app" | "login";
 
@@ -158,12 +241,14 @@ export type GithubTokenResult = {
  * `detail` for `no_access`: the App is not installed on the repo's owner, or it is and the
  * repo is not one it was given.
  */
-export type GithubAccessDetail = "owner_not_installed" | "repo_not_granted";
+export type GithubAccessDetail = "owner_not_installed" | "repo_not_granted" | "policy_denied";
 export type GithubTokenError = { error: string; code: GithubErrorCode; detail?: GithubAccessDetail; repo?: string | null };
 
 /** `keepAccounts`: drop cached tokens only; the session's synced accounts stay (new ones follow). */
 export type GithubForget = { sessionId?: string; repo?: string; keepAccounts?: boolean };
 export type GithubAccountsSync = { sessionId: string; accounts: GithubAccount[] };
+/** control -> machine "identity": the person's git identity, for the machine user's global git config. */
+export type GitIdentitySync = GitIdentity;
 export type GithubMachineStatus = {
   installed: boolean;
   binDir: string;
@@ -173,6 +258,8 @@ export type GithubMachineStatus = {
   ghConfigDir: string;
   /** The synced accounts gh has now (no tokens). */
   accounts: GithubAccountInfo[];
+  /** Loopback HTTP proxy URL when Mac proxy or PlatformEdge mode is active. */
+  proxyUrl?: string | null;
 };
 
 // ---------------------------------------------------------------------------------------
@@ -229,9 +316,33 @@ export const GITHUB_ENV = {
   expiresAt: "GIT_TOKEN_EXPIRES_AT",
   session: "CLOUD_TS_GITHUB_SESSION",
   sock: "CLOUD_TS_GITHUB_SOCK",
+  proxy: "CLOUD_TS_GITHUB_PROXY",
+  edgeUrl: "CLOUD_TS_GITHUB_EDGE_URL",
 } as const;
 
 export const GITHUB_TOKEN_USER = "x-access-token";
+
+/**
+ * A GitHub remote behind a git proxy of the computer itself (`http://127.0.0.1:<port>/github.com/<owner>/<name>.git`,
+ * a git cache or gate in front of GitHub) as GitHub's own URL: no other computer reaches that proxy. Any other URL
+ * is returned as it is.
+ */
+export function portableGitRemote(url: string): string {
+  const m = /^https?:\/\/(?:127(?:\.\d{1,3}){3}|localhost|\[::1\])(?::\d+)?\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(url.trim());
+  return m ? `https://github.com/${m[1]}/${m[2]}.git` : url;
+}
+
+/** Whether a network git URL names this computer or a private network (loopback, link-local, RFC 1918, unique local): a machine elsewhere cannot clone it. */
+export function isLocalNetGitUrl(url: string): boolean {
+  const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)(?:[^/@\s]*@)?(\[[0-9a-f:.]+\]|[^/:\s]+)/i.exec(url.trim()) ?? /^(?:[^/@\s]+@)(\[[0-9a-f:.]+\]|[^/:\s]+):/i.exec(url.trim());
+  if (!m || /^file:/i.test(url.trim())) return false;
+  const h = m[1]!.toLowerCase().replace(/^\[|\]$/g, "");
+  if (h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "::" || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe[89ab][0-9a-f]:/.test(h)) return true;
+  const q = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h);
+  if (!q) return false;
+  const [a, b] = [Number(q[1]), Number(q[2])];
+  return a === 127 || a === 10 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
 
 /** "owner/name" from "owner/name", "owner/name.git" or a longer path; null when it is neither. */
 export function parseRepoPath(path: string | undefined | null): string | null {
@@ -240,5 +351,149 @@ export function parseRepoPath(path: string | undefined | null): string | null {
   const owner = parts[0];
   const name = parts[1]?.replace(/\.git$/, "");
   if (!owner || !name || !/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(name)) return null;
+  if (owner === "." || owner === ".." || name === "." || name === "..") return null;
   return `${owner}/${name}`;
+}
+
+export type ProxyValidationResult =
+  | { ok: true; upstreamUrl: string; repo: string }
+  | { ok: false; status: number; error: string };
+
+const GIT_METHODS = new Set(["GET", "POST"]);
+const API_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+const DANGEROUS_GRAPHQL =
+  /\b(?:viewer|user|users|organization|organizations|enterprise|search|sshKey|sshKeys|publicKey|publicKeys|gpgKey|gpgKeys|addSshKey|createSshKey|deleteSshKey|addGpgKey|createPublicKey|updateUser|deleteRepository|transferRepository|createRepository|archiveRepository|createDeployKey|addCollaborator|removeCollaborator|updateOrganization|addOrganizationMember|inviteEnterpriseMember|createEnterpriseOrganization|updateEnvironment|createEnvironment|deleteEnvironment)\b/i;
+
+function hasPathSmuggling(raw: string): boolean {
+  if (!raw || !raw.startsWith("/")) return true;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are rejected
+  if (/[\u0000-\u001f\u007f\\?#\s@]/.test(raw)) return true;
+  if (/%2e|%2f|%5c|%00|%0a|%0d/i.test(raw)) return true;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return true;
+  }
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are rejected
+  if (/[\u0000-\u001f\u007f\\?#\s@]/.test(decoded)) return true;
+  const segs = decoded.split("/");
+  if (segs.some((s) => s === "." || s === "..")) return true;
+  if (raw.includes("//") || decoded.includes("//")) return true;
+  return false;
+}
+
+function validateScopedGraphql(repo: string, bodyText: string | undefined): { ok: true } | { ok: false; error: string } {
+  if (!bodyText) return { ok: false, error: "GraphQL proxy request requires a JSON body" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    return { ok: false, error: "GraphQL proxy body must be valid JSON" };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, error: "GraphQL proxy body must be a JSON object" };
+  const query = (parsed as { query?: unknown }).query;
+  const variables = (parsed as { variables?: unknown }).variables;
+  if (typeof query !== "string" || !query.trim()) return { ok: false, error: "GraphQL query is required" };
+  if (DANGEROUS_GRAPHQL.test(query)) return { ok: false, error: "GraphQL query references disallowed user, org, key, or admin fields" };
+  const [allowedOwner, allowedName] = repo.toLowerCase().split("/") as [string, string];
+  const vars = variables && typeof variables === "object" && !Array.isArray(variables) ? (variables as Record<string, unknown>) : {};
+  // Every `repository(...)` selection in the query must target the allowed repo (via literals or variables).
+  const repoCalls = [...query.matchAll(/\brepository\s*\(([^)]*)\)/gi)];
+  for (const m of repoCalls) {
+    const args = m[1] ?? "";
+    const ownerLit = /\bowner\s*:\s*"([^"]+)"/.exec(args)?.[1];
+    const ownerVar = /\bowner\s*:\s*\$([A-Za-z_]\w*)/.exec(args)?.[1];
+    const nameLit = /\bname\s*:\s*"([^"]+)"/.exec(args)?.[1];
+    const nameVar = /\bname\s*:\s*\$([A-Za-z_]\w*)/.exec(args)?.[1];
+    const owner = ownerLit ?? (ownerVar && typeof vars[ownerVar] === "string" ? (vars[ownerVar] as string) : undefined);
+    const name = nameLit ?? (nameVar && typeof vars[nameVar] === "string" ? (vars[nameVar] as string) : undefined);
+    if (!owner || !name || owner.toLowerCase() !== allowedOwner || name.toLowerCase() !== allowedName) {
+      return { ok: false, error: "GraphQL query references a repository outside the allowed scope" };
+    }
+  }
+  // Also reject variables naming a different repo if owner/repo/name are supplied without repository() literal.
+  for (const [k, v] of Object.entries(vars)) {
+    if (typeof v !== "string") continue;
+    const kl = k.toLowerCase();
+    if ((kl === "owner" || kl === "repoowner") && v.toLowerCase() !== allowedOwner) {
+      return { ok: false, error: "GraphQL variables reference another repository owner" };
+    }
+    if ((kl === "repo" || kl === "name" || kl === "reponame") && v.toLowerCase() !== allowedName) {
+      return { ok: false, error: "GraphQL variables reference another repository name" };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * Strictly validates a repo-scoped GitHub proxy request (used on the Mac bridge and control plane).
+ * Fails closed with 403 for cross-repo access, account/org/key endpoints, path traversal, or disallowed methods.
+ */
+export function validateGithubProxyRequest(
+  req: Pick<GithubProxyRequest, "repo" | "kind" | "method" | "path" | "query">,
+  allowedRepos: Iterable<string>,
+  bodyText?: string,
+  bases?: { webBase?: string; apiBase?: string },
+): ProxyValidationResult {
+  const repo = parseRepoPath(req.repo);
+  if (!repo) return { ok: false, status: 403, error: "invalid repository name" };
+  const allowed = new Set<string>();
+  for (const r of allowedRepos) {
+    const clean = parseRepoPath(r);
+    if (clean) allowed.add(clean.toLowerCase());
+  }
+  if (!allowed.has(repo.toLowerCase())) {
+    return { ok: false, status: 403, error: `repository ${repo} is not allowed for this session` };
+  }
+  const method = String(req.method ?? "").toUpperCase();
+  const path = String(req.path ?? "");
+  const query = String(req.query ?? "").replace(/^\?/, "");
+  if (hasPathSmuggling(path)) {
+    return { ok: false, status: 403, error: "disallowed path or path traversal detected" };
+  }
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are rejected
+  if (/[\u0000-\u001f\u007f]/.test(query)) {
+    return { ok: false, status: 403, error: "invalid query string" };
+  }
+  const webBase = (bases?.webBase ?? "https://github.com").replace(/\/+$/, "");
+  const apiBase = (bases?.apiBase ?? "https://api.github.com").replace(/\/+$/, "");
+  const repoLower = repo.toLowerCase();
+
+  if (req.kind === "git") {
+    if (!GIT_METHODS.has(method)) return { ok: false, status: 403, error: `disallowed git method ${method}` };
+    const m = /^\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(path);
+    if (!m || m[1]!.toLowerCase() !== repoLower) {
+      return { ok: false, status: 403, error: "git path is outside the allowed repository or service" };
+    }
+    const endpoint = m[2]!;
+    if (endpoint === "info/refs") {
+      if (method !== "GET" || (query !== "service=git-upload-pack" && query !== "service=git-receive-pack")) {
+        return { ok: false, status: 403, error: "disallowed git info/refs request" };
+      }
+    } else {
+      if (method !== "POST" || query !== "") {
+        return { ok: false, status: 403, error: `disallowed git ${endpoint} request` };
+      }
+    }
+    return { ok: true, repo, upstreamUrl: `${webBase}/${repo}.git/${endpoint}${query ? `?${query}` : ""}` };
+  }
+
+  if (req.kind === "api") {
+    if (!API_METHODS.has(method)) return { ok: false, status: 403, error: `disallowed API method ${method}` };
+    const m = /^\/repos\/([\w.-]+\/[\w.-]+)(\/.*)?$/.exec(path);
+    if (!m || m[1]!.toLowerCase() !== repoLower) {
+      return { ok: false, status: 403, error: "API path is outside the allowed repository scope" };
+    }
+    const rest = m[2] ?? "";
+    if (rest === "/graphql") {
+      if (method !== "POST") return { ok: false, status: 403, error: "GraphQL endpoint requires POST" };
+      const gql = validateScopedGraphql(repo, bodyText);
+      if (!gql.ok) return { ok: false, status: 403, error: gql.error };
+      return { ok: true, repo, upstreamUrl: `${apiBase}/graphql` };
+    }
+    return { ok: true, repo, upstreamUrl: `${apiBase}${path}${query ? `?${query}` : ""}` };
+  }
+
+  return { ok: false, status: 403, error: "unknown GitHub proxy request kind" };
 }

@@ -23,8 +23,12 @@ extension NotificationTarget {
             workspaces.first { $0.resourceID == resourceID }
         }
         func tab(where matches: (WorkspaceTab) -> Bool) -> (Workspace, WorkspaceTab)? {
-            for workspace in workspaces {
-                if let tab = workspace.tabs.first(where: matches) { return (workspace, tab) }
+            // The workspaces whose tabs are in memory first (the ones used last, where a link
+            // most often points); only a link to none of them reads the others' tabs from disk.
+            for inMemory in [true, false] {
+                for workspace in workspaces where workspace.contentsInMemory == inMemory {
+                    if let tab = workspace.tabs.first(where: matches) { return (workspace, tab) }
+                }
             }
             return nil
         }
@@ -78,7 +82,7 @@ extension NotificationTarget {
     /// Said when a link names nothing the phone lists (its Mac is offline, the
     /// tab closed, or it is on another account's Mac).
     static func linkNotFoundToast() -> CmuxMobileToast {
-        CmuxMobileToast(symbol: "link", text: String(localized: "Couldn't find that link on your Macs."))
+        CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "Couldn't find that link on your Macs."))
     }
 }
 

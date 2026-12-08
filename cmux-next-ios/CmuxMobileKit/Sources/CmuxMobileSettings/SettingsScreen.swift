@@ -149,6 +149,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         }
                         .accessibilityIdentifier("settings.longPressMenus")
                     }
+                } header: {
+                    // Every section below the account and team rows has a header; this one had none.
+                    Text("General")
                 }
                 Section {
                     // cmux windows on the Mac, the chosen one the key window (I39, Aziz 2026-12-04).
@@ -178,6 +181,12 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Notifications", symbol: "bell",
                                       value: notificationPermission?.rootValue(push: BuildCapabilities.current.push))
                     }
+                    // Which Macs' folders this iPhone may browse (Browse Folders…'s first-use alert, Aziz 2026-12-04).
+                    NavigationLink(value: SettingsRoute.folderAccess) {
+                        SettingsLabel("Folders on Macs", symbol: "folder",
+                                      value: FolderAccessPage.value(.shared, macs: MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)))
+                    }
+                    .accessibilityIdentifier("settings.folderAccess")
                     Toggle(isOn: $settings.requireFaceID) {
                         SettingsLabel("Require Face ID", symbol: "faceid")
                     }
@@ -194,21 +203,20 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 } header: {
                     Text("Advanced")
                 }
+                // Only in cmux INTERNAL, the team's own TestFlight build.
+                if InternalSettings.isAvailable { InternalSection() }
                 #if DEBUG
                 DeveloperSection(auth: auth, store: store, context: rowContext)
                 #endif
                 Section {
-                    LinkRow("Help", symbol: "questionmark.circle", url: "https://cmux.com/docs")
-                    // The Mac's Help links (menu bar and Help menu).
-                    LinkRow("Troubleshooting and Support", symbol: "lifepreserver", url: "https://cmux.com/support")
+                    // Help, Troubleshooting and Support, Send feedback, Diagnostics and Copy Logs: one nested page.
+                    NavigationLink(value: SettingsRoute.help) {
+                        SettingsLabel("Help", symbol: "questionmark.circle")
+                    }
+                    .accessibilityIdentifier("settings.help")
                     LinkRow("Join the cmux Discord", symbol: "bubble.left.and.bubble.right", url: "https://discord.gg/xsgFEVrWCZ")
                     LinkRow("Follow @cmux on X", symbol: "at", url: "https://x.com/cmux")
                     LinkRow("cmux on GitHub", symbol: "chevron.left.forwardslash.chevron.right", url: "https://github.com/manaflow-ai/cmux")
-                    // The new-issue page, not the Mac's prefilled bug report form: that form requires a macOS
-                    // version, a Mac chip and an install method, none of which an iPhone report has.
-                    LinkRow("Send feedback", symbol: "envelope", url: "https://github.com/manaflow-ai/cmux/issues/new")
-                        .accessibilityIdentifier("settings.sendFeedback")
-                    CopyLogsRow()
                     LinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
                     LinkRow("Privacy Policy", symbol: "hand.raised", url: "https://cmux.com/privacy-policy")
                     NavigationLink(value: SettingsRoute.acknowledgements) {
@@ -341,10 +349,13 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .composer: ComposerPage(settings: settings)
         case .browser: BrowserSettingsPage(settings: settings, store: store)
         case .browserSignInsMac(let macID): BrowserSignInsMacPage(macID: macID, store: store)
+        case .folderAccess: FolderAccessPage(store: store)
+        case .folderAccessMac(let macID): FolderAccessMacPage(macID: macID, store: store)
         case .accentColor: AccentColorPage(accents: accentTheme)
         case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs,
                                                        permission: notificationPermission)
         case .acknowledgements: AcknowledgementsPage()
+        case .help: HelpPage()
         case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: showsCalls ? callChief : nil)
         case .screenSharing:
             if let screenSharing { ScreenSharingPage(service: screenSharing) }
@@ -369,10 +380,16 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
 /// Pushed settings pages.
 public enum SettingsRoute: Hashable, Sendable {
     case account, team, transport, devices, terminal, composer, notifications, acknowledgements
+    /// Help: the help links, Send feedback, and Diagnostics (Share diagnostics, the diagnostic code, Copy Logs).
+    case help
     /// Browser → Open New Pages: on this iPhone, streamed from the Mac, or Automatic.
     case browser
     /// Browser → Sign-ins from Macs → one Mac's page (Ask, Always Allow, Never Allow).
     case browserSignInsMac(String)
+    /// Folders on Macs: whether this iPhone may browse each Mac's folders.
+    case folderAccess
+    /// Folders on Macs → one Mac's page (Ask, Allow, Don't Allow).
+    case folderAccessMac(String)
     /// Chief Calls: the OpenAI API key, model and voice for live calls with Chief.
     case chiefCalls
     /// Terminal → Terminal Size When Shared, and one Mac's page under it.
@@ -400,9 +417,14 @@ public enum SettingsRoute: Hashable, Sendable {
             self = .devices
             return
         }
+        // `folderAccessMac:<mac id>`: one Mac's Folders on Macs page (its captures).
+        if name.hasPrefix("folderAccessMac:"), name.count > "folderAccessMac:".count {
+            self = .folderAccessMac(String(name.dropFirst("folderAccessMac:".count)))
+            return
+        }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
-                                    .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
-                                    .longPressMenus, .devSwitches]
+                                    .folderAccess, .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
+                                    .longPressMenus, .devSwitches, .help]
         guard let route = all.first(where: { "\($0)" == name }) else {
             // A registered feature's page, by its id (SettingsFeatureRows).
             guard SettingsFeatureRows.page(name) != nil else { return nil }
@@ -468,7 +490,8 @@ struct SettingsLabel: View {
                 VStack(alignment: .leading, spacing: 2) {
                     UnbrokenText(title).foregroundStyle(theme.colors.label)
                     if let value {
-                        Text(value).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2)
+                        // Unbroken like the title: at AX5 the root's Browser value broke as "Automat-" / "ic".
+                        UnbrokenText(value).foregroundStyle(theme.colors.label2)
                     }
                 }
             } else {
@@ -478,6 +501,107 @@ struct SettingsLabel: View {
                     Text(value).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2).lineLimit(1)
                 }
             }
+        }
+    }
+}
+
+/// One choice of a single-choice list (Transport, Browser): an optional icon in the icon column, the
+/// title, a one-line-or-more detail under it, and the checkmark on the chosen row. Every choice page
+/// draws its rows with this, so they share one type ramp, press fill, haptic and checkmark.
+struct SettingsChoiceRow: View {
+    let title: String
+    let detail: String?
+    let symbol: String?
+    let selected: Bool
+    let choose: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(_ title: String, detail: String? = nil, symbol: String? = nil, selected: Bool, choose: @escaping () -> Void) {
+        self.title = title
+        self.detail = detail
+        self.symbol = symbol
+        self.selected = selected
+        self.choose = choose
+    }
+
+    var body: some View {
+        Button {
+            guard !selected else { return }
+            choose()
+            theme.haptics.selection()
+        } label: {
+            HStack(alignment: .center, spacing: CmuxMobileListColumn.groupedGap) {
+                // At accessibility sizes the icon goes, so the title keeps the width for whole words
+                // (beside an icon and the checkmark, "Automatic" broke mid-word at AX5).
+                if let symbol, !typeSize.isAccessibilitySize {
+                    SettingsIcon(symbol).foregroundStyle(theme.colors.label).accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    UnbrokenText(title).foregroundStyle(theme.colors.label)
+                    if let detail {
+                        Text(detail)
+                            .font(theme.type.meta)
+                            .foregroundStyle(theme.colors.label2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "checkmark")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(theme.colors.label)
+                    .opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, detail == nil ? 0 : 4)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.cmuxPressFill)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A disclosure row drawn like the other settings rows: the label in the icon and text columns, and
+/// the same small gray chevron the navigation rows end with, turned down while open (the system
+/// style drew a bold chevron in the tint, unlike every row around it).
+struct SettingsDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(theme.motion.snap.animation.unlessReduceMotion) { configuration.isExpanded.toggle() }
+            } label: {
+                HStack {
+                    configuration.label
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.colors.label3)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(Text(configuration.isExpanded ? "Expanded" : "Collapsed"))
+            if configuration.isExpanded {
+                // Under the title, on the page's text column.
+                VStack(alignment: .leading, spacing: 10) {
+                    configuration.content
+                }
+                .padding(.top, 10)
+                .cmuxMobileTextColumn()
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
+extension TransportKind {
+    /// Its icon on the Transport page.
+    var settingsSymbol: String {
+        switch self {
+        case .wireguard: "link"
+        case .webrtc: "point.3.connected.trianglepath.dotted"
+        case .tailscale: "network"
         }
     }
 }

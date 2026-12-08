@@ -15,6 +15,7 @@ public protocol ImmersiveOnboardingHost: AnyObject {
     func realAppWindow() -> NSWindow?
     /// Current width in points of the real cmux sidebar so the spotlight mask aligns 1:1 with the divider.
     func sidebarWidth() -> CGFloat
+    func splashSidebarMetrics() -> SplashSidebarMetrics?
     /// Exact rect of the Beat 4 target workspace row (`checkout-api`) in the real app window's
     /// bottom-left AppKit coordinates, queried live from `SidebarRowAnchor`.
     func beat4TargetRowRectInWindow() -> NSRect?
@@ -87,6 +88,7 @@ public protocol ImmersiveOnboardingHost: AnyObject {
 }
 
 public extension ImmersiveOnboardingHost {
+    func splashSidebarMetrics() -> SplashSidebarMetrics? { nil }
     func splashSetSidebarVisible(_ visible: Bool, animated: Bool) {}
     func scrubSplashToBeat1(phase: Int) {}
     func runRealNewWorkspaceAndBeat1(
@@ -170,17 +172,37 @@ public enum TourBeat: Int, CaseIterable, Sendable, Identifiable {
     }
 }
 
+/// Server-backed feature flags exposed to the immersive onboarding UI (`cmux.onboarding.state`).
+public nonisolated struct OnboardingFeatureFlags: Equatable, Sendable, Encodable {
+    /// Shows the Pricing Wall after Make cmux yours.
+    public var pricingWall: Bool
+    /// Shows the iOS QR screen (TestFlight) after Computer Use.
+    public var mobileQR: Bool
+    /// Shows the cmux Cloud onboarding flow.
+    public var cloud: Bool
+
+    public init(pricingWall: Bool = false, mobileQR: Bool = false, cloud: Bool = false) {
+        self.pricingWall = pricingWall
+        self.mobileQR = mobileQR
+        self.cloud = cloud
+    }
+}
+
 /// Observable state machine driving all 6 stages, real models, gated interactive steps, audio cues,
 /// and the quick-iteration Dev HUD.
 @MainActor
 @Observable
 public final class ImmersiveOnboardingState {
     public var stage: ImmersiveStage = .splash
+    public var featureFlags = OnboardingFeatureFlags()
     public var tourBeat: TourBeat = .chat
     public var isExpandingFromSplash = false
     /// Flips true only once the REAL 3-pane `webapp` showcase window has laid out and painted
     /// all of its panes (Agent Chat, local browser, Ghostty terminal) with sidebar collapsed.
     public var isSplashRealWindowReady = false
+    /// Flips true as soon as CoreAudio + bundled SFX WAVs are hot (or audio is muted/unavailable)
+    /// so `SplashBezelBounceStage` starts `t = 0` with zero startup audio lag.
+    public var isSplashAudioReady = false
     /// Continuous 0..1 aurora crossfade progress locked 1:1 to the 440ms Get Started optical scale.
     public var splashBackdropAuroraProgress: Double = 0
     public var tourBeatInteractiveComplete = false
@@ -221,7 +243,10 @@ public final class ImmersiveOnboardingState {
     public var splashWindowCSSRect: CGRect = CGRect(x: 280, y: 210, width: 880, height: 470)
     /// Live width in points of the real cmux sidebar on Splash so the terminal cover and canvas
     /// shift align 1:1 with the native sidebar divider.
-    public var splashSidebarWidth: CGFloat = 222
+    public var splashSidebarWidth: CGFloat = 240
+    /// Live `1.00x` AppKit-measured geometry of the real sidebar chrome (divider, toolbar icons,
+    /// rows, typography, avatar, search icon) captured once the real window lays out.
+    public var splashSidebarMetrics: SplashSidebarMetrics?
     /// Live height in points of the real cmux tab strip on Splash.
     public var splashTabBarHeight: CGFloat = 36
 
@@ -267,6 +292,11 @@ public final class ImmersiveOnboardingState {
         self.appIcon = NSApp.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
         self.computerUseIcon = ComputerUseAppIcon.tile
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        self.isSplashAudioReady = sound.isReadyForSplash
+        sound.onSplashReadyChange = { [weak self] ready in
+            guard let self, self.isSplashAudioReady != ready else { return }
+            self.isSplashAudioReady = ready
+        }
     }
 
     public var effectiveAccessibilityGranted: Bool {
@@ -383,8 +413,7 @@ public final class ImmersiveOnboardingState {
         tourBeat = beat
         if initialStage == .splash {
             // Keep 100% of CPU and MainActor free for Splash intro + real window prep at t = 0;
-            // pre-warm Agents, Permissions, Import, and Make cmux Yours right after `realReady`.
-            sound.play(.arrival)
+            // `.arrival` fires from `SplashBezelBounceStage` at `t = 0` once `isSplashAudioReady` is true.
             splashReplayNonce += 1
             if !splashPreviewStartedForCurrentLaunch {
                 startSplashLivePreviewCapture()
@@ -582,6 +611,19 @@ public final class ImmersiveOnboardingState {
     /// Pre-stages and paints all real cmux panes (3-pane `webapp` showcase, pre-warmed `New Tab`
     /// composers, and the `splash-intro` Ghostty terminal with sidebar collapsed) while the real
     /// window is ordered in at `alpha = 0` so Splash reveals the live window with zero swap.
+    public func refreshSplashSidebarMetrics() {
+        if let metrics = host?.splashSidebarMetrics() {
+            if metrics.dividerX > 40 {
+                splashSidebarWidth = CGFloat(metrics.dividerX)
+            }
+            if splashSidebarMetrics != metrics {
+                splashSidebarMetrics = metrics
+            }
+        } else if let w = host?.sidebarWidth(), w > 40 {
+            splashSidebarWidth = w
+        }
+    }
+
     private func startSplashLivePreviewCapture() {
         isSplashRealWindowReady = false
         splashBackdropAuroraProgress = 0
@@ -590,6 +632,7 @@ public final class ImmersiveOnboardingState {
             guard let self else { return }
             await self.host?.prepareSplashLivePreview()
             guard !Task.isCancelled else { return }
+            self.refreshSplashSidebarMetrics()
             self.isSplashRealWindowReady = true
             self.onSplashPreviewReady?()
             // Pre-warm all post-Splash models in RAM right after the crossfade settles so
@@ -626,9 +669,7 @@ public final class ImmersiveOnboardingState {
         }
 
         if playSound {
-            if target == .splash {
-                sound.play(.arrival)
-            } else if target != .tour {
+            if target != .splash && target != .tour {
                 sound.play(movingForward ? .stepForward : .stepBack)
             }
         }

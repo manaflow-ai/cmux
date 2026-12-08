@@ -41,7 +41,7 @@ fn find<'a>(summary: &'a Summary, id: &str) -> &'a Meter {
 fn a_stub_account_reads_as_five_meters() {
     let summary = summarize(&plan_answer(), Some(&usage_answer()), Some(&awake()));
     assert!(summary.has_plan);
-    assert_eq!(summary.plan_name, "Pro");
+    assert_eq!(summary.plan_name, "cmux NEXT Pro");
     assert_eq!(summary.upgrade_plan.as_deref(), Some("next_max"));
     assert_eq!(summary.period_end_ms, Some(1_798_761_600_000));
     let ids: Vec<_> = summary.meters.iter().map(|meter| meter.id).collect();
@@ -169,4 +169,92 @@ fn next_max_pool_reports_spend_past_plan_against_spend_limit() {
     assert_eq!((hours.used, hours.limit, hours.state), (3850.0, Some(3750.0), MeterState::Over));
     let past = find(&summary, "spend_past_plan");
     assert_eq!((past.used, past.limit, past.state), (82.4, Some(100.0), MeterState::Near));
+}
+
+/// The router's `/v1/inference/included` answer for a NEXT Pro team (cmux-platform PlanInclusion.ts).
+fn included_answer(used: f64) -> Value {
+    json!({
+        "state": "included", "plan": "next_pro", "plan_label": "Pro",
+        "models": [{"id": "particle-ai/particle-1", "name": "Particle-1"}, {"id": "anthropic/claude-opus-5.5", "name": "Claude Opus 5.5"}],
+        "monthly_usd": 15.0, "daily_usd": 3.0, "used_usd": used, "used_today_usd": 0.5,
+        "resets_at": 1_798_761_600_000_i64
+    })
+}
+
+/// The same answer from the router with plan credits (a fixture amount: the router decides it).
+fn included_credits(used: f64) -> Value {
+    let mut answer = included_answer(used / 110.0);
+    let fields = answer.as_object_mut().expect("an object");
+    fields.insert("monthly_credits".into(), json!(1_500));
+    fields.insert("daily_credits".into(), json!(300));
+    fields.insert("used_credits".into(), json!(used));
+    fields.insert("used_today_credits".into(), json!(40));
+    answer
+}
+
+#[test]
+fn the_plans_included_models_read_in_plan_credits_when_the_router_answers_them() {
+    let summary =
+        with_included(summarize(&plan_answer(), None, None), Some(&included_credits(1_200.0)));
+    let models = find(&summary, "ai_models");
+    assert_eq!(
+        (models.unit, models.used, models.limit, models.left),
+        ("credits", 1_200.0, Some(1_500.0), Some(300.0))
+    );
+    assert_eq!(models.state, MeterState::Near);
+    assert!(
+        render(&summary)
+            .contains("AI models         1200 credits of 1500 credits (300 credits left)"),
+        "{}",
+        render(&summary)
+    );
+    // Credits used up: over, nothing left.
+    let over = included_meter(&included_credits(1_520.0)).expect("a meter");
+    assert_eq!((over.left, over.state), (Some(0.0), MeterState::Over));
+}
+
+#[test]
+fn the_plans_included_models_read_as_one_usd_meter() {
+    let summary =
+        with_included(summarize(&plan_answer(), None, None), Some(&included_answer(12.0)));
+    let models = find(&summary, "ai_models");
+    assert_eq!(
+        (models.unit, models.used, models.limit, models.left),
+        ("usd", 12.0, Some(15.0), Some(3.0))
+    );
+    assert_eq!(models.state, MeterState::Near);
+    assert!(!summary.missing.contains(&"models"));
+    // Last, after the machine meters, so the page keeps its order.
+    assert_eq!(summary.meters.last().map(|meter| meter.id), Some("ai_models"));
+    assert!(render(&summary).contains("AI models         $12.00 of $15.00 ($3.00 left)"));
+}
+
+#[test]
+fn a_used_up_allowance_is_over_and_never_left_below_zero() {
+    let models = included_meter(&included_answer(16.5)).expect("a meter");
+    assert_eq!(
+        (models.left, models.fraction, models.state),
+        (Some(0.0), Some(1.0), MeterState::Over)
+    );
+}
+
+#[test]
+fn no_allowance_is_no_meter_and_not_missing() {
+    for state in ["off", "none"] {
+        let answer =
+            json!({"state": state, "plan": null, "models": [], "monthly_usd": 0, "used_usd": 0});
+        assert_eq!(included_meter(&answer), None, "{state}");
+        let summary = with_included(summarize(&plan_answer(), None, None), Some(&answer));
+        assert!(summary.meters.iter().all(|meter| meter.id != "ai_models"), "{state}");
+        assert!(!summary.missing.contains(&"models"), "{state}");
+    }
+    // An answer without its amount is not read as a zero allowance.
+    assert_eq!(included_meter(&json!({"state": "included", "used_usd": 1})), None);
+}
+
+#[test]
+fn a_failed_included_read_is_named_missing() {
+    let summary = with_included(summarize(&plan_answer(), None, None), None);
+    assert!(summary.meters.iter().all(|meter| meter.id != "ai_models"));
+    assert!(summary.missing.contains(&"models"));
 }

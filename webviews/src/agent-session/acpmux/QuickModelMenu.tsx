@@ -1267,14 +1267,14 @@ export function StarIcon({ filled = false }: { filled?: boolean }) {
 /// What a started chat ran (Leo 2026-11-06: "you can have, like, I don't know what other symbol we
 /// want to depict, like, oh okay, you previously had this model, this model family, this model
 /// provider"): a quiet secondary-ink mark on the chat's own model row, provider row and rail tab, shown only while another harness's model is held (ModelPicker), so it never sits beside the check.
-/// `glyph` (history glyph) ships: it says "before" where a dot reads as unread/status; tooltip "In this chat". A rail tab draws it as a hairline ring (modelPicker.css).
+/// `glyph` (undo glyph, `action.undo`) ships: "switch back here"; the clock read as "recent" or "scheduled" (2026-12-05), a dot as unread/status; tooltip "In this chat". A rail tab draws it as a hairline ring (modelPicker.css).
 export function UsedMark({ look }: { look: UsedLook }) {
   const t = useT();
   const text = t("picker.usedHere");
   if (look === "caption") return <span className="acpmux-used-caption">{text}</span>;
   return (
     <span className={`acpmux-used-mark acpmux-used-${look}`} title={text}>
-      {look === "glyph" && <Icon name="history" size={12} />}
+      {look === "glyph" && <Icon name="action.undo" size={12} />}
       <span className="sr-only">{text}</span>
     </span>
   );

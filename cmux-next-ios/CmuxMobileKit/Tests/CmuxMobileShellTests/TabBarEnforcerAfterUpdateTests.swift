@@ -48,6 +48,41 @@ import UIKit
         #expect(tabs.tabBar.isUserInteractionEnabled)
     }
 
+    /// A tab bar controller that lays the enforcer out while it moves the bar, before it reports
+    /// the new value, as UIKit's tab container does for a tab that just came on screen (the stack
+    /// iPhone Duo's fold builds).
+    final class LayingOutTabs: UITabBarController {
+        weak var enforcer: TabBarVisibilityEnforcer.Controller?
+        var moves = 0
+
+        override func setTabBarHidden(_ hidden: Bool, animated: Bool) {
+            moves += 1
+            guard moves < 50 else { return } // test: stops the recursion the enforcer must not start
+            enforcer?.viewDidLayoutSubviews()
+            super.setTabBarHidden(hidden, animated: animated)
+        }
+    }
+
+    /// Moving the bar lays the enforcer out: it moves the bar once, not again from its own layout.
+    /// Before, `apply` ran again from `viewDidLayoutSubviews` and recursed until the stack ran out
+    /// (the hosted fold test in `WorkspacesSplitTests` crashed with SIGSEGV).
+    @Test func movingTheBarDoesNotMoveItAgainFromTheLayoutItCauses() {
+        let tabs = LayingOutTabs()
+        let page = UIViewController()
+        tabs.viewControllers = [page, UIViewController()]
+        tabs.selectedIndex = 0
+        let enforcer = TabBarVisibilityEnforcer.Controller()
+        page.addChild(enforcer)
+        page.view.addSubview(enforcer.view)
+        enforcer.didMove(toParent: page)
+        tabs.enforcer = enforcer
+        enforcer.hidden = true
+        enforcer.apply(animated: false)
+        #expect(tabs.moves == 1)
+        #expect(tabs.isTabBarHidden)
+        #expect(tabs.tabBar.accessibilityElementsHidden)
+    }
+
     @Test func aTabThatIsNotSelectedLeavesTheBarAlone() async {
         let (tabs, enforcer) = mounted()
         tabs.selectedIndex = 1

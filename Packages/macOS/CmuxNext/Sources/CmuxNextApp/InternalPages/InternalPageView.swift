@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextBridge
+import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextPages
@@ -26,7 +27,7 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
     let topBar: NSView?
     /// The edge `topBar` sits on (`browser.toolbarPosition`); the pane sets it.
     var toolbarPosition: ToolbarPosition = .top {
-        didSet { if toolbarPosition != oldValue { barEdge.activate(toolbarPosition); needsLayout = true } }
+        didSet { if toolbarPosition != oldValue { barEdge.activate(toolbarPosition); (topBar as? MarkdownOmnibarBar)?.toolbar.sitsAtTop = toolbarPosition == .top; needsLayout = true } }
     }
     /// The constraints that put `topBar` above or below the content; one set is active.
     private let barEdge = ToolbarEdgeConstraints()
@@ -108,6 +109,8 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
     }
 }
 
+/// The bar's field for the pane's tab row (``OmnibarPlacement/compact``): the Markdown omnibar's, as a browser tab's.
+extension InternalPageView { var tabRowField: (any PaneTabRowFieldHosting)? { (topBar as? MarkdownOmnibarBar)?.toolbar } }
 extension InternalPageView: ToolbarEdgeHosting { var showsToolbarRow: Bool { topBar.map { !$0.isHidden } ?? false } }
 extension InternalPageView { var meetsTabStrip: Bool { get { (topBar as? MarkdownOmnibarBar)?.toolbar.meetsTabStrip ?? false } set { (topBar as? MarkdownOmnibarBar)?.toolbar.meetsTabStrip = newValue } } }
 

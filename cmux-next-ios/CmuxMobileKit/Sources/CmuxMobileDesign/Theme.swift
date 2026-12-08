@@ -205,6 +205,10 @@ public struct CmuxMobileTheme: Sendable {
 
     public var palette: CmuxMobilePalette { CmuxMobilePalette(colors: colors) }
 
+    /// The app's tint (`cmuxMobileTint()`), set at its root (`ShellTabs`), and on a still drawn
+    /// outside it (`StillDrawing`).
+    public var tint: Color { colors.label.color }
+
     public init() {}
 
     public static let standard = CmuxMobileTheme()
@@ -216,7 +220,7 @@ extension View {
     /// into a long-press preview) sets it itself, so its controls draw as the page's do (a chat's
     /// share glyph drew blue in every card picture, Aziz, 2026-12-04).
     public func cmuxMobileTint() -> some View {
-        tint(CmuxMobileTheme.standard.colors.label.color)
+        tint(CmuxMobileTheme.standard.tint)
     }
 
     /// Plays `feedback` on `trigger` changes only while haptics are enabled.

@@ -779,8 +779,13 @@ fn project_again(socket: &Path, local: &Path, remote: &str, key: &str) -> anyhow
 /// --sync seed` too. Its errors' codes are [`failure_code`]'s. A folder the last push projected
 /// is projected again ([`project_again`]).
 pub(super) fn push_since_last(socket: &Path, local: &Path, remote: &str) -> anyhow::Result<Pushed> {
+    // A deleted source says so, as `cmux link sync push` does, and leaves the Cloud copy as it
+    // is (RFD 0206): never a bare "cannot open".
     let canonical = std::fs::canonicalize(local).map_err(|error| {
-        SeedError::new("sync_failed", format!("cannot open {}: {error}", local.display()))
+        if error.kind() == std::io::ErrorKind::NotFound {
+            return sync_cli::source_folder_missing(local);
+        }
+        SeedError::new("sync_failed", format!("cannot open {}: {error}", local.display())).into()
     })?;
     let machine = Machine::read(socket)?;
     if let Some(on) = sync_cli::project::projected_at(machine.id.as_deref(), remote)
@@ -803,8 +808,16 @@ pub(super) fn push_since_last(socket: &Path, local: &Path, remote: &str) -> anyh
         // A held copy that answered at its head: its rest must be in before this one
         // writes over the folder.
         if record.filling.is_some() {
-            settle(&machine, remote, &mut record)?;
+            let partial = match settle(&machine, remote, &mut record) {
+                Ok(()) => false,
+                Err(error) if error.code == PARTIAL => true,
+                Err(error) => return Err(error.into()),
+            };
+            record.filling = None;
             let _ = record::save(&local, remote, &record);
+            if partial {
+                return resume_partial(&machine, &local, remote);
+            }
         }
         return copy(&machine, &local, remote, None);
     }
@@ -843,6 +856,25 @@ pub(super) fn push_since_last(socket: &Path, local: &Path, remote: &str) -> anyh
     let ended = run_seed(machine.socket, machine.id.as_deref(), remote, &planned, &bundle, None)?;
     keep_seed(&machine, &local, remote, &planned, ended.filling());
     Ok(seeded("delta", &planned, &ended))
+}
+
+/// A held copy's job that ended short of whole because its source folder was gone
+/// (cmux-tui-core `git_seed::hold`): the machine folder reads ready with what landed.
+const PARTIAL: &str = "seed.partial";
+
+/// `--since-last` of a folder whose last held copy ended [`PARTIAL`] (RFD 0206; Leo,
+/// 2026-11-25, #17: "it can go partial and resume whenever."): the source is back, so the
+/// copy resumes through a new hold, as the next start's copy does, sending the head first
+/// and the rest behind. The folder stays playable throughout (its partial note stays until
+/// the rest lands, never failed), and the answer is `filling` as a start's is. A machine that
+/// will not hold it gets the plain copy, whose whole sync clears the note too. Says it
+/// resumes on stderr first, so a move's card shows a step instead of silence.
+fn resume_partial(machine: &Machine<'_>, local: &Path, remote: &str) -> anyhow::Result<Pushed> {
+    eprintln!("{}", json!({"progress": {"phase": "resume", "reason": "partial"}}));
+    if let Some(hold) = held::take(machine, local, remote, "")? {
+        return held::copy(machine, local, remote, "", hold, None);
+    }
+    copy(machine, local, remote, None)
 }
 
 /// Why a full seed did not happen.

@@ -87,10 +87,13 @@ public struct ConnectMacSteps: View {
     let approvals: [MacApproval]?
     /// Asks a Mac that refused this iPhone again, or redials one it can't reach (setup only).
     let askAgain: ((String) -> Void)?
+    /// The numbered steps. Off only for the App Review demo account on setup, whose demo Mac
+    /// is ready from the start: the page shows just that Mac's row ("MacBook Pro is ready").
+    let showsSteps: Bool
 
     public init(email: String?, onlineMac: String?, teamName: String? = nil,
                 noMacsForAccount: Bool = false, openAccount: (() -> Void)? = nil,
-                approvals: [MacApproval]? = nil, askAgain: ((String) -> Void)? = nil) {
+                approvals: [MacApproval]? = nil, askAgain: ((String) -> Void)? = nil, showsSteps: Bool = true) {
         self.email = email
         self.onlineMac = onlineMac
         self.teamName = teamName
@@ -98,27 +101,32 @@ public struct ConnectMacSteps: View {
         self.openAccount = openAccount
         self.approvals = approvals
         self.askAgain = askAgain
+        self.showsSteps = showsSteps
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if onlineMac == nil, noMacsForAccount {
-                otherAccount
-            } else {
-                step(1, signInText)
+            if showsSteps {
+                if onlineMac == nil, noMacsForAccount {
+                    otherAccount
+                } else {
+                    step(1, signInText)
+                }
+                // A Mac with connections disabled has not registered with the account either.
+                step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections").fontWeight(.semibold))."))
             }
-            // A Mac with connections disabled has not registered with the account either.
-            step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections").fontWeight(.semibold))."))
             if let approvals {
-                step(3, Text("Click \(Text("Allow").fontWeight(.semibold)) when your Mac asks about this iPhone."))
+                if showsSteps {
+                    step(3, Text("Click \(Text("Allow").fontWeight(.semibold)) when your Mac asks about this iPhone."))
+                }
                 approvalRows(approvals)
-                    .padding(.top, 6)
+                    .padding(.top, showsSteps ? 6 : 0)
             } else {
                 status
                     .padding(.top, 6)
             }
         }
-        .frame(maxWidth: 340, alignment: .leading)
+        .frame(maxWidth: 340, alignment: showsSteps ? .leading : .center)
     }
 
     /// One row per online Mac, or the wait for one.

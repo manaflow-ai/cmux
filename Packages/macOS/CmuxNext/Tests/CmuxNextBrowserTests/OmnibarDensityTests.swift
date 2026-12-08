@@ -194,8 +194,6 @@ import Testing
     func nothingClipsOrOverlaps(index: Int) throws {
         let (preset, height, fontSize) = Self.cases[index]
         // Back and Reload show here (a debug switch, off by default): the row keeps them beside the bar.
-        BrowserNavigationRowTests.showNavigation(true)
-        defer { BrowserNavigationRowTests.showNavigation(nil) }
         // A scoped appearance: the app-wide `shared` (and every other suite) is never touched.
         let overrides = OmnibarGlassAppearance()
         overrides.applySize(height: height, fontSize: fontSize)

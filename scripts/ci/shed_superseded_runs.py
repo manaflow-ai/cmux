@@ -23,7 +23,8 @@ A run is cancelled only when every rule holds (verdict()):
       branch-gone: the branch no longer exists;
       retired-route: a pull_request run at the tip of a workflow in RETIRED_PR_ROUTES, created before its PR Mac
         jobs moved to another workflow (the queue it waits in serves no current run);
-  - main or feat-cmux-next, event push only, not a workflow that publishes per commit (BASE_KEEP_PATHS) or
+  - main or feat-cmux-next, event push only, not a workflow that publishes per commit (BASE_KEEP_PATHS),
+    coalesces its own pushes in one concurrency group (BASE_SELF_COALESCING_PATHS) or
     answers every push since its last success (BASE_RANGE_PATHS):
       superseded-base: a newer push run of the same workflow (path) on the same branch is listed (queued or in
       progress), and no job of the run has finished or been claimed (base_started(): a started base run always
@@ -79,13 +80,27 @@ BASE_BRANCHES = frozenset({"main", "feat-cmux-next"})
 # cmux-tui artifacts uploads each feat-cmux-next commit's daemon and acpmux as immutable objects (hot-apply and the
 # nightly train read them by commit).
 BASE_KEEP_PATHS = frozenset({".github/workflows/cmux-tui-artifacts.yml"})
+# Base push workflows that already coalesce their own pushes: backend.yml's feat-cmux-next push runs share one
+# concurrency group (one running, the newest pending, an older pending one replaced by GitHub with no job made), so
+# the sweep saves no runner minutes there and only starves it. Its first jobs wait for a cmux-linux runner; when that
+# wait (about 9 min on 2026-12-06) is longer than the gap between pushes, every run was shed with nothing started
+# (base_started() cannot help a run no runner has reached): no backend push run finished from 2026-12-05T16:49Z
+# to 03:00Z the next day (runs 47588352679 to 47598225414, each cancelled by a sweep), production two days behind, and each shed run's cancelled
+# deploy-staging job read as a red staging deploy in the production promote's soak window.
+BASE_SELF_COALESCING_PATHS = frozenset({".github/workflows/backend.yml"})
 # Base push workflows whose run answers every push since their last success, not one commit, so a newer push does
 # not replace it: cmux-next base autofix repairs all of that range and regenerates the settings and action exports at
 # the newest tip, and every other run of it defers its Mac exports to one carrier run. On 2026-11-24 the carrier's
 # "action exports (Mac)" job sat queued without a runner on a commit that was no longer the tip, each sweep
 # cancelled it as superseded-base (run 45371841534 by sweep 45378739122), and no run completed after 20:04Z on
-# 2026-11-23, so base's generated exports stayed stale for every push that added settings keys.
-BASE_RANGE_PATHS = frozenset({".github/workflows/cmux-next-base-autofix.yml"})
+# 2026-11-23, so base's generated exports stayed stale for every push that added settings keys. The iPhone source
+# scanners also read the complete current source tree, so their last successful path-triggered run covers later
+# unrelated pushes; shedding that queued run (runs 47887325140 and 47887342388 on 2026-12-07) leaves the next source
+# change without a scanner verdict.
+BASE_RANGE_PATHS = frozenset({
+    ".github/workflows/cmux-next-base-autofix.yml",
+    ".github/workflows/ios-source-scanners-linux.yml",
+})
 # Lane events a newer push to the same branch replaces. workflow_run runs carry the triggering run's branch and
 # head, so a follow-up of a replaced head (attribution, PR media) reads a commit nobody looks at any more.
 LANE_EVENTS = ("push", "pull_request", "workflow_run")
@@ -178,6 +193,8 @@ def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
         return "keep:protected-workflow"
     if base and run.get("path") in BASE_KEEP_PATHS:
         return "keep:publishes-per-commit"
+    if base and run.get("path") in BASE_SELF_COALESCING_PATHS:
+        return "keep:coalesces-its-own-pushes"
     if base and run.get("path") in BASE_RANGE_PATHS:
         return "keep:answers-every-push-since"
     tip = tips.get(branch)

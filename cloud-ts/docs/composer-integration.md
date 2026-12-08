@@ -57,6 +57,12 @@ current one on each connect. The control plane takes it when `CLOUD_TS_JWT_ISSUE
 `CLOUD_TS_JWT_JWKS_URL` name cmux's identity provider. A signed-out cmux fails the prompt with "Sign in to cmux to
 use Cloud v2".
 
+Included models (cmux NEXT Plus, Pro and Max, on by default): the bridge also hands each minted account token to the
+model route (`model-route` `account.token`), so a Claude chat with no login of its own runs on the models the
+person's plan includes, through the cmux platform's router, counted in the plan's credits (DESIGN.md "Model
+route"). A control plane that trusts cmux's identity sets `CLOUD_TS_INCLUDED_UPSTREAM` to the same platform's
+`https://<platform>/v1/inference`. A fixed `CMUX_CLOUD_V2_TOKEN` (an API token) hands nothing on.
+
 State on 2026-12-02: the setting row, its strings, the schema export, the daemon code and its unit tests are
 written; the daemon code is **not compiled or run** (this Mac refuses local cargo builds), so the setting and
 `CMUX_CLOUD_V2=1` are unproven in an app. No shipped app carries a compiled bridge yet. What turns v2 on in an app
@@ -512,6 +518,14 @@ the folder holds. `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words 
   of stays the same one when its parent is read again. The kernel holds on to every name it looked up (a `du`
   or `ls -l` of everything: every file): when it holds more than the cap, or its names fill a fifth of the
   machine's memory, the agent has it drop the ones nothing is using (`vm.drop_caches=2`, at most once a minute).
+  The rest of the folder comes down behind the chat (`projection-hydrate.ts`): once the folder was first used and
+  the file server has been quiet for two seconds, what nothing read yet is fetched into the same cache, one
+  question at a time, the folder's own files first, then git's objects, then dependency and build output. So the
+  folder ends up on the machine whole, and a computer that goes away takes nothing with it. It waits while the
+  computer is away, walks again when something changed there, stops at `CLOUD_TS_PROJECTION_HYDRATE_BYTES`
+  (8 GiB), at disk headroom (2 GiB or a tenth) and at 70% of the entry cap, goes no faster than
+  `CLOUD_TS_PROJECTION_HYDRATE_RATE` bytes a second (8 MiB), and `CLOUD_TS_PROJECTION_HYDRATE=0` turns it off.
+  Its progress is `hydrate` in `~/.cloud-ts/projection/<id>/stats.json`.
   Messages between the kernel and the file server are 128 KiB at most (`msize`): the kernel needs one unbroken
   piece of memory that big per call, and at 1 MiB a `du` of ten million files ended in "Cannot allocate memory". The order in which the file server sees directories opened tells
   it how the folder is being walked, and each question says so (`walk`). `stats.json` beside the mounts says what
@@ -528,8 +542,9 @@ the folder holds. `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words 
   uploaded to a store, so the folder reads only while a bridge of this computer runs. Each read the machine does not hold yet is a round
   trip through the control plane, at the speed of the link (a first `git status` in a large clone takes tens of
   seconds, a commit there longer). A walk of every file goes at the speed this computer's disk lists them (a
-  folder of two million files takes minutes), and the machine's kernel keeps every name it saw. A checkout that is a git worktree of a repository outside the folder has no
-  repository on the machine.
+  folder of two million files takes minutes), and the machine's kernel keeps every name it saw. A linked git worktree (the folder
+  itself, or any worktree inside it) is shown a `.git` directory made of its own git directory over its repository's, so git
+  works in it on the machine even when the repository is outside the folder; what git writes there stays on the machine.
 
 ## At merge
 

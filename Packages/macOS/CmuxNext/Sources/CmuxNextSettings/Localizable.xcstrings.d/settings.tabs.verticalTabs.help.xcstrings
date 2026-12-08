@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tabs in a list beside the panes. A tab bar's menu changes one workspace."
+            "value" : "Tabs in a list beside the panes, in every workspace."
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "علامات التبويب في قائمة بجانب الأجزاء. تغيّر قائمة شريط علامات التبويب مساحة عمل واحدة."
+            "value" : "علامات التبويب في قائمة بجانب الأجزاء، في كل مساحة عمل."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kartice u listi pored panela. Meni trake kartica mijenja jedan radni prostor."
+            "value" : "Kartice u listi pored panela, u svakom radnom prostoru."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Faner i en liste ved siden af ruderne. En fanelinjes menu ændrer ét arbejdsområde."
+            "value" : "Faner i en liste ved siden af ruderne, i alle arbejdsområder."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Tabs als Liste neben den Bereichen. Das Menü einer Tableiste ändert einen einzelnen Arbeitsbereich."
+            "value" : "Tabs als Liste neben den Bereichen, in jedem Arbeitsbereich."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Pestañas en una lista junto a los paneles. El menú de una barra de pestañas cambia un espacio de trabajo."
+            "value" : "Pestañas en una lista junto a los paneles, en todos los espacios de trabajo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Onglets en liste à côté des panneaux. Le menu d'une barre d'onglets change un seul espace de travail."
+            "value" : "Onglets en liste à côté des panneaux, dans tous les espaces de travail."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Schede in un elenco accanto ai riquadri. Il menu di una barra delle schede cambia una sola area di lavoro."
+            "value" : "Schede in un elenco accanto ai riquadri, in ogni area di lavoro."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "タブをペインの横にリストで表示します。タブバーのメニューで1つのワークスペースだけ変更できます。"
+            "value" : "すべてのワークスペースで、タブをペインの横にリストで表示します。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ផ្ទាំងជាបញ្ជីនៅក្បែរផ្ទាំងរង។ ម៉ឺនុយរបារផ្ទាំងប្ដូរកន្លែងធ្វើការមួយ។"
+            "value" : "ផ្ទាំងជាបញ្ជីនៅក្បែរផ្ទាំងរង នៅគ្រប់កន្លែងធ្វើការ។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "탭을 패널 옆 목록으로 표시합니다. 탭 막대의 메뉴에서 워크스페이스 하나만 바꿀 수 있습니다."
+            "value" : "모든 워크스페이스에서 탭을 패널 옆 목록으로 표시합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Faner i en liste ved siden av rutene. Menyen i en fanelinje endrer ett arbeidsområde."
+            "value" : "Faner i en liste ved siden av rutene, i alle arbeidsområder."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Karty w liście obok paneli. Menu paska kart zmienia jeden obszar roboczy."
+            "value" : "Karty w liście obok paneli, w każdym obszarze roboczym."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Abas em uma lista ao lado dos painéis. O menu de uma barra de abas muda um espaço de trabalho."
+            "value" : "Abas em uma lista ao lado dos painéis, em todos os espaços de trabalho."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Вкладки списком рядом с панелями. Меню панели вкладок меняет это для одного рабочего пространства."
+            "value" : "Вкладки списком рядом с панелями, во всех рабочих пространствах."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "แท็บเป็นรายการข้างบานหน้าต่าง เมนูของแถบแท็บเปลี่ยนได้ทีละพื้นที่ทำงาน"
+            "value" : "แท็บเป็นรายการข้างบานหน้าต่าง ในทุกพื้นที่ทำงาน"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sekmeler bölmelerin yanında bir liste olarak. Sekme çubuğunun menüsü tek bir çalışma alanını değiştirir."
+            "value" : "Sekmeler bölmelerin yanında bir liste olarak, her çalışma alanında."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Вкладки списком поруч із панелями. Меню панелі вкладок змінює це для одного робочого простору."
+            "value" : "Вкладки списком поруч із панелями, в усіх робочих просторах."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Tab thành danh sách bên cạnh các ngăn. Menu của thanh tab đổi cho một không gian làm việc."
+            "value" : "Tab thành danh sách bên cạnh các ngăn, trong mọi không gian làm việc."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "标签页以列表形式显示在窗格旁。标签栏的菜单可更改单个工作区。"
+            "value" : "在所有工作区中，标签页以列表形式显示在窗格旁。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "標籤頁顯示為窗格旁的列表。標籤列的選單可更改單一工作區。"
+            "value" : "在所有工作區中，標籤頁顯示為窗格旁的列表。"
           }
         }
       }

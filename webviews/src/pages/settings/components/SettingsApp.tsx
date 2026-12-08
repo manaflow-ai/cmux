@@ -8,6 +8,7 @@ import { homes, shownSection } from "../categories";
 import { modelConnectionFocus } from "../sectionQueries";
 import { rowsByKey } from "../schema";
 import { placeCategory, visibleRowSection } from "../search";
+import { preparedSearchOptions, usePreparedSearch } from "../preparedSearch";
 import { managedOf } from "../store";
 import { ReadOnlyNotice } from "./ReadOnlyBanner";
 import { SearchField } from "./SearchField";
@@ -15,6 +16,7 @@ import { TryOnSlot } from "./TryOnBar";
 import { doctorTreatment } from "../customizeDoctor";
 import { buildSidebarSearch, SidebarSearchResults, type SidebarSearchItem } from "./SidebarSearchResults";
 import { SectionList } from "./SectionList";
+import { SearchRehearsal } from "./SearchRehearsal";
 import { ScrollArea } from "../../../ui/ScrollArea";
 import { whenPageShown } from "../../shared/paintGate";
 import { glassControlsOn } from "../glassControls";
@@ -56,6 +58,21 @@ export function SettingsApp() {
   const [query, setFieldQuery] = useState(location.query);
   const written = useRef(location.query);
   const typed = useRef(location.query);
+  // The search's text is built in idle moments, not by the key that starts a search (searchPrepared.test),
+  // then one search is rehearsed unseen, unless a search already ran: the person's, or the one a
+  // route with a query opened (searchRehearsal.test).
+  const warmed = useRef(false);
+  const [rehearsing, setRehearsing] = useState(false);
+  const rehearse = useCallback(() => {
+    if (warmed.current) return;
+    warmed.current = true;
+    if (typed.current === "" && preparedSearchOptions.rehearse) setRehearsing(true);
+  }, []);
+  const endRehearsal = useCallback(() => setRehearsing(false), []);
+  // A query from anywhere (a key, the route) ends a rehearsal: it draws only beside an empty field, and
+  // one hidden by a query would otherwise come back when the field empties.
+  if (rehearsing && query !== "") setRehearsing(false);
+  const prepared = usePreparedSearch(state, rehearse);
   const place = `${location.section}\n${location.focus ?? ""}\n${location.workspace ?? ""}`;
   const routed = useRef(place);
   useEffect(() => {
@@ -77,12 +94,22 @@ export function SettingsApp() {
   );
   const setQuery = (next: string) => {
     typed.current = next;
+    // A search of the person's own warms the code. A rehearsal queued or drawn goes: this update
+    // follows any queued one, and the rehearsal never draws beside a query (below).
+    warmed.current = true;
+    setRehearsing(false);
     setFieldQuery(next);
   };
   const keepSearch = useCallback(() => {
     if (typed.current !== written.current) replaceSearch({ query: typed.current });
   }, [replaceSearch]);
-  const shownQuery = useDeferredValue(query);
+  // Once the search text is prepared, the results draw with the key that asks for them, in one pass
+  // (searchOneCommit.test): they are sidebar rows, and their search costs a fraction of a millisecond.
+  // Before, a key's results draw a pass after its letter: that search builds the text, and the field
+  // shows the letter first (searchPrepared.test). The deferred value is constant once prepared, so a
+  // key then schedules no second pass.
+  const settledQuery = useDeferredValue(prepared ? "" : query);
+  const shownQuery = prepared ? query : settledQuery;
   const searching = shownQuery.trim() !== "" && query.trim() !== "";
 
   const sidebarModel = useMemo(
@@ -231,14 +258,15 @@ export function SettingsApp() {
       className="settings"
       ref={keyboardRef}
       data-section-switched={switched ? "" : undefined}
-      data-searching={query !== "" || shownQuery !== "" ? "" : undefined}
       data-page-shown={pageShown ? "" : undefined}
       data-glass-controls={glassControlsOn(state) ? "" : undefined}
     >
-      <aside className="sidebar">
+      {/* The search's mark sits on the sidebar, not on the page's root: a root attribute restyles the
+          whole page on the key that starts a search and on the one that ends it (searchContained.test). */}
+      <aside className="sidebar" data-searching={query !== "" || shownQuery !== "" ? "" : undefined}>
         <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
         <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
-          {searching ? (
+          {searching && (
             <SidebarSearchResults
               query={shownQuery}
               model={sidebarModel}
@@ -247,10 +275,12 @@ export function SettingsApp() {
               onSelect={handleSelectItem}
               onHover={setActiveIndex}
             />
-          ) : (
-            <SectionList current={section} onSelect={selectSection} />
           )}
+          {/* Hidden, not unmounted, while the results show: the key that ends a search would
+              otherwise mount every category link again (searchKeepsList.test). */}
+          <SectionList current={section} onSelect={selectSection} hidden={searching} />
         </ScrollArea>
+        {rehearsing && query === "" && <SearchRehearsal state={state} onDone={endRehearsal} />}
       </aside>
       <main className="content" ref={content}>
         <div className="column">

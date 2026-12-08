@@ -187,7 +187,8 @@ extension AppOnboardingServices {
             daemon: daemon, connection: connection,
             key: WorkspaceKey(rawValue: workspaceID),
             browsers: browsers,
-            defaultEngine: engine
+            defaultEngine: engine,
+            targetSize: servicesSinglePaneTerminalSize(services, in: nil)
         )
         // A replaying terminal names its own environment: this Mac's terminal one.
         if daemon.isLocal { builder.replayEnvironment = await services.environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak services] in services?.settings?.snapshot.terminalTerm == .xtermGhostty })() }

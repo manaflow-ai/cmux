@@ -93,6 +93,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             stageIndex: state.stage.rawValue,
             isExpandingFromSplash: state.isExpandingFromSplash,
             splashRealWindowReady: state.isSplashRealWindowReady,
+            splashAudioReady: state.isSplashAudioReady,
             beat: state.tourBeat.rawValue,
             tourCounter: state.tourBeat.counter,
             tourTitle: state.tourBeat.title,
@@ -126,6 +127,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
                 height: Double(state.splashWindowCSSRect.size.height)
             ),
             splashSidebarWidth: Double(state.splashSidebarWidth),
+            splashSidebarMetrics: state.splashSidebarMetrics,
             splashTabBarHeight: Double(state.splashTabBarHeight),
             windowSurfaceColor: surfaceHex,
             memberName: memberName,
@@ -149,7 +151,8 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             background: state.model.makeItYours.choices.background,
             backgrounds: backdropPayloads,
             cues: OnboardingSoundEngine.Cue.allCases.map { .init(id: $0.rawValue, label: $0.label) },
-            completedShortcuts: Array(state.completedShortcuts).sorted()
+            completedShortcuts: Array(state.completedShortcuts).sorted(),
+            featureFlags: state.featureFlags
         )
     }
 
@@ -455,6 +458,7 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var stageIndex: Int
     var isExpandingFromSplash: Bool
     var splashRealWindowReady: Bool
+    var splashAudioReady: Bool
     var beat: Int
     var tourCounter: String
     var tourTitle: String
@@ -473,6 +477,7 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var showcaseRect: RectBox
     var splashWindowRect: RectBox
     var splashSidebarWidth: Double
+    var splashSidebarMetrics: SplashSidebarMetrics?
     var splashTabBarHeight: Double
     var windowSurfaceColor: String
     var memberName: String
@@ -497,4 +502,5 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var backgrounds: [BackdropItem]
     var cues: [CueItem]
     var completedShortcuts: [String]
+    var featureFlags: OnboardingFeatureFlags
 }

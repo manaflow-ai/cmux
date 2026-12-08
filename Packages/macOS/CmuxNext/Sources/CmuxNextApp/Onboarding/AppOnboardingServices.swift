@@ -122,10 +122,7 @@ final class AppOnboardingServices: OnboardingServices {
     /// Computer Use Setup's grants (`ComputerUseSetup`, the same state the palette action and Settings show). The step
     /// shows whenever Computer Use may run: off, it says so and Allow turns it on. A DEBUG launch with
     /// `CMUX_NEXT_ONBOARDING_COMPUTER_USE=mock` gets grants `debug.onboarding grant` flips instead.
-    var computerUsePermissions: (any ComputerUsePermissionSource)? {
-        // Turned off by policy (DisabledFeatures): no step and no prompts.
-        services.registry.disabledFeatures.contains(.computerUse) ? nil : computerUseSource
-    }
+    var computerUsePermissions: (any ComputerUsePermissionSource)? { services.registry.disabledFeatures.contains(.computerUse) ? nil : computerUseSource }
 
     /// The first-run Agents step's harnesses (`OnboardingService.signInHarnesses`).
     var agentSignIns: (any AgentSignInSource)? { owner.signInHarnesses }
@@ -161,7 +158,8 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func realAppWindow() -> NSWindow? { activeOnboardingController()?.window }
     func focusRealWindow() { if let c = activeOnboardingController() { services.windows.bringToFront(c) } }
     func isSidebarHidden() -> Bool { activeOnboardingController().map { $0.sidebar.model.isHidden || $0.state.sidebarHidden } ?? false }
-    func sidebarWidth() -> CGFloat { guard let c = activeOnboardingController(), !c.sidebar.model.isHidden, !c.state.sidebarHidden else { return 0 }; let w = CGFloat(c.sidebar.model.width) + (CornerFlush.current.sidebarGap ?? Metrics.mainPaneGutter); return w > 40 ? w : 222 }
+    func sidebarWidth() -> CGFloat { guard let c = activeOnboardingController() else { return Metrics.sidebarWidth }; let dx = c.root.contentHost.frame.minX; if !c.sidebar.model.isHidden, !c.state.sidebarHidden, dx > 40 { return dx }; let m = CGFloat(c.sidebar.model.width); let w = (m > 40 ? m : Metrics.sidebarWidth) + (CornerFlush.current.sidebarGap ?? Metrics.mainPaneGutter); return w > 40 ? w : Metrics.sidebarWidth }
+    func splashSidebarMetricsData() -> Data? { guard let c = activeOnboardingController(), !c.sidebar.model.isHidden, !c.state.sidebarHidden else { return nil }; c.root.layoutSubtreeIfNeeded(); return c.sidebar.container.sidebarView.splashGeometryJSON(dividerX: c.root.contentHost.frame.minX, toggleFrame: c.root.sidebarToggleFrame, backFrame: c.root.historyButtonFrame(.back), forwardFrame: c.root.historyButtonFrame(.forward)) }
     func setSidebarVisible(_ visible: Bool, animated: Bool) { guard let c = activeOnboardingController() else { return }; let w = Double(c.sidebar.model.width) >= 160 ? Double(c.sidebar.model.width) : 222; if animated { c.sidebar.model.width = w; c.sidebar.model.presentation = visible ? .shown : .hidden; c.state.sidebarHidden = !visible; c.root.sidebarHidden = !visible; c.window?.layoutIfNeeded() } else { c.sidebar.restore(width: w, hidden: !visible); c.state.sidebarHidden = !visible; c.root.sidebarHidden = !visible; c.root.layoutSubtreeIfNeeded(); c.relayoutTopRowStrips() } }
     func beat4TargetRowRectInWindow(workspaceID: String) -> NSRect? { guard let c = activeOnboardingController(), !c.state.sidebarHidden, let win = c.window, let r = c.sidebar.container.sidebarView.rowFrameOnScreen(for: CmuxNextSidebar.WorkspaceID(workspaceID)) else { return nil }; return NSRect(x: r.minX - win.frame.minX, y: r.minY - win.frame.minY, width: r.width, height: r.height) }
     func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?) { if let ids { activeOnboardingController()?.state.onboardingVisibleWorkspaceIDs = ids } else { for c in services.windows.controllers where c.state.onboardingVisibleWorkspaceIDs != nil { c.state.onboardingVisibleWorkspaceIDs = nil } } }

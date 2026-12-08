@@ -39,7 +39,7 @@ struct NewTabPageMachine {
     @MainActor static func reserveOmnibarRowHeight(on view: AgentPaneView) {
         guard view.topBar.view == nil else { return }
         view.topBar.reserveHeight { [weak view] in
-            NewTabOmnibarRow.toolbarRowHeight(scale: view?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+            NewTabOmnibarRow.toolbarRowHeight(scale: view?.window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
         }
     }
 }
