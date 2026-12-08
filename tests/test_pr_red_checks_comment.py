@@ -454,6 +454,21 @@ def test_the_callers_pass_whether_their_own_checks_passed():
         assert job["with"]["own_checks_green"] == (
             "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}"), workflow
 
+
+def test_comment_source_checkout_is_cached_by_the_exact_base_sha():
+    import yaml
+    workflow = yaml.safe_load((ROOT / ".github/workflows/pr-red-checks-comment.yml").read_text())
+    steps = workflow["jobs"]["comment"]["steps"]
+    restore = next(step for step in steps if step.get("id") == "red-checks-cache")
+    checkout = next(step for step in steps if step.get("name") == "Checkout the comment script from the base commit")
+    save = next(step for step in steps if step.get("name") == "Save the base comment source")
+    key = "pr-red-checks-src-${{ github.event.pull_request.base.sha }}"
+    assert restore["uses"].startswith("actions/cache/restore@")
+    assert restore["with"] == {"path": ".red-checks-src", "key": key}
+    assert checkout["if"] == "steps.red-checks-cache.outputs.cache-hit != 'true'"
+    assert save["uses"].startswith("actions/cache/save@")
+    assert save["with"] == {"path": ".red-checks-src", "key": key}
+
 def test_ci_yml_runs_the_comment_on_a_label_event_only_with_a_red_to_recompute():
     # 2026-11-25: a green label-event call with no red line on the status comment changed nothing. ci.yml's call
     # (the writer) runs on a label event only on its own red, a re-run, or when changes read a red line.
