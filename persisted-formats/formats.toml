@@ -465,6 +465,9 @@ key = "cmux.agentChat.headerLook"
 [[storage_key]]
 key = "cmux.settings.lastWallpaperOpacity"
 
+[[storage_key]]
+key = "cmux.settings.cloud.snapshot.v1"
+
 [[format]]
 file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceMemoryDatabase.swift"
 const = "formatVersion"

@@ -277,8 +277,8 @@
 .acpmux-help-search{flex:none;height:var(--ui-row-height);margin:0 0 var(--ui-popup-padding);padding:0 var(--ui-row-padding-inline);border:0;border-radius:var(--ui-row-radius);background:var(--acpmux-menu-hover);color:var(--agent-text);font:inherit;outline:none}
 .acpmux-help-search::placeholder{color:var(--acpmux-composer-dim)}
 .acpmux-help-list{flex:1 1 auto;min-height:0;overflow:auto}
-.acpmux-help-row:has(.acpmux-help-label){flex-wrap:wrap;height:auto;min-height:var(--ui-row-height)}
-.acpmux-help-label{flex:0 0 100%;padding-top:var(--grid-step);padding-bottom:var(--grid-half-step);font-size:var(--text-caption);color:var(--acpmux-composer-dim);pointer-events:none}
+.acpmux-help-sheet .acpmux-help-label{padding:var(--grid-gap,8px) var(--ui-row-padding-inline) var(--grid-base,4px);color:var(--menu-label-color,var(--acpmux-composer-dim));-webkit-user-select:none;user-select:none}
+.acpmux-help-list>[data-listbox-header]:first-child .acpmux-help-label{padding-top:calc(var(--grid-base,4px) / 2)}
 .acpmux-help-row[data-help-kind="key"] .acpmux-slash-name{flex:1 1 0}
 .acpmux-help-keys{flex:none;display:flex;gap:var(--ds-space-2)}
 .acpmux-import-input{display:none}
