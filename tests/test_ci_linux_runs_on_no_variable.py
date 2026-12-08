@@ -55,7 +55,9 @@ OVERFLOW_SWITCH = re.compile(
     # and ref arm, no variable.
     r"(?:\(\s*github\.event_name\s*==\s*'[a-z_]+'(?:\s*\|\|\s*github\.event_name\s*==\s*'[a-z_]+')*\s*\)\s*&&\s*"
     r"github\.ref\s*==\s*'refs/heads/nightly-next'\s*&&\s*'cmux-need-secret-nightly'\s*\|\|\s*)?"
-    r"(?:'(?:cmux-linux|cmux-need-gate(?:-control)?)'|"
+    # #76998's spill rung: the owned label on attempt 1, a Namespace label on a re-run (scripts/ci/owned_linux_spill.py).
+    r"(?:github\.run_attempt\s*==\s*1\s*&&\s*'cmux-[a-z0-9-]+'\s*\|\|\s*'nscloud-ubuntu-[0-9.]+-amd64-[0-9]+x[0-9]+'|"
+    r"'(?:cmux-linux|cmux-need-gate(?:-control)?)'|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
     r"\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
