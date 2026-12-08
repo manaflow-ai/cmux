@@ -32,6 +32,8 @@ type Frame = {
   viewScrollHeight: number;
   viewClientHeight: number;
   fieldThumb: boolean;
+  viewMarked: boolean;
+  fieldMarked: boolean;
 };
 
 const REFRESH_MS = 1000 / 60;
@@ -95,6 +97,8 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         viewScrollHeight: round(view.scrollHeight),
         viewClientHeight: round(view.clientHeight),
         fieldThumb: thumb(field),
+        viewMarked: view.hasAttribute("data-cmux-scrolling"),
+        fieldMarked: field.hasAttribute("data-cmux-scrolling"),
       };
     };
     let stop: (() => void) | undefined;
@@ -409,6 +413,8 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         `SHIFT-ENTER-TURNS ${name} ${key} keys=${JSON.stringify(pressedAt.map((at) => Math.round(at - (pressedAt[0] ?? 0))))} ${JSON.stringify(turns)}`,
       );
     }
+    const onsets = (key: "viewMarked" | "fieldMarked") =>
+      frames.reduce((sum, frame, index) => sum + (frame[key] && !(index && frames[index - 1]![key]) ? 1 : 0), 0);
     const flashes = (key: "viewThumb" | "fieldThumb") =>
       frames.reduce((sum, frame, index) => sum + (frame[key] && !(index && frames[index - 1]![key]) ? 1 : 0), 0);
     const result = {
@@ -424,8 +430,12 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       viewThumbFrames: frames.filter((frame) => frame.viewThumb).length,
       fieldThumbFlashes: flashes("fieldThumb"),
       fieldThumbFrames: frames.filter((frame) => frame.fieldThumb).length,
-      viewMarkedScrolling: marks.view,
-      fieldMarkedScrolling: marks.field,
+      // Marks a painted frame drew (its thumb faded in); the observer's count also has marks set and dropped
+      // in one frame's steps, before any paint (the edit's caret reveal, then the growth taking the field).
+      viewMarkedScrolling: onsets("viewMarked"),
+      fieldMarkedScrolling: onsets("fieldMarked"),
+      viewMarksSet: marks.view,
+      fieldMarksSet: marks.field,
       viewScrollEvents: marks.viewScrolls,
       fieldScrollEvents: marks.fieldScrolls,
       viewScrollHeights: [...new Set(frames.map((frame) => frame.viewScrollHeight))].length,
