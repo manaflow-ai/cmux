@@ -22,6 +22,7 @@
 use super::super::tests::captured_writer;
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use std::collections::{BTreeMap, HashSet};
 
 const WORKSPACES: usize = 1_500;
