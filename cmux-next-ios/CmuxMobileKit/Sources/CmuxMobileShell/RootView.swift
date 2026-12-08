@@ -301,6 +301,7 @@ public struct RootView: View {
             PushActiveAccountMirror.shared.update(userID: id?.isEmpty == true ? nil : id)
             guard let id, !id.isEmpty else { return }
             AccountPreferences.standard.activate(userID: id)
+            store.reloadTabMemory() // the account's own last tabs, now that the launch knows whose they are
             accountUserID = id
         }
         // Connectivity telemetry follows the account: the cmux team's own accounts

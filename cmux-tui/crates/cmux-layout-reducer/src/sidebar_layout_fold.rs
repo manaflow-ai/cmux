@@ -236,20 +236,6 @@ pub fn folding(
     fold(&mut next, group, collapsed, section, base, o).then_some(next)
 }
 
-/// What a splice changed of the rows, for a caller that holds its own copy of them and follows by the change alone
-/// (`sidebar_layout_state`): `removed` rows at `at` replaced with `inserted` rows, every row after them moved by
-/// `dy`; the `renumbered` rows right after the inserted ones had their node indices looked at; `header` is the row
-/// whose count or fold flag the splice set.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Spliced {
-    pub at: usize,
-    pub removed: usize,
-    pub inserted: usize,
-    pub dy: f64,
-    pub renumbered: usize,
-    pub header: Option<usize>,
-}
-
 /// `fold`: [`folding`] in place; false (unchanged) when the fold cannot be spliced.
 pub fn fold(
     l: &mut IndexedLayout,
@@ -406,13 +392,15 @@ pub fn fold_spliced(
     }
     let (inserted, dy) = (built.len(), new_end - old_end);
     l.replace_rows(header_index + 1..end, built, dy);
+    let (at, removed) = (header_index + 1, end - (header_index + 1));
     Some(Spliced {
-        at: header_index + 1,
-        removed: end - (header_index + 1),
+        at,
+        removed,
         inserted,
         dy,
         renumbered: 0,
         header: Some(header_index),
+        earlier: Vec::new(),
     })
 }
 
@@ -459,8 +447,8 @@ pub fn excerpt(l: &IndexedLayout, keys: &[Key], id: &str) -> Layout {
 #[path = "sidebar_layout_loose.rs"]
 mod loose;
 pub use loose::{
-    Insertion, Removal, Shell, insert_loose, insert_loose_between, later_node, remove_loose,
-    remove_loose_from,
+    Insertion, Removal, Shell, Spliced, insert_loose, insert_loose_between, later_node,
+    remove_loose, remove_loose_from,
 };
 
 /// `isDocSection`.
@@ -960,6 +948,9 @@ pub struct InsertRequest {
     pub options: Options,
     #[serde(default)]
     pub pending: HashSet<usize>,
+    /// Whether the session tree's keycaps are shown (`loose::splices_under_tree`).
+    #[serde(default)]
+    pub keycaps: Option<bool>,
 }
 
 /// `removeLoose`'s inputs.
@@ -971,6 +962,8 @@ pub struct RemoveRequest {
     pub metrics: Metrics,
     #[serde(default)]
     pub options: Options,
+    #[serde(default)]
+    pub keycaps: Option<bool>,
 }
 
 /// `selectedRowKey`'s inputs.
@@ -1058,14 +1051,18 @@ pub fn respond(request: &Request) -> Reply {
         }
         Request::InsertLoose(r) => {
             let mut layout = IndexedLayout::new(r.layout.clone());
+            let (i, keycaps) = (&r.insertion, r.keycaps);
             let applied =
-                insert_loose(&mut layout, &r.insertion, &r.metrics, &r.options, &r.pending);
-            spliced(applied, layout)
+                loose::insert(&mut layout, i, &r.metrics, &r.options, &r.pending, keycaps);
+            spliced(applied.is_some(), layout)
         }
         Request::RemoveLoose(r) => {
             let mut layout = IndexedLayout::new(r.layout.clone());
-            let applied = remove_loose(&mut layout, &r.removal, &r.metrics, &r.options);
-            spliced(applied, layout)
+            let shell = Shell::of(&r.removal.section);
+            let (k, ws) = (r.removal.node, &r.removal.workspace);
+            let applied =
+                remove_loose_from(&mut layout, &shell, k, ws, &r.metrics, &r.options, r.keycaps);
+            spliced(applied.is_some(), layout)
         }
         Request::SelectedRowKey(r) => {
             let layout = IndexedLayout::new(r.layout.clone());
