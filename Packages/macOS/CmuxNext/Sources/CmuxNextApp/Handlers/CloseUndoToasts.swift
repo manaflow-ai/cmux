@@ -54,7 +54,7 @@ final class CloseUndoToasts {
     /// tab itself afterwards. Starts that page's close. Tests pass their own.
     var pageDecidesClose: @MainActor (PaneController, StripTabID) -> Bool = CloseUndoToasts.livePageDecidesClose
     /// Tabs whose page decides a person's close now: a quick next Cmd-W skips them (``PageClosingTabs``).
-    let pageClosing = PageClosingTabs()
+    let pageClosing = PageClosingTabs(journal: { InputJournal.shared.append(window: nil, .content(tab: $0, event: $1)) })
     /// Closes of several tabs waiting for their pages, so each stays one Reopen Closed step.
     let pageDecidedCloses = PageDecidedCloses<PaneController, PreparedTabClose>(
         prepare: { pane, ids in pane.prepareClose(ids) }, send: { PaneController.send($0, from: $1, userClose: $2) })
@@ -172,6 +172,8 @@ final class CloseUndoToasts {
                 undo.pageDecidedCloses.begin(closing: closing.filter { !$0.ids.isEmpty }, deciding: deciding, userClose: user)
                 return
             }
+            if let undo, all == 1, let part = deciding.first, let id = part.ids.first, part.pane.services.cache.browsers[id.rawValue].map({ !undo.pageClosing.canAsk($0.tab) }) == true, case let emptied = TabCloseGuard.empties(part.pane, closing: part.ids), !emptied || part.pane.workspace?.layoutModel.canShowPaneClose(part.pane.layoutPaneID) == true, // one tab whose page decides and cannot ask (Chromium asks only a page a person used: `canAsk`) leaves its strip in this turn, a pane it empties with it when its layout shows it leaving,
+               let hidden = TabCloseGuard.hide([part], emptied: [emptied], keeping: kept.flatMap { pane in keptID.map { (pane: pane, id: $0) } }, in: part.pane.daemon.store) { undo.pageClosing.hide(id.rawValue, lift: hidden.lift, restore: hidden.restore) } // not a renderer round trip later: the page's own close lifts the hide; a question after all, or its silence, brings the tab back (`PageClosingTabs.hide`). A page that can ask keeps its tab in place for its answer
             closing = closing.filter { !$0.ids.isEmpty }
             undo?.expectGroup(closing, costly: costly)
             PaneController.close(closing)

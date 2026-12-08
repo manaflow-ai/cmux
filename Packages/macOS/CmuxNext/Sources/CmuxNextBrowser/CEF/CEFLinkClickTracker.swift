@@ -55,6 +55,10 @@ final class CEFLinkClickTracker {
     /// a menu's choice, a VoiceOver press or a key the host kept would leave a resting page silent,
     /// and 10 s later health reloaded the page the person was using (#66860).
     var onGesture: (_ browser: Int32, _ press: Bool) -> Void = { _, _ in }
+    /// Input Chromium itself gets for page `browser`, which may give its document user activation: every mouse press
+    /// and release over it, a menu's choice, an accessibility press, and a key the page receives. A key the host kept
+    /// (an app shortcut, Cmd-W itself) never reaches Chromium, so it is none (``CEFTab/mayHaveUserActivation``).
+    var onActivation: (_ browser: Int32) -> Void = { _ in }
     /// SECURITY: whether an input event is the person's own (the app's strict HID-system check, `PersonInputCheck`,
     /// set by the app). A click or key another process posts (a computer-use agent, a script) is not; with none set,
     /// no event is.
@@ -113,6 +117,7 @@ final class CEFLinkClickTracker {
         menuOwner = nil
         guard let menu, !Self.inMenuBar(menu), let owner else { return }
         onGesture(owner, false)
+        onActivation(owner)
     }
 
     static func inMenuBar(_ menu: NSMenu) -> Bool {
@@ -162,6 +167,7 @@ final class CEFLinkClickTracker {
         guard let browser = CEFLinkClicks.browser(clickedIn: ObjectIdentifier(page), parent: page.parent.map(ObjectIdentifier.init),
                                                   at: center, targets: targets(), inTreePageHit: page.parent == nil) else { return }
         onGesture(browser, false)
+        onActivation(browser)
     }
 
     /// An input event of `type` on page `browser`: every press, release and key is the person's
@@ -171,6 +177,7 @@ final class CEFLinkClickTracker {
                 byPerson: Bool) {
         // Buttons 3 and 4 over a page are the app's Back and Forward (`MouseSideButtons`): no pointerdown.
         onGesture(browser, type == .leftMouseDown || type == .rightMouseDown || (type == .otherMouseDown && button == 2))
+        onActivation(browser)
         lastPressed = browser
         if byPerson { onPersonInput(browser) }
         guard type == .leftMouseUp || type == .otherMouseUp else { return }
@@ -183,6 +190,7 @@ final class CEFLinkClickTracker {
     /// shortcut, paste hold or extension command kept it), so its own key listener sees it.
     func recordKey(on browser: Int32, delivered: Bool, byPerson: Bool) {
         onGesture(browser, delivered)
+        if delivered { onActivation(browser) }
         lastPressed = browser
         if byPerson { onPersonInput(browser) }
     }
