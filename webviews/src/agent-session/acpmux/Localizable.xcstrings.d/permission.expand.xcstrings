@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "permission.hideFullCommand" : {
-      "comment" : "Agent pane: toggle on a permission card that collapses the whole command back to its first line",
+    "permission.expand" : {
+      "comment" : "Agent pane: permission card header button that gives the command or diff well more height (300 px) when it holds more than it shows",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand"
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "إخفاء الأمر الكامل"
+            "value" : "توسيع"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sakrij cijelu naredbu"
+            "value" : "Proširi"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Skjul hele kommandoen"
+            "value" : "Udvid"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ganzen Befehl ausblenden"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hide full command"
+            "value" : "Erweitern"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ocultar el comando completo"
+            "value" : "Expandir"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Masquer la commande complète"
+            "value" : "Agrandir"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Nascondi il comando completo"
+            "value" : "Espandi"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "コマンド全体を隠す"
+            "value" : "展開"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "លាក់ពាក្យបញ្ជាពេញលេញ"
+            "value" : "ពង្រីក"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "전체 명령 숨기기"
+            "value" : "확장"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Skjul hele kommandoen"
+            "value" : "Utvid"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ukryj całe polecenie"
+            "value" : "Rozwiń"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ocultar comando completo"
+            "value" : "Expandir"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Скрыть полную команду"
+            "value" : "Развернуть"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ซ่อนคำสั่งทั้งหมด"
+            "value" : "ขยาย"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Komutun tamamını gizle"
+            "value" : "Genişlet"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Приховати всю команду"
+            "value" : "Розгорнути"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ẩn toàn bộ lệnh"
+            "value" : "Mở rộng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "隐藏完整命令"
+            "value" : "展开"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "隱藏完整命令"
+            "value" : "展開"
           }
         }
       }
