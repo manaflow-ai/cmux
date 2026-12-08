@@ -31,10 +31,16 @@ final class SidebarLiftBlockView: NSView {
         self.above = above
     }
 
-    /// Gives the block's first `count` rows their views: the rows the cut card shows wherever it is.
+    /// Gives the block's first `count` rows their views: the rows the cut card shows wherever it is. A row with no
+    /// height is not counted, as the cut does not count it (`SidebarGroupDragPlan.cardHeight`).
     func show(first count: Int) {
-        let shown = waiting.prefix(max(0, count))
-        waiting.removeFirst(shown.count)
+        var (end, left) = (0, count)
+        while end < waiting.count, left > 0 {
+            if waiting[end].frame.height > 0 { left -= 1 }
+            end += 1
+        }
+        let shown = Array(waiting[..<end])
+        waiting.removeFirst(end)
         for row in shown { add(row) }
     }
 

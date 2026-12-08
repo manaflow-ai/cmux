@@ -73,11 +73,11 @@ import CoreGraphics
     /// The slot a card whose centre is at `centre` (list coordinates) takes (`SidebarGroupDragPlan.slot`).
     func slot(cardCentre centre: CGFloat) -> Int {
         let at = under(centre - card / 2) { self.plan($0).slot(cardCentre: centre) }
-        let under = slotName(at)
-        if let known = taken[under] { return known }
-        let slot = nearest(to: at, centre: centre)
-        taken[under] = slot
-        return slot
+        let name = slotName(at)
+        if let known = taken[name] { return known }
+        let taken = nearest(to: at, centre: centre)
+        self.taken[name] = taken
+        return taken
     }
 
     /// The top of the card standing in `slot` (`SidebarGroupDragPlan.top`); the group's own for a slot never taken.

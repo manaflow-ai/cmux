@@ -83,7 +83,8 @@ import Testing
                 whole.outline = outlined ? outline : nil
                 windowed.outline = outlined ? outline : nil
                 for _ in 0..<150 {
-                    let point = CGPoint(x: .random(in: 0...240, using: &lists.random), y: .random(in: -40...(layout.totalHeight + 80), using: &lists.random))
+                    let x = CGFloat.random(in: 0...240, using: &lists.random), y = CGFloat.random(in: -40...(layout.totalHeight + 80), using: &lists.random)
+                    let point = CGPoint(x: x, y: y)
                     guard windowed.hit(point) == whole.hit(point) else {
                         Issue.record("hit at \(point): \(String(describing: windowed.hit(point))), the whole list's \(String(describing: whole.hit(point))) (seed \(seed), outline \(outlined))")
                         return
