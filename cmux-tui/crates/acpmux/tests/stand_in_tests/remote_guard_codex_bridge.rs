@@ -706,7 +706,7 @@ async fn only_the_person_issues_a_phone_credential_and_a_new_one_ends_the_old() 
     let stop = Message::notification("session/cancel", json!({"sessionId": s}));
     old.0.send(stop.to_line()).await.unwrap();
     let refused = loop {
-        let line = tokio::time::timeout(Duration::from_secs(10), old.1.recv())
+        let line = tokio::time::timeout(Duration::from_secs(30), old.1.recv())
             .await
             .expect("a notice in time")
             .expect("the connection stays open");

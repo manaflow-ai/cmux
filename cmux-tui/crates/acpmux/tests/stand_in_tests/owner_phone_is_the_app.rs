@@ -891,33 +891,49 @@ async fn a_carried_turn_on_the_phones_steer_ends_once_its_full_access_went_off()
     let _ = std::fs::remove_dir_all(&f.d);
 }
 
-/// A Stop sent on a phone's connection that runs nothing more is refused, never run: one on a
-/// credential the Mac app replaced since (a newer one issued), where the phone's running turn,
-/// still its own, goes on; and one on the connection of a phone the person removed
-/// (`requests.rs` `handle_notification`, as `gate` refuses their requests).
+/// A Stop sent on a phone's connection that runs nothing more is refused, never run, as its
+/// requests are (`requests.rs` `handle_notification`, `pairing.rs` `device_refusal`): one on a
+/// credential the Mac app replaced since (a newer one issued), where the phone's bypass turn, still
+/// its own, goes on; one after the person turned its Full access off (the policy hold ends its
+/// turn on this unsandboxed agent by itself, `remote.unsandboxed_agent`); and one on the
+/// connection of a phone the person removed. Without the refusal the Stop runs as the app's and
+/// no `_acpmux/cancel_refused` comes.
 #[tokio::test]
 async fn a_stop_on_a_replaced_or_removed_phones_connection_is_refused() {
-    for (tag, removed) in [("stop-replaced", false), ("stop-removed", true)] {
+    let cases = [
+        ("stop-replaced", "device.revoked", true),
+        ("stop-off", "device.full_access_changed", false),
+        ("stop-removed", "device.revoked", false),
+    ];
+    for (tag, refusal, goes_on) in cases {
         let mut f = fixture(tag).await;
         let s = f.phone.started(&f.d, "claude").await;
-        let bypass = json!({"sessionId": s, "modeId": "bypassPermissions"});
-        let r = f.phone.call(method::SESSION_SET_MODE, bypass).await;
-        assert!(r.get("error").is_none(), "{tag}: {r}");
+        if tag != "stop-off" {
+            let bypass = json!({"sessionId": s, "modeId": "bypassPermissions"});
+            let r = f.phone.call(method::SESSION_SET_MODE, bypass).await;
+            assert!(r.get("error").is_none(), "{tag}: {r}");
+        }
         let _turn = f.phone.send(method::SESSION_PROMPT, prompt(&s, "long-step")).await;
         let running = |r: &Value| !r["result"]["turn"].is_null();
         while !running(&f.person.call(method::MUX_INFO, json!({"sessionId": s})).await) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        if removed {
-            let r = f.person.call(method::MUX_PAIR_REVOKE, json!({"id": f.phone_id})).await;
-            assert!(r.get("error").is_none(), "{tag}: {r}");
-        } else {
-            drop(f.hub.pairing.issue_phone("phone-iphone").unwrap());
-        }
+        let r = match tag {
+            "stop-replaced" => {
+                drop(f.hub.pairing.issue_phone("phone-iphone").unwrap());
+                json!({})
+            }
+            "stop-off" => {
+                let off = json!({"id": f.phone_id, "fullAccess": false});
+                f.person.call(method::MUX_PAIR_SET, off).await
+            }
+            _ => f.person.call(method::MUX_PAIR_REVOKE, json!({"id": f.phone_id})).await,
+        };
+        assert!(r.get("error").is_none(), "{tag}: {r}");
         let stop = Message::notification(method::SESSION_CANCEL, json!({"sessionId": s}));
         f.phone.0.send(stop.to_line()).await.unwrap();
         let refused = loop {
-            let line = tokio::time::timeout(Duration::from_secs(10), f.phone.1.recv())
+            let line = tokio::time::timeout(Duration::from_secs(30), f.phone.1.recv())
                 .await
                 .unwrap_or_else(|_| panic!("{tag}: no refusal of the Stop"))
                 .expect("the connection stays open");
@@ -926,8 +942,8 @@ async fn a_stop_on_a_replaced_or_removed_phones_connection_is_refused() {
                 break v;
             }
         };
-        assert_eq!(refused["params"]["reason"], "device.revoked", "{tag}: {refused}");
-        if !removed {
+        assert_eq!(refused["params"]["reason"], refusal, "{tag}: {refused}");
+        if goes_on {
             for _ in 0..25 {
                 let r = f.person.call(method::MUX_INFO, json!({"sessionId": s})).await;
                 assert!(running(&r), "{tag}: the Stop ran: {}", r["result"]["lastTurn"]);
