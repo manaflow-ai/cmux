@@ -158,7 +158,7 @@ def pointer(commit, key=KEY):
     return json.dumps({"key": key, "commit": commit, "binaries": {}}, indent=2, sort_keys=True)
 
 
-def run(current=None, race=None, channel="feat-cmux-next", **env):
+def run(current=None, race=None, channel="feat-cmux-next", current_signed=None, **env):
     """The script for SHA with the channel at `current` (text, or None for no
     file); its exit, output, the channel afterwards and the uploads."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -176,6 +176,8 @@ def run(current=None, race=None, channel="feat-cmux-next", **env):
         os.chmod(script, os.stat(script).st_mode | stat.S_IXUSR)
         if current is not None:
             open(os.path.join(state, "object"), "w").write(current)
+        if current_signed is not None:
+            open(os.path.join(state, "signed"), "w").write(current_signed)
         if race is not None:
             open(os.path.join(state, "race"), "w").write(race)
         full = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", STATE=state, GITHUB_SHA=SHA,
@@ -382,6 +384,27 @@ def main():
                            f"signed channel carries bounded expires_at: {payload}")
                     _check("cmux-tui-x86_64-unknown-linux-musl" in payload.get("binaries", {}),
                            f"signed channel covers cmux-tui binary digest: {payload}")
+            # A classical-only ahead run must not overwrite an existing hybrid-signed .signed.json.
+            hybrid_old_payload = base64.b64encode(json.dumps({"commit": OLD}).encode()).decode()
+            hybrid_old = json.dumps({
+                "schema": 1,
+                "payload": hybrid_old_payload,
+                "signatures": [
+                    {"key_id": key_id, "sig": "AAAA"},
+                    {"key_id": "1111111111111111", "alg": "ml-dsa-87", "sig": "BBBB"},
+                ],
+            })
+            result, after, uploads = run(
+                pointer(OLD),
+                current_signed=hybrid_old,
+                SIGNING_KEY=open(ed_pem).read(),
+                CMUX_POINT_REPO_ROOT=ROOT,
+                CMUX_CHANNEL_KEYS=keys_path,
+            )
+            _check(result.returncode == 0, f"hybrid downgrade guard exited 0: {result.stdout}{result.stderr}")
+            _check("replace cmux-tui/channels/feat-cmux-next.signed.json" not in uploads
+                   and "write-once cmux-tui/channels/feat-cmux-next.signed.json" not in uploads,
+                   f"classical-only ahead run must not overwrite hybrid .signed.json: {uploads}")
 
     if FAILURES:
         for failure in FAILURES:

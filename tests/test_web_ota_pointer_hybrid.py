@@ -380,6 +380,50 @@ class HybridSignTest(unittest.TestCase):
                                 "--payload", str(p6), "--keys", str(keys)], capture_output=True, text=True)
         self.assertEqual(r_old.returncode, 3, r_old.stdout + r_old.stderr)
 
+    def test_machine_update_same_build_upgrade_verifies_per_binary_sha256(self) -> None:
+        base = {
+            "schema": 1,
+            "purpose": "cmux-cloud-machine-update",
+            "channel": "feat-cmux-next",
+            "commit": "2" * 40,
+            "committed_at": 1_760_000_100,
+            "published_at": 1_760_000_160,
+            "expires_at": 1_900_000_000,
+            "targets": {
+                "x86_64-unknown-linux-musl": {
+                    "cmux-tui": {
+                        "url": f"https://files.cmux.com/cmux-tui/{'2' * 40}/cmux-tui-x86_64-unknown-linux-musl",
+                        "sha256": "a" * 64,
+                        "size": 100,
+                    },
+                    "cmux-tui-hook": {
+                        "url": f"https://files.cmux.com/cmux-tui/{'2' * 40}/cmux-tui-hook-x86_64-unknown-linux-musl",
+                        "sha256": "b" * 64,
+                        "size": 50,
+                    },
+                },
+            },
+        }
+        self.payload.write_text(json.dumps(base))
+        res, classical = self.sign(self.keys(required=None))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        current = self.tmp / "machine-cur.json"
+        classical.rename(current)
+        keys = self.keys(required=True)
+        # Matching per-binary sha256s: hybrid upgrade of same commit is allowed (0).
+        res, hybrid_same = self.sign(keys, "--pq-key", str(self.pq))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        upgrade = self.script("newer", "--pointer", str(hybrid_same), "--keys", str(keys), "--current", str(current))
+        self.assertEqual(upgrade.returncode, 0, upgrade.stderr)
+        # Altered binary sha256 inside the existing target: same_build_upgrade must refuse (3).
+        mutated = json.loads(json.dumps(base))
+        mutated["targets"]["x86_64-unknown-linux-musl"]["cmux-tui"]["sha256"] = "f" * 64
+        self.payload.write_text(json.dumps(mutated))
+        res, hybrid_mut = self.sign(keys, "--pq-key", str(self.pq))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        refused = self.script("newer", "--pointer", str(hybrid_mut), "--keys", str(keys), "--current", str(current))
+        self.assertEqual(refused.returncode, 3, f"expected 3 when target binary sha256 changed: {refused.stderr}")
+
 
 class WorkflowPqSecretWiringTest(unittest.TestCase):
     def test_reusable_workflows_using_pq_signing_key_declare_and_receive_it(self) -> None:
