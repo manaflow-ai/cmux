@@ -226,37 +226,39 @@ class SidebarItemRowView: NSView {
             pill.borderColor = Palette.focusRing.cgColor
             pill.borderWidth = showsKeyFocus && NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
                 ? Metrics.lineWidth(1.5) : 0
-            chip.backgroundColor = SidebarItemInks.well(for: info, style: style, swatchDot: showsSwatchDot)?.cgColor
+            let wells = style == .list || style == .favorite
+            // A tile's well is the raised surface on the tiles card (Safari's
+            // favorites); a list row's well is the quieter hover step.
+            let rest = style == .favorite ? Palette.elevatedBackground : Palette.hoverFill
+            // A favicon draws in its own colors: on the resting well, not the workspace color.
+            chip.backgroundColor = showsSwatchDot ? info.color.map(SidebarStyle.color)?.cgColor
+                : wells ? ((info.favicon == nil ? info.color.map(SidebarStyle.color) : nil) ?? rest).cgColor : nil
+            title.textColor = SidebarStyle.titleInk
             icon.alphaValue = SidebarStyle.glyphOpacity
             pinToggle?.markRestAlpha = SidebarStyle.glyphOpacity
             pin.alphaValue = pinToggle?.markAlpha ?? SidebarStyle.glyphOpacity
-        }
-    }
-
-    /// Writes the row's parts (title ink, pin and glyph tints, avatar strength, a favicon's drawing): when the row is marked
-    /// for display, moves into a window or shows a favicon, never in `updateLayer()` (it costs the window a second display).
-    private func paintParts() {
-        performWithTheme {
-            title.textColor = SidebarStyle.titleInk
-            // An icon is secondary at rest and full strength under the pointer or keyboard focus (the footer's avatar and gear).
+            // An icon is secondary at rest and full strength under the pointer
+            // or keyboard focus (the footer's avatar and gear).
             let strong = (style == .icon || showsAvatar) && (isHovered || isPressed || showsMenu || showsKeyFocus)
             avatarView.isStrong = strong
-            pin.setTint(Palette.textSecondary)
-            var tint = SidebarItemInks.glyph(for: info, style: style, lit: isRailButton || strong)
-            // A theme change can change a favicon's drawing (a mono icon tints on dark, not on light); a tinted one
-            // takes the label colour. Only the favicon layout has shown: `showGlyph` paints a new one.
-            if let favicon = info.favicon, let shown = shownGlyph, shown.favicon === favicon.image {
-                let image = faviconImage(favicon, side: shown.side)
-                if icon.image !== image { icon.image = image }
-                if image.isTemplate { tint = Palette.textPrimary }
+            pin.contentTintColor = Palette.textSecondary
+            let fallbackAgentTint = info.agentColor.flatMap { color in
+                guard let brand = info.brand else { return SidebarStyle.color(color) }
+                return AgentBrandCatalog.templateImage(brand: brand, size: SidebarStyle.kindGlyphSize) == nil
+                    ? SidebarStyle.color(color) : nil
             }
-            icon.setTint(tint)
+            icon.contentTintColor = fallbackAgentTint
+                ?? (wells && info.color != nil ? Palette.textOnPrimary
+                : style == .favorite ? Palette.textPrimary
+                : info.isActive || isRailButton || strong ? Palette.textPrimary : Palette.textSecondary)
+            // A theme change can change a favicon's drawing (a mono icon tints on dark, not on light); a tinted one
+            // takes the label colour.
+            if let favicon = info.favicon, let side = shownGlyph?.side {
+                let image = faviconImage(favicon, side: side)
+                if icon.image !== image { icon.image = image }
+                if image.isTemplate { icon.contentTintColor = Palette.textPrimary }
+            }
         }
-    }
-
-    override var needsDisplay: Bool {
-        get { super.needsDisplay }
-        set { super.needsDisplay = newValue; if newValue { paintParts() } } // a change of what the row shows marks it
     }
 
     /// The pill's fill: pressed, then keyboard focus, then active, then
@@ -575,7 +577,6 @@ class SidebarItemRowView: NSView {
         let image = glyphImage(side: side)
         if icon.image !== image { icon.image = image }
         shownGlyph = glyph
-        if info.favicon != nil { paintParts() } // a favicon drawn as a template takes the label colour
     }
 
     /// `favicon` as the sidebar's favicon style draws it at `side` points on this item's ground (a tile's raised well, else
@@ -768,7 +769,6 @@ class SidebarItemRowView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         keyRepaint.track()
-        if window != nil { paintParts() } // the first paint: in a window the row has its theme scope and appearance
     }
 
     override func becomeFirstResponder() -> Bool {
