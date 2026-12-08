@@ -65,6 +65,9 @@
   "cmux_mobile_link::api": {
    "test": "cmux-next-ios/rust/crates/cmux-mobile-link/tests/seeded_secret.rs::api_bearer_rides_only_in_authorization"
   },
+  "cmux_mobile_link::dial::relay": {
+   "test": "cmux-next-ios/rust/crates/cmux-mobile-link/tests/seeded_secret.rs::relay_join_sends_the_token_only_in_authorization_and_the_ticket_only_in_its_header"
+  },
   "cmux_mobile_link::signaling": {
    "test": "cmux-next-ios/rust/crates/cmux-mobile-link/tests/seeded_secret.rs::signaling_upgrade_sends_the_token_only_in_authorization"
   },
@@ -127,6 +130,9 @@
   },
   "cmux_tui::cli::automation_webhook_fire": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/automation_webhook_fire_tests.rs::the_seeded_secret_never_leaves_the_machine"
+  },
+  "cmux_tui::cli::billing_usage": {
+   "test": "cmux-tui/crates/cmux-tui/src/cli/billing_usage_tests.rs::seeded_sign_in_rides_only_in_authorization"
   },
   "cmux_tui::cli::cloud_client_session": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_client_session/tests.rs::seeded_secrets_ride_only_in_authorization_the_team_header_and_the_exec_body"

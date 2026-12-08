@@ -32,25 +32,39 @@ extension BrowserToolbarButtonsView {
     /// ``presentGlass(_:from:)``'s open, at once (tests).
     func openGlass(_ menu: NSMenu, from button: BrowserToolbarButton) {
         if let open = openGlassMenu, open.isShown {
+            let same = openGlassButton == button
             open.close()
-            return
+            if same { return }
         }
         guard let anchor = anchor(for: button), let window = anchor.window else { return }
         let glass = GlassMenu(menu: menu)
         let pressed = anchor as? ChromeIconButton
         weak var focused = window.firstResponder
         glass.onClose = { [weak self, weak window, weak glass] in
-            pressed?.isMenuOpen = false
-            pressed?.pressTracker = nil
-            if let self, self.openGlassMenu === glass { self.openGlassMenu = nil }
+            if let self {
+                if self.openGlassMenu === glass {
+                    self.openGlassMenu = nil
+                    self.openGlassButton = nil
+                }
+                let activeAnchor = self.openGlassButton.flatMap { self.anchor(for: $0) }
+                if activeAnchor !== pressed {
+                    pressed?.isMenuOpen = false
+                    pressed?.pressTracker = nil
+                }
+                guard self.openGlassMenu == nil else { return }
+            } else {
+                pressed?.isMenuOpen = false
+                pressed?.pressTracker = nil
+            }
             guard let window, let focused, window.firstResponder !== focused else { return }
             if let view = focused as? NSView, view.window !== window { return }
-            FocusRoute(.person, "the More menu closed: back to the page it opened over").moveKeyboard(in: window, to: focused)
+            FocusRoute(.person, "the toolbar menu closed: back to the page it opened over").moveKeyboard(in: window, to: focused)
         }
         guard showGlassMenu(glass, anchor) else { return }
         pressed?.isMenuOpen = true
         // Opened by a press still held: its drag and its release pick a row, as on an NSMenu.
         if let pressed, pressed.holdsPress { pressed.pressTracker = { [weak glass] in glass?.trackPress($0) } }
         openGlassMenu = glass
+        openGlassButton = button
     }
 }

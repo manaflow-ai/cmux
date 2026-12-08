@@ -291,7 +291,10 @@ pub(crate) fn dispatch(
     match operation {
         // A1: workspace identity, pins, tab state
         Op::WorkspaceUpdate => {
-            require_any(fields, &["title", "color", "icon", "description", "task_status"])?;
+            require_any(
+                fields,
+                &["title", "color", "icon", "description", "task_status", "pinned"],
+            )?;
             let update = WorkspacePresentationUpdate {
                 group: None,
                 color: nullable_string(fields, "color"),
@@ -300,6 +303,7 @@ pub(crate) fn dispatch(
                 // workspace-description-v1 and workspace-status-v1.
                 description: nullable_string(fields, "description"),
                 task_status: nullable_string(fields, "task_status"),
+                pinned: fields.get("pinned").and_then(Value::as_bool),
                 ..WorkspacePresentationUpdate::default()
             };
             let commit = mux

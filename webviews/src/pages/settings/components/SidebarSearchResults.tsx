@@ -1,3 +1,4 @@
+import { Button } from "../../../ui/Button";
 import { memo, useEffect, useRef } from "react";
 import { categoryById, homes, type Category } from "../categories";
 import { Icon } from "../icons";
@@ -348,8 +349,12 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
                 className="sidebar-search-group"
                 {...marks({ "data-search-section": header.section })}
               >
-                <button
+                <Button
+                  bare
                   type="button"
+                  // A result stays out of the Tab order, as a plain button is in WebKit: the arrows
+                  // reach it from the field. (Base UI's button would set tabindex="0".)
+                  tabIndex={undefined}
                   className="sidebar-search-item sidebar-search-section"
                   {...marks({
                     role: "option",
@@ -368,14 +373,16 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
                     <Icon name={header.symbol} />
                   </span>
                   <span className="sidebar-search-label">{header.title}</span>
-                </button>
+                </Button>
                 {children.map(({ item, index }) => {
                   const isActive = index === activeIndex;
                   const isSelected = item.id === selectedId;
                   return (
-                    <button
+                    <Button
+                      bare
                       key={item.id}
                       type="button"
+                      tabIndex={undefined}
                       className="sidebar-search-item sidebar-search-row"
                       {...marks({
                         role: "option",
@@ -391,7 +398,7 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
                       onClick={() => onSelect(item, index)}
                     >
                       <span className="sidebar-search-label">{item.title}</span>
-                    </button>
+                    </Button>
                   );
                 })}
               </div>

@@ -70,6 +70,10 @@
 #
 # Environment:
 #   CMUX_MOBILE_PROD_API_BASE   production Worker URL (default: project.yml)
+#   CMUX_SENTRY_DSN             the iPhone Sentry project's DSN, stamped into Info.plist (CmuxSentryDSN); unset builds
+#                       with Sentry off. Never committed (docs/OBSERVABILITY.md, "Sentry")
+#   SENTRY_AUTH_TOKEN, SENTRY_ORG, SENTRY_PROJECT
+#                       with sentry-cli on the PATH: upload the archive's dSYMs after an archive; skipped when unset
 #   CMUX_MOBILE_PROFILE_PATH    use this .mobileprovision instead of downloading CMUX_MOBILE_PROFILE_NAME (CI)
 #   CMUX_MOBILE_PROFILE_NAME    App Store profile for the bundle id (default
 #                       "cmux Internal Distribution")
@@ -641,6 +645,9 @@ args=(-project CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$co
       MARKETING_VERSION="$marketing" CURRENT_PROJECT_VERSION="$build_number"
       CMUX_MOBILE_SOURCE_COMMIT="$sha")
 [[ $production == 0 ]] || args+=(CMUX_MOBILE_PROD_API_BASE="$api_base")
+# The iPhone Sentry project's DSN (Info.plist CmuxSentryDSN), from the environment: the repository holds none, and a
+# build given none links Sentry but never starts it (docs/OBSERVABILITY.md, "Sentry").
+[[ -z ${CMUX_SENTRY_DSN:-} ]] || args+=(CMUX_SENTRY_DSN="$CMUX_SENTRY_DSN")
 if [[ $unsigned == 1 ]]; then
   args+=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=$team)
 else
@@ -724,7 +731,9 @@ archive_build() {
   local settings=() setting
   if [[ $compilation_cache == 1 ]]; then
     settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
-    while IFS= read -r setting; do settings+=("$setting"); done < <(bash "$repo/scripts/ci/fleet-compilation-cache.sh")
+    # DerivedData's own root ($work/dd, the archive's -derivedDataPath) maps too, so a hit holds across builds.
+    while IFS= read -r setting; do settings+=("$setting"); done < <(
+      CMUX_FLEET_CAS_DERIVED_DATA="$work/dd" bash "$repo/scripts/ci/fleet-compilation-cache.sh")
     [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] || settings+=(COMPILATION_CACHE_CAS_PATH="$local_compilation_cache")
   fi
   xcodebuild archive "${args[@]}" ${settings[@]+"${settings[@]}"}
@@ -786,6 +795,26 @@ if [[ -z "$from_archive" && $unsigned == 1 ]]; then
     "catalog=$(git -C "$repo" rev-parse "$sha:cmux-next-ios/App/Assets.xcassets" 2>/dev/null)" \
     "settings=$(grep -E 'ASSETCATALOG|DEPLOYMENT_TARGET|DEVICE_FAMILY|^    iOS:' <<<"$project_yml" | shasum -a 256)" \
     | tee -a "$out/logs/assets-car.log" || true
+fi
+# Sentry symbolication: upload the archive's dSYMs so a crash from this build reads as source lines. Only with
+# SENTRY_AUTH_TOKEN (an org auth token with project:releases/org:read; 1Password, never the repository),
+# SENTRY_ORG and SENTRY_PROJECT in the environment and sentry-cli on the PATH; otherwise skipped with a line in the
+# log. A failed upload warns and never fails the build: the build must still reach TestFlight (re-run this command by
+# hand on the archive's dSYMs folder: docs/OBSERVABILITY.md, "Sentry").
+if [[ -z "$from_archive" ]]; then
+  if [[ -z ${SENTRY_AUTH_TOKEN:-} || -z ${SENTRY_ORG:-} || -z ${SENTRY_PROJECT:-} ]]; then
+    echo "sentry dSYMs: skipped (SENTRY_AUTH_TOKEN, SENTRY_ORG or SENTRY_PROJECT not set)"
+  elif ! command -v sentry-cli >/dev/null 2>&1; then
+    echo "sentry dSYMs: skipped (sentry-cli is not installed)"
+  elif [[ ! -d "$archive/dSYMs" ]]; then
+    echo "warning: sentry dSYMs: $archive/dSYMs does not exist"
+  else
+    log "sentry dSYMs: upload ($SENTRY_ORG/$SENTRY_PROJECT)"
+    sentry-cli debug-files upload --org "$SENTRY_ORG" --project "$SENTRY_PROJECT" --include-sources "$archive/dSYMs" \
+      > "$out/logs/sentry-dsyms.log" 2>&1 \
+      && echo "sentry dSYMs: uploaded (logs/sentry-dsyms.log)" \
+      || echo "warning: sentry dSYMs: upload failed (logs/sentry-dsyms.log); crashes of this build will not symbolicate"
+  fi
 fi
 if [[ -z "$from_archive" && -n "${CMUX_MOBILE_SIMULATOR_APP:-}" ]]; then
   # A simulator app of the same commit and configuration, for the fleet

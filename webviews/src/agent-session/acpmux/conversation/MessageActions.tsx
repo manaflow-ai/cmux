@@ -11,7 +11,7 @@ import { Icon } from "../icons/Icon";
 import type { AcpmuxRow } from "../model";
 import { BookmarkIcon } from "../threadMinimap/BookmarkIcon";
 import { useRowMark } from "../threadMinimap/promptMarks";
-import { AlertCircle, Check, DoubleCheck, Pin, Speaker, StopReading, TurnFork, Undo } from "./icons";
+import { AlertCircle, Check, DoubleCheck, Pin, Speaker, StopReading, TurnFork } from "./icons";
 import { WaitSpinner } from "./WaitSpinner";
 import { canReadAloud, readAloud, useReadingAloud } from "./readAloud";
 import { exactTime, messageAge, nextMessageAge, messageAgeWidest } from "./relativeTime";
@@ -22,7 +22,6 @@ import { RowReplyButton } from "./SelectionReply";
 import { TurnActionsContext, type QueuedActions } from "./turnActions";
 import { useTranscriptReadOnly } from "./readOnly";
 import { ROW_ICON } from "./messageActionsModel";
-import { rewindSeconds } from "./rewindSeconds";
 import { Described } from "../chips/FactsHoverCard";
 import { Slot } from "../../../slots/Slot";
 import { rowHoverSlot } from "../../../slots/rowHover";
@@ -186,81 +185,6 @@ export function ForkButton({
         </button>
       )}
     </Described>
-  );
-}
-
-/// Back to before this turn (TurnActions `rewind`): puts a Cloud chat's machine back to the checkpoint
-/// taken before prompt row `rowId`'s turn ran, so that turn's damage is undone in one click. Only on
-/// a prompt whose checkpoint is ready, never in a read-only transcript. A whole-machine rewind takes
-/// seconds, so the button says it is working (a spinner, "Going back…"), then what it took ("· 9.4
-/// s"); a refused or failed rewind says it could not go back and a second click tries again. A
-/// running or finished rewind keeps the prompt's row shown while the pointer is elsewhere
-/// (conversation.css), in the same 24 px slot, so nothing moves. The gallery's other placements of
-/// the same button (UserBubble.gallery.ts) are page attributes (`data-turn-rewind-look`), CSS only.
-export function RewindButton({ rowId }: { rowId: string }) {
-  const t = useT();
-  const language = usePaneLanguage();
-  const { rewind } = useContext(TurnActionsContext);
-  const readOnly = useTranscriptReadOnly();
-  const inFlight = useRef(false);
-  const [state, setState] = useState<
-    { kind: "idle" } | { kind: "pending" } | { kind: "done"; seconds: number } | { kind: "failed" }
-  >({ kind: "idle" });
-  if (!rewind || !rewind.ready.has(rowId) || readOnly) return null;
-  const label =
-    state.kind === "pending"
-      ? t("turn.rewinding")
-      : state.kind === "done"
-        ? Number.isFinite(state.seconds)
-          ? t("turn.rewound", { seconds: rewindSeconds(state.seconds, language) })
-          : t("turn.rewind")
-        : state.kind === "failed"
-          ? t("turn.rewindFailed")
-          : t("turn.rewind");
-  const go = () => {
-    // A finished rewind has put the machine back already: a second one would only wait again.
-    if (inFlight.current || state.kind === "done") return;
-    inFlight.current = true;
-    setState({ kind: "pending" });
-    rewind.before(rowId).then(
-      ({ seconds }) => {
-        inFlight.current = false;
-        setState({ kind: "done", seconds });
-      },
-      () => {
-        inFlight.current = false;
-        setState({ kind: "failed" });
-      },
-    );
-  };
-  return (
-    <button
-      type="button"
-      className="cv-iconbtn cv-iconbtn--compact cv-turn-rewind"
-      aria-label={label}
-      // tooltip-allow: an icon button.
-      title={label}
-      aria-busy={state.kind === "pending"}
-      aria-disabled={state.kind === "done" || undefined}
-      data-rewind-state={state.kind}
-      disabled={state.kind === "pending"}
-      onClick={go}
-    >
-      {state.kind === "pending" ? (
-        <WaitSpinner size={ROW_ICON} until={<Undo size={ROW_ICON} />} />
-      ) : state.kind === "done" ? (
-        <Check size={ROW_ICON} />
-      ) : state.kind === "failed" ? (
-        <AlertCircle size={ROW_ICON} />
-      ) : (
-        <Undo size={ROW_ICON} />
-      )}
-      {/* The labelled placement's words (gallery variant B, `data-turn-rewind-look="label"`); hidden
-          in the row's icon placement, where the tooltip names the button. */}
-      <span className="cv-turn-rewind__label" aria-hidden="true">
-        {state.kind === "idle" ? t("turn.rewindShort") : label}
-      </span>
-    </button>
   );
 }
 

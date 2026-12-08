@@ -27,6 +27,7 @@ import {
   UpstreamVm,
   type FileRead,
   type SizeRequest,
+  type StartSlot,
   type UpstreamClientService,
 } from "./client.ts";
 import { execResultStream } from "./exec-stream.ts";
@@ -192,6 +193,10 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
   const getVmById = (operation: string, id: UpstreamId) =>
     send(operation, vmPath(id), { method: "GET" }).pipe(Effect.flatMap(json(operation, UpstreamVm)));
 
+  const admitStart = (priority: { readonly tenant?: string; readonly background: boolean }) => {
+    const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority.background, priority.tenant, undefined, "start");
+    return Effect.map(config.createAdmission === undefined ? admit : timedStep("admit", admit), (release): StartSlot => () => release());
+  };
   const vmAction = (operation: string, id: UpstreamId, action: string) =>
     send(operation, vmPath(id, `/${action}`), { method: "POST", timeoutMs: SLOW_TIMEOUT_MS }).pipe(
       Effect.flatMap(json(operation, UpstreamVm)),
@@ -256,10 +261,11 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     deleteCancellingCreation: makeDeleteCancellation(config),
     createVm: makeDurableCreate(config, baseImageFor),
 
+    admitStart,
+
     startVm: (_vm, { owns }, priority) => Effect.gen(function* () {
       const id = yield* idOf(owns);
-      const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority?.background === true, priority?.tenant, undefined, "start");
-      const release = yield* (config.createAdmission === undefined ? admit : timedStep("admit", admit));
+      const release = yield* (priority?.slot ?? admitStart({ ...(priority?.tenant === undefined ? {} : { tenant: priority.tenant }), background: priority?.background === true }));
       // The slot goes back after the answer (waitUntil), not before it: the release was a second round trip to the
       // environment's one queue object on every start's response path (cmuxterm-hq goals/cloud-resume-gap.md). A
       // slot held a few ms longer only delays the next waiter by as much; its lease still bounds a lost release.

@@ -348,6 +348,54 @@ async fn pairing_revoking_a_machine_closes_its_connection_and_refuses_it_again()
     assert!(dial(&url, &[("authorization", &dashboard)]).await.is_ok());
 }
 
+/// A phone is served as the app's pane (`server/pairing.rs` `origin_of`); removing it still closes
+/// its open connection at once, as removing any paired machine does (T45).
+#[tokio::test]
+async fn pairing_removing_a_phone_closes_its_connection_and_refuses_it_again() {
+    let b = hub();
+    let url = listen(b.clone()).await;
+    let (_, token) = b.pairing.issue_phone("phone").unwrap();
+    let bearer = format!("Bearer {token}");
+    let mut ws = dial(&url, &[("authorization", &bearer)]).await.unwrap();
+    let init = rpc(&mut ws, 1, method::INITIALIZE, json!({"protocolVersion": 1})).await.unwrap();
+    assert_eq!(init["_meta"]["acpmux"]["auth"], "device");
+    assert_eq!(init["_meta"]["acpmux"]["origin"], "local", "served as the app's pane: {init}");
+
+    let v = b.pairing.revoke("phone").unwrap();
+    assert_eq!(v["closed_connections"], 1);
+    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match ws.next().await {
+                None | Some(Err(_)) | Some(Ok(Frame::Close(_))) => return,
+                Some(Ok(_)) => continue,
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the removed phone's connection stayed open");
+    assert!(dial(&url, &[("authorization", &bearer)]).await.is_err());
+}
+
+/// A removed phone's connection that no listener closes (one served in process) runs nothing more:
+/// its next request is refused, the app's pane rights it had included.
+#[tokio::test]
+async fn pairing_a_removed_phones_open_connection_is_refused_at_its_next_request() {
+    let b = hub();
+    let (device, token) = b.pairing.issue_phone("phone").unwrap();
+    let proof = b.pairing.device_for(&token).expect("a live credential");
+    let (in_tx, in_rx) = mpsc::channel(64);
+    let (out_tx, out_rx) = mpsc::channel(4096);
+    tokio::spawn(acpmux::server::serve_connection_device(b.clone(), in_rx, out_tx, proof));
+    let mut phone = C { tx: in_tx, rx: out_rx, next: 0 };
+    phone.call(method::INITIALIZE, json!({"protocolVersion": 1})).await.unwrap();
+    phone.call(method::MUX_WORKFLOWS, json!({})).await.unwrap();
+    b.pairing.revoke(&device.id).unwrap();
+    for m in [method::MUX_WORKFLOWS, method::SESSION_LIST] {
+        let e = phone.call(m, json!({})).await.unwrap_err();
+        assert!(e.contains("removed from this Mac"), "{m}: {e}");
+    }
+}
+
 #[tokio::test]
 async fn pairing_wrong_and_revoked_tickets_and_credentials_are_refused_at_the_upgrade() {
     let b = hub();

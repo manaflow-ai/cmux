@@ -113,6 +113,29 @@ import Testing
         #expect(host.pageJSON["standby"]?["line"] == (explicitOff ? .null : .string(IPhoneHostStrings.standbyOn)))
     }
 
+    /// The settings owner gives back an "off" T45's default hid (cmux-config `migrations::explicit_off`) as an exact
+    /// `false` in the file, possibly after this launch already registered the login item from the new default: the
+    /// item goes as soon as the file says off.
+    @Test func aRestoredOffTakesAwayALoginItemTheNewDefaultRegistered() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login(), switches = Switches()
+        let host = Self.host(login: login, directory: directory)
+        defer { host.stop() }
+        let read = { (root: JSONValue) in CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: []).mobile.startFromPhone }
+        switches.startFromPhone = read(.object([:]))
+        host.follow(allowed: { switches.allowed })
+        host.standby.follow({ switches.startFromPhone }, host: host)
+        host.accountChanged(Self.account)
+        await Self.until { host.standby.applies == true }
+        #expect(login.calls == ["register"])
+
+        switches.startFromPhone = read(.object(["mobile": .object(["startFromPhone": .bool(false)])]))
+        await Self.until { host.standby.applies == false }
+        #expect(login.calls == ["register", "unregister"])
+        #expect(login.status == .notRegistered)
+    }
+
     @Test func aLoginItemTheMacBlocksSaysWhereToAllowIt() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

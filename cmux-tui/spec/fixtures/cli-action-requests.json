@@ -715,17 +715,6 @@
     },
     {
       "params": {
-        "action": "terminal set-theme",
-        "args": {
-          "theme": "/tmp/contract"
-        },
-        "cli": true,
-        "wait": true
-      },
-      "source": "cmux terminal set-theme --theme /tmp/contract"
-    },
-    {
-      "params": {
         "action": "pane split-right",
         "args": {
           "cwd": "/tmp/contract",

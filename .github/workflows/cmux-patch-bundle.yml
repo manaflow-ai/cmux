@@ -42,7 +42,7 @@ jobs:
     concurrency:
       group: cmux-patch-bundle-${{ github.ref }}
       cancel-in-progress: false
-    runs-on: cmux-linux
+    runs-on: cmux-linux # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

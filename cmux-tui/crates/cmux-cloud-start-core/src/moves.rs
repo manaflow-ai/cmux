@@ -19,6 +19,7 @@ pub mod pin;
 pub mod place;
 pub mod priority;
 pub mod progress;
+pub mod promote;
 pub mod seed;
 pub mod session_transfer;
 pub mod settle;

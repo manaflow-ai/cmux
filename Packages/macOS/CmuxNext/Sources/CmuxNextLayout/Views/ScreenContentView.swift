@@ -131,7 +131,7 @@ final class ScreenContentView: NSView {
 
     nonisolated override var isFlipped: Bool { true }
 
-    var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    var scale: CGFloat { window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
 
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size
@@ -392,7 +392,8 @@ final class ScreenContentView: NSView {
                 addSubview(view)
                 dividerViews[kind] = view
             }
-            view.lineThickness = style.dividerThickness
+            view.lineThickness = style.dividerThickness(for: target.axis)
+            view.isShellIslandSplit = style.shellIslands
             view.showsIdleLine = showsIdleLine(kind)
             view.showsActiveLine = style.showsDividerFeedback
             if var frame = dividerFrames[kind] {

@@ -50,5 +50,16 @@ class RunnerHookSteps(unittest.TestCase):
                           if status == fsl.FAILED and "own line" in line})
 
 
+    def test_a_header_with_a_masked_secret_still_fits_its_step(self):
+        """cmux-infra#966's 'tests' (job 146258575090): the runner printed `Authorization: ***` in the header of a step
+        whose script reads `Authorization: Bearer $GH_TOKEN`; no header fit, and the log was refused."""
+        self.assertTrue(fsl._header_fits('Run curl -H "Authorization: ***" "https://x"',
+                                         'Run curl -H "Authorization: Bearer $GH_TOKEN" "https://x"', True))
+        self.assertFalse(fsl._header_fits('Run curl -H "Authorization: ***" "https://y"',
+                                          'Run curl -H "Authorization: Bearer $GH_TOKEN" "https://x"', True))
+        self.assertFalse(fsl._header_fits("Run ***", "Run ", True))
+        self.assertFalse(fsl._header_fits("Run set -e", "Run set -x", True))
+
+
 if __name__ == "__main__":
     unittest.main()
