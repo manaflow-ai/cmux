@@ -9,6 +9,9 @@
 set -uo pipefail
 out="$(mkdir -p "${1:?usage: swift-rebuild-delta.sh OUT}" && cd "$1" && pwd)"
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+# The builds go to log files; measure_quiet prints a line every 5 min so the fleet does not stop the step as
+# silent (CMUX_CI_MEASURE_SILENT_MAX 45 min: a cold host sat 45 min in the cold build on 2026-12-08).
+. scripts/measure/build-progress.sh
 for sub in ghostty ghostty-next; do
   [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub"
 done
@@ -26,11 +29,11 @@ export CMUX_DEV_BACKEND_MODE=local
 # Breakdown of the warm rebuild: swift-driver job timing and xcodebuild per-task timing (same flags cold and warm).
 export CMUX_SWIFT_INCREMENTAL_DIAGNOSTICS=1
 t=$SECONDS
-./scripts/live-code/build.sh "$out/cold" swift-delta debug > "$out/cold.log" 2>&1; rc=$?
+measure_quiet cold "$out/cold.log" ./scripts/live-code/build.sh "$out/cold" swift-delta debug; rc=$?
 echo "cold_build_s $((SECONDS - t)) rc=$rc" >> "$res"
 printf "\n// swift-delta %s\n" "$RANDOM" >> "$file"
 t=$SECONDS
-./scripts/live-code/build.sh "$out/warm" swift-delta debug > "$out/warm.log" 2>&1; rc=$?
+measure_quiet warm "$out/warm.log" ./scripts/live-code/build.sh "$out/warm" swift-delta debug; rc=$?
 echo "warm_one_file_build_s $((SECONDS - t)) rc=$rc" >> "$res"
 # Where the warm seconds go: the build timing summary and the driver, compile and link lines of both passes.
 grep -hE "Build Timing Summary|^[A-Za-z][A-Za-z ]+\(.*\) +[0-9.]+ ?s|[0-9.]+ seconds|Total Time|CompileSwiftSources|SwiftDriver|Ld |Job finished|Compiling" "$out/warm.log" "$out/warm/reload.log" "$out/warm/reload-2.log" 2>/dev/null | cut -c1-200 | head -120 > "$out/warm-breakdown.txt"
