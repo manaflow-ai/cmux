@@ -9,7 +9,7 @@ still waits for a frame of its new size, and the frames in which a pane has no t
 
 What it runs (one launch, each run in a workspace of its own, closed at the run's end):
   column  one terminal; Shift-Cmd-D --splits times (--gap-ms from key to key), a settle, then Cmd-W until one pane
-          is left. Each key is one act.
+          is left. Each key is one act. --split-verb splitRight: the splits are Cmd-D, each pane beside the others.
   zoom    two terminals, one above the other; Shift-Cmd-Enter (zoom), a settle, Shift-Cmd-Enter (unzoom). If the key
           changes nothing the act is made by `action.run toggleSplitZoom`, and its row says so (`by`).
           --split-verb splitRight puts the second terminal beside the first: then a zoom changes the first one's width.
@@ -243,7 +243,7 @@ PROGRAM_SCENARIOS = RESIZE_SCENARIOS + ("create-split",)  # the by-name scenario
 MORE_SCENARIOS = ("zoom-type", "zoom-stream") + PROGRAM_SCENARIOS  # asked for by name only: `all` is column and zoom
 NOT_PANE_ACTS = ("type", "create")  # an act's `kind` that changes no pane: a typed key, a new tab
 CREATE_CHORD = "ctrl+`"  # create-split: the maker key (a new terminal tab in the pane)
-SPLIT_CHORD, CLOSE_CHORD = "cmd+shift+d", "cmd+w"
+SPLIT_CHORD, SIDE_SPLIT_CHORD, CLOSE_CHORD = "cmd+shift+d", "cmd+d", "cmd+w"
 GROW_CHORD, SHRINK_CHORD = "ctrl+shift+l", "ctrl+shift+h"  # key-resize: the keys of the films script's P11
 DRAG_PX, DRAG_STROKE_S = 160, 0.5  # divider-drag: how far a stroke takes the divider, and in how long
 LEAD_S, TAIL_S = 0.6, 0.5
@@ -1278,7 +1278,8 @@ class Take:
 
     def column(self, first):
         before = self.panes()[0]
-        self.burst(SPLIT_CHORD, "split", self.opts.splits, 1)
+        # --split-verb splitRight: Cmd-D, a pane beside the others, so a split and a close change the terminals' widths.
+        self.burst(SIDE_SPLIT_CHORD if self.opts.split_verb == "splitRight" else SPLIT_CHORD, "split", self.opts.splits, 1)
         self.expect(f"the pane count after {self.opts.splits} splits (it was {before})", lambda: self.panes()[0], before + self.opts.splits)
         focused = (self.st.window_showing(self.workspace) or {}).get("focused_pane")
         if focused == first:
@@ -2218,7 +2219,7 @@ def main():
     parser.add_argument("--create-gap-ms", type=float, default=30, help="create-split: from one maker key to the next, and from the last to the split key")
     parser.add_argument("--program", default="shell", choices=PROGRAMS)
     parser.add_argument("--split-verb", choices=("splitDown", "splitRight"),
-                        help="how the second terminal is made (not column): splitRight puts it beside the first, so a zoom changes the first one's width and its wrapped lines reflow")
+                        help="splitRight: the second terminal is made beside the first (column: its splits are Cmd-D), so a zoom, a split and a close change a terminal's width and its wrapped lines reflow")
     parser.add_argument("--appearance", choices=("light", "dark"), help="the launched app's own appearance (`debug.appearance`), set before the first run; needs --app")
     parser.add_argument("--reduce-motion", action="store_true",
                         help="the launched app's Reduce Motion on (`debug.motion` `reduce`): a change shows with no motion, and each frame is judged all the same; needs --app")
