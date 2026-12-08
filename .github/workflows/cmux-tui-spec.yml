@@ -2006,16 +2006,44 @@ jobs:
   # feat-cmux-next pull request, a lint the change writes or causes (LINT_GATES below; Leo,
   # 2026-11-29: lint "should honestly block changes from going in"). The panic ratchet step below
   # still fails on a new panic site. A dispatch with `commit` replays a past head with this run's script.
+  # The `changes` router is skipped on a plain pull request into feat-cmux-next (the land tier), so clippy cannot
+  # read its paths verdict there. This job runs the same verdict (the workflow's push paths) alone, with a sparse
+  # blobless checkout, so a pull request that changes no cmux-tui input skips clippy instead of building it cold.
+  clippy-route:
+    name: clippy route
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.action != 'labeled' && github.event.action != 'unlabeled' && (github.event.pull_request.draft != true || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (inputs.only == '' || inputs.only == 'clippy') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 6
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/cmux-tui-spec.yml
+            /.github/scripts/cmux-tui-spec-changed.py
+      # A router that cannot read the diff says run (cmux-tui-spec-changed.py); a failed job runs clippy too (its if:).
+      - name: Does the change touch the workflow's paths
+        id: route
+        run: python3 .github/scripts/cmux-tui-spec-changed.py --workflow .github/workflows/cmux-tui-spec.yml --base "$(git rev-parse HEAD^1 2>/dev/null || true)" --head HEAD
+
   clippy:
     name: clippy (changed cmux-tui packages)
-    needs: changes
+    needs: [changes, clippy-route]
     # A router that failed or was skipped never skips the job (a skip passes a required check).
     # It runs on every ready (non-draft) head of a pull request into feat-cmux-next that changes what the `changes` job
-    # routes (cmux-tui and its CI inputs), with or without full-ci or ready-to-land. It was Tier B (skipped unless
+    # routes (cmux-tui and its CI inputs), with or without full-ci or ready-to-land; where `changes` is skipped (the land
+    # tier), `clippy-route` gives the same paths verdict. On those runs (no full-ci) only the lint steps run: the frame
+    # work, cmux-tui-lib and Cloud host identity tests stay with full-ci and the post-merge batch (CLIPPY_ONLY below),
+    # because their cold test build ran the job into its 40-minute cap (cancelled at 45 min, run 48019927496). It was Tier B (skipped unless
     # labeled full-ci, run after the merge and fixed forward): on 12-06..08 #75725 and #76577 merged with it skipped and
     # left 19 `-D warnings` lints on the base that nobody fixed forward for two days. A label event on such a pull
     # request runs nothing: the head's push already ran it. Pull requests into lane/ branches still need full-ci.
-    if: ${{ (inputs.only == '' || inputs.only == 'clippy') && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft != true || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && !startsWith(github.event.pull_request.base.ref, 'lane/')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')) }}
+    if: ${{ (inputs.only == '' || inputs.only == 'clippy') && !cancelled() && (needs.changes.result == 'success' && needs.changes.outputs.run == 'true' || needs.changes.result != 'success' && (needs.clippy-route.result != 'success' || needs.clippy-route.outputs.run != 'false')) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft != true || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && !startsWith(github.event.pull_request.base.ref, 'lane/')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     # 70 minutes on feat-cmux-next (the post-merge batch, the only run that writes the R2 cargo cache), 40 elsewhere.
     # At 40 the batch's cold build hit the cap too (cancelled at 41 min 2026-11-28 09:04, 11:59, 13:40 and 20:07Z),
@@ -2037,6 +2065,8 @@ jobs:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       # The job's timeout-minutes above (the clippy autofix and the frame work contracts budget from it).
       CLIPPY_JOB_MINUTES: ${{ github.ref == 'refs/heads/feat-cmux-next' && '70' || '40' }}
+      # A pull request into feat-cmux-next without full-ci runs the lint steps only (see the job's if: comment).
+      CLIPPY_ONLY: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -2455,7 +2485,7 @@ jobs:
       # ran them, and PR CI did not run acpmux-tui's, so a rail change could land a list that
       # draws all of itself. Runs when a change touches either crate's inputs.
       - name: visible-only frame work contracts
-        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' }}
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' && env.CLIPPY_ONLY != 'true' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           EVENT_NAME: ${{ github.event_name }}
@@ -2510,7 +2540,7 @@ jobs:
       # change touches, on the test binary the frame work contracts step built. Leo, 2026-11-29: "when these things
       # happen, we need to fix them at teh cause, always".
       - name: cmux-tui-lib tests of the changed modules
-        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' }}
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' && env.CLIPPY_ONLY != 'true' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           EVENT_NAME: ${{ github.event_name }}
@@ -2523,7 +2553,7 @@ jobs:
       # The host's clone/enrollment and root-peer IPC invariants must execute,
       # not only compile. Reuse this job's Rust setup and warm target directory.
       - name: Cloud host identity tests
-        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && env.CLIPPY_ONLY != 'true' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
