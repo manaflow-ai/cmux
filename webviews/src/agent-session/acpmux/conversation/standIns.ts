@@ -5,7 +5,7 @@
 // are still the ones it mounted before (the view, its lead and its trail); the warm rows (a deferred
 // render once the scroll's lead decays) mount the rest in full, as before.
 
-import type { RowRange } from "../model";
+import { type PlacedLayout, type RowRange, visibleLayoutRange } from "../model";
 
 /// Viewports either side of the view that are covered: by full rows where they are mounted, by
 /// stand-ins where they are not.
@@ -24,4 +24,17 @@ export function standInRanges(overscan: RowRange, mounted: readonly RowRange[]):
   }
   if (from < overscan.last) out.push({ first: from, last: overscan.last });
   return out;
+}
+
+/// The rows stand-ins may fill: STAND_IN_VIEWPORTS either side of the view, from an offset snapped to the
+/// warm step and half a step wider each side, so it holds at least that and moves once a step, not each
+/// time a row crosses the view's edge (each move was a scroll frame's commit).
+export function standInRun(layout: PlacedLayout, shown: number, height: number, warmStep: number) {
+  const at = Math.round(shown / warmStep) * warmStep;
+  return visibleLayoutRange(
+    layout,
+    at - height * STAND_IN_VIEWPORTS - warmStep / 2,
+    height * (1 + 2 * STAND_IN_VIEWPORTS) + warmStep,
+    0,
+  );
 }

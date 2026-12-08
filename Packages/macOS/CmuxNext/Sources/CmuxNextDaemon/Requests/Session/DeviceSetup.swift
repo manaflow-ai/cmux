@@ -1,11 +1,13 @@
 import Foundation
 
-/// `DeviceSetupRequest` is generated (swift_app/bindings.json, Session family).
+/// `device-setup {device, verb}`: Set Up cmux (`setup`) or Start cmux (`start`) on one of the person's own Macs,
+/// run by the daemon (the same steps as `cmux device setup|start`). The request is generated from the schema
+/// (cmux-tui/bindings/codegen/swift_app/bindings.json); the reply is the run's summary `{device, summary, changed}`.
+/// A daemon without it answers unknown command: the app hides the buttons then.
 extension DeviceSetupRequest {
-    /// The event each step arrives as, before the reply.
+    /// The event each step arrives as, before the reply, with the fields of the CLI's step line.
     public static let stepEvent = "device-setup-step"
 
-    /// Whether `error` is a daemon's refusal of a command it does not know (an older cmux-tui).
     public static func isUnknownCommand(_ error: any Error) -> Bool {
         guard case let DaemonError.command(_, message, _, _, _) = error else { return false }
         let text = message.lowercased()

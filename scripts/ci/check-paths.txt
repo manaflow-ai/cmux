@@ -47,6 +47,7 @@ webviews/src/protocol/codegen/*
 # the fast gates and every script a gate runs (tests/test_check_paths.py keeps them covered)
 scripts/ci/cmux_next_fast_gates.py
 scripts/ci/fast_gate_webviews_checks.py
+scripts/ci/fast_gate_verify_local.py
 scripts/ci/palette_coverage_gate.py
 scripts/web_lint_prepush.py
 scripts/measure/tests/empty-array-bash32.test.py
@@ -59,6 +60,13 @@ scripts/cmux-next/prepush-gate.py
 scripts/ci/crash_class_fast_gate.py
 scripts/ci/crash-class-gate.sh
 scripts/ci/pr_owned_findings.py
+# the access levels gate, and the re-export visibility rules it loads (a change to either changes what it flags)
+scripts/ci/access_levels.py
+scripts/cmux-next/reexport-visibility.py
+# the verify-local gate, and the recipe it loads from the merge (verify-local.py's CHECKS and CHECK_INPUTS pick
+# which checks a pull request's changed paths select)
+scripts/ci/fast_gate_verify_local.py
+scripts/verify-local.py
 scripts/ci/palette_coverage_gate.py
 scripts/measure/tests/empty-array-bash32.test.py
 scripts/ci/settings_catalog_keys.py

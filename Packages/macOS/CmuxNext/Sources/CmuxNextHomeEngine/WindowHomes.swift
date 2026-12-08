@@ -14,6 +14,10 @@ public protocol WindowHomeHost: AnyObject {
     func windowHomeApplied(_ connection: DaemonConnection) async
     /// The workspaces window `window` lists, and the open window that lists `workspace`.
     func windowHomeMembers(_ window: String) -> [String]
+    /// The workspaces window `window` holds, whichever space shows them (no per-workspace lookup), and whether its
+    /// space shows `workspace` (one lookup).
+    func windowHomeHeld(_ window: String) -> [String]
+    func windowHomeShows(_ workspace: String, in window: String) -> Bool
     func windowHomeOpenOwner(of workspace: String) -> String?
     /// Whether window `window` is registered and open, and each registered window's workspaces.
     func windowHomeIsOpen(_ window: String) -> Bool
@@ -62,17 +66,28 @@ public final class WindowHomes {
     private var pendingClose: Set<String> = []
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "home")
 
-    public init(host: any WindowHomeHost) { self.host = host }
+    /// The app's one ``HomeDockSettle``: the store's Home's dock steps and every window Home's dock move
+    /// (``HomeDock``), so no caller is handed the pane a move closes.
+    public let settle = HomeDockSettle()
+
+    public init(host: any WindowHomeHost) {
+        self.host = host
+    }
 
     /// The Home window `window` shows: the store's home when the window holds it, else the
     /// window's own Home, else the store's home when no other open window holds it. Nil when
     /// another open window holds the store's home and this one has no Home yet.
+    /// Read on each window frame and dock route: it checks the space of the one or two candidates, never of every
+    /// workspace the window holds, and looks a workspace up only in the local store, where every Home is (the app's
+    /// stalls showed the whole window's space filter here, 83 ms on a long sidebar).
     public func home(in window: String) -> WorkspaceModel? {
         guard let host else { return nil }
         let store = host.windowHomeStoreHome
-        let members = host.windowHomeMembers(window)
-        if let store, members.contains(store.id) { return store }
-        if let own = members.lazy.compactMap({ host.windowHomeWorkspace($0) }).first(where: \.isWindowHome) { return own }
+        let held = host.windowHomeHeld(window)
+        if let store, held.contains(store.id), host.windowHomeShows(store.id, in: window) { return store }
+        let local = host.windowHomeStore
+        if let own = held.lazy.compactMap({ local.workspace(indexedID: $0) })
+            .first(where: { $0.isWindowHome && host.windowHomeShows($0.id, in: window) }) { return own }
         guard let store, let owner = host.windowHomeOpenOwner(of: store.id) else { return store }
         return owner == window ? store : nil
     }
@@ -154,11 +169,12 @@ public final class WindowHomes {
 
     private func ensureDock(_ home: WorkspaceModel, _ connection: DaemonConnection) async {
         guard let host, let resource = home.resourceID else { return }
-        let id = home.id, earlier = docks[id], logger = logger
+        let id = home.id, earlier = docks[id], logger = logger, settle = settle
         // task-owner: one dock run per window Home after the one before it (each bounded by its daemon replies)
         let run = Task { @MainActor in
             await earlier?.value
-            let step = await HomeDock().ensure(connection, store: host.windowHomeStore, home: resource, dock: { host.windowHomeDock($0, $1, $2, $3, $4) })
+            let step = await HomeDock().ensure(connection, store: host.windowHomeStore, home: resource, settle: settle,
+                                               dock: { host.windowHomeDock($0, $1, $2, $3, $4) })
             logger.info("window home \(id, privacy: .public): \(step, privacy: .public)")
         }
         docks[id] = run

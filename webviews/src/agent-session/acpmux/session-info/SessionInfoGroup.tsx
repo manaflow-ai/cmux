@@ -1,5 +1,5 @@
 // Session Info's sections in the person's one order (sectionOrder.ts), every section movable anywhere
-// in the panel, as Claude desktop's are (Leo, 2026-10-31: "THE CLICK DRAG" ... "WHERE IS MY FUCKING
+// in the panel, as Claude desktop's are (Leo, 2026-10-31: "The click drag" ... "Where is my
 // PARITY"; 2026-10-28: "the six dots or whatever, to, like, reorder and rearrange things with a nice
 // little drag-and-drop thing").
 //

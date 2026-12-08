@@ -46,48 +46,126 @@ public struct URLSessionDeviceHubConnector: DeviceHubSocketConnector {
         let handshake = try await client.userSocketHandshake()
         let task = CmuxEgress.websocket(session, with: handshake.request, site: "CmuxNextDevices.DeviceHubSocket")
         task.maximumMessageSize = 1 << 20
+        return try await Self.open(task)
+    }
+
+    /// Resumes `task` and answers once the hub accepted the socket. Connected means upgraded: the first pong,
+    /// or the first frame, comes only once the hub accepted it. A refused upgrade (a stale signature, a 401)
+    /// throws here with its status, so it is a failed connect that backs off and says why, not a "connected"
+    /// that drops at once.
+    ///
+    /// Not the pong alone: URLSession hands a pong to its ping only after the frames ahead of it were read,
+    /// and a frame that came in with the `101` holds it back even while a read is pending. A hub that speaks
+    /// first (a tag's own stack, whose User DO is local and warm, sends its first push with the upgrade) left
+    /// the pong behind that frame, and every connect timed out after 15 s while the hub had answered the ping
+    /// at once (a tagged dev build, 2026-11-30). The first frame is kept for the
+    /// connection's first receive.
+    static func open(_ task: URLSessionWebSocketTask) async throws -> URLSessionSocketConnection {
         task.resume()
-        // Connected means upgraded: the first pong comes only once the hub accepted the socket. A
-        // refused upgrade (a stale signature, a 401) throws here with its status, so it is a
-        // failed connect that backs off and says why, not a "connected" that drops at once.
-        do { try await Self.firstPong(task) } catch {
+        let first = FirstReceive(task)
+        do { try await upgraded(task, first: first) } catch {
             let status = (task.response as? HTTPURLResponse)?.statusCode
             task.cancel(with: .goingAway, reason: nil)
             if let status, status != 101 { throw DeviceHubError.http(status: status) }
             throw error
         }
-        return URLSessionSocketConnection(task: task)
+        return URLSessionSocketConnection(task: task, first: first)
     }
 
-    private static func firstPong(_ task: URLSessionWebSocketTask) async throws {
-        // URLSession may call a ping's handler twice during teardown: the continuation resumes once.
-        // lint:allow lock -- the URLSession callback is synchronous; it claims the one resume without an async hop.
+    private static func upgraded(_ task: URLSessionWebSocketTask, first: FirstReceive) async throws {
+        // URLSession may call a ping's handler twice during teardown, and the frame may end the wait first:
+        // the continuation resumes once.
+        // lint:allow lock -- the URLSession callbacks are synchronous; they claim the one resume without an async hop.
         let resumed = OSAllocatedUnfairLock(initialState: false)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-                task.sendPing { error in
+                let finish: @Sendable ((any Error)?) -> Void = { error in
                     guard resumed.withLock({ let first = !$0; $0 = true; return first }) else { return }
                     if let error { done.resume(throwing: error) } else { done.resume() }
                 }
+                task.sendPing(pongReceiveHandler: finish)
+                first.whenArrived { result in
+                    if case let .failure(error) = result { finish(error) } else { finish(nil) }
+                }
             }
         } onCancel: {
-            // Cancelling the task fails the ping, which resumes the wait.
+            // Cancelling the task fails the ping and the receive, which resumes the wait.
             task.cancel(with: .goingAway, reason: nil)
         }
+    }
+}
+
+/// A socket's first receive, pending from the moment it opens (``URLSessionDeviceHubConnector/open(_:)``),
+/// so a frame the hub sends first is read, and its message kept for the connection's first `receive()`.
+final class FirstReceive: Sendable {
+    typealias Outcome = Result<URLSessionWebSocketTask.Message, any Error>
+    private enum State {
+        case waiting([@Sendable (Outcome) -> Void])
+        case arrived(Outcome)
+        case taken
+    }
+
+    // lint:allow lock -- URLSession's receive callback is synchronous; it records the outcome without an async hop.
+    private let state = OSAllocatedUnfairLock<State>(initialState: .waiting([]))
+
+    init(_ task: URLSessionWebSocketTask) {
+        task.receive { [state] outcome in
+            let waiters = state.withLock { current -> [@Sendable (Outcome) -> Void] in
+                guard case let .waiting(waiters) = current else { return [] }
+                current = .arrived(outcome)
+                return waiters
+            }
+            for waiter in waiters { waiter(outcome) }
+        }
+    }
+
+    /// Calls `handler` once the first receive ends, at once if it has; never after ``take()`` took it.
+    func whenArrived(_ handler: @escaping @Sendable (Outcome) -> Void) {
+        let now = state.withLock { current -> Outcome? in
+            switch current {
+            case var .waiting(waiters):
+                waiters.append(handler)
+                current = .waiting(waiters)
+                return nil
+            case let .arrived(outcome): return outcome
+            case .taken: return nil
+            }
+        }
+        if let now { handler(now) }
+    }
+
+    /// The first message, once; nil after that, when the connection reads the task itself. Waits for it like a
+    /// receive: closing the socket ends the wait with the socket's error.
+    func take() async throws -> URLSessionWebSocketTask.Message? {
+        if state.withLock({ if case .taken = $0 { true } else { false } }) { return nil }
+        let outcome = await withCheckedContinuation { (arrived: CheckedContinuation<Outcome, Never>) in
+            whenArrived { arrived.resume(returning: $0) }
+        }
+        state.withLock { $0 = .taken }
+        return try outcome.get()
     }
 }
 
 /// A URLSessionWebSocketTask as a ``DeviceHubSocketConnection``.
 public struct URLSessionSocketConnection: DeviceHubSocketConnection {
     let task: URLSessionWebSocketTask
+    /// The receive that was pending while the socket opened: its message comes first.
+    let first: FirstReceive?
 
     public init(task: URLSessionWebSocketTask) {
+        self.init(task: task, first: nil)
+    }
+
+    init(task: URLSessionWebSocketTask, first: FirstReceive?) {
         self.task = task
+        self.first = first
     }
 
     public func receive() async throws -> String {
         let message: URLSessionWebSocketTask.Message
-        do { message = try await task.receive() } catch {
+        do {
+            if let kept = try await first?.take() { message = kept } else { message = try await task.receive() }
+        } catch {
             // The server's close code, when it closed the socket (4000 replaced, 4001 removed, 4003 signed out).
             if task.closeCode != .invalid { throw DeviceHubSocket.Closed(code: task.closeCode.rawValue) }
             throw error

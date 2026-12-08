@@ -9,14 +9,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The most entries a settings list holds, and the most sections the planner
-/// reads.
+/// The most entries a settings list (`sidebar.sections.hidden`, `.order`)
+/// holds. The sidebar document the planner reads has no count limit, and
+/// neither do its sections, nodes or the workspace rules: the planner costs
+/// about its input, and every sidebar keeps its settings (issue 74711; at
+/// 256 every setting was dropped once one section held 257 workspaces, and
+/// past the document's old 64 sections or 20,000 items all of them were).
 const MAX_ENTRIES: usize = 256;
-/// The most nodes per section, workspace ids per node and workspace rules the
-/// planner reads: the document's own item limit, so every sidebar the
-/// document can hold keeps its settings (at 256 every setting was dropped
-/// once one section held 257 workspaces).
-const MAX_NODES: usize = crate::sidebar_doc::model::MAX_ITEMS;
 const MAX_ID: usize = 128;
 const MAX_ORDER: i64 = 1_000_000;
 
@@ -162,13 +161,6 @@ fn config(
 
     let mut workspaces = BTreeMap::new();
     if let Some(entries) = request.workspaces.as_object() {
-        if entries.len() > MAX_NODES {
-            problems.push(Problem {
-                path: "sidebar.workspaces".into(),
-                why: format!("ignored object with more than {MAX_NODES} entries"),
-            });
-            return (hidden, order, workspaces);
-        }
         for (id, value) in entries {
             if !valid_id(id) {
                 // An id past MAX_ID can be a pasted blob: say where, quoting it short.
@@ -243,7 +235,7 @@ fn plan(
     workspaces: &BTreeMap<String, Workspace>,
     problems: &mut Vec<Problem>,
 ) -> Plan {
-    let input_len = input.len().min(MAX_ENTRIES);
+    let input_len = input.len();
     let mut section_for_workspace = BTreeMap::new();
     let mut section_ids = BTreeSet::new();
     let mut section_keys = BTreeSet::new();
@@ -264,7 +256,7 @@ fn plan(
             }
         }
     };
-    for (section_index, section) in input.iter().take(input_len).enumerate() {
+    for (section_index, section) in input.iter().enumerate() {
         if !section_ids.insert(section.id.clone()) {
             problems.push(Problem {
                 path: format!("sidebar.input[{section_index}].id"),
@@ -273,16 +265,14 @@ fn plan(
         }
         section_keys.insert(section.id.clone());
         section_keys.extend(section.keys.iter().cloned());
-        for (node_index, node) in section.nodes.iter().take(MAX_NODES).enumerate() {
+        for (node_index, node) in section.nodes.iter().enumerate() {
             if node.kind == "group" {
                 group_ids.entry(section.id.clone()).or_default().insert(node.id.clone());
                 if let Some(name) = &node.name {
                     add_group_alias(&section.id, name, &node.id);
                 }
             }
-            for (workspace_index, workspace) in
-                node.workspace_ids.iter().take(MAX_NODES).enumerate()
-            {
+            for (workspace_index, workspace) in node.workspace_ids.iter().enumerate() {
                 if section_for_workspace.contains_key(workspace) {
                     problems.push(Problem {
                         path: format!("sidebar.input[{section_index}].nodes[{node_index}].workspace_ids[{workspace_index}]"),
@@ -316,7 +306,6 @@ fn plan(
     });
     let hidden_sections = input
         .iter()
-        .take(input_len)
         .filter(|section| {
             hidden.iter().any(|key| {
                 section.keys.iter().any(|candidate| candidate == key) || section.id == *key
@@ -335,10 +324,10 @@ fn plan(
     let mut workspace_groups = BTreeMap::new();
     let mut workspace_orders = BTreeMap::new();
     let mut workspace_group_for = BTreeMap::new();
-    for section in input.iter().take(input_len) {
-        for node in section.nodes.iter().take(MAX_NODES) {
+    for section in input.iter() {
+        for node in section.nodes.iter() {
             if node.kind == "group" {
-                for workspace in node.workspace_ids.iter().take(MAX_NODES) {
+                for workspace in node.workspace_ids.iter() {
                     workspace_group_for
                         .insert(workspace.clone(), (section.id.clone(), node.id.clone()));
                 }
@@ -418,34 +407,7 @@ fn plan(
 
 pub fn respond(request: &Request) -> Reply {
     let mut problems = Vec::new();
-    let input_too_large = request.input.len() > MAX_ENTRIES
-        || request.input.iter().any(|section| {
-            section.nodes.len() > MAX_NODES
-                || section.nodes.iter().any(|node| node.workspace_ids.len() > MAX_NODES)
-        });
-    if input_too_large {
-        problems.push(Problem {
-            path: "sidebar.input".into(),
-            why: format!(
-                "ignored sidebar document with more than {MAX_ENTRIES} sections or {MAX_NODES} entries per level"
-            ),
-        });
-    }
     let (hidden, order, workspaces) = config(request, &mut problems);
-    if input_too_large {
-        return Reply {
-            hidden,
-            order,
-            workspaces,
-            problems,
-            section_order: Vec::new(),
-            hidden_sections: Vec::new(),
-            hidden_workspaces: Vec::new(),
-            workspace_groups: BTreeMap::new(),
-            workspace_orders: BTreeMap::new(),
-            selection_spared: false,
-        };
-    }
     let plan = plan(
         &request.input,
         request.selected.as_deref(),
@@ -533,7 +495,8 @@ mod tests {
     }
 
     #[test]
-    fn oversized_document_keeps_the_projection_unchanged() {
+    fn a_document_of_any_size_keeps_its_settings() {
+        // 257 sections: past the planner's old 256, which dropped every setting (issue 74711).
         let sections = (0..257)
             .map(|index| json!({"id": format!("sec-{index}"), "keys": ["projects"], "region": "middle", "nodes": []}))
             .collect::<Vec<_>>();
@@ -543,10 +506,9 @@ mod tests {
         }))
         .unwrap();
         let reply = respond(&request);
-        assert!(reply.hidden_sections.is_empty());
-        assert!(reply.hidden_workspaces.is_empty());
-        assert_eq!(reply.section_order, Vec::<String>::new());
-        assert_eq!(reply.problems.len(), 1);
+        assert_eq!(reply.hidden_sections.len(), 257);
+        assert_eq!(reply.section_order.len(), 257);
+        assert!(reply.problems.is_empty(), "{:?}", reply.problems);
     }
 
     #[test]

@@ -2,7 +2,6 @@
 import CmuxMobileDesign
 import CmuxMobileSupport
 import Foundation
-import SwiftUI
 import Testing
 import UIKit
 @testable import CmuxMobileTerminal
@@ -129,25 +128,5 @@ import UIKit
         #expect(!MobileKeyboardOwner.isPresent(in: [rig.window]))
         #expect(!MobileKeyboardOwner.takesText(UIView()))
     }
-
-    // MARK: Reattach
-
-    @MainActor
-    final class Silent: TerminalSession {
-        let programName = "zsh"
-        let isAlternateScreen = false
-        var connectionState: TerminalConnectionState = .attached
-        func start(_ handler: @escaping @MainActor (TerminalSessionEvent) -> Void) {}
-        func send(_ bytes: Data) {}
-        func resize(columns: Int, rows: Int) {}
-        func stop() {}
-    }
-
-    /// The composer row's height as laid out at a phone's width.
-    private static func composerHeight(_ model: TerminalModel) -> CGFloat {
-        let host = UIHostingController(rootView: TerminalComposer(model: model).fixedSize(horizontal: false, vertical: true))
-        return host.sizeThatFits(in: CGSize(width: 402, height: 2_000)).height
-    }
-
 }
 #endif

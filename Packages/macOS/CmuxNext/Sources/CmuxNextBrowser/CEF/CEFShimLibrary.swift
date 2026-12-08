@@ -50,6 +50,10 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let browserSetFileDialogs: @convention(c) (Int32, Int32) -> Void
     /// `cmux_shim_file_dialog_answer(dialog, multiple, paths)`: newline-separated absolute paths; nil or "" cancels.
     let fileDialogAnswer: @convention(c) (Int32, Int32, UnsafePointer<CChar>?) -> Int32
+    /// `cmux_shim_set_js_dialogs`: 1 sends a page's alert, confirm and prompt to the host (`CEFShimEvent.jsDialog`).
+    let setJSDialogs: @convention(c) (Int32) -> Void
+    /// `cmux_shim_js_dialog_reply(token, accept, text)`: 1 when the question was still waiting.
+    let jsDialogReply: @convention(c) (Int32, Int32, UnsafePointer<CChar>?) -> Int32
     /// Fork API 26: `cmux_shim_browser_set_layer_hosting` (the page's CAContextID, 0 when off).
     let browserSetLayerHosting: @convention(c) (Int32, Int32) -> UInt32
     /// Fork API 27: `cmux_shim_browser_set_resize_sync` (deadline in ms, 0 never holds the commit).
@@ -67,6 +71,12 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     /// Fork API 35: `cmux_shim_draw_on_input_key_frames` (frames that mode drew for a key on this page,
     /// -1 without the call); nil in an older shim. Proves the mode is live, not inert (`CEFDrawOnInput`).
     let drawOnInputKeyFrames: (@convention(c) (Int32) -> Int32)?
+    /// Fork API 39, in-tree pages (``CEFInTreeCalls``): nil in an older shim.
+    let browserSetInTreeHosting: (@convention(c) (Int32, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?)?
+    let browserInTreeContentView: (@convention(c) (Int32) -> UnsafeMutableRawPointer?)?
+    let browserInTreeWidgetDrawing: (@convention(c) (Int32) -> Int32)?
+    /// Fork API 40, an in-tree page's frame at its new size now (``CEFInTreeCalls/drawNow``): nil in an older shim.
+    let browserInTreeDrawNow: (@convention(c) (Int32) -> Int32)?
     let initialize: @convention(c) (
         UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
         UnsafePointer<CChar>?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
@@ -82,6 +92,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let tabNavigationEntries: @convention(c) (Int32) -> UnsafeMutablePointer<CChar>?
     let tabGoToEntry: @convention(c) (Int32, Int32) -> Int32
     let tabWindowID: @convention(c) (Int32) -> Int32
+    let tabUpdateVisibility: (@convention(c) (Int32) -> Int32)?
 
     let loadURL: @convention(c) (Int32, UnsafePointer<CChar>?) -> Void
     let goBack: @convention(c) (Int32) -> Void
@@ -182,6 +193,8 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let permissionContinue: @convention(c) (Int32, Int32) -> Int32
     /// Answers AUTH_PROMPT: a user and password, or nil user to cancel.
     let authContinue: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
+    /// Pages' screen shares in the Screen Sharing helper (`CEFShimCapture`, `CEFPageCapture`).
+    let capture: CEFShimCapture
 
     // Page Info site state (ABI 3).
     let contentSetting: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
@@ -349,21 +362,6 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         return library
     }
 
-    /// Each function by symbol name: `dlsym` on the opened shim, or a test's stand-ins (`resolving`).
-    private struct Resolver {
-        let symbol: (String) -> UnsafeMutableRawPointer?
-
-        func callAsFunction<T>(_ name: String) throws(LoadError) -> T {
-            guard let symbol = symbol(name) else { throw .missingSymbol(name) }
-            return unsafeBitCast(symbol, to: T.self)
-        }
-
-        /// A function only newer shims export: nil when this one has none.
-        func optional<T>(_ name: String) -> T? {
-            symbol(name).map { unsafeBitCast($0, to: T.self) }
-        }
-    }
-
     /// The functions `symbol` gives by name, with no shim loaded (a test's spy shim).
     static func resolving(_ symbol: @escaping (String) -> UnsafeMutableRawPointer?) throws(LoadError) -> CEFShimLibrary {
         try CEFShimLibrary(Resolver(symbol: symbol))
@@ -385,12 +383,18 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         setFileDialogs = try r("cmux_shim_set_file_dialogs")
         browserSetFileDialogs = try r("cmux_shim_browser_set_file_dialogs")
         fileDialogAnswer = try r("cmux_shim_file_dialog_answer")
+        setJSDialogs = try r("cmux_shim_set_js_dialogs")
+        jsDialogReply = try r("cmux_shim_js_dialog_reply")
         browserSetLayerHosting = try r("cmux_shim_browser_set_layer_hosting")
         browserSetResizeSync = try r("cmux_shim_browser_set_resize_sync")
         browserResizeFence = r.optional("cmux_shim_browser_resize_fence")
         browserSetDetachedHosting = r.optional("cmux_shim_browser_set_detached_hosting")
         browserSetDrawOnInput = r.optional("cmux_shim_browser_set_draw_on_input")
         drawOnInputKeyFrames = r.optional("cmux_shim_draw_on_input_key_frames")
+        browserSetInTreeHosting = r.optional(CEFInTreeCalls.Symbol.setInTreeHosting)
+        browserInTreeContentView = r.optional(CEFInTreeCalls.Symbol.contentView)
+        browserInTreeWidgetDrawing = r.optional(CEFInTreeCalls.Symbol.widgetDrawing)
+        browserInTreeDrawNow = r.optional(CEFInTreeCalls.Symbol.drawNow)
         initialize = try r("cmux_shim_initialize")
         doWork = try r("cmux_shim_do_work")
         createWindow = try r("cmux_shim_create_window")
@@ -400,6 +404,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         tabNavigationEntries = try r("cmux_shim_tab_navigation_entries")
         tabGoToEntry = try r("cmux_shim_tab_go_to_entry")
         tabWindowID = try r("cmux_shim_tab_window_id")
+        tabUpdateVisibility = r.optional("cmux_shim_tab_update_visibility")
         loadURL = try r("cmux_shim_load_url")
         goBack = try r("cmux_shim_go_back")
         goForward = try r("cmux_shim_go_forward")
@@ -464,6 +469,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         downloadControl = try r("cmux_shim_download_control")
         permissionContinue = try r("cmux_shim_permission_continue")
         authContinue = try r("cmux_shim_auth_continue")
+        capture = CEFShimCapture(r)
         contentSetting = try r("cmux_shim_content_setting")
         setContentSetting = try r("cmux_shim_set_content_setting")
         visitCookies = try r("cmux_shim_visit_cookies")

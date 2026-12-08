@@ -77,13 +77,13 @@ bot_only="$(printf '%s\n' "$patched" | python3 -I "$(dirname "$0")/generated_out
 refused=0 files=() bot_excludes=()
 while IFS= read -r rel; do
   [[ -n "$rel" ]] || continue
-  if grep -qxF -- "$rel" <<<"$bot_only"; then
+  if grep -qxF -- "$rel" < <(printf '%s\n' "$bot_only"); then
     echo "dropped: $rel (bot-only: the base autofix writes it after a merge)"
     bot_excludes+=(--exclude="$rel")
     continue
   fi
   if allowed "$rel"; then files+=("$rel"); else echo "refused: $rel is not an autofix output" >&2; refused=1; fi
-done <<<"$patched"
+done < <(printf '%s\n' "$patched")
 (( refused )) && exit 1
 (( ${#files[@]} )) || exit 0
 excludes=(${bot_excludes[@]+"${bot_excludes[@]}"})
@@ -92,7 +92,7 @@ if [[ -n "$changed" ]]; then
   dropped="$(printf '%s\n' "${files[@]}" | python3 -I "$(dirname "$0")/generated_outputs.py" drop --changed "$changed")"
   kept=()
   for rel in "${files[@]}"; do
-    if grep -qxF -- "$rel" <<<"$dropped"; then
+    if grep -qxF -- "$rel" < <(printf '%s\n' "$dropped"); then
       echo "dropped: $rel (the pull request did not change it or its inputs; the base autofix owns it)"
       excludes+=(--exclude="$rel")
     else

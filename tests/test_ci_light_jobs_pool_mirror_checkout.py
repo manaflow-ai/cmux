@@ -21,6 +21,14 @@ from unittest.mock import patch
 
 import yaml
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 NOT_POOL = "!startsWith(runner.name, 'cmux-runner-pool-')"
 POOL = "startsWith(runner.name, 'cmux-runner-pool-')"
@@ -115,7 +123,7 @@ class LightJobsPoolMirrorCheckout(unittest.TestCase):
         git(seed, "add", "-A")
         git(seed, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "two")
         sha = git(seed, "rev-parse", "HEAD").strip()
-        git(tmp, "clone", "-q", "--bare", str(seed), str(tmp / "mirror.git"))
+        git_fixture_env.clone_repo(seed, tmp / "mirror.git", "--bare", cwd=tmp)
         run = step["run"].replace("/var/lib/cmux-git/cmux.git/objects", str(tmp / "mirror.git/objects")).replace(
             "https://github.com/$GITHUB_REPOSITORY", "file://" + str(seed))
         ws = tmp / "ws"

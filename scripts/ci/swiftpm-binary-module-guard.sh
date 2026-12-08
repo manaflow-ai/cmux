@@ -202,7 +202,7 @@ swiftpm_resolve_package() {
   github_git_auth_env
   github_egress_probe
   swiftpm_seed_binary_artifacts "$pkgdir" "$@"
-  read -r -a delays <<< "${CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS-5 20}"
+  read -r -a delays < <(printf '%s\n' "${CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS-5 20}")
   tries=$((${#delays[@]} + 1))
   log="$(mktemp)"
   while :; do
@@ -311,7 +311,7 @@ xcode_binary_module_guard() {
     # A fetch that failed on the network or that GitHub refused (403/429) is
     # tried again after each delay of CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS, as
     # swiftpm_resolve_package does.
-    read -r -a delays <<< "${CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS-5 20}"
+    read -r -a delays < <(printf '%s\n' "${CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS-5 20}")
     tries=$((${#delays[@]} + 1))
     while :; do
       resolved=0

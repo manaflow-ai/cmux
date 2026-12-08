@@ -191,9 +191,9 @@ impl TrackBridge {
                 acked_frame: self.acked,
                 decode_us: 0,
                 need_recovery: need_recovery && first,
+                acked_ltr_tokens: Vec::new(),
                 arrivals: self.arrivals.drain(..take).collect(),
                 nacks: Vec::new(),
-                acked_ltr_tokens: Vec::new(),
             };
             let mut datagram = Vec::with_capacity(HEADER_LEN + 1024);
             DatagramHeader {

@@ -10,6 +10,7 @@
 #
 # Usage: bash scripts/static-analysis/cargo-deny.sh [WORKSPACE_DIR...]
 # Env: SA_TOOLS_DIR, FAST_CHECKS_OUT as in the other static-analysis scripts; SA_CARGO_DENY_CONFIG.
+# bash32-parse: skip (static-analysis-daily.yml runs it on Linux, never on a person's Mac (run-all.sh); mapfile)
 set -uo pipefail
 
 VERSION="0.21.0"

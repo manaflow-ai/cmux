@@ -22,7 +22,7 @@ import UIKit
 /// `ConversationStore`: the shared package has no ephemeral row.
 struct ChiefLiveBubble: View {
     let session: ChiefSession
-    /// Interactive portions of the overlay, in the container's coordinates.
+    /// Where the status line and details are, for the screen's hit test.
     var hitArea: ChiefLiveHitArea?
     @State private var expanded = false
 
@@ -30,7 +30,7 @@ struct ChiefLiveBubble: View {
         VStack(alignment: .leading, spacing: 6) {
             if let live = session.shownLive {
                 if let text = Self.replyText(live) {
-                    ChiefLiveReplyText(text: text, hitArea: hitArea)
+                    ChiefLiveReplyText(text: text)
                         .transition(.opacity)
                         .accessibilityIdentifier("chief.live.reply")
                 }
@@ -43,15 +43,13 @@ struct ChiefLiveBubble: View {
                             .transition(.opacity)
                     }
                 }
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ChiefLiveHitArea.space)) } action: { hitArea?.status = $0 }
-                .onDisappear { hitArea?.status = .null }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { hitArea?.rect = $0 }
+                .onDisappear { hitArea?.rect = .null }
             }
         }
         .frame(maxWidth: 328, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity)
-        .coordinateSpace(name: ChiefLiveHitArea.space)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .animation(.easeOut(duration: 0.2).unlessReduceMotion, value: session.shownLive?.step)
         .animation(.easeOut(duration: 0.2).unlessReduceMotion, value: expanded)
@@ -86,18 +84,17 @@ struct ChiefLiveBubble: View {
 /// newest words, even when the source string already contains only the tail.
 struct ChiefLiveReplyText: View {
     let text: String
-    var hitArea: ChiefLiveHitArea?
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var heldText: String?
-
     var body: some View {
-        let shown = heldText ?? text
         ChiefLiveReplyViewport {
-            InPlaceSelectionLabel(styled(shown), onSelectionChange: { selecting in
-                heldText = selecting ? shown : nil
-            })
-            // Measure eight lines with the same renderer and Dynamic Type size as the reply.
-            InPlaceSelectionLabel("Ag\nAg\nAg\nAg\nAg\nAg\nAg\nAg")
+            Text(ChiefMarkdownBold.attributed(text))
+                .font(.body)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            // Measure SwiftUI's actual eight-line height in this environment.
+            // Scaling UIKit's lineHeight can cut through the first visible row.
+            Text("Ag\nAg\nAg\nAg\nAg\nAg\nAg\nAg")
+                .font(.body)
+                .fixedSize(horizontal: false, vertical: true)
                 .hidden()
                 .accessibilityHidden(true)
         }
@@ -105,22 +102,7 @@ struct ChiefLiveReplyText: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .background(Color(uiColor: .systemGray5), in: .rect(cornerRadius: 18, style: .continuous))
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ChiefLiveHitArea.space)) } action: { hitArea?.reply = $0 }
-        .onDisappear { hitArea?.reply = .null }
         .frame(maxWidth: 300, alignment: .leading)
-    }
-
-    private func styled(_ text: String) -> NSAttributedString {
-        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
-        let rendered = ChiefMarkdownBold.attributed(text)
-        let bold = font.fontDescriptor.withSymbolicTraits(.traitBold).map { UIFont(descriptor: $0, size: font.pointSize) } ?? font
-        let value = NSMutableAttributedString()
-        for run in rendered.runs {
-            let runFont = run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true ? bold : font
-            value.append(NSAttributedString(string: String(rendered[run.range].characters), attributes: [.font: runFont, .foregroundColor: UIColor.label]))
-        }
-        return value
     }
 }
 
@@ -220,7 +202,6 @@ struct ChiefLiveDetails: View {
 /// One detail: a thought's text, or a tool or note step.
 struct ChiefLiveDetailRow: View {
     let detail: ChiefLive.Detail
-    @State private var heldText: String?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -232,23 +213,19 @@ struct ChiefLiveDetailRow: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 if !detail.text.isEmpty {
-                    let shown = heldText ?? detail.text
-                    InPlaceSelectionLabel(shown, textStyle: .caption1, color: .secondaryLabel, onSelectionChange: { selecting in
-                        heldText = selecting ? shown : nil
-                    }) {
-                        [
-                            UIAction(title: String(localized: "mobile.chief.live.copyDetail", defaultValue: "Copy Detail", bundle: .module), image: UIImage(systemName: "doc.on.doc")) { _ in
-                                UIPasteboard.general.string = shown
-                            },
-                            SelectionMenu.action("Select Text", "selection.pin.in.out") {
-                                SelectableTextView(shown).present()
-                            },
-                        ]
-                    }
+                    // A long press opens Copy / Select Text (CMUX-33): `.textSelection` took the
+                    // press and selected the whole detail, with no range.
+                    Text(detail.text)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .contextMenu {
+                            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = detail.text }
+                            Button("Select Text", systemImage: "selection.pin.in.out") { SelectableTextView(detail.text).present() }
+                        }
                 }
             }
             if detail.isRunning {
-                CmuxSpinner().controlSize(.mini)
+                CmuxSpinner(role: .thinking).controlSize(.mini)
             }
         }
     }
@@ -306,56 +283,26 @@ struct ChiefShimmerText: View {
     }
 }
 
-/// The three-dot typing indicator of the status line: a wave through the dots (each one's
-/// opacity follows `sin(4t)`, a beat later than the one before), from a repeating keyframe
-/// clock that starts over whenever the line appears. Still with Reduce Motion.
+/// The status line's typing indicator: the app's thinking spinner (`CmuxSpinnerRole.thinking`, the
+/// three dots unless its DEV switch picks another), in its grey capsule. The spinner runs on the
+/// render server, so the line costs no per-frame work; Reduce Motion fades it instead.
 struct ChiefTypingDots: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// One period of `sin(4t)`.
-    static let period = Double.pi / 2
-
     var body: some View {
-        Group {
-            if reduceMotion {
-                ChiefTypingDotsRow(t: nil)
-            } else {
-                ChiefTypingDotsRow(t: 0).keyframeAnimator(initialValue: 0.0, repeating: true) { _, t in
-                    ChiefTypingDotsRow(t: t)
-                } keyframes: { _ in
-                    LinearKeyframe(Self.period, duration: Self.period)
-                }
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 22)
-        .background(Color(uiColor: .systemGray5), in: .capsule)
-        .accessibilityHidden(true)
-        .accessibilityIdentifier("chief.live.typing")
+        CmuxSpinner(size: 28, role: .thinking)
+            .frame(width: 28, height: 22)
+            .padding(.horizontal, 4)
+            .frame(height: 22)
+            .background(Color(uiColor: .systemGray5), in: .capsule)
+            .accessibilityHidden(true)
+            .accessibilityIdentifier("chief.live.typing")
     }
 }
 
-/// The three dots at clock `t` (nil: still, Reduce Motion).
-struct ChiefTypingDotsRow: View {
-    let t: Double?
-
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(0..<3) { index in
-                Circle()
-                    .fill(Color.secondary)
-                    .frame(width: 6, height: 6)
-                    .opacity(t.map { 0.35 + 0.65 * max(0, sin($0 * 4 - Double(index) * 0.8)) } ?? 0.7)
-            }
-        }
-    }
-}
-
-/// The two interactive regions, relative to the full-width hosting view.
+/// The window frame of the live status line and its details (the only
+/// part of the overlay that takes touches).
 @MainActor
 final class ChiefLiveHitArea {
-    static let space = "chief.live.overlay"
-    var reply: CGRect = .null
-    var status: CGRect = .null
+    var rect: CGRect = .null
 }
 
 /// Holds the live overlay: touches inside ``ChiefLiveHitArea`` reach it,
@@ -373,8 +320,8 @@ final class ChiefLivePassthroughView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        hitArea.reply.insetBy(dx: -4, dy: -6).contains(point)
-            || hitArea.status.insetBy(dx: -4, dy: -6).contains(point)
+        guard !hitArea.rect.isNull else { return false }
+        return hitArea.rect.insetBy(dx: -4, dy: -6).contains(convert(point, to: nil))
     }
 }
 #endif

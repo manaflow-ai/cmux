@@ -64,7 +64,7 @@ run() {
 }
 
 out=$(run)
-grep -q 'using attested same-tree acpmux companion' <<<"$out" || { printf '%s\n' "$out" >&2; exit 1; }
+grep -q 'using attested same-tree acpmux companion' < <(printf '%s\n' "$out") || { printf '%s\n' "$out" >&2; exit 1; }
 grep -q '^tree/' "$TMP/requests" || true
 grep -q 'cmux-tui-aarch64-apple-darwin.sha256' "$TMP/requests" || { cat "$TMP/requests" >&2; exit 1; }
 grep -q 'cmux-tui-acpmux-aarch64-apple-darwin' "$TMP/requests" || { cat "$TMP/requests" >&2; exit 1; }
@@ -76,12 +76,12 @@ done
 rm -rf "$TMP/src/cmux-tui/target" "$TMP/requests"
 printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s"}}\n' "$sha" "$daemon_sha" > "$TMP/cdn/$sha/manifest.json"
 status=0; out=$(run) || status=$?
-[[ "$status" != 0 ]] && grep -q 'no verified acpmux companion' <<<"$out" || { printf 'missing acpmux was accepted (exit %s):\n%s\n' "$status" "$out" >&2; exit 1; }
+[[ "$status" != 0 ]] && grep -q 'no verified acpmux companion' < <(printf '%s\n' "$out") || { printf 'missing acpmux was accepted (exit %s):\n%s\n' "$status" "$out" >&2; exit 1; }
 
 # A companion whose bytes disagree with its attested manifest is also rejected.
 rm -rf "$TMP/src/cmux-tui/target" "$TMP/requests"
 printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s","cmux-tui-acpmux-aarch64-apple-darwin":"%064d"}}\n' "$sha" "$daemon_sha" 0 > "$TMP/cdn/$sha/manifest.json"
 status=0; out=$(run) || status=$?
-[[ "$status" != 0 ]] && grep -q 'does not match its manifest' <<<"$out" || { printf 'invalid acpmux was accepted (exit %s):\n%s\n' "$status" "$out" >&2; exit 1; }
+[[ "$status" != 0 ]] && grep -q 'does not match its manifest' < <(printf '%s\n' "$out") || { printf 'invalid acpmux was accepted (exit %s):\n%s\n' "$status" "$out" >&2; exit 1; }
 
 echo "pin-cmux-tui-acpmux-only.test.sh: ok"

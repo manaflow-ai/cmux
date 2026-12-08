@@ -1,41 +1,84 @@
 import AppKit
 import CmuxNextDesign
 
-/// "Sized for <device> · 118×38" with Take over, in the bottom-trailing corner of a terminal whose grid another view
-/// sets and does not fit this one (plans/cmux-next/sync-ux/DESIGN.md 2.6). The grid stays where the
-/// owner put it (padded or cropped by the host); the chip says why, and Take over gives this view
-/// the grid: a new claim, after setting the terminal to last active when its policy picks by size
-/// or rank. Hidden while this view sets the grid or the grid fits it. Styled like
-/// ``TerminalStatusBanner``; only the button takes clicks.
+/// The dimensions chip: the device glyph and "54×44" in the top-trailing corner of a terminal whose
+/// grid another view's claim sets and does not fit this one (an iPhone showing a full-screen app,
+/// another device, another window; plans/cmux-next/sync-ux/DESIGN.md 2.6). Aziz, 2026-12-04: "When
+/// the iPhone is connected and causing the rendering on the Mac to be resized, we should show a chip
+/// overlaying in the top right labelling the dimensions currently shown (clicking it should also
+/// provide the same configuration abilities as clicking Tab > Connected Devices on iOS as well)."
+///
+/// The whole chip is one button: a click opens Connected Devices (the grid and why, every device
+/// showing the terminal, Terminal Size When Shared, Take over), the same popover as the tab's
+/// Connected Devices…. Its tooltip and accessibility label say the long form, "Sized for Maya's
+/// iPhone · 54×44". Hidden while this view sets the grid or the grid fits it.
+///
+/// It is a Liquid Glass pill (Aziz, 2026-12-05: "this needs to be rounded and look better liquid glassy
+/// pill", "should match cmux classic exactly"). Classic's own size chip (`TerminalSizeBoundsChipView`,
+/// Sources/TerminalSizeBoundsOverlayView.swift:317 on main) is a flat box with 4 pt corners, so the pill
+/// takes classic's glyph-and-label capsule over a terminal pane (`CopyConfirmationCapsule`,
+/// Sources/TerminalCopyConfirmationView.swift:143): 10 pt side padding, 5 pt above and below, 5 pt
+/// between glyph and digits, a 10 pt glyph, 11 pt digits; and classic's glass pill over a terminal
+/// (`FileDropHintBadgeView`, Sources/FileDropHintBadgeView.swift:15): an `NSGlassEffectView` capsule.
+/// The glass is the shared chip glass (``GlassLevel/chip``: the theme's tint, as tooltips and shortcut
+/// hint chips), so it takes the terminal's theme; frosted before macOS 26, the opaque popup surface
+/// under Reduce Transparency. Hover and press fill the pill inside the glass.
 final class TerminalSizedForChip: NSView {
+    private let glyph = ThemedImageView()
     private let label = ThemedLabel(labelWithString: "")
-    private let button: TerminalSizedForChipButton
     private let stack = NSStackView()
-    /// Called with ``TerminalSizedFor/takeOverSetsLatest`` of the shown notice.
-    var onTakeOver: (@MainActor (Bool) -> Void)?
+    /// The pill's glass, made when the chip first shows (a hidden glass view still lays out its host on
+    /// every frame of a pane motion, `PaneZoomIndicatorView`).
+    private(set) var surface: OverlaySurfaceView?
+    /// The hover and press fill: over the glass, under the glyph and the digits.
+    private let hoverFill = NSView()
+    private lazy var hover = ChromeHover(hoverFill, cornerRadius: Self.height / 2, behindContent: true)
+    /// The chip was clicked (or pressed with VoiceOver): open Connected Devices over it.
+    var onOpen: (@MainActor () -> Void)?
     private(set) var shown: TerminalSizedFor?
 
+    /// Space before the glyph and after the digits (classic's capsule: `.padding(.horizontal, 10)`).
+    static let horizontalPadding: CGFloat = 10
+    /// Space above and below the digits (classic's capsule: `.padding(.vertical, 5)`).
+    static let verticalPadding: CGFloat = 5
+    /// Space between the glyph and the digits (classic's capsule: `HStack(spacing: 5)`).
+    static let spacing: CGFloat = 5
+
+    /// The pill's height: the digits' line and the padding above and below (24 pt at the default text size).
+    static var height: CGFloat { (TypeScale.captionLineHeight + verticalPadding * 2).rounded(.up) }
+
+    /// The digits: 11 pt with even digits (classic's capsule's 11 pt label; classic's size chip's
+    /// monospaced digits), in the scale's emphasis weight (classic's medium is off the type scale).
+    static var digitsFont: NSFont { Typography.system(.monospacedDigit, size: TypeScale.caption, weight: TypeScale.emphasis) }
+
+    /// The glyph: 10 pt semibold at the default text size, one point under the digits (classic's capsule's
+    /// `.font(.system(size: 10, weight: .semibold))`). Like the digits and the height, it is read from
+    /// Interface Size when the chip is made (as the flat chip's sizes were).
+    static var glyphConfiguration: NSImage.SymbolConfiguration {
+        NSImage.SymbolConfiguration(pointSize: TypeScale.caption * 10 / 11, weight: TypeScale.emphasis)
+    }
+
     init() {
-        let title = ModuleResourceBundle.terminal.text("terminal.sizedFor.takeOver", defaultValue: "Take over")
-        button = TerminalSizedForChipButton(title: title)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = Metrics.lineWidth(1)
-        label.font = .systemFont(ofSize: TypeScale.detail, weight: TypeScale.emphasis)
-        label.ink = .secondary
-        label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        button.setAccessibilityLabel(title)
-        button.target = self
-        button.action = #selector(takeOver)
-        stack.setViews([label, button], in: .leading)
+        layer?.masksToBounds = false
+        hoverFill.wantsLayer = true
+        hoverFill.layer?.cornerCurve = .continuous
+        hoverFill.translatesAutoresizingMaskIntoConstraints = true
+        addSubview(hoverFill)
+        label.font = Self.digitsFont
+        label.ink = .primary
+        label.lineBreakMode = .byClipping
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        glyph.symbolConfiguration = Self.glyphConfiguration
+        glyph.ink = .secondary
+        glyph.setContentHuggingPriority(.required, for: .horizontal)
+        glyph.imageScaling = .scaleProportionallyDown
+        stack.setViews([glyph, label], in: .leading)
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = 8
-        // Take over sits the same gap from the chip's top, bottom and trailing edges.
-        let gap = Self.buttonGap
-        stack.edgeInsets = NSEdgeInsets(top: gap, left: 10, bottom: gap, right: gap)
+        stack.spacing = Self.spacing
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: Self.horizontalPadding, bottom: 0, right: Self.horizontalPadding)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -43,11 +86,15 @@ final class TerminalSizedForChip: NSView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightAnchor.constraint(equalToConstant: TerminalSizedForChipButton.height + gap * 2),
+            heightAnchor.constraint(equalToConstant: Self.height),
         ])
         isHidden = true
         setAccessibilityElement(true)
-        setAccessibilityRole(.group)
+        setAccessibilityRole(.button)
+        setAccessibilityHelp(ModuleResourceBundle.terminal.text("terminal.sizedFor.help", defaultValue: "Shows Connected Devices"))
+        // The glyph lights to the digits' ink while the pointer is on the chip, as classic's glass
+        // controls do (`foregroundStyle(isHovered ? .primary : .secondary)`).
+        hover.followPointer(onChange: { [weak self] in self?.applyHoverInk() })
     }
 
     @available(*, unavailable)
@@ -57,79 +104,100 @@ final class TerminalSizedForChip: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        applyThemeColors()
+        hover.refresh(animated: false)
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        applyThemeColors()
+        hover.refresh(animated: false)
     }
 
-    private func applyThemeColors() {
-        // The button draws its title and bezel for its own appearance, not the theme's colors: on a
-        // dark terminal theme in a light app it drew a dark title on the dark chip. It takes the
-        // theme's light or dark appearance, as the chip's fill and label do.
-        let dark = themeTokens.isDark
-        if Self.isDark(button.appearance) != dark { button.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
-        performWithTheme {
-            layer?.backgroundColor = Palette.elevatedBackground.cgColor
-            layer?.borderColor = Palette.separator.cgColor
-            button.applyColors(fill: Palette.selectionFill, title: Palette.textPrimary,
-                               font: .systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis))
-        }
+    private func applyHoverInk() {
+        let lit = hover.state.hovering || hover.state.pressed
+        let ink: ThemeInk = lit ? .primary : .secondary
+        if glyph.ink != ink { glyph.ink = ink }
+    }
+
+    /// The pill's glass, made on the first show and kept, under the hover fill and the content.
+    private func makeSurface() -> OverlaySurfaceView {
+        if let surface { return surface }
+        let glass = Glass.makeOverlayPanel(cornerRadius: Self.height / 2, interactive: false)
+        // Small glass on one line, as tooltips and shortcut hint chips: the theme's tint at 1.5 times its alpha.
+        glass.tintLevel = .chip
+        glass.translatesAutoresizingMaskIntoConstraints = true
+        glass.frame = bounds
+        addSubview(glass, positioned: .below, relativeTo: hoverFill)
+        surface = glass
+        return glass
     }
 
     override func layout() {
         super.layout()
-        let radii = Self.cornerRadii(paneCornerRadius: Self.paneCornerRadius, chipInset: Metrics.panelInset,
-                                     chipHeight: bounds.height, buttonGap: Self.buttonGap)
-        if layer?.cornerRadius != radii.chip { layer?.cornerRadius = radii.chip }
-        if button.cornerRadius != radii.button { button.cornerRadius = radii.button }
+        let radius = Self.cornerRadius(for: bounds.size)
+        if let surface {
+            if surface.frame != bounds { surface.frame = bounds }
+            if surface.cornerRadius != radius { surface.cornerRadius = radius }
+        }
+        if hoverFill.frame != bounds { hoverFill.frame = bounds }
+        if hover.cornerRadius != radius { hover.cornerRadius = radius }
     }
 
-    // MARK: Concentric corners
+    // MARK: Shape
 
-    /// The gap between Take over and the chip's top, bottom and trailing edges.
-    static let buttonGap: CGFloat = 3
-
-    /// The corner of the pane the chip sits in, by the window-concentric rule (a1050): a floating
-    /// pane's card, else the main pane's corner, concentric with the window across its gutter.
-    static var paneCornerRadius: CGFloat {
-        Metrics.floatingPanes ? Metrics.floatingPaneCornerRadius
-            : Metrics.mainPaneCornerRadius(windowCornerRadius: Metrics.standardWindowCornerRadius)
+    /// The pill's corner: half its height, a capsule (classic's `Capsule()`; `cornerRadius = height / 2`
+    /// in its glass badge). Concentric nesting does not apply to a capsule.
+    static func cornerRadius(for size: CGSize) -> CGFloat {
+        max(0, min(size.width, size.height) / 2)
     }
 
-    /// The chip's and Take over's radii, each nested in the corner around it: the chip
-    /// `chipInset` inside a pane corner of `paneCornerRadius` (at most half its height), Take over
-    /// `buttonGap` inside the chip. A 10 pt main pane with a 6 pt inset and a 3 pt gap: 4 and 1.
-    static func cornerRadii(paneCornerRadius: CGFloat, chipInset: CGFloat, chipHeight: CGFloat,
-                            buttonGap: CGFloat) -> (chip: CGFloat, button: CGFloat) {
-        // Each nested radius is the one around it less the gap between them (ConcentricCorners' rule).
-        let chip = max(0, min(paneCornerRadius - chipInset, chipHeight / 2))
-        return (chip, max(0, chip - buttonGap))
-    }
+    // MARK: Clicks
 
-    private static func isDark(_ appearance: NSAppearance?) -> Bool? {
-        appearance.map { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
-    }
-
-    /// Only Take over is a target; the rest of the chip lets clicks reach the terminal.
+    /// The whole chip takes the click.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
-        return hit === button && !button.isHidden ? hit : nil
+        guard !isHidden, frame.contains(point) else { return nil }
+        return self
     }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        hover.state.pressed = true
+        applyHoverInk()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        hover.state.pressed = false
+        applyHoverInk()
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { open() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        open()
+        return true
+    }
+
+    private func open() {
+        guard shown != nil else { return }
+        onOpen?()
+    }
+
+    // MARK: Showing
 
     /// Shows `sizedFor` (nil hides it). It fades in on `fadeIn` when it appears; a later change
-    /// of owner or grid only changes the text.
+    /// of owner or grid only changes the glyph and the numbers.
     func show(_ sizedFor: TerminalSizedFor?) {
         shown = sizedFor
         guard let sizedFor else {
             isHidden = true
             return
         }
-        let text = Self.text(for: sizedFor)
-        label.stringValue = text
-        setAccessibilityLabel(text)
+        let long = Self.text(for: sizedFor)
+        _ = makeSurface()
+        label.stringValue = Self.dimensions(sizedFor)
+        glyph.image = NSImage(systemSymbolName: sizedFor.symbol, accessibilityDescription: nil)
+            ?? NSImage(systemSymbolName: TerminalSizedFor.genericSymbol, accessibilityDescription: nil)
+        toolTip = long
+        setAccessibilityLabel(long)
         if isHidden, let layer {
             let seconds = Motion.overlays.duration(.fadeIn)
             if seconds > 0 {
@@ -145,12 +213,13 @@ final class TerminalSizedForChip: NSView {
         isHidden = false
     }
 
-    @objc private func takeOver() {
-        guard let shown else { return }
-        onTakeOver?(shown.takeOverSetsLatest)
+    /// What the chip reads: the grid this pane shows, `54×44`.
+    static func dimensions(_ sizedFor: TerminalSizedFor) -> String {
+        "\(sizedFor.grid.columns)×\(sizedFor.grid.rows)"
     }
 
-    /// "Sized for Maya's iPhone · 54×44", "Sized for another window · 150×42".
+    /// The chip's tooltip and accessibility label: "Sized for Maya's iPhone · 54×44", "Sized for
+    /// another window · 150×42", "Fixed size · 80×24".
     static func text(for sizedFor: TerminalSizedFor, strings: ModuleResourceBundle = .terminal) -> String {
         let cols = sizedFor.grid.columns
         let rows = sizedFor.grid.rows

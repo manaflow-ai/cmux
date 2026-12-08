@@ -24,6 +24,9 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="$work/home" \
   mkdir -p "$code/scripts/cmux-next" "$code/scripts/ci"
   git cat-file blob "$base:scripts/cmux-next/check-app-ffi-pin.sh" >"$code/scripts/cmux-next/check-app-ffi-pin.sh"
   git cat-file blob "$base:scripts/ci/app_ffi_pin.py" >"$code/scripts/ci/app_ffi_pin.py"
+  if git cat-file -e "$base:scripts/cmux-next/check_app_ffi_ops.py" 2>/dev/null; then
+    git cat-file blob "$base:scripts/cmux-next/check_app_ffi_ops.py" >"$code/scripts/cmux-next/check_app_ffi_ops.py"
+  fi
   if ! grep -q -e "--tree)" "$code/scripts/cmux-next/check-app-ffi-pin.sh"; then
     # Why: 2026-11-24-checks-50.md
     echo "note: the base check has no --tree; the checkout copy runs"

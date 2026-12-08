@@ -4,15 +4,15 @@
 }
 
 .acpmux-cloud-options-menu {
-  min-width: 248px;
+  min-width: min(248px, calc(100vw - 24px));
 }
 
 .acpmux-cloud-options-submenu {
-  min-width: 232px;
+  min-width: min(200px, calc(100vw - 24px));
 }
 
 .acpmux-cloud-options-submenu-panel {
-  min-width: 280px;
+  min-width: min(280px, calc(100vw - 24px));
 }
 
 .acpmux-cloud-options-sub {
@@ -25,6 +25,12 @@
   align-items: center;
   justify-content: center;
   color: var(--agent-muted);
+}
+
+/* On the trigger the sliders and the lock are its button's ink, as its label is, at rest and under the
+   pointer: the muted rule above is the menu rows' (https://github.com/manaflow-ai/cmux/issues/72448). */
+.acpmux-cloud-options-trigger :is(.acpmux-cloud-options-icon, .acpmux-cloud-options-lock) {
+  color: inherit;
 }
 
 .acpmux-cloud-options-row-label {

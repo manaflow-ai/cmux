@@ -90,7 +90,7 @@ struct SubagentStateGlyph: View {
     var body: some View {
         Group {
             switch state {
-            case .running: CmuxSpinner().controlSize(.small)
+            case .running: CmuxSpinner(role: .thinking).controlSize(.small)
             case .completed: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cmuxMobileSuccess)
             case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.cmuxMobileDanger)
             case .cancelled: Image(systemName: "stop.circle").foregroundStyle(.secondary)
@@ -127,7 +127,7 @@ struct SubagentGroupCard: View {
             }
             .padding(.horizontal, 16)
             .frame(height: 44)
-            Divider().overlay(Color.cmuxMobileContentLine(.card)).padding(.leading, 16)
+            Divider().padding(.leading, 16)
             ForEach(agents) { agent in
                 Button { open(agent.id) } label: {
                     HStack(spacing: 10) {
@@ -151,9 +151,7 @@ struct SubagentGroupCard: View {
                 .accessibilityHint("Opens its transcript")
             }
         }
-        // A content card in the page (the design system's card level): the theme's ink over the
-        // Mac's picture, never an opaque slab.
-        .cmuxMobileContentSurface(.card, in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
         .animation(.cmuxMobileSnap.unlessReduceMotion, value: agents.map(\.state))
     }
 }
@@ -168,27 +166,8 @@ struct SubagentsScreen: View {
     var body: some View {
         List {
             ForEach(order.ordered(store.subagents), id: \.agent.id) { entry in
-                Button { selected = entry.agent.id } label: {
-                    HStack(spacing: 12) {
-                        SubagentStateGlyph(state: entry.agent.state)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.agent.name).font(.body).lineLimit(1)
-                            Text(subtitle(entry.agent)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer(minLength: 4)
-                        Text(Duration.seconds(entry.agent.duration).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)))
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                        // Drill-down affordance, as on every pushed row.
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.leading, CGFloat(entry.depth) * 24)
-                    .frame(minHeight: 52)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.cmuxPressFill)
+                SubagentListRow(agent: entry.agent, depth: entry.depth) { selected = $0 }
+                    .equatable()
             }
         }
         .listStyle(.plain)
@@ -205,6 +184,40 @@ struct SubagentsScreen: View {
         .navigationDestination(item: $selected) { id in
             SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
         }
+    }
+}
+
+/// A Subagents row. Equatable on what it draws, so a change to one subagent redraws its row only
+/// (the list follows a live chat's subagents several times a second).
+struct SubagentListRow: View, Equatable {
+    let agent: AgentSubagent
+    let depth: Int
+    let select: (String) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.agent == rhs.agent && lhs.depth == rhs.depth }
+
+    var body: some View {
+        Button { select(agent.id) } label: {
+            HStack(spacing: 12) {
+                SubagentStateGlyph(state: agent.state)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(agent.name).font(.body).lineLimit(1)
+                    Text(subtitle(agent)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Text(Duration.seconds(agent.duration).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                // Drill-down affordance, as on every pushed row.
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.leading, CGFloat(depth) * 24)
+            .frame(minHeight: 52)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.cmuxPressFill)
     }
 
     private func subtitle(_ agent: AgentSubagent) -> String {
@@ -226,6 +239,8 @@ struct SubagentTranscriptScreen: View {
     let probe: FollowProbe?
     @State private var nested: String?
     @State private var filePreview: FilePreviewRequest?
+    /// The "↓ N new" pill: counted and jumped by the transcript host, drawn here.
+    @State private var newRows = SubagentNewRows()
 
     init(store: AgentChatStore, surface: AgentChatSurface, subagentID: String, probe: FollowProbe? = nil) {
         self.store = store
@@ -234,6 +249,7 @@ struct SubagentTranscriptScreen: View {
         self.probe = probe
     }
 
+    /// A file link in a subagent's answer opens its preview, as in the chat (#69265).
     private var openFile: OpenFileAction {
         let source = store.source.artifactSource
         return OpenFileAction { path, line in
@@ -243,8 +259,11 @@ struct SubagentTranscriptScreen: View {
 
     var body: some View {
         if let agent = store.subagent(subagentID) {
-            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe, openFile: openFile) { nested = $0 }
+            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe, openFile: openFile, newRows: newRows) { nested = $0 }
                 .ignoresSafeArea(.container, edges: .bottom)
+                // Over the transcript's bottom, above the home indicator (the overlay keeps the
+                // safe area the transcript reaches under).
+                .overlay(alignment: .bottom) { SubagentNewRowsPill(model: newRows) }
                 .overlay(alignment: .topLeading) {
                     if let probe {
                         Text(probe.summary)
@@ -252,8 +271,7 @@ struct SubagentTranscriptScreen: View {
                             .accessibilityIdentifier("chat.subagent.followprobe")
                     }
                 }
-                .background { CmuxMobileChatBackdrop() }
-                .cmuxMobileChatLookStyle(CmuxMobileChatLook.current)
+                .background(Color.cmuxMobileBackground)
                 .chatDemoReceiver(store: store, surface: surface)
                 .filePreview($filePreview)
                 .navigationTitle(agent.name)
@@ -351,12 +369,6 @@ enum ParityLoad<Value> {
     case loaded(Value)
     case unavailable(String)
     case failed(String)
-
-    /// A transient failure (retried on its own); `unavailable` is deterministic and is not.
-    var isFailed: Bool {
-        if case .failed = self { return true }
-        return false
-    }
 }
 
 /// Repository checkpoints around the session's turns (web acpmux/checkpoints):
@@ -371,13 +383,12 @@ struct CheckpointsScreen: View {
     @State private var restoring: String?
     @State private var toast: CmuxMobileToast?
     @State private var restoredTrigger = 0
-    @State private var autoRetry = AutoRetry()
 
     var body: some View {
         Group {
             switch load {
             case .loading:
-                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
                     Label("Checkpoints unavailable", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90")
@@ -385,17 +396,12 @@ struct CheckpointsScreen: View {
                     Text(message)
                 }
             case .failed(let message):
-                // Retried on its own (AutoRetry): the spinner stays, then one quiet line.
-                if autoRetry.isQuietLineShown {
-                    ContentUnavailableView {
-                        Label("Couldn't load checkpoints", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        AutoRetryQuietLine(autoRetry)
-                    }
-                } else {
-                    CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView {
+                    Label("Couldn't load checkpoints", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    RetryButton("Try Again") { await reload() }
                 }
             case .loaded(let checkpoints):
                 List {
@@ -424,9 +430,8 @@ struct CheckpointsScreen: View {
         .chatDemoReceiver(store: store, surface: surface)
         .navigationTitle("Checkpoints")
         .navigationBarTitleDisplayMode(.inline)
-        .autoRetry(autoRetry, failing: load.isFailed) { await reload() }
         .cmuxMobileToast($toast)
-        .cmuxMobileSensoryFeedback(.success, trigger: restoredTrigger)
+        .sensoryFeedback(.success, trigger: restoredTrigger)
         .confirmationDialog("Restore this checkpoint?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                             titleVisibility: .visible, presenting: confirming) { checkpoint in
             Button("Restore Files", role: .destructive) { restore(checkpoint) }
@@ -498,7 +503,7 @@ struct CheckpointsScreen: View {
                 restoredTrigger += 1
                 await reload()
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: UserFacingError.message(error, fallback: "Couldn't restore the checkpoint."))
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: UserFacingError.message(error, fallback: "Couldn't restore the checkpoint. Try again."))
             }
             restoring = nil
         }
@@ -516,13 +521,12 @@ struct HandoffScreen: View {
     let surface: AgentChatSurface
     @State private var load: ParityLoad<[AgentHandoffTarget]> = .loading
     @State private var selected: AgentHandoffTarget?
-    @State private var autoRetry = AutoRetry()
 
     var body: some View {
         Group {
             switch load {
             case .loading:
-                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
                     Label("Can't continue elsewhere", systemImage: "arrow.triangle.branch")
@@ -530,17 +534,12 @@ struct HandoffScreen: View {
                     Text(message)
                 }
             case .failed(let message):
-                // Retried on its own (AutoRetry): the spinner stays, then one quiet line.
-                if autoRetry.isQuietLineShown {
-                    ContentUnavailableView {
-                        Label("Couldn't load agents", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        AutoRetryQuietLine(autoRetry)
-                    }
-                } else {
-                    CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView {
+                    Label("Couldn't load agents", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    RetryButton("Try Again") { await reload() }
                 }
             case .loaded(let targets):
                 List {
@@ -576,7 +575,6 @@ struct HandoffScreen: View {
             }
         }
         .chatDemoReceiver(store: store, surface: surface)
-        .autoRetry(autoRetry, failing: load.isFailed) { await reload() }
         .navigationTitle("Continue in…")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selected) { target in
@@ -627,7 +625,7 @@ struct HandoffReviewScreen: View {
             switch load {
             case .loading:
                 VStack(spacing: 12) {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .page)
                     Text("Preparing the summary…").font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -657,7 +655,7 @@ struct HandoffReviewScreen: View {
         .chatDemoReceiver(store: store, surface: surface)
         .navigationTitle("Review continuation")
         .navigationBarTitleDisplayMode(.inline)
-        .cmuxMobileSensoryFeedback(.success, trigger: receipt)
+        .sensoryFeedback(.success, trigger: receipt)
         .task { await prepare() }
         .onChange(of: surface.demoHandoffFill) { _, value in
             guard let value else { return }
@@ -737,7 +735,7 @@ struct HandoffReviewScreen: View {
                 start(draft)
             } label: {
                 HStack(spacing: 8) {
-                    if starting { CmuxSpinner(tint: Color.cmuxMobileOnAccent) }
+                    if starting { CmuxSpinner(tint: Color.cmuxMobileOnAccent, role: .button) }
                     Text(starting ? "Starting…" : "Continue in \(target.name)")
                 }
                 .frame(maxWidth: .infinity)
@@ -780,7 +778,7 @@ struct HandoffReviewScreen: View {
             do {
                 receipt = try await store.source.startHandoff(reviewed)
             } catch {
-                self.error = UserFacingError.message(error, fallback: "Couldn't start the handoff.")
+                self.error = UserFacingError.message(error, fallback: "Couldn't start the handoff. Try again.")
             }
             starting = false
         }
@@ -795,7 +793,9 @@ struct SessionArtifactsSheet: View {
     let surface: AgentChatSurface
 
     var body: some View {
-        let collected = store.artifacts
+        // MEM-CAP: the browser lists at most `TerminalArtifact.heldLimit`; the composer's `@` picker searches the whole chat.
+        let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd,
+                                                 limit: TerminalArtifact.heldLimit)
         ArtifactsBrowser(
             title: "Files and Artifacts",
             artifacts: collected.artifacts,

@@ -172,3 +172,93 @@ test("typing while the field waits over the live prompt hides the live placehold
   expect(shown()).toBe("visible");
   expect(typed).toEqual(["hello"]);
 });
+
+test("handOverSkeleton defers handover while IME composition is active until compositionend", async () => {
+  const { win, doc, copy, typed } = page(PROMPT(EDITABLE), PROMPT(EDITABLE));
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  field.dispatchEvent(new win.Event("compositionstart"));
+  field.textContent = "nihon";
+  field.dispatchEvent(new win.Event("compositionupdate"));
+  handOverSkeleton(doc);
+  // Skeleton field must stay mounted while IME is composing.
+  expect(skeletonField(doc)).toBe(field);
+  expect(typed).toEqual([]);
+  // Commit IME text.
+  field.textContent = "日本";
+  field.dispatchEvent(new win.Event("compositionend"));
+  await Promise.resolve();
+  expect(skeletonField(doc)).toBeNull();
+  expect(typed).toEqual(["日本"]);
+});
+
+test("handOverSkeleton preserves exact caret and selection direction into MarkdownField and plain editable", () => {
+  const { win, doc, copy } = page(PROMPT(EDITABLE), PROMPT(EDITABLE));
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  field.textContent = "abcdef";
+  const textNode = field.firstChild!;
+  const sel = doc.getSelection()!;
+  // Backward selection from offset 5 to offset 2.
+  if (typeof sel.setBaseAndExtent === "function") {
+    sel.setBaseAndExtent(textNode, 5, textNode, 2);
+  } else {
+    const range = doc.createRange();
+    range.setStart(textNode, 2);
+    range.setEnd(textNode, 5);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  const writeCalls: Array<{ value: string; start: number; end: number; direction?: string }> = [];
+  const liveField = doc.querySelector<HTMLElement>("#root .acpmux-md-field")!;
+  Object.defineProperty(liveField, "acpmuxMarkdownField", {
+    value: {
+      writeText(value: string, start: number, end: number, direction?: string) {
+        writeCalls.push({ value, start, end, direction });
+      },
+    },
+    configurable: true,
+  });
+
+  handOverSkeleton(doc);
+  expect(skeletonField(doc)).toBeNull();
+  expect(writeCalls.length).toBe(1);
+  expect(writeCalls[0]!.value).toBe("abcdef");
+  expect(writeCalls[0]!.start).toBe(2);
+  expect(writeCalls[0]!.end).toBe(5);
+  if (typeof sel.setBaseAndExtent === "function") {
+    expect(writeCalls[0]!.direction).toBe("backward");
+  }
+  expect(win.document.activeElement).toBe(doc.querySelector("#root [contenteditable='true']"));
+});
+
+test("handOverSkeleton preserves multiline <br> caret offsets into MarkdownField", () => {
+  const { win, doc, copy } = page(PROMPT(EDITABLE), PROMPT(EDITABLE));
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  field.innerHTML = "line1<br>line2";
+  field.focus();
+
+  const secondLineText = field.lastChild as Text;
+  const sel = doc.getSelection()!;
+  const range = doc.createRange();
+  range.setStart(secondLineText, 3);
+  range.setEnd(secondLineText, 3);
+  sel.removeAllRanges();
+  sel.addRange(range);
+
+  const writes: Array<{ value: string; start: number; end: number; direction?: string }> = [];
+  const liveField = doc.querySelector<HTMLElement>("#root .acpmux-md-field")!;
+  Object.defineProperty(liveField, "acpmuxMarkdownField", {
+    value: {
+      writeText(value: string, start: number, end: number, direction?: string) {
+        writes.push({ value, start, end, direction });
+      },
+    },
+    configurable: true,
+  });
+
+  handOverSkeleton(doc);
+
+  // "line1\nlin|e2" -> offset 5 + 1 ('\n') + 3 = 9.
+  expect(writes).toEqual([{ value: "line1\nline2", start: 9, end: 9, direction: "none" }]);
+  expect(win.document.activeElement).toBe(doc.querySelector("#root [contenteditable='true']"));
+});

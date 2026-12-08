@@ -237,7 +237,7 @@ fi
 pids=()
 results=()
 for i in "${!cases[@]}"; do
-  IFS='|' read -r label source name home extra <<< "${cases[$i]}"
+  IFS='|' read -r label source name home extra < <(printf '%s\n' "${cases[$i]}")
   results+=("$out/$name.result.json")
   mkdir -p "$home"
   if [ "$i" != 0 ]; then sleep "$stagger_s"; fi  # sleep-ok: spread the creates

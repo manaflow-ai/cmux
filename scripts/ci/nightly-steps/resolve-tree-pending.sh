@@ -31,6 +31,10 @@
 # A fallback whose client lacks a daemon capability the tip's app lists is dropped
 # (scripts/ci/nightly_fallback_covers.py, from git, about 3 s; run 44975559258, 2026-11-22).
 # Each phase logs its seconds ("phase NAME: Ns").
+# The fallback search itself now runs beside the compile, not here: this job gates the build, and run
+# 47451759537 (2026-12-05) waited 104 s on it before the build could start. app-prefetch-pending-cmux-tui.sh
+# starts the same two looks in build-nightly-app, and app-bundle-cmux-tui-client.sh takes their answer (with
+# its own capability check) when TREE_FALLBACK is empty. CMUX_TUI_TREE_FALLBACK_AT_RESOLVE=1 searches here as before.
 set -euo pipefail
 [[ "$(git rev-parse HEAD)" == "$TIP_SHA" ]] || { echo "error: the checkout is not the tip $TIP_SHA" >&2; exit 1; }
 key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 HEAD)"
@@ -42,6 +46,29 @@ if (( rc != 1 )); then
   if (( rc == 0 )); then echo "tree $key of the tip is published; the resolver takes it"
   else echo "::notice title=cmux-tui tree::could not tell whether tree $key is published (verify-key exit $rc); the resolver decides"; fi
   exit 0
+fi
+# NIGHTLY_TREE_MATCH (nightly.yml env, repository variable; default on): the app and every binary it bundles
+# come from one commit's tree. With the tip's tree unpublished, the newest commit whose tree is published
+# (the resolver's own search: same paths, 50 commits, 24 h) is built instead, app and client together; only
+# when there is none does the tip build while its tree publishes, and the bundle step then waits for that
+# tree, with no older fallback. NIGHTLY 8e1a9c6 (run 47451759537, 2026-12-05) built app 8e1a9c6 but bundled
+# cmux-tui, acpmux and the browser host of 1755554b, so the app's fix (#74401) shipped without its client.
+# NIGHTLY_TREE_MATCH=off brings back the older-tree fallback below.
+if [[ "${NIGHTLY_TREE_MATCH:-on}" != off ]]; then
+  match_rc=0
+  match="$(CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
+    bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null 2>/dev/null)" || match_rc=$?
+  match_source="$(sed -n 's/^source_commit=//p' < <(printf '%s\n' "$match") | head -1)"
+  if (( match_rc == 0 )) && [[ "$match_source" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "tree_pending=false" >> "$GITHUB_OUTPUT"
+    echo "::notice title=cmux-tui tree::tree $key of the tip is not published yet; building ${match_source:0:12}, the newest commit whose own tree is published, so the app and its bundled binaries match (NIGHTLY_TREE_MATCH)"
+    {
+      echo "### Nightly build commit"
+      echo "- the tip \`$TIP_SHA\`: its cmux-tui tree \`$key\` is still publishing; the resolver builds \`$match_source\` with its own tree (NIGHTLY_TREE_MATCH)"
+    } >> "$GITHUB_STEP_SUMMARY"
+    exit 0
+  fi
+  echo "no commit within the resolver's bounds has its own tree published (exit $match_rc); the tip builds while its tree publishes, with no older fallback (NIGHTLY_TREE_MATCH)"
 fi
 fallback_out="$(mktemp)"
 fallback_err="$(mktemp)"
@@ -59,14 +86,21 @@ fallback_cache="$(mktemp -d)"
 # run 46157002388 (2026-11-28) found none in 300 commits while c6cd14b5's tree, 384 commits back, was
 # published and under 24 h old.
 fallback_search() {
+  # NIGHTLY_TREE_MATCH: no older tree's client is bundled, so there is none to look for.
+  if [[ "${NIGHTLY_TREE_MATCH:-on}" != off ]]; then echo "no older-tree fallback: NIGHTLY_TREE_MATCH is on" >&2; return 1; fi
   CMUX_TUI_TREE_PROBE_CACHE="$fallback_cache" CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_SAME_PATHS="" CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
     CMUX_TUI_TREE_SEARCH_COMMITS="$1" bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null
 }
-set -m
-{ fallback_search "${CMUX_TUI_TREE_SEARCH_COMMITS:-50}" \
-    || CMUX_TUI_TREE_CHANNEL_LOOK=1 fallback_search "${CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS:-300}"; } >"$fallback_out" 2>"$fallback_err" &
-fallback_pid=$!
-set +m
+defer_fallback=1
+[[ "${CMUX_TUI_TREE_FALLBACK_AT_RESOLVE:-}" == 1 ]] && defer_fallback=""
+fallback_pid=""
+if [[ -z "$defer_fallback" ]]; then
+  set -m
+  { fallback_search "${CMUX_TUI_TREE_SEARCH_COMMITS:-50}" \
+      || CMUX_TUI_TREE_CHANNEL_LOOK=1 fallback_search "${CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS:-300}"; } >"$fallback_out" 2>"$fallback_err" &
+  fallback_pid=$!
+  set +m
+fi
 fallback_began=$SECONDS
 end_fallback() {
   if [[ -n "${fallback_pid:-}" ]]; then kill -TERM -- "-$fallback_pid" 2>/dev/null || true; wait "$fallback_pid" 2>/dev/null || true; fi
@@ -102,16 +136,21 @@ if [[ -n "$why" ]]; then
   exit 0
 fi
 fallback="" fallback_note="none within 24 h; the bundle step waits for the tip's tree"
-began=$SECONDS
-fallback_rc=0
-wait "$fallback_pid" || fallback_rc=$?
-fallback_pid=""
-phase "fallback (waited $(( SECONDS - began ))s here)" "$fallback_began"
+fallback_rc=1
+if [[ -n "$defer_fallback" ]]; then
+  fallback_note="searched beside the compile (app-prefetch-pending-cmux-tui.sh), checked by the bundle step"
+else
+  began=$SECONDS
+  fallback_rc=0
+  wait "$fallback_pid" || fallback_rc=$?
+  fallback_pid=""
+  phase "fallback (waited $(( SECONDS - began ))s here)" "$fallback_began"
+fi
 if (( fallback_rc == 0 )); then
   resolved="$(cat "$fallback_out")"
-  fallback_commit="$(sed -n 's/^commit=//p' <<<"$resolved" | head -1)"
-  fallback_key="$(sed -n 's/^key=//p' <<<"$resolved" | head -1)"
-  fallback_source="$(sed -n 's/^source_commit=//p' <<<"$resolved" | head -1)"
+  fallback_commit="$(sed -n 's/^commit=//p' < <(printf '%s\n' "$resolved") | head -1)"
+  fallback_key="$(sed -n 's/^key=//p' < <(printf '%s\n' "$resolved") | head -1)"
+  fallback_source="$(sed -n 's/^source_commit=//p' < <(printf '%s\n' "$resolved") | head -1)"
   if [[ "$fallback_commit" =~ ^[0-9a-f]{40}$ && "$fallback_key" =~ ^[0-9a-f]{40}$ && "$fallback_key" != "$key" ]]; then
     fallback="$fallback_commit $fallback_key"
     fallback_note="tree \`$fallback_key\` of \`${fallback_source:-?}\`, published by \`$fallback_commit\`"
@@ -132,7 +171,7 @@ if [[ -n "$fallback" && "${fallback_source:-}" =~ ^[0-9a-f]{40}$ ]]; then
   # The fallback-tree check older-tree-for-tip.sh (the nightly-next tick) and the bundle step ask too.
   covers="$(python3 scripts/ci/nightly_fallback_covers.py --app-commit "$TIP_SHA" --client-commit "$fallback_source" \
     --app-references . 2>/dev/null)" || covers_rc=$?
-  missing="$(sed -n 's/^missing=//p' <<<"$covers" | head -1)"
+  missing="$(sed -n 's/^missing=//p' < <(printf '%s\n' "$covers") | head -1)"
   phase "fallback capabilities (exit $covers_rc)" "$began"
   if (( covers_rc == 3 )); then
     # The tip's app fails check-app-capability-references.py: no tree passes the bundle's check, its own
@@ -149,7 +188,7 @@ if [[ -n "$fallback" && "${fallback_source:-}" =~ ^[0-9a-f]{40}$ ]]; then
   fi
 fi
 # Why no fallback: the search's last word (it was discarded, so run 45097887921's miss read as nothing).
-[[ -n "$fallback" ]] || { echo "no fallback tree:"; tail -n 3 "$fallback_err"; } >&2
+[[ -n "$fallback" || -n "$defer_fallback" ]] || { echo "no fallback tree:"; tail -n 3 "$fallback_err"; } >&2
 {
   echo "tree_pending=true"
   echo "key=$key"

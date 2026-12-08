@@ -81,7 +81,7 @@ if [[ "$only" != terminal ]]; then
     shell_line="$("$root/scripts/ci/ensure-system-chrome.sh" --optional 2>/dev/null | grep -E '^CMUX_CHROME_HEADLESS_SHELL=' | tail -n 1 || true)"
     [[ -z "$shell_line" ]] || export "$shell_line"
   fi
-  IFS=, read -r -a each <<<"$links"
+  IFS=, read -r -a each < <(printf '%s\n' "$links")
   for link in "${each[@]}"; do
     LINK="$link" MODE=down ROUNDS="$rounds" TURNS="$turns" ACPMUX_DOWN_MS="$down" FIXTURE="$fixture" OPEN="$open" CPU="$cpu" LINK_ZLIB="$zlib" \
       bun bench/first-load-after-restart.bench.ts >"$out/chat-$link.log" 2>&1 ||

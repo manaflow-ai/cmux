@@ -53,7 +53,7 @@ await requireBrowserLane("agent-pane-jump-latest-centered.test.ts", async () => 
   });
 
   type SessionInfo = "closed" | "open" | "push";
-  type State = { info: SessionInfo; scrollbar?: boolean; computerUse?: boolean };
+  type State = { info: SessionInfo; scrollbar?: boolean };
 
   /// The button's and the composer card's horizontal centers, as drawn.
   const centers = (page: Page) =>
@@ -114,9 +114,6 @@ await requireBrowserLane("agent-pane-jump-latest-centered.test.ts", async () => 
         content:
           ".acpmux-scroll::-webkit-scrollbar{width:15px!important;display:block!important}.acpmux-scroll{scrollbar-width:auto!important;scrollbar-gutter:stable!important}",
       });
-    if (state.computerUse)
-      // The computer use preview beside the column (App.tsx sets it on .acpmux-main while one runs).
-      await page.evaluate(() => document.querySelector(".acpmux-main")!.setAttribute("data-cu-preview", ""));
     // Scrolled up from the latest message: the button shows.
     await page.evaluate(() => {
       document.querySelector<HTMLElement>(".acpmux-scroll")!.scrollTop = 0;
@@ -133,7 +130,6 @@ await requireBrowserLane("agent-pane-jump-latest-centered.test.ts", async () => 
     { info: "push" },
     { info: "closed", scrollbar: true },
     { info: "push", scrollbar: true },
-    { info: "closed", computerUse: true },
   ];
 
   for (const name of browsers.keys())

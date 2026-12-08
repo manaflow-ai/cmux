@@ -79,9 +79,10 @@ class MacWarmTargetScript(unittest.TestCase):
 
     def run_script(self, command: str, runner: str, lto: str = "fat") -> str:
         self.github_env = self.tmp / f"github-env-{runner}"
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "RUNNER_NAME": runner,
-               "RUNNER_TEMP": str(self.tmp), "LTO": lto, "CMUX_TUI_MAC_WARM_ROOT": str(self.cache),
-               "GITHUB_ENV": str(self.github_env)}
+        env = git_fixture_env.fixture_env({
+            "PATH": os.environ["PATH"], "HOME": str(self.tmp), "RUNNER_NAME": runner,
+            "RUNNER_TEMP": str(self.tmp), "LTO": lto, "CMUX_TUI_MAC_WARM_ROOT": str(self.cache),
+            "GITHUB_ENV": str(self.github_env)})
         done = subprocess.run(["bash", str(self.repo / SCRIPT), command, TRIPLE], env=env,
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

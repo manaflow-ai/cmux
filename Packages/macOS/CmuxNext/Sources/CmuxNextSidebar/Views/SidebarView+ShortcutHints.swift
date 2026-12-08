@@ -68,4 +68,12 @@ extension SidebarViewComponents {
             return (index == last && index >= 8 ? 9 : index + 1, profileBar.convert(rects[index], to: self))
         }
     }
+
+    /// The titlebar row's New Workspace button (+) in sidebar coordinates, where its titlebar chip centers; nil
+    /// while it is hidden, faded out (`sidebar.controlsOnHover`, Minimal Mode) or the sidebar is closed.
+    public var shortcutHintNewButtonFrame: CGRect? {
+        guard !isHiddenOrHasHiddenAncestor, bounds.width > 1, !newButton.isHidden, newButton.alphaValue > 0.5,
+              newButton.frame.width > 0, bounds.intersects(newButton.frame) else { return nil }
+        return newButton.frame
+    }
 }

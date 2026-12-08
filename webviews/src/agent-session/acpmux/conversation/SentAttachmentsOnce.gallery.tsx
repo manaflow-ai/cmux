@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures (his recorded prompt's names and words), not shipped UI.
-// One send of a pasted screenshot and a screen recording (Leo, 2026-11-22: "WHAT THE FUCK IS THIS
+// One send of a pasted screenshot and a screen recording (Leo, 2026-11-22: "What is this
 // SITUATION MAN WITH THESE ATTACHMENTS!?"): the real UserBubble with his prompt as acpmux recorded
 // it, the screenshot gone as its saved original's link (size 0, no type) and the same recording
 // attached twice (two uploads of it). Each attachment draws once, as its kind: the screenshot as
@@ -113,7 +113,7 @@ export default componentEntry<Props>({
   load: async () => GallerySentOnce,
   variants: {
     "his-prompt": {
-      note: 'Leo, 2026-11-22: "WHAT THE FUCK IS THIS SITUATION MAN WITH THESE ATTACHMENTS!?". His recorded prompt: the screenshot that went as its saved original\'s link is its picture (the host reads the file), and the recording attached twice is one tile with its poster and length, never also a .mov chip.',
+      note: 'Leo, 2026-11-22: "WHAT IS THIS SITUATION MAN WITH THESE ATTACHMENTS!?". His recorded prompt: the screenshot that went as its saved original\'s link is its picture (the host reads the file), and the recording attached twice is one tile with its poster and length, never also a .mov chip.',
       props: { reads: "answer" },
       chipHost: { images: { [IMAGE_PATH]: SHOT } },
       play: async (ctx) => {

@@ -31,6 +31,7 @@ import QuartzCore
 
 let tMain = clock_gettime_nsec_np(CLOCK_REALTIME)
 let outPath = ProcessInfo.processInfo.environment["HELLO_FLOOR_OUT"] ?? "/tmp/hello-floor-out.json"
+let earlyWindow = ProcessInfo.processInfo.environment["HELLO_FLOOR_EARLY_WINDOW"] == "1"
 
 func procStartNs() -> UInt64 {
   var kp = kinfo_proc()
@@ -47,7 +48,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
   var written = false
   func mark(_ k: String) { if marks[k] == nil { marks[k] = clock_gettime_nsec_np(CLOCK_REALTIME) } ; maybeFinish() }
   func maybeFinish() {
-    guard !written, marks["commit"] != nil, marks["visible"] != nil else { return }
+    guard !written, marks["did_finish_launching"] != nil, marks["commit"] != nil, marks["visible"] != nil else { return }
     written = true
     marks["proc_start"] = procStartNs(); marks["pid"] = UInt64(getpid())
     let body = marks.map { "\"\($0.key)\":\($0.value)" }.joined(separator: ",")
@@ -58,6 +59,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
   }
   func applicationDidFinishLaunching(_ n: Notification) {
     mark("did_finish_launching")
+    if !earlyWindow { showWindow() }
+  }
+  func showWindow() {
     window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 480, height: 320),
                       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     window.title = "HelloFloor"
@@ -88,6 +92,7 @@ let app = NSApplication.shared
 let d = Delegate()
 app.delegate = d
 app.setActivationPolicy(.regular)
+if earlyWindow { d.showWindow() }
 app.run()
 SWIFT
   # Build for the plist's LSMinimumSystemVersion, not swiftc's default (the host's sw_vers version). On a worker whose

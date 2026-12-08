@@ -6,13 +6,15 @@ import Testing
 /// (``AgentPaneCloudMcpServers``) from `cmux mcp-servers catalog --json`, never a key.
 @MainActor
 struct AgentPaneCloudMcpServersTests {
+    /// One line, as the CLI prints it (`println!` of the answer, cmux-tui `cli/mcp_servers.rs`): `fromCatalog` reads
+    /// the output's last line, so the entries written over several lines here are joined.
     private static let catalog = """
     {"ok":true,"available":true,"connected":2,"entries":[
      {"name":"linear","title":"Linear","state":"connected","connectionId":"mcps_a1","owner":"me","toolCount":12},
      {"name":"notion","title":"Notion","state":"connect","connectionId":null},
      {"name":"wiki","title":"","state":"connected","connectionId":"mcps_b2","owner":"team"},
      {"name":"vercel","title":"Vercel","state":"reconnect","connectionId":"mcps_c3"}]}
-    """
+    """.replacingOccurrences(of: "\n", with: "")
 
     @Test func decodesOnlyWithEmptyParams() {
         #expect(AgentPaneRequest(body: ["method": "cloudMachine.mcpServers"]) == .cloudMachine(.mcpServers))

@@ -874,10 +874,10 @@ function OtherRow({
       <div
         className="acpmux-question-row acpmux-question-other"
         data-row-editing="true"
-        data-highlighted
+        data-highlighted={highlighted || undefined}
         onMouseEnter={onHover}
       >
-        <EditMark />
+        <EditMark chosen={chosen} />
         <textarea
           ref={field}
           rows={1}
@@ -905,7 +905,7 @@ function OtherRow({
       onClick={onChoose}
       onMouseEnter={onHover}
     >
-      <EditMark />
+      <EditMark chosen={chosen} />
       <span className="acpmux-question-text">
         <span className="acpmux-question-label">{t("question.otherPlaceholder")}</span>
         {chosen && <span className="acpmux-question-detail">{draft.trim()}</span>}
@@ -915,9 +915,9 @@ function OtherRow({
 }
 
 /// The custom answer's mark: a pencil in the number square, aligned with the rows above.
-function EditMark() {
+function EditMark({ chosen }: { chosen?: boolean }) {
   return (
-    <span className="acpmux-question-number" data-edit="" aria-hidden="true">
+    <span className="acpmux-question-number" data-edit="" data-chosen={chosen || undefined} aria-hidden="true">
       <Icon name="action.edit" size={12} />
     </span>
   );

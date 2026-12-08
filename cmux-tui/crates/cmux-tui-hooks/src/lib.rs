@@ -51,6 +51,7 @@ use windows_sys::Win32::System::Threading::{
 mod claude_worktree_tests;
 mod codex_trust;
 mod message_hooks;
+mod resume_offer;
 mod status_conflict;
 #[cfg(unix)]
 use codex_trust::{
@@ -64,7 +65,10 @@ use codex_trust::{
 };
 #[cfg(unix)]
 use message_hooks::hook_command_with;
-use message_hooks::{delivers_messages, hook_command, journal_hook_command};
+use message_hooks::{
+    delivers_messages, hook_command, journal_hook_command, tmux_only_hook_command,
+};
+pub use resume_offer::{ResumeOfferAgent, resume_offer_agent, resume_offer_needed};
 use status_conflict::{conflict_row, ensure_replaceable_target};
 
 /// Codex's `hooks.state` event label for `event` (`PreToolUse` ->
@@ -174,40 +178,36 @@ const CODEX_EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
-/// Leaves out `WorktreeCreate` and `WorktreeRemove`, whose hooks replace Claude
-/// Code's own worktree handling. Claude Code reads the new worktree's path from
-/// a `WorktreeCreate` hook's stdout, and skips its `git worktree remove` when a
-/// `WorktreeRemove` hook exits 0.
+/// Only the events cmux-tui-core reads: a lifecycle kind
+/// (`agent_hooks::semantic_kind`), presence (`mux::agent_presence`, the
+/// pre- and post-tool events) or a question (`agent_hook_question`). Every
+/// hook is a process at each firing in every session, so an event nothing
+/// reads is pure cost: ConfigChange, CwdChanged, Elicitation(Result),
+/// FileChanged, InstructionsLoaded, Setup, UserPromptExpansion,
+/// PermissionDenied, PostToolBatch (PostToolUse carries it), Pre/PostCompact,
+/// TaskCreated and TeammateIdle are left out, and TaskCompleted too: it marks
+/// a task-list item done and was read as a finished turn. A reinstall removes
+/// an older build's hooks for them. Also left out: `WorktreeCreate` and
+/// `WorktreeRemove`, whose hooks replace Claude Code's own worktree handling.
+/// Claude Code reads the new worktree's path from a `WorktreeCreate` hook's
+/// stdout, and skips its `git worktree remove` when a `WorktreeRemove` hook
+/// exits 0.
 const CLAUDE_EVENTS: &[&str] = &[
-    "ConfigChange",
-    "CwdChanged",
-    "Elicitation",
-    "ElicitationResult",
-    "FileChanged",
-    "InstructionsLoaded",
     "SessionStart",
-    "Setup",
     "UserPromptSubmit",
-    "UserPromptExpansion",
     "Stop",
     "StopFailure",
     "SessionEnd",
     "Notification",
-    "PermissionDenied",
     "PermissionRequest",
     "PreToolUse",
-    "PostToolBatch",
     "PostToolUse",
     "PostToolUseFailure",
-    "PreCompact",
-    "PostCompact",
     "SubagentStart",
     "SubagentStop",
-    "TaskCreated",
-    "TaskCompleted",
-    "TeammateIdle",
 ];
 
+/// PreCompress is left out: nothing reads it (see [`CLAUDE_EVENTS`]).
 const GEMINI_EVENTS: &[&str] = &[
     "SessionStart",
     "BeforeAgent",
@@ -215,7 +215,6 @@ const GEMINI_EVENTS: &[&str] = &[
     "BeforeTool",
     "AfterTool",
     "Notification",
-    "PreCompress",
     "SessionEnd",
 ];
 

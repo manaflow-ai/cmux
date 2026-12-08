@@ -277,3 +277,134 @@ fn attach_latency_bench() {
         println!("{line}");
     }
 }
+
+/// A phone's open of a chat (`AcpmuxHub.swift`: `_acpmux/attach`, 400 records, 128 KiB, tool
+/// output cut to 64 KiB, an event stream, no `waitLogs: false`).
+fn phone_open_params(id: &str) -> Value {
+    json!({"sessionId": id, "limit": 400, "maxBytes": 131072, "toolOutputMaxBytes": 65536,
+        "kinds": ["transcript"], "eventStream": true})
+}
+
+/// A phone open's wire bytes (every line the daemon sent until the reply, then what is
+/// already queued) and its time.
+async fn phone_open(hub: &Arc<crate::hub::Hub>, id: &str) -> (usize, f64) {
+    let mut client = Client::connect(hub);
+    client.hello().await;
+    while client.output.try_recv().is_ok() {}
+    let (call_id, t) = (client.next, Instant::now());
+    client.next += 1;
+    let line = Message::request(call_id, method::MUX_ATTACH, phone_open_params(id)).to_line();
+    client.input.send(line).await.unwrap();
+    let mut bytes = 0;
+    loop {
+        let line = client.output.recv().await.expect("the connection answers");
+        bytes += line.len();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        if reply["id"] == call_id {
+            assert!(reply.get("error").is_none(), "attach: {reply}");
+            break;
+        }
+    }
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    while let Ok(line) = client.output.try_recv() {
+        bytes += line.len();
+    }
+    (bytes, ms)
+}
+
+/// A phone's cold open of a ~25 MB chat after a daemon start (its log not yet read), without
+/// and with a restore point on disk, for an idle chat and a closed one: bytes on the wire and
+/// open time. The first read of a chat with no point folds its whole log; the daemon saves a
+/// point after it where it can (a closed chat's only once it is given one).
+///
+/// `ACPMUX_TEST_SHARD=server ACPMUX_ATTACH_BENCH=1 cargo test -p acpmux --lib --release attach_restore_bench -- --nocapture`
+/// (the shard keeps rustc under a runner's memory: unsharded, the lib test build was OOM-killed);
+/// `ACPMUX_ATTACH_BENCH_OPENS=N` sets the opens per case (default 15).
+async fn restore_run(opens: usize) -> Vec<String> {
+    let dir = std::env::temp_dir().join(format!("acpmux-restore-bench-{}", uuid::Uuid::now_v7()));
+    let sessions = dir.join("sessions");
+    let chunk = "streamed tool output and reply text ".repeat(28);
+    let mut out = Vec::new();
+    for status in ["idle", "closed"] {
+        let id = format!("long-{status}");
+        {
+            let writer = LocalStore::new(sessions.clone(), 64 * 1024).unwrap();
+            let mut m = meta(&id);
+            m.status = serde_json::from_value(json!(status)).unwrap();
+            writer.save(&m).unwrap();
+            let mut seq = 1;
+            for n in 1..=20_000u64 {
+                for r in turn_records(&id, seq, n, &chunk) {
+                    writer.append(&id, &r).unwrap();
+                }
+                seq += 3;
+            }
+            Store::flush_session(&writer, &id).unwrap();
+        }
+        let point = sessions.join(&id).join("restore-point.json");
+        for with_point in [false, true] {
+            let (mut bytes, mut times) = (Vec::new(), Vec::new());
+            let mut point_on_disk = false;
+            for i in 0..=opens {
+                let _ = std::fs::remove_file(&point);
+                if with_point && i > 0 {
+                    // The point a first open left, put back for each timed open.
+                    if let Ok(saved) = std::fs::read(sessions.join(format!("{id}.saved"))) {
+                        std::fs::write(&point, saved).unwrap();
+                    }
+                }
+                let mut config = Config::default();
+                config.store.mode = StoreMode::Memory;
+                let hub = crate::hub::Hub::new_deferred(
+                    config,
+                    Box::new(LocalStore::new(sessions.clone(), 64 * 1024).unwrap()),
+                    crate::mailbox::Mailbox::memory(),
+                );
+                let (b, ms) = phone_open(&hub, &id).await;
+                // The point is saved by the load, off the open's path: let it land.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                if with_point && i == 0 {
+                    if let Ok(saved) = std::fs::read(&point) {
+                        std::fs::write(sessions.join(format!("{id}.saved")), saved).unwrap();
+                        point_on_disk = true;
+                    }
+                    continue;
+                }
+                if !with_point && i == 0 {
+                    continue; // warm the page cache as the point case's first open does
+                }
+                bytes.push(b as f64);
+                times.push(ms);
+            }
+            if with_point && !point_on_disk {
+                out.push(format!("restore-bench status={status} point=none_saved_by_first_open"));
+                continue;
+            }
+            out.push(format!(
+                "restore-bench status={status} restore_point={} opens={} wire_bytes_p50={:.0} open_p50_ms={:.1} open_p95_ms={:.1}",
+                if with_point { "yes" } else { "no" },
+                times.len(),
+                pct(&mut bytes, 0.5),
+                pct(&mut times.clone(), 0.5),
+                pct(&mut times, 0.95),
+            ));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+#[test]
+fn attach_restore_bench() {
+    if std::env::var_os("ACPMUX_ATTACH_BENCH").is_none() {
+        return;
+    }
+    let opens =
+        std::env::var("ACPMUX_ATTACH_BENCH_OPENS").ok().and_then(|v| v.parse().ok()).unwrap_or(15);
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
+    for line in runtime.block_on(restore_run(opens)) {
+        println!("{line}");
+    }
+}

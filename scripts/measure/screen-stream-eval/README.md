@@ -585,10 +585,19 @@ since the grant is keyed to that exact binary) and runs the whole eval again ins
 `open`. Every child of the app, the hosts included, then has its grants.
 
 The one manual step per mini: grant Screen Recording and Accessibility to
-CmuxScreenEvalLauncher in System Settings > Privacy & Security. The first run lists it there
-(`launcher --request`). Until then the run writes `run.blocked`, naming the app, and exits 3.
+CmuxScreenEvalLauncher in System Settings > Privacy & Security. A run a person watches lists it there
+(`launcher --request`, which asks macOS for both). A run nobody watches (a fleet step or CI job, by
+`unattended_capture.py`'s rule; `CMUX_CAPTURE_ATTENDED=1` says a person is there) only reads the grants
+(`launcher --status`): an ask on a screen nobody answers stays up for days. Until the grant is made the run
+writes `run.blocked`, naming the app (`UNVERIFIED: ... not asked` when nobody watches), and exits 3. A gate
+that cannot be read (no `unattended_capture.py`, no `python3`) counts as nobody watching: only the gate's own
+answer asks.
 macOS 15 and later may ask again, after some weeks, to keep allowing screen capture. A run blocked
-again on a mini that ran before is that prompt waiting at its console.
+again on a mini that ran before is that prompt waiting at its console. That confirmation ("... is requesting to
+bypass the system private window picker") is not a grant ask, and `--status` does not stop it: the launcher's own
+capture raises it on a Mac without the MDM `forceBypassScreenCaptureAlert` restriction, and an unattended run
+there can leave it up. The eval still measures there, since capturing is its job; only that MDM key, or a person
+answering it at the console, keeps it away.
 
 On a dedicated fleet Mac the step can skip that console visit: `seed-grants=1`, inside a fleet console
 step only (`CMUX_CI_CONSOLE_SESSION=1` with `CMUX_CI_STEP_KEY`, after `person_guard.py` has refused a

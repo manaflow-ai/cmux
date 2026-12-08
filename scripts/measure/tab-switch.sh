@@ -40,7 +40,9 @@
 #                   scale, one command:
 #                     ... --arg=build=nightly --arg=scenarios=matrix --arg=scale=leo --arg=load=idle --arg=record=3 \
 #                       --arg=gate=0
-#    scale=NAME     leo (10,789 daemon sessions written into the app's fresh ~/.acpmux before its first launch by
+#    Add sidebar-scroll to an explicit scenario list on a bench Release app. The report contains sidebar work,
+#    display-link intervals and watchdog stalls. Under agents-N or L1 it verifies stream chunks in each scroll window.
+#    scale=NAME     leo (10,789 daemon sessions written into the app's isolated home before its first launch by
 #                   cmux-tui acpmux `examples/scale_home.rs`, built here; 205 of them opened as workspaces, 206 in
 #                   all), SESSIONSxWORKSPACES, or none (default)
 #    launch_record=S  seconds recorded after each launch-restore relaunch (default 8)
@@ -410,7 +412,7 @@ frames_main() {
   [[ "$rounds" =~ ^([1-9]|1[0-9]|20)$ ]] || { echo "tab-switch: rounds= takes 1 to 20" >&2; exit 2; }
   [[ "$turns" =~ ^[0-9]+$ && "$agents" =~ ^[0-9]+$ ]] || { echo "tab-switch: turns= and agents= take numbers" >&2; exit 2; }
   [[ -z "$record" || "$record" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "tab-switch: record= takes seconds" >&2; exit 2; }
-  [[ -z "$rows" || "$rows" =~ ^[0-9]+$ ]] || { echo "tab-switch: rows= takes a number" >&2; exit 2; }
+  [[ -z "$rows" || "$rows" =~ ^[1-9][0-9]*$ ]] || { echo "tab-switch: rows= takes a positive number" >&2; exit 2; }
   [[ "$scale" =~ ^(none|leo|[0-9]+x[0-9]+)$ ]] || { echo "tab-switch: scale= is none, leo or SESSIONSxWORKSPACES" >&2; exit 2; }
   [[ -z "$launch_record" || "$launch_record" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "tab-switch: launch_record= takes seconds" >&2; exit 2; }
   [[ "$load" =~ ^[A-Za-z0-9+,-]+$ && "$scenarios" =~ ^[a-z0-9,-]*$ ]] || { echo "tab-switch: load= and scenarios= take names" >&2; exit 2; }
@@ -451,14 +453,15 @@ frames_main() {
   tsw_step TSW tools-compile "$TSW_TOOLS_MAX" "$tmp/tools.log" -- \
     swiftc -O -o "$tmp/tab-switch-tools" scripts/measure/tab-switch-frames/tools.swift || tail -n 40 "$tmp/tools.log"
   [ -x "$tmp/tab-switch-tools" ] || { echo "TSW the marker and decoder did not compile"; exit 3; }
-  if [[ "$scale" != none ]]; then
-    # The settle matrix's daemon home at scale is written by acpmux's own store (god_fixture::write_scale_home), so
-    # the seeder is built from this checkout's cmux-tui; its target folder stays warm between steps.
+  local seeder_args=()
+  if [[ "$scale" != none || "$load" =~ (^|[,+])(L3|L5|chat-100k)($|[,+]) ]]; then
+    # The seeder writes fixtures through acpmux's store before the app starts.
     local account_home
     account_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
     PATH="${account_home:+$account_home/.cargo/bin:}$PATH" tsw_step TSW seeder-build "$TSW_SEEDER_MAX" "$tmp/seeder.log" -- \
       tsw_build_seeder || { echo "TSW the scale seeder did not build"; tail -n 30 "$tmp/seeder.log"; exit 3; }
     cp "${CARGO_TARGET_DIR:-$root/cmux-tui/target}/release/examples/scale_home" "$tmp/scale_home" && chmod 0755 "$tmp/scale_home"
+    seeder_args=(--seeder "$tmp/scale_home")
   fi
   if [[ -z "$app" ]]; then
     app_under_test "$build" "$config" "$dmg" "$tmp" "$root" tabswitch TSW || exit 3
@@ -470,7 +473,8 @@ frames_main() {
   [[ -n "$scenarios" ]] && scenario_args=(--scenarios "$scenarios")
   [[ -n "$record" ]] && scenario_args+=(--record "$record")
   [[ -n "$rows" ]] && scenario_args+=(--chat-rows "$rows")
-  [[ "$scale" != none ]] && scenario_args+=(--scale "$scale" --seeder "$tmp/scale_home")
+  [[ "$scale" != none ]] && scenario_args+=(--scale "$scale")
+  scenario_args+=("${seeder_args[@]+"${seeder_args[@]}"}")
   [[ -n "$launch_record" ]] && scenario_args+=(--launch-record "$launch_record")
   [[ "$chat_perf" == 1 ]] && scenario_args+=(--chat-perf)
   local rc=0

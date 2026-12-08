@@ -772,9 +772,18 @@ export function MenuPopup({
         positionMethod={positionMethod}
         anchor={pointPlace?.anchor ?? anchor}
         side={pointPlace?.side ?? side}
+        // A nested submenu stays on its inline axis: Base UI's default `fallbackAxisSide: "end"` drops a
+        // narrow-pane submenu onto `bottom`/`top` right over its parent menu when neither side has full
+        // width. `align: "flip"` keeps `flip` ahead of `shift` so wide panes still flip to `inline-start`,
+        // while `sticky` enables cross-axis shift to clamp the submenu inside narrow panes without clipping.
         collisionAvoidance={
-          itemAligned ? ({ side: "none", align: "shift", fallbackAxisSide: "none" } as const) : popupCollision(flip)
+          itemAligned
+            ? ({ side: "none", align: "shift", fallbackAxisSide: "none" } as const)
+            : nested && flip === true
+              ? ({ side: "flip", align: "flip", fallbackAxisSide: "none" } as const)
+              : popupCollision(flip)
         }
+        sticky={nested && flip === true ? true : undefined}
         collisionPadding={atPointer ? 0 : padding}
         {...(collisionBoundary ? { collisionBoundary } : {})}
         align={align}
@@ -1034,6 +1043,7 @@ export interface MenuItemProps {
   /** The row's place among all of a windowed menu's rows (only some are mounted). */
   "aria-posinset"?: number;
   "aria-setsize"?: number;
+  "aria-describedby"?: string;
   children: ReactNode;
 }
 
@@ -1069,6 +1079,7 @@ export function MenuItem({
   controls,
   "aria-posinset": posinset,
   "aria-setsize": setsize,
+  "aria-describedby": ariaDescribedBy,
   destructive,
   async: isAsync,
   children,
@@ -1130,6 +1141,7 @@ export function MenuItem({
       {...(expanded === undefined ? {} : { "aria-expanded": expanded })}
       {...(controls ? { "aria-controls": controls } : {})}
       {...(posinset === undefined ? {} : { "aria-posinset": posinset, "aria-setsize": setsize })}
+      {...(ariaDescribedBy ? { "aria-describedby": ariaDescribedBy } : {})}
       {...(keepsOpen === false ? { "data-keeps-open": "" } : {})}
       {...(pending ? { "aria-busy": true, "data-pending": "" } : {})}
       onPointerMove={(event) => {

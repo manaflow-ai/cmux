@@ -157,6 +157,7 @@ public final class HomeNativeTranscriptView: NSView {
     /// This chat's chosen bubble colours over the default for every chat (Chat Colors…,
     /// `home.bubbleColors.*`); empty keeps the bubble style's colours.
     public var bubbleColors = HomeBubbleColors() { didSet { if bubbleColors != oldValue { applyTheme() } } }
+    var follows: [String: CancellableTracking.Held] = [:] // each live setting's armed tracking, by name; they end with the view
     /// The chats' own colours (Chat Colors…): set, the view follows this conversation's, live, over the
     /// default for every chat (`home.bubbleColors.*`, ``bubbleColors``). Nil keeps ``bubbleColors`` as set.
     public var chatColors: HomeChatColorStore? { didSet { if chatColors !== oldValue { followChatColors() } } }
@@ -469,42 +470,42 @@ public final class HomeNativeTranscriptView: NSView {
     /// (`followZoom`), so the empty chat's panel grows with the header and field around it. The
     /// MessagesLab transcript owns its own text and field metrics.
     private func followTextSize() {
-        withObservationTracking {
+        follows["textSize"] = CancellableTracking.track {
             applyTextScale(Typography.chatUserScale * Self.chatScale)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followTextSize() }
-        }
+        }.registration.held
     }
 
     /// Agent Chat Zoom (`agentPane.zoom`; Cmd-= / Cmd-- / Cmd-0 on Home, `home.zoomIn`): the Chief chat
     /// is drawn at it over its default size (`defaultChatScale`), live, as an agent chat is.
     private func followZoom() {
-        withObservationTracking {
+        follows["zoom"] = CancellableTracking.track {
             transcript.zoom = Self.chatScale
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followZoom() }
-        }
+        }.registration.held
         needsLayout = true
     }
 
     /// Settings > Chief > Chief Chat > Bubble Style: iMessage's colours or the theme's, live.
     private func followBubbleStyle() {
-        withObservationTracking {
+        follows["bubbleStyle"] = CancellableTracking.track {
             bubbleStyle = DesignSettings.shared.homeChiefBubblesThemed ? .theme : .iMessage
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followBubbleStyle() }
-        }
+        }.registration.held
     }
 
     /// Chat Colors…: this conversation's colours over the default for every chat, live.
     private func followChatColors() {
         guard let store = chatColors else { return }
         let id = conversationID.rawValue
-        withObservationTracking {
+        follows["chatColors"] = CancellableTracking.track {
             bubbleColors = store.colors(for: id).over(HomeChatColorStore.colors(fromHexes: DesignSettings.shared.homeBubbleColors))
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followChatColors() }
-        }
+        }.registration.held
     }
 
     func applyTextScale(_ scale: CGFloat) {
@@ -521,6 +522,8 @@ public final class HomeNativeTranscriptView: NSView {
     }
 
     public override func layout() {
+        let liveStart = ResizeStepTimes.startIfLive(window?.inLiveResize)
+        defer { ResizeStepTimes.recordLive("home_transcript_layout", since: liveStart) }
         super.layout()
         // Showing the tab again re-attaches the same views: the transcript is
         // laid out only when the size changed (no bitmap or backdrop rebuild).
@@ -598,11 +601,13 @@ public final class HomeNativeTranscriptView: NSView {
             || !(transcript.isEmpty && transcript.conversationSummary?.kind(me: me) == .chief)
     }
 
-    /// The typing hold gives back what it holds while the views are still in the old window.
+    /// The typing hold gives back what it holds while the views are still in the old window. The view moves to the new
+    /// window's resize-drag followers (`HomeNativeTranscriptView+PaneResize`): one off that list hears no drag.
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         cursorHold?.remove(self)
         cursorHold = nil
+        paneResizeGestureFollowerWillMove(toWindow: newWindow)
     }
 
     public override func viewDidMoveToWindow() {

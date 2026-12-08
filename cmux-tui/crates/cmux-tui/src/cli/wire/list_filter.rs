@@ -132,6 +132,12 @@ fn keeps(
     if !filter.name_matches(text("name")) || !filter.id_matches(text("id")) {
         return false;
     }
+    if filter
+        .pinned
+        .is_some_and(|pinned| row.get("pinned").and_then(Value::as_bool).unwrap_or(false) != pinned)
+    {
+        return false;
+    }
     match (&filter.cwd, scope, in_folder) {
         (None, _, _) => true,
         (Some(cwd), Scope::Terminal, _) => text("cwd").is_some_and(|folder| cwd.contains(folder)),

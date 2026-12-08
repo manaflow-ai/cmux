@@ -19,7 +19,7 @@ set -euo pipefail
 } > "$RUNNER_TEMP/nightly-release-body.md"
 expect=()
 names=()
-read -ra names <<<"$UPLOADED_ASSETS"
+read -ra names < <(printf '%s\n' "$UPLOADED_ASSETS")
 for name in "${names[@]}"; do expect+=(--expect-asset "$name"); done
 "$RUNNER_TEMP/still-newest" || exit 0
 python3 "$PUBLISH_TOOLING/ci/finalize-release.py" publish \

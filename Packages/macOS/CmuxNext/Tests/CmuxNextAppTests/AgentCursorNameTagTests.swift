@@ -35,46 +35,44 @@ struct AgentCursorNameTagTests {
 
     @Test func aPlacedCursorShowsItsAgentsName() throws {
         let layer = CALayer()
-        let host = AgentCursorLayerHost(hostLayer: layer, color: { _ in CGColor(gray: 1, alpha: 1) })
+        let host = AgentCursorLayerHost(hostLayer: layer)
         host.apply(.place(session: "cmux-browser-cli:Claude", point: CGPoint(x: 100, y: 100)))
         let cursor = try #require(host.cursorLayer(for: "cmux-browser-cli:Claude"))
-        #expect(cursor.nameText.string as? String == "Claude")
-        #expect(!cursor.nameTag.isHidden)
-        #expect(cursor.nameTag.frame.width > 20, "the tag fits the name")
-        #expect(cursor.nameTag.frame.minX > 0 && cursor.nameTag.frame.minY > 0, "the tag sits below-right of the tip, off the point acted on")
+        #expect(cursor.tagText == "Claude")
+        #expect(cursor.showsTag)
+        #expect(cursor.tagFrame.width > 20, "the tag fits the name")
+        #expect(cursor.tagFrame.minX > 0 && cursor.tagFrame.minY > 0, "the tag sits below-right of the tip, off the point acted on")
     }
 
     @Test func theCaptionSitsUnderTheNameTag() throws {
         let layer = CALayer()
-        let host = AgentCursorLayerHost(hostLayer: layer, color: { _ in CGColor(gray: 1, alpha: 1) })
+        let host = AgentCursorLayerHost(hostLayer: layer)
         host.apply(.place(session: "s", point: CGPoint(x: 100, y: 100)))
         host.apply(.caption(session: "s", text: "hello"))
         let cursor = try #require(host.cursorLayer(for: "s"))
-        #expect(cursor.caption.frame.minY >= cursor.nameTag.frame.maxY, "caption below the tag, never over it")
+        let chip = try #require(cursor.chipFrame, "typing shows in the chip")
+        #expect(chip.minY >= cursor.tagFrame.maxY, "chip below the tag, never over it")
     }
 
     @Test func theTagHidesWithTheArrowForAHiddenTarget() throws {
         let layer = CALayer()
-        let host = AgentCursorLayerHost(hostLayer: layer, color: { _ in CGColor(gray: 1, alpha: 1) })
+        let host = AgentCursorLayerHost(hostLayer: layer)
         host.apply(.indicate(session: "s", anchor: CGPoint(x: 5, y: 5)))
         let cursor = try #require(host.cursorLayer(for: "s"))
-        #expect(cursor.nameTag.isHidden)
+        #expect(cursor.showsIndicator)
+        #expect(host.tagSpots().isEmpty, "no clickable tag while the pointer hides")
     }
 
-    /// Seen in the browser use proof (2026-10-19): mid-drag the tag read upside down.
-    @Test func aGlideTurnsTheArrowButNeverItsNameTagOrCaption() throws {
+    /// Computer Use's cursor never turns, and neither does browser use's: one cursor everywhere.
+    @Test func aGlideNeverTurnsTheCursor() throws {
         let layer = CALayer()
-        let host = AgentCursorLayerHost(hostLayer: layer, color: { _ in CGColor(gray: 1, alpha: 1) })
+        let host = AgentCursorLayerHost(hostLayer: layer)
         host.apply(.place(session: "s", point: CGPoint(x: 400, y: 100)))
-        let plan = GlideMotion().plan(fromX: 400, fromY: 100, toX: 100, toY: 300, endHeading: 2.5)
+        let plan = GlideMotion().codexPlan(fromX: 400, fromY: 100, toX: 100, toY: 300, endHeading: 2.5)
         host.apply(.glide(session: "s", plan: plan))
         let cursor = try #require(host.cursorLayer(for: "s"))
-        let rootTurn = (cursor.root.value(forKeyPath: "transform.rotation.z") as? Double) ?? 0
-        #expect(abs(rootTurn) < 1e-9, "the tag and caption stay level")
-        #expect(cursor.root.animation(forKey: "agentCursor.heading") == nil)
-        let arrowTurn = (cursor.heading.value(forKeyPath: "transform.rotation.z") as? Double) ?? 0
-        let last = try #require(plan.samples.last)
-        #expect(abs(arrowTurn - (last.heading - AgentCursorOverlayModel.restingHeading)) < 1e-6, "the arrow points along travel")
+        #expect(!cursor.animationKeys.contains { $0.contains("heading") || $0.contains("rotation") })
+        #expect(cursor.tip == CGPoint(x: 100, y: 300), "the glide ends at the target")
     }
 
     /// Movement pinned on: under the system's Reduce Motion (on in Blacksmith's macOS VMs) the

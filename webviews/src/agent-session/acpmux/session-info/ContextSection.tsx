@@ -7,7 +7,7 @@
 // lists `/compact`, Compact session sends it, with the tokens left until the agent compacts on its
 // own beside it (Leo, 2026-10-28: "You don't have the compact session"). It stays live while a turn
 // runs: the /compact queues behind the turn, as one typed in the composer would (Leo, 2026-10-31:
-// "COMPACT BUTTON LITERALLY DOESN'T EVEN F***IN WORK"; it was disabled while working, and a chat is
+// "Compact button literally doesn't even work"; it was disabled while working, and a chat is
 // nearly always working).
 import { useState } from "react";
 import { useT } from "../i18n";

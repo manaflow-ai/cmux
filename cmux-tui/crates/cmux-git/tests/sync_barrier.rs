@@ -89,6 +89,27 @@ fn the_first_sync_cannot_overtake_a_reader_that_saw_no_marker() {
     worker.join().unwrap();
 }
 
+/// A checkout with files and no marker (a plain clone a hold or a seed later syncs): a reader of
+/// one of its files still holds off the first sync until its write ends.
+#[test]
+fn the_first_sync_of_a_checkout_with_files_waits_for_a_reader_of_one_of_them() {
+    let scratch = Scratch::new();
+    let repo = scratch.repo();
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(repo.join("lib.rs"), "fn main() {}").unwrap();
+    let Probe::Ready(ready) = probe(&repo.join("lib.rs")).unwrap() else { panic!("not ready") };
+    let (started, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let sync = Sync::begin(&repo).unwrap();
+        started.send(()).unwrap();
+        sync.complete().unwrap();
+    });
+    assert!(receiver.recv_timeout(std::time::Duration::from_millis(50)).is_err());
+    drop(ready);
+    receiver.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+    worker.join().unwrap();
+}
+
 #[test]
 fn a_reader_never_blocks_a_sibling_repository_sync() {
     let scratch = Scratch::new();

@@ -104,7 +104,7 @@ import Testing
         #expect(attach.params["maxBytes"] == nil)
     }
 
-    /// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up and load
+    /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
     /// faster/percievably load faster". A relaunch (a fresh cache, only the disk holds the chat)
     /// restores the kept turns in the source's init, in the same turn, so the reopened chat's
     /// first frame draws them. Before, they came from a disk read off the main thread and the
@@ -123,6 +123,35 @@ import Testing
         let store = AgentChatStore(source: source)
         await Long.waitUntil { store.turns.count == 5 }
         #expect(store.turns.map(\.id) == ["t0", "t1", "t2", "t3", "t4"])
+    }
+
+    /// The store applies the kept turns the source holds in its own init, so the reopened chat's
+    /// first frame draws them whatever else waits on the main queue. Read from the source's stream,
+    /// the batch came a main-queue turn later (each read of an `AsyncStream` leaves the main actor
+    /// and comes back), and in 2 of 3 runs of KeptChatFirstFrameReadBackTests alone the first
+    /// frame drew "Loading chat…" over 121 held events (T54). The stream still brings what
+    /// comes after: the catch-up adds the Mac's newer turns once, after the kept ones.
+    @Test func aReopenedChatsStoreHoldsTheKeptTurnsWhenItsInitReturns() async throws {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let key = try #require(AgentTranscriptCache.key(accountID: "acct", macID: "mac1", tabID: "s7"))
+        let writer = Self.cache(directory)
+        writer.save(key, sessionID: "s1", earlier: false, records: Self.json((0..<5).flatMap(Long.turnRecords)))
+        writer.flush()
+
+        let hub = Self.hub(Self.cache(directory))
+        let source = hub.source(sessionID: "s1", summary: Self.summary)
+        let store = AgentChatStore(source: source)
+        #expect(store.turns.map(\.id) == ["t0", "t1", "t2", "t3", "t4"], "in the store's init, before any await")
+        #expect(store.isLoadingHistory, "still catching up: the link is not up")
+        let second = AgentChatStore(source: source)
+        #expect(second.turns.map(\.id) == ["t0", "t1", "t2", "t3", "t4"], "a second reader starts from the same turns")
+
+        let requests = Long.Requests()
+        await hub.bind(try await Long.fakeAcpmux((0..<7).flatMap(Long.turnRecords), requests).openChannel(service: "acpmux", args: [:]))
+        await Long.waitUntil { store.turns.last?.id == "t6" && !store.isLoadingHistory }
+        #expect(store.turns.map(\.id) == ["t0", "t1", "t2", "t3", "t4", "t5", "t6"], "the kept turns once, then the Mac's newer ones")
+        withExtendedLifetime(second) {}
     }
 
     /// The first frame reads only the head: the newest turns, bounded, from a prompt, marked

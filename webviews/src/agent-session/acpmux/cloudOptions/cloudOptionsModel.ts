@@ -56,8 +56,7 @@ export function cloudPlanBadgeName(plan: CloudPlanId): string {
 /// vCPUs per ladder size (cmux-platform domain/Sizes.ts), for the plan a locked size needs.
 const SIZE_CPU: Record<CloudSize, number> = { sm: 2, md: 4, lg: 8, xl: 16, "2xl": 32 };
 
-/// The smallest plan the pricing card offers whose largest machine holds `size`; none when no plan does (`2xl`: cmux
-/// NEXT Max stops at 16 vCPU, so the row stays locked with no upgrade to offer).
+/// The smallest plan the pricing card offers whose largest machine holds `size`; none when no plan does.
 export function upgradePlanFor(size: CloudSize): CloudPlanId | undefined {
   return CLOUD_PLAN_IDS.find((plan) => CLOUD_PLANS[plan].cpu >= SIZE_CPU[size]);
 }
@@ -144,15 +143,20 @@ export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): Cloud
       });
     } else {
       if (!entry.secretRef) continue;
-      kept.set(`folder:${name}`, { name, scope: "folder", secretRef: entry.secretRef });
+      kept.set(`folder:${name}`, {
+        name,
+        scope: "folder",
+        secretRef: entry.secretRef,
+        ...(entry.secret ? { secret: true as const } : {}),
+      });
     }
   }
   return [...kept.values()];
 }
 
 /// What a Cloud send names from the options: the team only when it is not the active one (the host switches
-/// to it first), a size the plan allows, the snapshot, the environment section's pick (Auto: none; the send
-/// prefers it over the environment chip's), variables that can go, the MCP servers picked.
+/// to it first), a size the plan allows (none picked: none, so the app's Default Machine Size applies), the snapshot, the environment section's pick (Auto: none; the send prefers it over the environment chip's),
+/// variables that can go, the MCP servers picked.
 export function cloudOptionsForSend(
   value: CloudOptionsState,
   plan: CloudPlanView,
@@ -166,7 +170,9 @@ export function cloudOptionsForSend(
   mcpServers?: string[];
 } {
   const activeTeam = teams.find((row) => row.active)?.id;
-  const team = value.team && value.team !== activeTeam ? value.team : undefined;
+  // A team the account no longer lists (a project's remembered pick, chatCloudOptions.ts) goes as none: the active team.
+  const listed = teams.length === 0 || teams.some((row) => row.id === value.team);
+  const team = value.team && value.team !== activeTeam && listed ? value.team : undefined;
   const size = allowedSize(value.size, plan);
   const environment = environmentForStart(value.environment);
   const envVars = sendableEnvVars(value.envVars);

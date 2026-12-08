@@ -360,14 +360,16 @@ def _run_full_step(
         script.write_text(steps["cargo test"]["run"], encoding="utf-8")
         work = root / "cmux-tui"
         work.mkdir()
-        # GitHub runs `shell: bash` as `bash --noprofile --norc -eo pipefail`.
+        # GitHub runs `shell: bash` as `bash --noprofile --norc -eo pipefail`. The step first sources
+        # $GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh (#66625), so GITHUB_WORKSPACE is this checkout, as on a runner.
         result = subprocess.run(
             ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
             check=False,
             capture_output=True,
             text=True,
             cwd=work,
-            env={"PATH": f"{root}:/usr/bin:/bin", "MODE": "full", "TEST_FILTER": "", "RUNNER_TEMP": str(root)},
+            env={"PATH": f"{root}:/usr/bin:/bin", "MODE": "full", "TEST_FILTER": "", "RUNNER_TEMP": str(root),
+                 "GITHUB_WORKSPACE": str(ROOT)},
         )
         calls = log.read_text(encoding="utf-8") if log.exists() else ""
     return result.returncode, calls
@@ -665,8 +667,6 @@ def test_the_windows_filter_runs_the_windows_job_alone() -> None:
     assert code == 1 and "Windows Rust tests" in output, output
 
 
-if __name__ == "__main__":
-    sys.exit(main())
 
 
 def test_hosted_verify_help_names_every_reserved_filter() -> None:
@@ -678,3 +678,17 @@ def test_hosted_verify_help_names_every_reserved_filter() -> None:
     for reserved in ("chatmux_relay", "windows"):
         assert f"--filter {reserved}" in result.stdout
         assert f"`{reserved}` filter" in result.stdout
+
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

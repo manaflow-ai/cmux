@@ -124,7 +124,8 @@ test("two videos attached one after the other each load in one look, then show t
   expect(asked.map((read) => read.src)).toEqual(["/Users/dev/Desktop/first.mov", "/Users/dev/Desktop/second.mov"]);
   const tiles = [...container.querySelectorAll<HTMLElement>(".acpmux-attachment-video")];
   expect(tiles.map(look)).toEqual(["loading", "loading"]);
-  expect(tiles.every((tile) => tile.getAttribute("aria-busy") === "true")).toBe(true);
+  // Loading its poster, yet attached and ready to send: never busy (composer-attachment-one-box.test.ts).
+  expect(tiles.every((tile) => tile.hasAttribute("data-poster-loading") && !tile.hasAttribute("aria-busy"))).toBe(true);
   // The second answers first; then the first.
   asked[1]!.answer(INFO);
   await flush();
@@ -151,7 +152,7 @@ test("a video the host could not read goes from loading to its square, once", as
   await flush();
   const tile = container.querySelector<HTMLElement>(".acpmux-attachment-video")!;
   expect(look(tile)).toBe("square");
-  expect(tile.hasAttribute("aria-busy")).toBe(false);
+  expect(tile.hasAttribute("data-poster-loading")).toBe(false);
   expect(distinct(looks.get("broken.mov"))).toEqual(["loading", "square"]);
 });
 

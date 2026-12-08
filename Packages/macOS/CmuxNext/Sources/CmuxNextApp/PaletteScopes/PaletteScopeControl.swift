@@ -97,7 +97,7 @@ enum PaletteScopeControl {
             if let value = params[key] { run[key] = value }
         }
         // `runParameters` allowed only headless origins; none is a CLI run.
-        run["origin"] = params["origin"].flatMap { $0.isNull ? nil : $0 } ?? "cli"
+        run["origin"] = params["origin"]?.nonNull ?? "cli"
         return run
     }
 

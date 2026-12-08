@@ -34,7 +34,7 @@ async fn landed_policy(meta_policy: Option<&str>, owner: bool) -> Option<String>
         meta["policySource"] = json!(super::super::policy_source::SET);
     }
     std::fs::write(bundle.join("session.json"), meta.to_string()).unwrap();
-    let guard = Guard { control: Control::Peer, roots: vec![work], owner };
+    let guard = Guard { control: Control::Peer, roots: vec![work], owner, vm_boundary: false };
     let (meta, _) = hub.guard_session(&bundle, &guard, None, &json!({}), None).await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     meta.permission_policy

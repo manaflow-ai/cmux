@@ -154,8 +154,10 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("ai.consent", self.rules(self.run_lint()))
 
     NAMED = ('let k = "cmuxMobile.chief.aiSharingConsent"; '
-             'let p = String(localized: "p", defaultValue: "Anthropic (Claude) and OpenAI")')
-    GATED = "conversation.sendGate = { retry in guard !ChiefAIConsent.isGranted else { return true }; return false }"
+             'let a = String(localized: "a", defaultValue: "Anthropic (Claude)"); '
+             'let o = String(localized: "o", defaultValue: "OpenAI (Codex)")')
+    GATED = ("conversation.sendGate = { retry in guard !ChiefAIConsent.isGranted(for: session.aiProviders) "
+             "else { return true }; return false }")
 
     def test_ai_consent_naming_the_providers_passes(self) -> None:
         self.write_chief(consent=f"{self.NAMED}\n{self.GATED}")
@@ -163,7 +165,16 @@ class AppReviewGateTests(unittest.TestCase):
 
     def test_ai_consent_only_on_the_send_button_blocks(self) -> None:
         # Asked in the Send button's handler alone: Return and the effect picker skip it.
-        self.write_chief(consent=f"{self.NAMED}\nfunc sendTapped() {{ if !ChiefAIConsent.isGranted {{ return }} }}")
+        self.write_chief(consent=f"{self.NAMED}\nfunc sendTapped() {{ if !ChiefAIConsent.isGranted(for: p) {{ return }} }}")
+        self.assertIn("ai.consent", self.rules(self.run_lint()))
+
+    def test_ai_consent_naming_one_fixed_list_blocks(self) -> None:
+        # The question named "Anthropic (Claude) and OpenAI" whatever engine Chief ran on, and one
+        # agreement covered every engine: a Chief on Gemini or cmux models sent to a company it never named.
+        fixed = ('let k = "cmuxMobile.chief.aiSharingConsent"; '
+                 'let p = String(localized: "p", defaultValue: "Anthropic (Claude) and OpenAI")')
+        self.write_chief(consent=f"{fixed}\nconversation.sendGate = {{ retry in guard !ChiefAIConsent.isGranted "
+                                 "else {{ return true }}; return false }}")
         self.assertIn("ai.consent", self.rules(self.run_lint()))
 
     def test_ai_chat_without_a_report_control_blocks(self) -> None:
@@ -471,6 +482,11 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("subscriptions", self.run_lint("internal-submission").checked)
 
     def test_the_internal_notes_in_the_repository_pass_the_inverted_rule(self) -> None:
+        gate_file = ROOT / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift"
+        if gate_file.is_file() and gate.billing_enabled({gate_file: gate_file.read_text()}) is False:
+            # Billing off hides Settings > Plan in every build: the notes name no Plan row
+            # (test_the_repository_notes_pass_while_billing_is_off judges them).
+            self.skipTest("billing is off (BillingGate)")
         self.write_no_sale((ROOT / self.INTERNAL_NOTES).read_text())
         self.assertEqual(self.iap_findings("internal-submission"), {})
 
@@ -500,6 +516,66 @@ class AppReviewGateTests(unittest.TestCase):
         write(self.root, "Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBillingUI/MobilePlansView.swift",
               'import StoreKit\nText("Plans")\n')
         self.assertTrue({"iap.restore", "iap.disclosure", "iap.manage"} <= set(self.iap_findings("appstore")))
+
+    BILLING_GATE = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift"
+
+    def write_billing_off(self, notes: str, enabled: str = "false") -> None:
+        """A selling tree (write_billing) whose BillingGate turns billing off (v1)."""
+        self.write_billing(notes=notes)
+        write(self.root, self.BILLING_GATE, f"public enum BillingGate {{\n    public static let billingEnabled = {enabled}\n}}\n")
+
+    def test_billing_off_notes_that_promise_a_purchase_block(self) -> None:
+        selling = ('Settings > "Plan" opens "Plans". "Subscribe" buys in the Sandbox.\n'
+                   '"Restore Purchases" is there; "Manage Subscription" opens Apple\'s settings.\n')
+        self.write_billing_off(selling)
+        write(self.root, self.INTERNAL_NOTES, selling)
+        for lane in ("appstore", "internal-submission", "internal"):
+            with self.subTest(lane=lane):
+                found = self.iap_findings(lane)
+                self.assertEqual(set(found), {"iap.review-notes"}, found)
+                message = found["iap.review-notes"][0]
+                self.assertTrue(message.startswith("blocker: "), message)
+                for word in ('"Subscribe"', '"Restore Purchases"', '"Manage Subscription"', "Sandbox", "BillingGate"):
+                    self.assertIn(word, message)
+
+    def test_billing_off_with_truthful_notes_owes_no_selling_rule(self) -> None:
+        # StoreKit still linked, no restore, terms or listing Terms link: billing off owes none of them.
+        self.write_billing_off("This version offers no purchase, no subscription and no external purchase link.\n")
+        write(self.root, "cmux-next-ios/AppStoreReview/review-notes-asc-internal.txt",
+              "This version offers no purchase, no subscription and no external purchase link.\n")
+        write(self.root, "Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBillingUI/MobilePlansView.swift", 'import StoreKit\nText("Plans")\n')
+        write(self.root, "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json",
+              json.dumps({"description": "cmux for iPhone", "supportUrl": "https://cmux.com/support"}))
+        for lane in ("appstore", "internal-submission"):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.iap_findings(lane), {})
+
+    def test_billing_on_keeps_every_selling_rule(self) -> None:
+        self.write_billing_off("This version offers no purchase.\n", enabled="true")
+        self.assertIn("iap.review-notes", self.iap_findings("appstore"))
+
+    def test_the_repository_notes_pass_while_billing_is_off(self) -> None:
+        if gate.billing_enabled({ROOT / self.BILLING_GATE: (ROOT / self.BILLING_GATE).read_text()}) is not False:
+            self.skipTest("billing is on in this tree")
+        self.write_billing_off((ROOT / "cmux-next-ios/AppStoreReview/review-notes-asc.txt").read_text())
+        write(self.root, self.INTERNAL_NOTES, (ROOT / self.INTERNAL_NOTES).read_text())
+        for lane in ("appstore", "internal-submission"):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.iap_findings(lane), {})
+
+    def test_billing_off_blocks_a_listing_that_sells(self) -> None:
+        self.privacy_link()
+        self.write_billing_off("Sign in with the demo account {{DEMO_ACCOUNT_EMAIL}}.\n")
+        rel = "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json"
+        write(self.root, rel, json.dumps({"description": "cmux Go and cmux Pro are optional monthly subscriptions."}))
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_common_rejection_rules({})
+        claims = [f for f in lint.findings if f.rule == "metadata.iap-claim"]
+        self.assertEqual([f.severity for f in claims], ["blocker"], claims)
+        write(self.root, rel, json.dumps({"description": "cmux for iPhone. Terms of Use: https://cmux.com/terms-of-service"}))
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_common_rejection_rules({})
+        self.assertEqual([f for f in lint.findings if f.rule == "metadata.iap-claim"], [])
 
     def test_the_ordinary_internal_lane_keeps_the_appstore_notes_rule(self) -> None:
         # The TestFlight nightly lane submits nothing: it judges as it did before.
@@ -550,6 +626,67 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "Info.plist")
         self.assertIn("privacy.purpose-string", self.rules(lint))
         self.assertTrue(any("NSMicrophoneUsageDescription" in f.message for f in lint.findings))
+
+    def voice_package(self) -> None:
+        """The real tree's shape (I56): the recorder compiled only into DEBUG builds, a comment
+        that names it, and the judged source's store rules (their ``shipped_swift``)."""
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/AudioSessionRecorder.swift",
+              "#if os(iOS) && DEBUG\nimport AVFoundation\nlet r = try AVAudioRecorder(url: u, settings: [:])\n"
+              "let ok = await AVAudioApplication.requestRecordPermission()\n#endif\n")
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/VoiceBuild.swift",
+              "/// Release links no AVAudioRecorder or SFSpeechRecognizer.\n#if os(iOS) && !DEBUG\n"
+              "struct CompiledOutRecorder {}\n#endif\n")
+        rules = self.root / gate.STORE_RULES
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        rules.write_text((ROOT / gate.STORE_RULES).read_text())
+
+    def voice_findings(self, lint) -> list[str]:
+        return [f.message for f in lint.findings if f.rule == "privacy.purpose-string"
+                and ("NSMicrophoneUsageDescription" in f.message or "NSSpeechRecognitionUsageDescription" in f.message)]
+
+    def test_voice_compiled_out_of_release_needs_no_voice_keys(self) -> None:
+        # Source: DEBUG-only voice code and a comment ask for no key in project.yml.
+        self.voice_package()
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "project.yml")
+        self.assertEqual(self.voice_findings(lint), [])
+        # Built app: a Release binary with voice compiled out, no keys, passes (WebRTC's
+        # playback session category is not the microphone API).
+        app = self.bundle()
+        (app / "CmuxMobileApp").write_bytes(b"\x00_OBJC_CLASS_$_AVAudioPlayer\x00")
+        (app / "Frameworks/WebRTC.framework").mkdir(parents=True)
+        (app / "Frameworks/WebRTC.framework/WebRTC").write_bytes(b"\x00_AVAudioSessionCategoryPlayAndRecord\x00")
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_app_bundle(app, "a" * 40)
+        self.assertEqual(self.voice_findings(lint), [])
+
+    def test_shipped_voice_code_still_needs_its_key(self) -> None:
+        self.voice_package()
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/Dictation.swift",
+              "#if os(iOS)\nlet s = SFSpeechRecognizer()\n#endif\n")
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "project.yml")
+        self.assertEqual(len(self.voice_findings(lint)), 1)
+        self.assertIn("NSSpeechRecognitionUsageDescription", self.voice_findings(lint)[0])
+
+    def test_a_binary_that_links_voice_without_its_keys_blocks(self) -> None:
+        self.voice_package()
+        for marker, key in ((b"_OBJC_CLASS_$_AVAudioRecorder", "NSMicrophoneUsageDescription"),
+                            (b"requestRecordPermissionWithCompletionHandler:", "NSMicrophoneUsageDescription"),
+                            (b"_OBJC_CLASS_$_SFSpeechRecognizer", "NSSpeechRecognitionUsageDescription")):
+            app = self.bundle()
+            (app / "CmuxMobileApp").write_bytes(b"\x00" + marker + b"\x00")
+            lint = gate.Lint(self.root, "appstore")
+            lint.check_app_bundle(app, "a" * 40)
+            self.assertEqual(len(self.voice_findings(lint)), 1, marker)
+            self.assertIn(key, self.voice_findings(lint)[0])
+        # A DEV binary that links both, with both keys, passes.
+        app = self.bundle(NSMicrophoneUsageDescription="Record audio messages for Chief and your agents.",
+                          NSSpeechRecognitionUsageDescription="Turn your voice notes for Chief into text on this device.")
+        (app / "CmuxMobileApp").write_bytes(b"_OBJC_CLASS_$_AVAudioRecorder _OBJC_CLASS_$_SFSpeechRecognizer")
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_app_bundle(app, "a" * 40)
+        self.assertEqual(self.voice_findings(lint), [])
 
     def test_a_package_the_app_does_not_link_is_not_judged(self) -> None:
         write(self.root, "cmux-next-ios/CmuxMobileKit/Package.swift", "let p = Package()\n")
@@ -713,6 +850,75 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertNotIn("metadata.iap-claim", self.lint_rules(lane="appstore"))
         write(self.root, rel, json.dumps({"description": "Plans are managed on cmux.com."}))
         self.assertNotIn("metadata.iap-claim", self.lint_rules(lane="internal-submission"))
+
+    # ---- The T3 Code audit's precautions (2026-12-05): 4.2.7, Screen Sharing, the age rating.
+
+    def precaution_rules(self, lane: str = "appstore") -> dict[str, list[str]]:
+        lint = gate.Lint(self.root, lane)
+        lint.check_review_precautions()
+        found: dict[str, list[str]] = {}
+        for f in lint.findings:
+            found.setdefault(f.rule, []).append(f.message)
+        return found
+
+    def precaution_tree(self, notes: str, release_enabled: str = "false", web_access: bool = True) -> None:
+        write(self.root, "cmux-next-ios/AppStoreReview/review-notes-asc.txt", notes)
+        write(self.root, "cmux-next-ios/AppStoreReview/review-notes-asc-internal.txt", notes)
+        write(self.root, gate.UNFINISHED_FEATURES,
+              "public enum UnfinishedFeature: String {\n    case screenSharing\n    case voice\n"
+              f"    public var releaseEnabled: Bool {{ {release_enabled} }}\n}}\n")
+        answers = {key: False for key in gate.AGE_RATING_KEYS}
+        answers["unrestrictedWebAccess"] = web_access
+        write(self.root, gate.AGE_RATING_FILE, json.dumps({"answers": answers}))
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserPage.swift",
+              "let view = WKWebView(frame: .zero)\n")
+
+    ANSWERED_4_2_7 = ("cmux for iPhone is a client for cmux on the user's own Macs, signed in to the same cmux account "
+                      "(4.2.7), not a remote desktop, screen mirror or cloud thin client. It connects directly when it can, "
+                      "else through a relay.\nSign in: {{DEMO_ACCOUNT_EMAIL}}\n")
+
+    def test_a_submission_whose_notes_do_not_answer_4_2_7_blocks(self) -> None:
+        self.precaution_tree(self.ANSWERED_4_2_7)
+        self.assertEqual(self.precaution_rules(), {})
+        # Each part missing is named: the guideline, the same account, not a thin client, the relay.
+        for cut, missing in (("(4.2.7), ", "the guideline (4.2.7)"),
+                             ("signed in to the same cmux account ", "the user's own Macs, signed in to the same cmux account"),
+                             ("not a remote desktop, screen mirror or cloud thin client", "not a remote desktop or cloud thin client"),
+                             (", else through a relay", "how it connects: directly, or through a relay")):
+            with self.subTest(missing=missing):
+                self.precaution_tree(self.ANSWERED_4_2_7.replace(cut, ""))
+                found = self.precaution_rules()
+                self.assertEqual(list(found), ["review-notes.remote-desktop"])
+                self.assertIn(missing, found["review-notes.remote-desktop"][0])
+        # A maintainer comment ("##") is not what App Store Connect gets.
+        self.precaution_tree("## 4.2.7: same cmux account, not a remote desktop or thin client, relay\nSign in.\n")
+        self.assertIn("review-notes.remote-desktop", self.precaution_rules())
+        # Only a submission lane's notes are judged.
+        self.assertNotIn("review-notes.remote-desktop", self.precaution_rules(lane="internal"))
+
+    def test_screen_sharing_shown_in_a_release_build_blocks_in_every_lane(self) -> None:
+        self.precaution_tree(self.ANSWERED_4_2_7, release_enabled="true")
+        for lane in gate.LANES:
+            with self.subTest(lane=lane):
+                self.assertEqual(list(self.precaution_rules(lane)), ["appstore.screen-sharing-hidden"])
+        # The gate fails closed when the one switch is gone.
+        (self.root / gate.UNFINISHED_FEATURES).unlink()
+        self.assertIn("appstore.screen-sharing-hidden", self.precaution_rules())
+
+    def test_the_age_rating_record_must_answer_everything_and_say_the_browser_is_unrestricted(self) -> None:
+        self.precaution_tree(self.ANSWERED_4_2_7, web_access=False)
+        found = self.precaution_rules()
+        self.assertEqual(list(found), ["metadata.age-rating"])
+        self.assertIn("unrestrictedWebAccess false", found["metadata.age-rating"][0])
+        # Without a web browser, no is a true answer.
+        (self.root / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserPage.swift").unlink()
+        self.assertEqual(self.precaution_rules(), {})
+        # Every answer App Store Connect asks for is recorded.
+        write(self.root, gate.AGE_RATING_FILE, json.dumps({"answers": {"unrestrictedWebAccess": True}}))
+        self.assertIn("gambling", self.precaution_rules()["metadata.age-rating"][0])
+        (self.root / gate.AGE_RATING_FILE).unlink()
+        self.assertIn("no readable age rating record", self.precaution_rules()["metadata.age-rating"][0])
+        self.assertNotIn("metadata.age-rating", self.precaution_rules(lane="internal"))
 
     def test_a_submission_without_sign_in_steps_in_the_notes_blocks(self) -> None:
         self.privacy_link()
@@ -1248,6 +1454,16 @@ class RealTreeTests(unittest.TestCase):
                 lint.check_entitlements_used(plistlib.loads((ROOT / rel).read_bytes()), rel)
             self.assertEqual([f"{f.rule}: {f.message}" for f in lint.findings if f.severity == "blocker"], [], lane)
 
+    def test_the_real_app_passes_the_review_precautions(self) -> None:
+        # Both submission notes answer 4.2.7, Screen Sharing is off in Release, and the recorded age
+        # rating answers everything, unrestricted web access yes (the browser tab opens any website).
+        for lane in gate.LANES:
+            lint = gate.Lint(ROOT, lane)
+            lint.check_review_precautions()
+            self.assertEqual([f"{f.rule}: {f.message}" for f in lint.findings], [], lane)
+        answers = json.loads((ROOT / gate.AGE_RATING_FILE).read_text())["answers"]
+        self.assertIs(answers["unrestrictedWebAccess"], True)
+
     def test_the_app_declares_a_specific_purpose_string_for_every_privacy_api_it_links(self) -> None:
         # Fails CI the moment the NEXT app (or a package it links) calls a
         # privacy API without its Info.plist purpose string, or a purpose
@@ -1270,6 +1486,15 @@ class RealTreeTests(unittest.TestCase):
                              ("-only-testing:CmuxMobileAppUITests/AppReviewGateUITests", workflow),
                              ("-scheme CmuxMobileApp ", workflow)):
             self.assertTrue(needle in text, needle)
+
+    def test_the_ipad_leg_also_walks_every_screen_by_its_real_name(self) -> None:
+        # 2026-12-05: the reviewer walk (light and dark, every screen) runs on the iPad leg, after the
+        # gate's own suite; -only-testing resolves only a real class name.
+        workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
+        walk = (ROOT / "cmux-next-ios/UITests/ReviewerWalkUITests.swift").read_text()
+        self.assertIn("final class ReviewerWalkUITests: XCTestCase", walk)
+        self.assertIn('if [ "$family" = ipad ]; then walk=(-only-testing:CmuxMobileAppUITests/ReviewerWalkUITests); fi', workflow)
+        self.assertIn('-only-testing:CmuxMobileAppUITests/AppReviewGateUITests ${walk[@]+"${walk[@]}"}', workflow)
 
     def test_every_known_blocker_names_something_that_still_exists(self) -> None:
         # A renamed or deleted test would leave a pin nothing can match.
@@ -1634,6 +1859,25 @@ class DevicePlanTests(unittest.TestCase):
                                 "FAKE_SIM_BROKEN": "1" if broken else "0"})
         return proc, out, creates.read_text()
 
+    def test_the_ipad_leg_takes_the_ipad_air_11_inch_app_review_rejected_on(self) -> None:
+        # 2026-12-03: App Review rejected 1.0.0 on an iPad Air 11-inch (M3); the iPad leg walks that
+        # iPad when the image has it, else a 13-inch one as before.
+        bin_dir = self.root / "bin-air"
+        bin_dir.mkdir(exist_ok=True)
+        xcrun = bin_dir / "xcrun"
+        xcrun.write_text(FAKE_XCRUN.replace(
+            '{"name": "iPad Pro 13-inch (M5)", "udid": "U-IPAD", "isAvailable": True}]',
+            '{"name": "iPad Pro 13-inch (M5)", "udid": "U-IPAD", "isAvailable": True}]'
+            ' + ([{"name": "iPad Air 11-inch (M3)", "udid": "U-AIR11", "isAvailable": True}]'
+            ' if os.environ.get("FAKE_SIM_AIR11") == "1" else [])'))
+        xcrun.chmod(0o755)
+        for air, udid in (("1", "U-AIR11"), ("0", "U-IPAD")):
+            proc = subprocess.run([sys.executable, "-I", str(PICKER), "--family", "ipad", "--print-udid"],
+                                  capture_output=True, text=True,
+                                  env=dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_SIM_AIR11=air,
+                                           FAKE_SIM_CREATES=str(self.root / "creates-air.log")))
+            self.assertEqual((proc.returncode, proc.stdout.strip()), (0, udid), proc.stderr)
+
     def test_a_leg_fails_loudly_when_the_image_disagrees_with_the_plan(self) -> None:
         skips_duo = {"decided": True, "xcode": "26.6", "walk": ["iphone", "ipad"], "skip": {"duo": "no Duo"}}
         proc, out, _ = self.check(False, skips_duo)
@@ -1709,7 +1953,16 @@ class InternalSubmissionTests(unittest.TestCase):
         doc = self.workflow("ios-internal-nightly.yml")
         submittable = self.triggers(doc)["workflow_dispatch"]["inputs"]["submittable"]
         self.assertEqual((submittable["type"], submittable["default"]), ("boolean", False))
-        self.assertNotIn("submittable", (ROOT / ".github/workflows/ios-internal-nightly-trigger.yml").read_text())
+        # The trigger takes `submittable` by hand only (#64433: a lane asks for an App Review build). Its push, the
+        # nightly path, never has the input, so every read of it is the workflow_dispatch input, false by default.
+        trigger = self.workflow("ios-internal-nightly-trigger.yml")
+        trigger_input = self.triggers(trigger)["workflow_dispatch"]["inputs"]["submittable"]
+        self.assertEqual((trigger_input["type"], trigger_input["default"]), ("boolean", False))
+        self.assertNotIn("submittable", self.triggers(trigger)["push"] or {})
+        reads = [s["env"]["SUBMITTABLE"] for job in trigger["jobs"].values() for s in job.get("steps", [])
+                 if "SUBMITTABLE" in (s.get("env") or {})]
+        self.assertTrue(reads)
+        self.assertEqual(set(reads), {"${{ inputs.submittable == true }}"})
         upload = next(s["run"] for s in doc["jobs"]["upload"]["steps"] if s.get("id") == "upload")
         self.assertIn("reach=(--internal-only)", upload)
         self.assertIn('[ "$SUBMITTABLE" != true ] || reach=(--submittable)', upload)
@@ -1725,7 +1978,9 @@ class InternalSubmissionTests(unittest.TestCase):
         asc_keys = {"ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "ASC_API_KEY_P8_BASE64"}
         # Run 46151995589 (2026-11-28): without the routing App key the plan's picker read the queue with the
         # spent job token, got HTTP 403 and kept Blacksmith; the key is read-only on runners, not a signing secret.
-        passed = asc_keys | {"GLAEDA_ROUTE_APP_KEY"}
+        # #63691 (2026-11-30) mints the routing and read tokens as cmux-bot first, the controller's App only when
+        # cmux-bot is unset, so the gate takes both App keys; each is read-only on runners, not a signing secret.
+        passed = asc_keys | {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY"}
         self.assertEqual(gate_job["secrets"], {k: f"${{{{ secrets.{k} }}}}" for k in passed})
         declared = self.triggers(self.workflow("ios-review-gate.yml"))["workflow_call"]["secrets"]
         # The R2 cache keys are declared for the gate's own push/PR runs and stay empty when called.
@@ -1758,7 +2013,7 @@ class InternalSubmissionTests(unittest.TestCase):
 
     def test_api_submission_keeps_release_keys_on_isolated_linux(self) -> None:
         job = self.workflow("ios-internal-submit.yml")["jobs"]["submit"]
-        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}")
+        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
         self.assertEqual(job["environment"], "release")
         self.assertEqual(job["needs"], "check")
         steps = job["steps"]
