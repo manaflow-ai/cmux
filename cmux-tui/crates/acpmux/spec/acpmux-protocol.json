@@ -8154,6 +8154,7 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "accountPreview": true,
         "sessionId": true
       },
       "type": "object"
