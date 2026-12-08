@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 const ENV: &str = "ACPMUX_MOVE_PEERS";
 
 #[derive(Debug, Deserialize)]
+// skew: strict local ACPMUX_MOVE_PEERS configuration; this is validated before generating SSH commands.
 #[serde(deny_unknown_fields)]
 struct Selector {
     binary: Option<String>,
