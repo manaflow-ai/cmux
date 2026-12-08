@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "build": "4796743800701",
+  "notes": "notes/4796743800701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76426,
+      "title": "NEXT tabs: a renamed title leaves one label, ended by the title layer's state",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76426/hv-8ae8cca50649-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76820,
+      "title": "cmux-next: real-app before/after proof runner (scenarios as JSON; #76597's table cover first)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76872,
+      "title": "nightly-next-one: staple the app inside the NIGHTLY DMG, and refuse to publish without the staple",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73917,
+      "title": "fix(cef): read frame identifiers' renderer id as hex, so pages match their renderer",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76840,
+      "title": "fix(agent-chat): show person steers on rail and stop cold-open teleports and layout shifts",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76544,
+      "title": "Polish the Nightly update popover footer",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76839,
+      "title": "screen-share-vs: a synthetic run's --app-viewer leg times key to presented",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71539,
+      "title": "acpmux machine pick: declared providers count as placement tiers, so owned hosts with room beat GCP",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71539/hv-fa39b1258709-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76855,
+      "title": "holder: --owner names the app and tag, never a daemon pid",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76559,
+      "title": "acpmux config: a save that changes nothing writes nothing (Chief's ~24 preset sets/min)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76559/hv-900ca0a6b2e7-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76780,
+      "title": "Scope pre-push Swift typecheck to the branch's own changes",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76637,
+      "title": "cmux-tui spec inventory: api-compat surface, visible-only rows, panic ratchet back under its rows",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76809,
+      "title": "ci: retire stale visible-only ratchet rows",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76809/hv-21db2e974a0e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76789,
+      "title": "test(acpmux): fix session move base reds",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
