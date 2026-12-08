@@ -292,19 +292,19 @@ function ColumnsPopoverSession({
   }, [state.pendingPick, onPendingChange]);
 
   const field = useRef<HTMLInputElement | null>(null);
+  const [fieldElement, setFieldElement] = useState<HTMLInputElement | null>(null);
   const fieldRef = useCallback((node: HTMLInputElement | null) => {
     field.current = node;
+    setFieldElement(node);
     if (node && !node.ownerDocument.activeElement?.closest(".acpmux-cols")) {
       focusRoute(node, "person", "model menu opened: focus search field", { preventScroll: true });
     }
   }, []);
-  const modelsListRef = useRef<HTMLDivElement | null>(null);
   const [modelsListElement, setModelsListElement] = useState<HTMLDivElement | null>(null);
-  const onListElement = useCallback((element: HTMLDivElement | null) => {
-    modelsListRef.current = element;
-    setModelsListElement(element);
+  const [updateActionElement, setUpdateActionElement] = useState<HTMLButtonElement | null>(null);
+  const setUpdateActionNode = useCallback((node: HTMLButtonElement | HTMLAnchorElement | null) => {
+    setUpdateActionElement(node && node.tagName === "BUTTON" ? (node as HTMLButtonElement) : null);
   }, []);
-  const updateAction = useRef<HTMLButtonElement | null>(null);
 
   // Rail tabs in the user's persisted drag order (Starred always first).
   const order = useModelPickerOrder();
@@ -575,7 +575,7 @@ function ColumnsPopoverSession({
   const columnKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const commandDigit = event.metaKey && !event.ctrlKey && !event.altKey && /^[1-9]$/.test(event.key);
     if ((event.metaKey && !commandDigit) || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
-    if (event.target !== field.current && event.target !== event.currentTarget && event.target !== modelsListRef.current)
+    if (event.target !== fieldElement && event.target !== event.currentTarget && event.target !== modelsListElement)
       return;
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     const clamp = (n: number, length: number) => Math.max(0, Math.min(length - 1, n));
@@ -585,9 +585,9 @@ function ColumnsPopoverSession({
         const at = tabs.findIndex((entry) => entry === shownTab);
         moveTab(clamp(at + step, tabs.length));
       } else if (state.col === 1) {
-        if (step > 0 && updateAction.current && (rows.length === 0 || hl === rows.length - 1)) {
-          focusRoute(updateAction.current, "person", "arrow down past models: focus update footer");
-          updateAction.current.scrollIntoView?.({ block: "nearest" });
+        if (step > 0 && updateActionElement && (rows.length === 0 || hl === rows.length - 1)) {
+          focusRoute(updateActionElement, "person", "arrow down past models: focus update footer");
+          updateActionElement.scrollIntoView?.({ block: "nearest" });
           return;
         }
         const nextKey = stepModelKey(rows, hl, step);
@@ -631,13 +631,13 @@ function ColumnsPopoverSession({
       const event = pressed as React.KeyboardEvent<HTMLDivElement>;
       if (command === "list.next" || command === "list.previous")
         return columnKeys(asPlainKey(event, command === "list.next" ? "ArrowDown" : "ArrowUp"));
-      if (command !== "list.leave" || !modelsListRef.current) return false;
+      if (command !== "list.leave" || !modelsListElement) return false;
       dispatch({ type: "setCol", col: 1 });
-      focusRoute(modelsListRef.current, "person", "key style list key", { preventScroll: true });
+      focusRoute(modelsListElement, "person", "key style list key", { preventScroll: true });
     },
   });
   const keyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.target === field.current) fieldKeys(event);
+    if (event.target === fieldElement) fieldKeys(event);
     if (!event.defaultPrevented) columnKeys(event);
   };
   const modelListCommand = (command: ListCommand, event: React.KeyboardEvent<HTMLDivElement>): boolean | void => {
@@ -653,7 +653,7 @@ function ColumnsPopoverSession({
       return;
     }
     if (command === "list.search")
-      return void focusRoute(field.current, "person", "key style list key", { preventScroll: true });
+      return void focusRoute(fieldElement, "person", "key style list key", { preventScroll: true });
     const plain = map[command];
     if (!plain) return false;
     columnKeys(asPlainKey(event, plain));
@@ -736,7 +736,7 @@ function ColumnsPopoverSession({
             dispatch({ type: "setProfileOpen", open: false });
           }
           if (
-            target !== field.current &&
+            target !== fieldElement &&
             !target.classList?.contains("acpmux-cols-list") &&
             !target.classList?.contains("acpmux-cols-tune-scroll")
           ) {
@@ -768,7 +768,7 @@ function ColumnsPopoverSession({
               onCloseProfile={() => dispatch({ type: "setProfileOpen", open: false })}
               onPickAccount={(routeId) => {
                 dispatch({ type: "setProfileOpen", open: false });
-                focusRoute(field.current, "person", "an account picked on the card: back to the search field", {
+                focusRoute(fieldElement, "person", "an account picked on the card: back to the search field", {
                   preventScroll: true,
                 });
                 accounts.pick(routeId);
@@ -818,7 +818,7 @@ function ColumnsPopoverSession({
             />
             <ModelListColumn
               modelsListElement={modelsListElement}
-              onListElement={onListElement}
+              onListElement={setModelsListElement}
               setup={setup}
               shown={shown}
               shownTab={shownTab}
@@ -866,11 +866,11 @@ function ColumnsPopoverSession({
           <HarnessUpdatesSection
             updates={menu.updates}
             onOwnUpdate={close}
-            firstAction={updateAction}
+            firstAction={setUpdateActionNode}
             onFirstKeyDown={(event) => {
               if (event.key !== "ArrowUp") return;
               event.preventDefault();
-              focusRoute(field.current, "person", "arrow up from updates: return to search field", {
+              focusRoute(fieldElement, "person", "arrow up from updates: return to search field", {
                 preventScroll: true,
               });
             }}
@@ -883,13 +883,13 @@ function ColumnsPopoverSession({
                 <span>{menu.update.text}</span>
                 <Button
                   bare
-                  ref={updateAction}
+                  ref={setUpdateActionNode}
                   type="button"
                   className="acpmux-cols-update-action"
                   onKeyDown={(event) => {
                     if (event.key !== "ArrowUp") return;
                     event.preventDefault();
-                    focusRoute(field.current, "person", "arrow up from update button: return to search field", {
+                    focusRoute(fieldElement, "person", "arrow up from update button: return to search field", {
                       preventScroll: true,
                     });
                   }}
