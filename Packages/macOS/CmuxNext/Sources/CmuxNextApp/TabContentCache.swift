@@ -297,25 +297,24 @@ final class TabContentCache {
         browserTabs.tabModel(key) ?? findTab?(key)
     }
 
-    /// Re-creates Chromium page `key` in the other remote-localhost store
-    /// with `url` (its navigation left the store; `BrowserTabIntent.rerouteStore`).
-    /// The daemon record keeps the tab; the new page writes its URL back.
-    func reroute(_ key: String, to url: URL?) {
-        guard let tab = tabModel(key), let entry = browsers[key], entry.tab.engineKind == .cef,
-              pendingBrowsers.insert(key).inserted else { return }
-        browserTabs.untrack(key)
-        browsers.removeValue(forKey: key)?.close()
-        Task {
-            defer { pendingBrowsers.remove(key) }
-            await browserRouting.replace(for: key, url: url, tabExists: { tabModel(key) != nil }) {
-                let configuration = await chromiumConfiguration(for: tab, key: key, url: url)
-                return try await makeCEFTab(configuration)
-            } install: { page in
-                install(page, for: key)
-                browserTabs.track(page, tabID: key)
-                onBrowserReady?(key)
-            }
-        }
+    /// Re-creates Chromium page `key` in the other store (`SignInBrowserRouting.reroute`).
+    func reroute(_ key: String, to url: URL?, closesImmediately: Bool = false) {
+        browserRouting.reroute(key, to: url, closesImmediately: closesImmediately, hooks: .init(
+            hasTab: { [weak self] in self?.tabModel(key) != nil }, entry: { [weak self] in self?.browsers[key] },
+            setPending: { [weak self] on in on ? (self?.pendingBrowsers.insert(key).inserted ?? false) : (self?.pendingBrowsers.remove(key) != nil) },
+            dropEntry: { [weak self] in self?.browserTabs.untrack(key); self?.browsers.removeValue(forKey: key)?.close() },
+            make: { [weak self] target in
+                guard let self, let tab = tabModel(key) else { return nil }
+                return try await makeCEFTab(await chromiumConfiguration(for: tab, key: key, url: target))
+            },
+            install: { [weak self] page, hadOld in
+                guard let self else { return nil }
+                if hadOld { browserTabs.untrack(key) }
+                let installed = install(page, for: key)
+                if hadOld { pageRequests.media.tabsChanged() }
+                browserTabs.track(page, tabID: key); return installed
+            },
+            ready: { [weak self] in self?.onBrowserReady?(key) }))
     }
 
     /// Move Tab to Browser Profile (data-model.md 5): an engine fixes a page's store when it makes it, so `key`'s page is
@@ -450,7 +449,7 @@ final class TabContentCache {
         if displacing { pageRequests.services?.tabMirrors.remove(key) }
         if let owner = ledger.remove(key), displacing { presenters[owner]?.value?.surfaceWasDisplaced(key) }
         applyLifecycle(lifecycle.send(.removed(key)))
-        pendingMounts[key] = nil; framedStandIns.remove(key); pendingBrowsers.remove(key); standInTerminals.forget(key)
+        pendingMounts[key] = nil; framedStandIns.remove(key); pendingBrowsers.remove(key); browserRouting.forgetReroute(key); standInTerminals.forget(key)
         if displacing { pageFrames?.remove(key); cardPictures?.remove(key); terminalCards.forget(key) } // a closed tab's last pictures go with it
         hibernation?.forget(key)
         agentMarks.forget(key)
