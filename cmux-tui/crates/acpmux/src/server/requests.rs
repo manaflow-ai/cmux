@@ -267,7 +267,6 @@ pub(super) fn cancel_on_connection(hub: &Hub, conn: &Conn, params: Option<&Value
         && let Ok(s) = hub.resolve(key)
     {
         conn.cancel_preparation(&s.id);
-        s.abandon_prepared_connection(&conn.id);
     }
 }
 
@@ -315,7 +314,6 @@ pub(super) async fn handle_notification(
                     && moved.is_none()
                 {
                     conn.cancel_preparation(&s.id);
-                    s.abandon_prepared_connection(&conn.id);
                     // The person's Stop holds the agents' messages behind it (`hub/cancel.rs`),
                     // a peer's person's too (`person_stop.rs`).
                     if let Err(e) = person_stop::stop(hub, conn, &params, &s).await {
@@ -2373,7 +2371,6 @@ async fn dispatch_method(
         method::SESSION_CANCEL => {
             let s = hub.resolve(session_key(&params)?)?;
             conn.cancel_preparation(&s.id);
-            s.abandon_prepared_connection(&conn.id);
             if let Err(e) = person_stop::stop(hub, conn, &params, &s).await {
                 tracing::debug!(conn = %conn.id, "cancel: {e}");
             }
@@ -3097,9 +3094,7 @@ async fn dispatch_method(
         | method::MUX_CHAT_MOVE
         | method::MUX_AUTO_SESSION_LEFTOVER
         | method::MUX_AUTO_SESSION_WAKE
-        | method::MUX_AUTO_SESSION_TRANSCRIPT => {
-            Err(RpcError::method_not_found(m))
-        }
+        | method::MUX_AUTO_SESSION_TRANSCRIPT => Err(RpcError::method_not_found(m)),
         // One tag with a session as its value: never another tag (`_acpmux/tag`).
         method::MUX_SIDE => {
             let s = hub.resolve(session_key(&params)?)?;
@@ -3220,7 +3215,18 @@ async fn dispatch_method(
                 .ok_or_else(|| RpcError::invalid_params("machine is required"))?;
             let generation =
                 generation.ok_or_else(|| RpcError::invalid_params("generation is required"))?;
-            let _ = (s, prompt_id, workspace, machine, generation, attempt_id, budget, expires, cancellation, ended);
+            let _ = (
+                s,
+                prompt_id,
+                workspace,
+                machine,
+                generation,
+                attempt_id,
+                budget,
+                expires,
+                cancellation,
+                ended,
+            );
             Err(RpcError::invalid_params("cloud turn preparation is retired"))
         }
         method::AGENT_SESSION_TURN_ABANDON => {
@@ -3234,13 +3240,13 @@ async fn dispatch_method(
                 .get("generation")
                 .and_then(Value::as_u64)
                 .ok_or_else(|| RpcError::invalid_params("generation is required"))?;
-            let attempt_id = params
+            params
                 .get("attempt_id")
                 .and_then(Value::as_str)
                 .ok_or_else(|| RpcError::invalid_params("attempt_id is required"))?;
-            Ok(
-                json!({"abandoned": s.abandon_prepared(prompt_id, generation, attempt_id, &conn.id)}),
-            )
+            // Cloud turn preparation is retired (above), so no prepared turn exists to abandon.
+            let _ = (s, prompt_id, generation);
+            Ok(json!({"abandoned": false}))
         }
         method::MUX_INBOX_SUBSCRIPTION_SET
         | method::MUX_INBOX_SUBSCRIPTION_REMOVE
@@ -4300,30 +4306,6 @@ fn preparation_budget(deadline: Option<&Value>, now: u64) -> Result<std::time::D
             RpcError::invalid_params("prepare deadline must be within the next 600 seconds")
         })?;
     Ok(std::time::Duration::from_millis(remaining))
-}
-
-/// No task or timer survives a ready response: the deadline bounds waiting, not snapshot time.
-async fn bounded_preparation<T>(
-    preparation: impl std::future::Future<Output = Result<T, RpcError>>,
-    expires: tokio::time::Instant,
-    mut ended: tokio::sync::watch::Receiver<bool>,
-    mut cancellation: tokio::sync::watch::Receiver<bool>,
-) -> Result<T, RpcError> {
-    let stopped = || RpcError::invalid_params("preparation was canceled or disconnected");
-    if *ended.borrow() || *cancellation.borrow() {
-        return Err(stopped());
-    }
-    let result = tokio::select! {
-        biased;
-        _ = ended.changed() => Err(stopped()),
-        _ = cancellation.changed() => Err(stopped()),
-        _ = tokio::time::sleep_until(expires) => Err(RpcError::invalid_params("prepare deadline has expired")),
-        result = preparation => result,
-    };
-    if *ended.borrow() || *cancellation.borrow() {
-        return Err(stopped());
-    }
-    result
 }
 
 /// A request forwarded to a peer failed: what was forwarded and why, keeping the peer's
