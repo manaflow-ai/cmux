@@ -373,6 +373,12 @@ await requireBrowserLane("agent-pane-hidden-reply-ink.test.ts", async () => {
             blank: boolean;
           }[];
           console.log(`${engine} | ${mode.name}\n${rows.map((row) => JSON.stringify(row)).join("\n")}`);
+          // CI keeps a picture of each case (cmux-ci test --artifact).
+          const out = process.env.FAST_CHECKS_OUT;
+          if (out)
+            await page.screenshot({
+              path: path.join(out, `${engine}-${mode.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.png`),
+            });
           expect(rows.length).toBeGreaterThan(0);
           expect(rows.filter((row) => row.blank)).toEqual([]);
           await page.close();
