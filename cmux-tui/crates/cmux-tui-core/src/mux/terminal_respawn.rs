@@ -691,12 +691,10 @@ impl Mux {
         if never_started {
             launch.seed.clear();
             if let Some(initial) = initial_launch {
-                if !initial.env.is_empty() {
-                    launch.options.extra_env = initial.env;
-                }
-                // Always restore initial command (including `None`) so `shell_launch`
-                // re-integrates the default shell against `initial.env` instead of
-                // keeping an already-integrated command with stripped integration env.
+                // Always restore both initial env and command (including empty/None) so
+                // `shell_launch` integrates the default shell once against `initial.env`
+                // without double-integrating or leaking shell-integration env into custom commands.
+                launch.options.extra_env = initial.env;
                 launch.options.command = initial.command;
             }
         }

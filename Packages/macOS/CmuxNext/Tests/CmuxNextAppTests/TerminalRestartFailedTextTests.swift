@@ -98,7 +98,11 @@ struct TerminalRestartFailedTextTests {
         TerminalLaunchErrorMessage.applyHostLoss(nil, cause: nil, detail: nil, to: entry.session)
         #expect(entry.session.hostLoss == nil)
         #expect(entry.session.hostLossDetail == nil)
-        // Revival must not overwrite renderedLaunchErrorPayload with a detail-less fallback render.
+        // Revival must not overwrite renderedLaunchErrorPayload with a detail-less fallback render,
+        // and a resize/layout report before the revived shell's first output must preserve it so
+        // `swapSurface()` still clears the error screen and restores cursor visibility.
+        #expect(entry.session.renderedLaunchErrorPayload == renderedBeforeRevive)
+        entry.session.surfaceDidReport(grid: TerminalGridSize(columns: 100, rows: 30), pixelWidth: 800, pixelHeight: 510)
         #expect(entry.session.renderedLaunchErrorPayload == renderedBeforeRevive)
     }
 }

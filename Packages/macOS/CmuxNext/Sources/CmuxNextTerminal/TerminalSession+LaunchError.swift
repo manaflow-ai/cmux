@@ -87,11 +87,16 @@ public nonisolated struct TerminalLaunchErrorMessage {
     }
 
     /// Re-renders an active launch error after the surface lays out or resizes so text never
-    /// stays hard-wrapped at the pre-layout default width.
+    /// stays hard-wrapped at the pre-layout default width. Leaves `renderedLaunchErrorPayload`
+    /// intact after revival (`hostLoss == nil`) so the first revived output still triggers
+    /// `swapSurface()` to clear the error screen and restore cursor visibility.
     @MainActor static func reflow(in session: TerminalSession) {
-        guard !session.surfaceHasContent, session.renderedLaunchErrorPayload != nil else { return }
-        session.renderedLaunchErrorPayload = nil
-        sync(in: session)
+        guard !session.surfaceHasContent, session.renderedLaunchErrorPayload != nil,
+              let hostLoss = session.hostLoss,
+              let payload = vtPayload(for: hostLoss, detail: session.hostLossDetail)
+        else { return }
+        session.renderedLaunchErrorPayload = payload
+        session.surfaceView.lane?.renderInTerminalMessage(payload)
     }
 
     /// Renders the Ghostty-style in-terminal error directly into `session`'s surface when a newly
