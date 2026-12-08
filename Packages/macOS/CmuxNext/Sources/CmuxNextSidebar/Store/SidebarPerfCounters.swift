@@ -73,6 +73,9 @@ nonisolated enum SidebarPerfCounters {
         case listReloads = "list_reloads"
         /// A group's fold drawn by splicing its rows (`SidebarListView.foldGroup`), no list reload.
         case groupFolds = "group_folds"
+        /// Of those, the folds spliced from the list's own copy of the group, over rows of an earlier set than the
+        /// model's (`SidebarListView.drawsEarlierSet`): a fold while a change waits for the pointer to leave.
+        case groupFoldsAsDrawn = "group_folds_as_drawn"
         /// Blocks drawn again in place, every height kept (`SidebarListView.patchBlocks`: a pinned workspace's status or
         /// progress), no list reload.
         case blockPatches = "block_patches"
