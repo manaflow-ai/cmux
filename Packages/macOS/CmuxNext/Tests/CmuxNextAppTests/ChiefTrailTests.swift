@@ -43,6 +43,9 @@ struct ChiefTrailTests {
                 "A is not the trail's current step: \(Self.steps(services)); shows \(String(describing: window.state.workspaceID)), A \(a.id), "
                     + "Home \(home.id), focus \(window.focus.state.topology.workspace ?? "-")/\(window.focus.state.pane ?? "-") \(window.focus.state.target)"
             })
+            // A person stays on A before clicking the Chief: a step left sooner than the trail's coalesce interval is a
+            // quick sweep, replaced by the next one, and Back would have no A to return to.
+            try await Task.sleep(for: .seconds(LocationTrail.defaultCoalesceInterval + 0.25))
 
             // Click the Chief: Home's own step after A.
             #expect(services.registry.perform("home.show", invocation: ActionInvocation(origin: .user)))
