@@ -318,8 +318,9 @@ public actor AcpmuxConnection {
             return
         }
         guard let value = message else {
-            // A part of a message larger than one frame: a long reply on its way.
-            replyProgress &+= 1
+            // A full-size part of a message larger than one frame: a long reply on its way. (A
+            // shorter frame that does not parse is not a part: the joiner drops it.)
+            if data.count >= MessageJoiner.chunk { replyProgress &+= 1 }
             rpcLog.debug("frame of \(data.count) bytes is not a whole JSON message yet")
             return
         }
