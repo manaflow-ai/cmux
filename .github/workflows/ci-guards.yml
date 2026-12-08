@@ -1227,6 +1227,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_wait_for_run_artifact.py
 
+      - name: Validate Linux build packages install through apt-ensure.sh
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_apt_ensure.py
+
       - name: Validate every workflow guard is wired
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
