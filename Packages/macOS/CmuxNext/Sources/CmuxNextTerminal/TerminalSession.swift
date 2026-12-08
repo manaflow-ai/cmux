@@ -67,14 +67,13 @@ public final class TerminalSession {
 
     /// Why a dead terminal's host was lost (nil: its process ended, or it runs).
     public var hostLoss: TerminalHostLoss? {
-        didSet { if hostLoss != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause); TerminalLaunchErrorMessage.sync(in: self) } }
+        didSet { if !suppressHostLossSync, hostLoss != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause); TerminalLaunchErrorMessage.sync(in: self) } }
     }
-    /// Raw daemon `end.detail` for a launch failure; set before `hostLoss`.
-    public var hostLossDetail: String? {
-        didSet { if hostLossDetail != oldValue { TerminalLaunchErrorMessage.sync(in: self) } }
-    }
-    /// Evidence the lost host left; set before `hostLoss`.
-    public var hostLossCause: TerminalHostLossCause? { didSet { if hostLossCause != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause) } } }
+    /// Raw daemon `end.detail` for a launch failure; set via `TerminalLaunchErrorMessage.applyHostLoss`.
+    public var hostLossDetail: String?
+    /// Evidence the lost host left; set before `hostLoss` or via `TerminalLaunchErrorMessage.applyHostLoss`.
+    public var hostLossCause: TerminalHostLossCause? { didSet { if !suppressHostLossSync, hostLossCause != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause) } } }
+    var suppressHostLossSync = false
 
     /// The daemon reports the shell's host link down (tab `terminal_state`):
     /// the banner names it instead of leaving a silent last screen.

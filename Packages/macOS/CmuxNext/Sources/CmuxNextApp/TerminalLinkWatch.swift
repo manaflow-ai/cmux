@@ -113,9 +113,9 @@ final class TerminalLinkWatch {
     private func forwardHostLoss() {
         let tab = store?.tab(surface: surface)
         let loss = (tab?.dead ?? false) ? Self.hostLoss(tab?.end) : nil
-        session?.hostLossDetail = loss == nil ? nil : tab?.end?.detail
-        session?.hostLossCause = loss == nil ? nil : tab?.end?.cause.map(Self.hostLossCause)
-        session?.hostLoss = loss
+        guard let session else { return }
+        TerminalLaunchErrorMessage.applyHostLoss(loss, cause: loss == nil ? nil : tab?.end?.cause.map(Self.hostLossCause),
+                                                 detail: loss == nil ? nil : tab?.end?.detail, to: session)
     }
 
     /// The banner's evidence for a host loss's `end.cause`.

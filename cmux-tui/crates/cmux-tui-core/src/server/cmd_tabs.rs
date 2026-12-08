@@ -481,7 +481,9 @@ pub(super) fn set_tab_pinned(
     surface: SurfaceId,
     pinned: bool,
 ) -> anyhow::Result<Value> {
-    get_surface(mux, surface)?;
+    if !surface_has_view_placement(mux, surface) {
+        get_surface(mux, surface)?;
+    }
     let change = mux.set_tab_pinned_as(&actor, surface, pinned)?;
     Ok(json!({
         "surface": surface,

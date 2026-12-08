@@ -213,8 +213,7 @@ impl Mux {
                     if !had_prelaunched
                         && !incognito
                         && self.keep_failed_terminal_allowed(workspace_key, &opts, no_pty)
-                    {
-                        return self.create_failed_terminal(
+                        && let Ok(failed_surface) = self.create_failed_terminal(
                             id,
                             opts,
                             tab_id,
@@ -222,7 +221,9 @@ impl Mux {
                             workspace_key,
                             &error,
                             no_pty,
-                        );
+                        )
+                    {
+                        return Ok(failed_surface);
                     }
                     let _ = self.persist_terminal_exit(
                         &terminal_hex,

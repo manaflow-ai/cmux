@@ -483,6 +483,15 @@ impl Mux {
     fn is_shell_launch_command(&self, opts: &SurfaceOptions) -> bool {
         let Some(argv) = opts.command.as_deref() else { return true };
         let Some(first) = argv.first() else { return true };
+        // Non-interactive shell invocations (e.g. `create-terminal --command` -> `sh -lc <cmd>`)
+        // should still fail directly instead of creating a kept shell tab.
+        if argv[1..].iter().any(|arg| {
+            arg == "-c"
+                || arg == "--command"
+                || (arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('c'))
+        }) {
+            return false;
+        }
         let default_shell = crate::platform::default_shell();
         if first == &default_shell {
             return true;
@@ -727,7 +736,24 @@ impl Mux {
         if pending.parked {
             return true;
         }
+        let content = ContentPublicId::Terminal(public_id.clone());
+        let tab_ids = self.with_state(|state| {
+            state
+                .placements_of_content(&content)
+                .iter()
+                .filter_map(|slot| state.resource_indexes.tab_ids.get(slot).map(|t| t.to_string()))
+                .collect::<Vec<_>>()
+        });
         if let Some(failed_end) = pending.failed_end {
+            if tab_ids.is_empty() {
+                self.forget_lazy_created(&host.terminal_id);
+                let _ = self.persist_terminal_exit(
+                    &host.terminal_id,
+                    Some(&host.incarnation),
+                    &failed_end,
+                );
+                return false;
+            }
             if let Err(error) =
                 self.persist_terminal_exit(&host.terminal_id, Some(&host.incarnation), &failed_end)
             {
@@ -747,14 +773,6 @@ impl Mux {
             self.emit(MuxEvent::TreeChanged);
             return true;
         }
-        let content = ContentPublicId::Terminal(public_id.clone());
-        let tab_ids = self.with_state(|state| {
-            state
-                .placements_of_content(&content)
-                .iter()
-                .filter_map(|slot| state.resource_indexes.tab_ids.get(slot).map(|t| t.to_string()))
-                .collect::<Vec<_>>()
-        });
         lazy_trace(|| format!("finish {}: tabs {tab_ids:?}", surface.id));
         if tab_ids.is_empty() {
             return true;

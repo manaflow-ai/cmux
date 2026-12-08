@@ -326,7 +326,6 @@ fn holder_environment(
     for key in crate::shell_integration::keys_to_unset_in_child(&launch.env) {
         env.remove(OsStr::new(key));
     }
-    env.remove(OsStr::new(cmux_holder::TEST_OPENPTY_FAILURES_ENV));
     env
 }
 

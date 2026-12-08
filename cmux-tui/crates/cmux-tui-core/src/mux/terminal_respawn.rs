@@ -694,9 +694,10 @@ impl Mux {
                 if !initial.env.is_empty() {
                     launch.options.extra_env = initial.env;
                 }
-                if initial.command.is_some() {
-                    launch.options.command = initial.command;
-                }
+                // Always restore initial command (including `None`) so `shell_launch`
+                // re-integrates the default shell against `initial.env` instead of
+                // keeping an already-integrated command with stripped integration env.
+                launch.options.command = initial.command;
             }
         }
         let workspace_key = {
@@ -754,10 +755,6 @@ impl Mux {
             launch.cell_pixels,
             &launch.seed,
         )?;
-        if never_started {
-            // From its first successful start on it is an ordinary terminal.
-            self.forget_lazy_created(&plan.terminal_id);
-        }
         let _pending_host_release = PendingTerminalHostRelease(surface.clone());
         let mut forgot_kept = false;
         let activated = match self.install_respawned_runtime(&plan, &surface) {
@@ -801,6 +798,10 @@ impl Mux {
                 );
             }
             return Err(error);
+        }
+        if never_started {
+            // From its first activated start on it is an ordinary terminal.
+            self.forget_lazy_created(&plan.terminal_id);
         }
         if let Some(workspace_key) = workspace_key.as_deref() {
             // Deprecated recovery mirror only; SQLite is placement authority.

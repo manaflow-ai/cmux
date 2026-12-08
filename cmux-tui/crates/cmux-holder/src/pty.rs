@@ -201,10 +201,10 @@ fn open_pty(
 
 /// Whether `code` after `openpty` retries indicates PTY table exhaustion.
 fn is_pty_exhausted_errno(code: i32, (open, limit): (Option<usize>, Option<usize>)) -> bool {
-    if matches!(code, libc::ENOSPC | libc::EMFILE | libc::ENFILE) {
+    if matches!(code, libc::ENXIO | libc::EAGAIN | libc::ENOSPC | libc::EMFILE | libc::ENFILE) {
         return true;
     }
-    if PTY_OPEN_REFUSED_FOR_A_MOMENT.contains(&code) {
+    if code == -6 {
         return match (open, limit) {
             (Some(open), Some(limit)) => open.saturating_add(4) >= limit,
             _ => true,

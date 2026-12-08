@@ -10,9 +10,8 @@ pub(super) fn handle_command_with_cancellation(
     writer: &MessageWriter,
     cancellation: Option<&ConnectionCancellation>,
 ) -> anyhow::Result<Value> {
-    // A move out of an incognito workspace can make another incognito
-    // workspace; its app owns it (incognito_orphans). Every move command
-    // takes part, so none commits outside the serialized moves.
+    // A move out of an incognito workspace can make another incognito workspace; its app owns it
+    // (`incognito_orphans`). Every move command takes part so none commits outside serialized moves.
     let moves = matches!(
         cmd,
         Command::MoveTabToNewWorkspace { .. }

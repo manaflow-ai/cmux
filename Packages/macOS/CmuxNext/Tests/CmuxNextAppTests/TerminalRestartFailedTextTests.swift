@@ -77,4 +77,28 @@ struct TerminalRestartFailedTextTests {
         #expect(fallbackText.contains("The underlying shell or command was unable to be started."))
         #expect(fallbackText.contains("a_cause_of_a_newer_daemon"))
     }
+
+    @Test func launchErrorSanitizesControlBytesAndRevivesAtomically() throws {
+        let payload = try #require(TerminalLaunchErrorMessage.vtPayload(
+            for: .restartFailed,
+            detail: "respawn-failed: bad\u{1b}]52;c;injected\u{07}\u{9b}31m path"
+        ))
+        let text = String(decoding: payload, as: UTF8.self)
+        let body = String(text.dropFirst("\u{1b}[?25l\u{1b}[2J\u{1b}[H".count))
+        #expect(!body.contains("\u{1b}"))
+        #expect(!body.contains("\u{07}"))
+        #expect(!body.contains("\u{9b}"))
+        #expect(body.contains("error starting terminal: bad]52;c;injected31m path"))
+
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let daemon = makeDaemon(), store = daemon.store
+        pushDead(store, surface: 2, end: Self.unknownCauseEnd)
+        let entry = services.cache.terminal(for: try #require(store.tab(surface: 2)), daemon: daemon)
+        let renderedBeforeRevive = try #require(entry.session.renderedLaunchErrorPayload)
+        TerminalLaunchErrorMessage.applyHostLoss(nil, cause: nil, detail: nil, to: entry.session)
+        #expect(entry.session.hostLoss == nil)
+        #expect(entry.session.hostLossDetail == nil)
+        // Revival must not overwrite renderedLaunchErrorPayload with a detail-less fallback render.
+        #expect(entry.session.renderedLaunchErrorPayload == renderedBeforeRevive)
+    }
 }

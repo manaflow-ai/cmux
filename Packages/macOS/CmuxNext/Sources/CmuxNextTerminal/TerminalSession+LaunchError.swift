@@ -51,10 +51,36 @@ public nonisolated enum TerminalLaunchErrorMessage {
         guard var text = detail?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return nil
         }
-        if let range = text.range(of: "respawn-failed: ") {
-            text = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "respawn-failed: "
+        if text.hasPrefix(prefix) {
+            text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return text.isEmpty ? nil : text
+        // Strip C0/C1 control characters (including ESC/CSI/OSC bytes) before writing into the VT parser.
+        let sanitized = String(text.unicodeScalars.compactMap { scalar -> Character? in
+            switch scalar.value {
+            case 0x09, 0x0A, 0x0D: return " "
+            case 0x00..<0x20, 0x7F, 0x80...0x9F: return nil
+            default: return Character(scalar)
+            }
+        }).trimmingCharacters(in: .whitespacesAndNewlines)
+        return sanitized.isEmpty ? nil : sanitized
+    }
+
+    /// Atomically updates `hostLoss`, `hostLossCause`, and `hostLossDetail` on `session` so revival
+    /// or state transitions never trigger intermediate/spurious VT renders.
+    @MainActor public static func applyHostLoss(_ loss: TerminalHostLoss?,
+                                                cause: TerminalHostLossCause?,
+                                                detail: String?,
+                                                to session: TerminalSession) {
+        let changedBanner = session.hostLoss != loss || session.hostLossCause != cause
+        let changedError = session.hostLoss != loss || session.hostLossDetail != detail
+        session.suppressHostLossSync = true
+        session.hostLossDetail = detail
+        session.hostLossCause = cause
+        session.hostLoss = loss
+        session.suppressHostLossSync = false
+        if changedBanner { session.view.showHostLoss(loss, cause: cause) }
+        if changedError { sync(in: session) }
     }
 
     /// Renders the Ghostty-style in-terminal error directly into `session`'s surface when a newly

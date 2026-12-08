@@ -135,12 +135,21 @@ fn app_new_tab_with_env_keeps_tab_moves_workspace_and_restarts_without_leaking_k
     });
     assert_eq!(tab["end"]["reason"], json!("restart_failed"), "tab={tab}");
 
-    // New Terminal in New Workspace moves the kept dead tab to its own workspace.
+    // Opening from Home's pinned dock moves the kept dead tab into a new column (`move-tab-to-column`).
+    let first_pane = first["pane"].as_u64().expect("pane id");
+    let col_moved = request(
+        &daemon.socket,
+        json!({"cmd": "move-tab-to-column", "surface": surface, "pane": first_pane}),
+    );
+    assert_eq!(col_moved["surface"], json!(surface), "col_moved={col_moved}");
+
+    // New Terminal in New Workspace also moves the kept dead tab to its own workspace.
     let moved =
         request(&daemon.socket, json!({"cmd": "move-tab-to-new-workspace", "surface": surface}));
     assert_eq!(moved["surface"], json!(surface), "moved={moved}");
 
-    // Restart succeeds once PTYs are free, keeps the requested env, and strips the test knob.
+    // Restart succeeds once PTYs are free, keeps the requested env, preserves shell integration,
+    // and strips the test knob.
     request(&daemon.socket, json!({"cmd": "restart-tab", "surface": surface}));
     wait_for_tab(&daemon.socket, surface, |t| {
         t["dead"] == json!(false) && t["terminal_state"] == json!("running")
